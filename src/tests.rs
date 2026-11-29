@@ -225,10 +225,8 @@ fn command_adapter_handles_paste_navigation_and_escape() {
         KeyCode::Char('j'),
         KeyModifiers::CONTROL,
     )));
-    match &app.overlay {
-        Some(Overlay::Commands(dialog)) => assert_eq!(dialog.selected(), Some(1)),
-        _ => panic!("Commands must remain open"),
-    }
+    assert_eq!(app.active(), COMMANDS);
+    assert_eq!(app.commands.selected(), Some(1));
     app.event(Event::Paste("pause".into()));
     key(&mut app, KeyCode::Enter);
     assert!(app.paused);
@@ -339,14 +337,14 @@ fn shortcuts_commands_and_help_share_available_actions() {
         assert_eq!(entry.as_command().unwrap().description, entry.label);
     }
     assert!(
-        !app.commands()
+        !app.command_catalog()
             .entries()
             .iter()
             .any(|c| c.name.starts_with("edit"))
     );
     key(&mut app, KeyCode::Char('n'));
     assert!(
-        app.commands()
+        app.command_catalog()
             .entries()
             .iter()
             .any(|c| c.action == Action::Sort)
@@ -364,12 +362,12 @@ fn shortcuts_commands_and_help_share_available_actions() {
     app.apply_config(app.definition.resolve(&doc.overrides).unwrap())
         .unwrap();
     assert!(
-        !app.commands()
+        !app.command_catalog()
             .entries()
             .iter()
             .any(|c| matches!(c.action, Action::Sort | Action::Filter))
     );
-    let configured = actions::catalog(true);
+    let configured = actions::catalog(true, &app.screen);
     for (name, scope) in [
         ("editPaneConfig", CommandScope::Pane),
         ("editScreenConfig", CommandScope::Screen),
@@ -385,4 +383,49 @@ fn shortcuts_commands_and_help_share_available_actions() {
             scope
         );
     }
+}
+
+#[test]
+fn configured_command_pane_preserves_draft_and_dispatches_to_its_origin() {
+    let mut app = App::new(true, None, false).unwrap();
+    let config = layout::parse("test.myr", "pane commands { title: 'actions', border: false } screen monitor { floating: ['help'] } [network commands]").unwrap();
+    app.apply_config(app.definition.resolve(&config.overrides).unwrap())
+        .unwrap();
+    render(&mut app, 120, 40);
+    app.focus_pane(NETWORK);
+    key(&mut app, KeyCode::Char(':'));
+    assert_eq!(app.active(), COMMANDS);
+    assert_eq!(app.access.floating(), None);
+    app.event(Event::Paste("sort".into()));
+    assert!(render(&mut app, 120, 40).contains("actions"));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), NETWORK);
+    key(&mut app, KeyCode::Char(':'));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), NETWORK);
+    assert!(app.views.network.sort_is_open());
+}
+
+#[test]
+fn pane_shortcuts_keep_working_with_renamed_or_empty_titles() {
+    let mut app = App::new(true, None, false).unwrap();
+    let config = layout::parse(
+        "test.myr",
+        "pane cpu { title: 'processor' } pane memory { title: '' }",
+    )
+    .unwrap();
+    app.apply_config(app.definition.resolve(&config.overrides).unwrap())
+        .unwrap();
+    assert!(render(&mut app, 120, 40).contains("processor"));
+    key(&mut app, KeyCode::Char('m'));
+    assert_eq!(app.active(), MEMORY);
+    key(&mut app, KeyCode::Char('c'));
+    assert_eq!(app.active(), CPU);
+    let catalog = app.current_actions();
+    assert!(
+        catalog
+            .bindings()
+            .iter()
+            .any(|b| b.action == Action::FocusPane(CPU) && b.label == "Focus processor")
+    );
 }

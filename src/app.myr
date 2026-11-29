@@ -5,7 +5,9 @@ pane disks { title: 'disks', floating: { width: 100, height: 25 } }
 pane network { title: 'network', showHistory: true, floating: { width: 100, height: 28 } }
 pane help { title: 'help', floating: { width: 92, height: 28 } }
 
-screen monitor { floating: ['help'] } [
+pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
+
+screen monitor { floating: ['help', 'commands'] } [
   cpu   cpu   cpu     memory
   disks disks network network
 ] cols < 60 || rows < 23 [

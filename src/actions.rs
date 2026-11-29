@@ -7,7 +7,7 @@ use myr::{
     layout, pane,
 };
 
-pub fn catalog(has_config: bool) -> ActionCatalog {
+pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut catalog = ActionCatalog::default();
     catalog.define(
         ActionDefinition::from(
@@ -25,17 +25,16 @@ pub fn catalog(has_config: bool) -> ActionCatalog {
     catalog.define(
         ActionDefinition::new(Action::Custom("errors"), "Inspect the last error").command("errors"),
     );
-    for (id, key, title) in [
-        (CPU, 'c', "Focus cpu"),
-        (MEMORY, 'm', "Focus memory"),
-        (DISKS, 'd', "Focus disks"),
-        (NETWORK, 'n', "Focus network"),
-    ] {
-        catalog.entries.push(
-            Binding::new(vec![Key::char(key)], Action::FocusPane(id), title)
-                .command_scope(CommandScope::Screen)
-                .into(),
-        );
+    for mut binding in PANES.bindings() {
+        if let Action::FocusPane(id) = binding.action {
+            let title = screen
+                .pane(id)
+                .map(|p| p.title.value.as_str())
+                .filter(|t| !t.is_empty())
+                .unwrap_or(id.0);
+            binding.label = format!("Focus {title}").into();
+        }
+        catalog.entries.push(binding.into());
     }
     for (key, action, label) in [
         ('j', Action::Down, "Scroll cores down"),

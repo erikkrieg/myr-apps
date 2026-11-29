@@ -29,7 +29,6 @@ use myr::{
         Overrides, ResolvedScreen, WatchOptions,
     },
     pane::{self, Pane, PaneHost, Placement, Presentation},
-    pane_hotkeys::PaneMetadata,
     table::TableOptions,
     terminal::{self, Application},
     theme::{Role, Theme},
@@ -43,7 +42,6 @@ use std::{
 use views::*;
 
 enum Overlay {
-    Commands(Box<CommandDialog>),
     Panes(Box<ChoiceDialog<PaneId>>),
     Error,
 }
@@ -59,6 +57,8 @@ struct App {
     model: Model,
     views: Views,
     help: HelpPane,
+    commands: CommandDialog,
+    command_origin: PaneId,
     sampler: Option<Sampler>,
     paused: bool,
     demo: bool,
@@ -102,7 +102,7 @@ impl App {
             }
         }
         let views = Views::new(&model.sample, theme);
-        let actions = actions::catalog(path.is_some());
+        let actions = actions::catalog(path.is_some(), &screen);
         let keymap = actions::keymap(&actions)?;
         let help = HelpPane::new(Help::new(&[]));
         let watcher = if live {
@@ -141,6 +141,8 @@ impl App {
             model,
             views,
             help,
+            commands: CommandDialog::from_commands(Commands::new(vec![]).unwrap(), theme),
+            command_origin: CPU,
             sampler,
             paused: false,
             demo,
@@ -169,6 +171,8 @@ impl App {
         }
         if context.pane == HELP {
             self.help.context(HELP).unwrap()
+        } else if context.pane == COMMANDS {
+            self.commands.context(COMMANDS)
         } else if let Some(table) = self.views.table(context.pane) {
             table.context(context.pane).unwrap()
         } else {
@@ -179,6 +183,8 @@ impl App {
         let context = self.context();
         let widget_bindings = if context.pane == HELP {
             self.help.bindings(HELP)
+        } else if context.pane == COMMANDS {
+            self.commands.bindings(COMMANDS)
         } else if let Some(table) = self.views.table(context.pane) {
             table.bindings(context.pane)
         } else {
@@ -207,7 +213,7 @@ impl App {
         }
         catalog
     }
-    fn commands(&self) -> Commands {
+    fn command_catalog(&self) -> Commands {
         self.current_actions()
             .commands()
             .expect("Unique action commands")
@@ -219,6 +225,11 @@ impl App {
         );
     }
     fn focus_pane(&mut self, id: PaneId) {
+        if id == COMMANDS && self.active() != COMMANDS {
+            self.command_origin = self.active();
+            self.commands
+                .update_actions(self.command_catalog(), self.theme);
+        }
         if id == HELP {
             self.update_help();
         }
@@ -259,6 +270,8 @@ impl App {
         let mut focus = self.focus.clone();
         focus.replace_targets(screen.layout().panes())?;
         self.focus = focus;
+        self.actions = actions::catalog(self.config_path.is_some(), &screen);
+        self.keymap = actions::keymap(&self.actions)?;
         self.screen = screen;
         self.settings = settings;
         self.configure_tables();
@@ -284,12 +297,7 @@ impl App {
             }
             Action::FocusPane(id) => self.focus_pane(id),
             Action::Help => self.focus_pane(HELP),
-            Action::Commands => {
-                self.overlay = Some(Overlay::Commands(Box::new(
-                    CommandDialog::from_commands(self.commands(), self.theme)
-                        .with_title("commands"),
-                )))
-            }
+            Action::Commands => self.focus_pane(COMMANDS),
             Action::Custom("panes") => {
                 self.overlay = Some(Overlay::Panes(Box::new(pane::pane_chooser(
                     &self.screen,
@@ -350,23 +358,15 @@ impl App {
             }
             return;
         }
-        let key = match id {
-            CPU => 'c',
-            MEMORY => 'm',
-            DISKS => 'd',
-            NETWORK => 'n',
-            _ => return,
-        };
-        let metadata = PaneMetadata::new(
-            id,
-            settings.title.value.as_str(),
-            settings.title.value.contains(key).then_some(key),
-        );
-        let mut pane = match &metadata {
-            Ok(metadata) => Pane::from_metadata(metadata),
-            Err(_) => Pane::new(settings.title.value.as_str()),
+        if id == COMMANDS {
+            if let Err(error) = self.commands.draw(frame, settings, presentation) {
+                self.error = Some(error.to_string());
+            }
+            return;
         }
-        .focused(focused);
+        let mut pane = Pane::from_definition(PANES.get(id))
+            .with_title(settings.title.value.as_str())
+            .focused(focused);
         if !settings.border.value {
             pane = pane.borderless();
         }
@@ -392,6 +392,19 @@ impl App {
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let id = self.active();
+        if id == COMMANDS {
+            let outcome =
+                self.access
+                    .route_event(&mut self.focus, &mut self.commands, event, Instant::now());
+            return match outcome {
+                myr::widget::Outcome::Message(result) => {
+                    self.command_result(result);
+                    true
+                }
+                myr::widget::Outcome::Handled => true,
+                myr::widget::Outcome::Ignored => false,
+            };
+        }
         if id == HELP {
             let outcome =
                 self.access
@@ -421,31 +434,24 @@ impl App {
             myr::widget::Outcome::Ignored
         )
     }
-    fn command_event(&mut self, event: WidgetEvent) -> bool {
-        let Some(Overlay::Commands(dialog)) = &mut self.overlay else {
-            return false;
-        };
-        let outcome = dialog.event(event, Instant::now());
-        match outcome {
-            myr::widget::Outcome::Message(CommandResult::Close) => self.overlay = None,
-            myr::widget::Outcome::Message(
-                CommandResult::Action(action) | CommandResult::Invocation(action, _),
-            ) => {
-                self.overlay = None;
+    fn command_result(&mut self, result: CommandResult<()>) {
+        match result {
+            CommandResult::Close => self.focus_pane(self.command_origin),
+            CommandResult::Action(action) | CommandResult::Invocation(action, _) => {
+                self.focus_pane(self.command_origin);
+                self.commands = CommandDialog::from_commands(self.command_catalog(), self.theme);
                 if !self.widget_event(WidgetEvent::Action(action, 1)) {
                     self.action(action);
                 }
             }
             _ => (),
         }
-        true
     }
     fn overlay_event(&mut self, event: WidgetEvent) -> bool {
         let Some(overlay) = &mut self.overlay else {
             return false;
         };
         match overlay {
-            Overlay::Commands(_) => return false,
             Overlay::Error => {
                 if matches!(event, WidgetEvent::Key(key) if key.code == KeyCode::Esc) {
                     self.overlay = None;
@@ -507,6 +513,11 @@ impl Application for App {
                 .alignment(myr::ratatui::layout::Alignment::Right),
             header[1],
         );
+        if self.active() != COMMANDS {
+            self.command_origin = self.active();
+            self.commands
+                .update_actions(self.command_catalog(), self.theme);
+        }
         match self.access.arrange(
             self.screen.layout(),
             self.terminal_size,
@@ -567,7 +578,6 @@ impl Application for App {
             );
             self.overlay_area = rect;
             match overlay {
-                Overlay::Commands(dialog) => dialog.render(frame, rect, self.theme),
                 Overlay::Panes(dialog) => dialog.render(frame, rect, self.theme),
                 Overlay::Error => {
                     let inner = Pane::new("errors")
@@ -587,9 +597,6 @@ impl Application for App {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                     self.quit = true;
-                    return true;
-                }
-                if self.command_event(WidgetEvent::Key(key)) {
                     return true;
                 }
                 if self.overlay_event(WidgetEvent::Key(key)) {
@@ -617,30 +624,21 @@ impl Application for App {
                 }
             }
             Event::Paste(text) => {
-                if self.command_event(WidgetEvent::Paste(text.clone())) {
-                    return true;
-                }
                 if !self.overlay_event(WidgetEvent::Paste(text.clone())) {
                     self.widget_event(WidgetEvent::Paste(text));
                 }
             }
             Event::Mouse(mouse) => {
-                if matches!(self.overlay, Some(Overlay::Commands(_))) {
-                    return self
-                        .overlay_area
-                        .contains(Position::new(mouse.column, mouse.row))
-                        && self.command_event(WidgetEvent::Mouse(mouse));
-                }
                 if self.overlay_event(WidgetEvent::Mouse(mouse)) {
                     return true;
                 }
                 if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
                     let position = Position::new(mouse.column, mouse.row);
                     if let Some(id) = self.access.focus(&self.focus).target_at(position) {
-                        if self.context().mode.is_text() {
+                        if self.context().mode.is_text() && self.active() != COMMANDS {
                             self.widget_event(WidgetEvent::Action(Action::Accept, 1));
                         }
-                        self.access.focus_mut(&mut self.focus).focus(id);
+                        self.focus_pane(id);
                     }
                 }
                 self.widget_event(WidgetEvent::Mouse(mouse));

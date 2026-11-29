@@ -22,6 +22,15 @@ pub const MEMORY: PaneId = PaneId("memory");
 pub const DISKS: PaneId = PaneId("disks");
 pub const NETWORK: PaneId = PaneId("network");
 pub const HELP: PaneId = PaneId("help");
+pub const COMMANDS: PaneId = PaneId("commands");
+pub const PANES: myr::pane_hotkeys::PaneSet<6> = myr::pane_set![
+    (CPU, "cpu", 'c'),
+    (MEMORY, "memory", 'm'),
+    (DISKS, "disks", 'd'),
+    (NETWORK, "network", 'n'),
+    (HELP, "help"),
+    (COMMANDS, "commands"),
+];
 const CYAN: Color = Color::Rgb(112, 212, 224);
 const GREEN: Color = Color::Rgb(151, 210, 143);
 const PURPLE: Color = Color::Rgb(190, 163, 245);
