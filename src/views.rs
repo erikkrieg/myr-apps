@@ -9,8 +9,8 @@ use myr::ratatui::{
 };
 use myr::{
     Widget,
-    focus::PaneId,
-    keys::Action,
+    focus::{Context, Kind, PaneId},
+    keys::{Action, Binding, CommandScope, Key},
     picker::{Item, Picker},
     table::{Column, Direction, Table, TableSession, TableWidget},
     theme::{Role, Theme},
@@ -157,6 +157,29 @@ impl Views {
             .replace_items(network_table(sample, theme), network_items(sample))
             .expect("Stable device columns");
     }
+    pub fn context(&self, id: PaneId) -> Option<Context> {
+        self.table(id).and_then(|table| table.context(id))
+    }
+    pub fn bindings(&self, id: PaneId) -> Vec<Binding> {
+        if let Some(table) = self.table(id) {
+            return table.bindings(id);
+        }
+        if id != CPU {
+            return Vec::new();
+        }
+        [
+            ('j', Action::Down, "Scroll cores down"),
+            ('k', Action::Up, "Scroll cores up"),
+        ]
+        .into_iter()
+        .map(|(key, action, label)| {
+            Binding::new(vec![Key::char(key)], action, label)
+                .pane(CPU)
+                .kind(Kind::Display)
+                .command_scope(CommandScope::Pane)
+        })
+        .collect()
+    }
     pub fn table(&self, id: PaneId) -> Option<&TableWidget<String>> {
         match id {
             DISKS => Some(&self.disks),
@@ -267,6 +290,12 @@ pub struct MetricWidget<'a> {
 impl Widget for MetricWidget<'_> {
     type Settings = ();
     type Message = String;
+    fn context(&self, _: PaneId) -> Option<Context> {
+        self.views.context(self.id)
+    }
+    fn bindings(&self, _: PaneId) -> Vec<Binding> {
+        self.views.bindings(self.id)
+    }
     fn event(&mut self, event: Event, now: std::time::Instant) -> Outcome<String> {
         if let Some(table) = self.views.table_mut(self.id) {
             return table.event(event, now);

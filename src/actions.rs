@@ -3,7 +3,7 @@ use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
     focus::Kind,
-    keys::{Action, Binding, CommandScope, Key, Keymap, KeymapOptions},
+    keys::{Action, Key, Keymap, KeymapOptions},
     layout, pane,
 };
 
@@ -35,18 +35,6 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
             binding.label = format!("Focus {title}").into();
         }
         catalog.entries.push(binding.into());
-    }
-    for (key, action, label) in [
-        ('j', Action::Down, "Scroll cores down"),
-        ('k', Action::Up, "Scroll cores up"),
-    ] {
-        catalog.entries.push(
-            Binding::new(vec![Key::char(key)], action, label)
-                .pane(CPU)
-                .kind(Kind::Display)
-                .command_scope(CommandScope::Pane)
-                .into(),
-        );
     }
     if has_config {
         catalog.entries.extend(layout::edit_actions());

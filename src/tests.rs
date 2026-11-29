@@ -1,6 +1,6 @@
 use super::*;
 use myr::{
-    crossterm::event::KeyEvent,
+    crossterm::event::{KeyEvent, MouseButton, MouseEventKind},
     keys::CommandScope,
     ratatui::{Terminal, backend::TestBackend},
 };
@@ -428,4 +428,36 @@ fn pane_shortcuts_keep_working_with_renamed_or_empty_titles() {
             .iter()
             .any(|b| b.action == Action::FocusPane(CPU) && b.label == "Focus processor")
     );
+}
+
+#[test]
+fn shared_dispatch_does_not_run_a_command_when_clicking_another_pane() {
+    use myr::crossterm::event::MouseEvent;
+    let mut app = App::new(true, None, false).unwrap();
+    let config = layout::parse(
+        "test.myr",
+        "screen monitor { floating: ['help'] } [network commands]",
+    )
+    .unwrap();
+    app.apply_config(app.definition.resolve(&config.overrides).unwrap())
+        .unwrap();
+    render(&mut app, 120, 40);
+    app.focus_pane(NETWORK);
+    key(&mut app, KeyCode::Char(':'));
+    app.event(Event::Paste("quit".into()));
+    render(&mut app, 120, 40);
+    app.event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 10,
+        row: 6,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(app.active(), NETWORK);
+    assert!(!app.quit);
+    key(&mut app, KeyCode::Char('/'));
+    app.event(Event::Paste("en".into()));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.context().mode, Mode::Normal);
+    assert_eq!(app.views.network.session.picker.query.value(), "en");
+    assert!(app.error.is_none());
 }

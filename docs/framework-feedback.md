@@ -1,6 +1,6 @@
 # Building a system monitor with Myr
 
-This is an independent consumer exercise: one screen with CPU, memory, disk, and network widgets. It uses Myr's public Git dependency without path patches. It follows Myr’s `main` branch, including the shared table composition and pane event routing.
+This is an independent consumer exercise: one screen with CPU, memory, disk, and network widgets. It uses Myr's public Git dependency without path patches. Cargo and Nix lock the same Myr revision.
 
 **Result:** the model boundary works well. Most integration effort went into connecting interaction components. The observations below are evidence from this app, not an approved feature plan.
 
@@ -15,34 +15,56 @@ This is an independent consumer exercise: one screen with CPU, memory, disk, and
 | Configuration | Typed app and widget settings validate before application. Reload changes presentation while preserving the model and table state. Invalid files keep the previous configuration. |
 | Terminal lifecycle | The terminal runner handles raw mode, mouse capture, shutdown, and editor integration. PTY checks verify restoration after both normal quit and Ctrl-C. |
 
-## Friction encountered
+## Composition now shared
 
-### A command palette needs routing infrastructure
+| Earlier app wiring | Shared interface now used |
+| --- | --- |
+| Keyboard, paste and mouse adapters for the pane chooser | `ChoiceDialog` implements `Widget`; the app handles the selected pane ID. |
+| Dummy route and empty screen catalog for commands | `CommandDialog::from_commands` provides a command-only widget. Routed apps can still supply destination completion. |
+| Separate shortcut, command and help definitions | `ActionCatalog` combines app actions with the active widget bindings. Config editing retains its pane/screen/application scopes. |
+| Hard-coded command overlay and duplicated pane keys | Commands use `spec`/`draw` and `.myr` placement. `PaneSet` supplies keys and title mnemonics; help labels follow configured titles. |
+| Key decoding and active-binding merging in the event loop | `InputDispatcher` applies the same binding precedence for dispatch and discovery, using `PaneHost` for navigation. |
 
-`CommandDialog` requires a route type and `ScreenCatalog`, even for commands that never navigate. This app provides `MonitorRoute` and `CommandsOnly` as adapters. They contain no useful domain behavior.
+The monitor retains `TableWidget<String>` for disks and network. Myr owns filter
+controls, input placement, sort choices, keyboard/mouse interaction and contextual
+bindings. The app supplies columns and searchable items. `replace_items` retains
+query, sort, cursor and scroll state as samples arrive.
 
-A command-only constructor could remove this scaffolding. The existing destination-aware API remains useful for apps with multiple screens.
-
-### Resolved: table controls and event routing
-
-The monitor now retains `TableWidget<String>` for disks and network. Myr owns
-filter controls, input placement, sort choices, keyboard/mouse interaction and
-contextual bindings. The app supplies `Table` columns and searchable `Item`s.
-`replace_items` retains interaction state as samples arrive, including a filter
-cancel snapshot refreshed against the latest devices.
-
-The app no longer constructs a sort overlay or paints its own filter and sort
-controls. It exposes `filtering` and `sorting` booleans for disk/network panes and
-maps those to `TableOptions`; columns remain app-defined. For example:
+The app exposes `filtering` and `sorting` as table-widget settings:
 
 ```myr
 pane network { filtering: true, sorting: false }
 ```
 
-`PaneHost::route_event` gives widgets first refusal outside Pane mode and handles
-unconsumed navigation. Escape cancels a filter, sort chooser or selection before
-closing a floating pane. The monitor also uses the existing command widget
-adapter and keeps CPU scrolling in its custom widget.
+Disabling either capability removes its controls and actions from help and commands.
+Columns remain app-defined.
+
+Commands can be moved into the grid without another event loop:
+
+```myr
+screen monitor { floating: ['help'] } [
+  cpu     memory
+  network commands
+]
+```
+
+Escape preserves an unfinished command. Running a command clears its input and
+returns to the originating pane before applying a pane-scoped action. Reconfiguration
+changes placement and appearance without replacing the retained command widget.
+
+## Remaining app responsibilities
+
+- Collect metrics, calculate rates and retain time series.
+- Project domain records into tables and draw CPU/memory charts.
+- Choose the retained widget for the focused pane and interpret its messages.
+- Handle pause, quit, editor requests and configuration publication.
+- Decide whether changing focus accepts a filter or preserves a command draft.
+
+`InputDispatcher` returns unhandled actions and mouse focus requests. This leaves
+app effects and widget storage explicit while sharing key sequences, counts, text
+acceptance and widget-before-pane cancellation.
+
+## Smaller interface observations
 
 ### Key validation needs both pane and widget kind
 
