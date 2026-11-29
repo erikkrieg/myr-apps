@@ -635,7 +635,9 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     );
     assert!(app.overlay.is_none());
     app.action(Action::Custom("theme"));
-    key(&mut app, KeyCode::Char('G'));
+    key(&mut app, KeyCode::Char('/'));
+    terminal::dispatch(&mut app, Event::Paste("paper".into()));
+    key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Enter);
     assert_eq!(
         app.configuration.theme().palette(),
@@ -740,7 +742,9 @@ fn framework_theme_pane_can_be_placed_in_monitor_layout() {
     let before = app.model.cpu_history.clone();
     assert!(render(&mut app, 120, 40).contains("appearance"));
     app.action(Action::Custom("theme"));
-    key(&mut app, KeyCode::Char('G'));
+    key(&mut app, KeyCode::Char('/'));
+    terminal::dispatch(&mut app, Event::Paste("paper".into()));
+    key(&mut app, KeyCode::Enter);
     assert_eq!(app.access.floating(), None);
     assert_eq!(app.active(), myr::theme::THEMES);
     assert_eq!(

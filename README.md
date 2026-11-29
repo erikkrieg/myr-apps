@@ -56,6 +56,7 @@ Click a pane to focus it. On smaller terminals, use its letter or `:panes` to op
 or a row click to preview; `/` filters the list. Enter saves `app.theme` in your
 user configuration for the next launch; Esc restores the opening theme without
 saving. While filtering, Enter or Esc first finishes or cancels the filter.
+Compare the built-in colors in Myr's [palette reference](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/reference/palettes.md).
 
 Sampling, history, selection, and table filters
 continue unchanged. Previewing does not write your configuration. A save error stays
@@ -84,7 +85,7 @@ Grids use equal cells and repeated pane names for spans. Supplying a screen layo
 
 | Setting | Default | Accepted values |
 | --- | --- | --- |
-| `app.theme` | `'lavender'` | `terminal`, `lavender`, `slate`, `paper`, or a configured custom theme |
+| `app.theme` | `'lavender'` | `terminal`, `lavender`, `slate`, `paper`, `catppuccin-mocha`, `catppuccin-latte`, `dracula`, or a configured custom theme |
 | `app.intervalMs` | `1000` | `500`–`10000` milliseconds |
 | `app.historySeconds` | `60` | `10`–`300` seconds |
 | Disk/network `filtering` | `true` | Show filter controls and enable `/` |

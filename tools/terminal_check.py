@@ -342,7 +342,7 @@ def check_gradients(artifacts=None):
         return {cell.fg for row in session.screen.buffer.values() for cell in row.values()
                 if cell.data in blocks}
 
-    cases = [(name, width, False) for name in ("lavender", "paper") for width in (80, 120)]
+    cases = [(name, width, False) for name in ("lavender", "paper", "catppuccin-mocha", "catppuccin-latte", "dracula") for width in (80, 120)]
     cases += [("slate", 120, False), ("terminal", 120, False), ("paper", 120, True)]
     with tempfile.TemporaryDirectory(prefix="myr-gradients-") as folder:
         config = Path(folder) / "ui.myr"
