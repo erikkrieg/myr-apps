@@ -1,9 +1,11 @@
 mod actions;
 mod config;
+mod content;
 mod metrics;
 mod views;
 
 use config::{PanelSettings, Settings, TablePanelSettings};
+use content::Content;
 use metrics::{Control, Model, Sampler};
 use myr::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use myr::ratatui::{
@@ -18,7 +20,7 @@ use myr::{
     actions::ActionCatalog,
     choice::{ChoiceDialog, ChoiceResult},
     commands::Commands,
-    focus::{Context, Focus, Mode, PaneId},
+    focus::{Context, Focus, PaneId},
     help::{Help, HelpPane},
     interaction::{CommandDialog, CommandResult, InputDispatcher, InputResult},
     keys::Action,
@@ -163,49 +165,48 @@ impl App {
     fn active(&self) -> PaneId {
         self.access.focus(&self.focus).context().pane
     }
-    fn context(&self) -> Context {
-        let context = self.access.focus(&self.focus).context();
-        if context.mode == Mode::Pane {
-            return context;
-        }
-        if context.pane == HELP {
-            self.help.context(HELP).unwrap()
-        } else if context.pane == COMMANDS {
-            self.commands.context(COMMANDS)
-        } else {
-            self.views.context(context.pane).unwrap_or(context)
-        }
+    fn context(&mut self) -> Context {
+        let host = self.access.focus(&self.focus).context();
+        Content::select(
+            host.pane,
+            &mut self.help,
+            &mut self.commands,
+            &mut self.views,
+            &self.model,
+            self.settings.history_seconds as f64,
+        )
+        .context(host)
     }
-    fn current_actions(&self) -> ActionCatalog {
-        let context = self.context();
-        let widget_bindings = match context.pane {
-            HELP => self.help.bindings(HELP),
-            COMMANDS => self.commands.bindings(COMMANDS),
-            id => self.views.bindings(id),
-        };
-        let active = self
-            .input
-            .active(context, widget_bindings)
-            .expect("Valid monitor bindings");
-        active.actions(&self.actions)
+    fn current_actions(&mut self) -> ActionCatalog {
+        let host = self.access.focus(&self.focus).context();
+        Content::select(
+            host.pane,
+            &mut self.help,
+            &mut self.commands,
+            &mut self.views,
+            &self.model,
+            self.settings.history_seconds as f64,
+        )
+        .active(&self.input, host)
+        .expect("Valid monitor bindings")
+        .actions(&self.actions)
     }
-
-    fn command_catalog(&self) -> Commands {
+    fn command_catalog(&mut self) -> Commands {
         self.current_actions()
             .commands()
             .expect("Unique action commands")
     }
     fn update_help(&mut self) {
-        self.help.update(
-            self.current_actions()
-                .help("Focused pane", "Screen", "Application"),
-        );
+        let help = self
+            .current_actions()
+            .help("Focused pane", "Screen", "Application");
+        self.help.update(help);
     }
     fn focus_pane(&mut self, id: PaneId) {
         if id == COMMANDS && self.active() != COMMANDS {
             self.command_origin = self.active();
-            self.commands
-                .update_actions(self.command_catalog(), self.theme);
+            let commands = self.command_catalog();
+            self.commands.update_actions(commands, self.theme);
         }
         if id == HELP {
             self.update_help();
@@ -369,44 +370,21 @@ impl App {
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let now = Instant::now();
-        let result = match self.active() {
-            COMMANDS => self
-                .input
-                .event(
-                    &mut self.access,
-                    &mut self.focus,
-                    &mut self.commands,
-                    event,
-                    now,
-                )
-                .map(|result| result.map_message(WidgetMessage::Command)),
-            HELP => self
-                .input
-                .event(
-                    &mut self.access,
-                    &mut self.focus,
-                    &mut self.help,
-                    event,
-                    now,
-                )
-                .map(|result| result.map_message(WidgetMessage::Action)),
-            id => self
-                .input
-                .event(
-                    &mut self.access,
-                    &mut self.focus,
-                    &mut MetricWidget {
-                        id,
-                        model: &self.model,
-                        views: &mut self.views,
-                        show_history: true,
-                        history_seconds: self.settings.history_seconds as f64,
-                    },
-                    event,
-                    now,
-                )
-                .map(|result| result.map_message(|_| WidgetMessage::Selection)),
-        };
+        let result = Content::select(
+            self.active(),
+            &mut self.help,
+            &mut self.commands,
+            &mut self.views,
+            &self.model,
+            self.settings.history_seconds as f64,
+        )
+        .event(
+            &mut self.input,
+            &mut self.access,
+            &mut self.focus,
+            event,
+            now,
+        );
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled | InputResult::Message(WidgetMessage::Selection)) => (),
@@ -505,8 +483,8 @@ impl Application for App {
         );
         if self.active() != COMMANDS {
             self.command_origin = self.active();
-            self.commands
-                .update_actions(self.command_catalog(), self.theme);
+            let commands = self.command_catalog();
+            self.commands.update_actions(commands, self.theme);
         }
         match self.access.arrange(
             self.screen.layout(),

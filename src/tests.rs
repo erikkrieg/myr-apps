@@ -1,6 +1,7 @@
 use super::*;
 use myr::{
     crossterm::event::{KeyEvent, MouseButton, MouseEventKind},
+    focus::Mode,
     keys::CommandScope,
     ratatui::{Terminal, backend::TestBackend},
 };
