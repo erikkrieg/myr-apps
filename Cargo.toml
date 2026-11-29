@@ -6,7 +6,7 @@ rust-version = "1.90"
 publish = false
 
 [dependencies]
-myr = { git = "ssh://git@github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
+myr = { git = "ssh://git@github.com/erikkrieg/myr.git", branch = "codex/monitor-active-actions", features = ["layout-config"] }
 sysinfo = { version = "0.37.2", default-features = false, features = ["system", "disk", "network"] }
 serde = { version = "1", features = ["derive"] }
 

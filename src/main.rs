@@ -187,17 +187,9 @@ impl App {
             .input
             .active(context, widget_bindings)
             .expect("Valid monitor bindings");
-        let mut catalog = ActionCatalog::new(active.bindings().cloned().map(Into::into).collect());
-        for definition in self.actions.entries.iter().filter(|d| {
-            d.command.is_some()
-                && (d.shortcuts.is_empty() || d.bindings().iter().any(|b| b.matches(context)))
-        }) {
-            let mut definition = definition.clone();
-            definition.shortcuts.clear();
-            catalog.define(definition);
-        }
-        catalog
+        active.actions(&self.actions)
     }
+
     fn command_catalog(&self) -> Commands {
         self.current_actions()
             .commands()
