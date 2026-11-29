@@ -12,7 +12,7 @@ use myr::{
     focus::{Context, Kind, PaneId},
     keys::{Action, Binding, CommandScope, Key},
     picker::{Item, Picker},
-    table::{Column, Direction, Table, TableSession, TableWidget},
+    table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
     theme::{Role, Theme},
     widget::{Event, Outcome, View},
 };
@@ -134,7 +134,14 @@ fn history(
     );
 }
 
+#[derive(Clone, Copy)]
+pub struct MetricSettings {
+    pub show_history: bool,
+    pub table: Option<TableOptions>,
+}
+
 pub struct Views {
+    history_visible: std::collections::BTreeSet<PaneId>,
     pub core_offset: usize,
     pub disks: TableWidget<String>,
     pub network: TableWidget<String>,
@@ -142,6 +149,7 @@ pub struct Views {
 impl Views {
     pub fn new(sample: &Sample, theme: Theme) -> Self {
         Self {
+            history_visible: [CPU, MEMORY, DISKS, NETWORK].into_iter().collect(),
             core_offset: 0,
             disks: session(disk_table(sample, theme), disk_items(sample))
                 .with_empty_message("No mounted volumes reported"),
@@ -156,6 +164,9 @@ impl Views {
         self.network
             .replace_items(network_table(sample, theme), network_items(sample))
             .expect("Stable device columns");
+    }
+    pub fn show_history(&self, id: PaneId) -> bool {
+        self.history_visible.contains(&id)
     }
     pub fn context(&self, id: PaneId) -> Option<Context> {
         self.table(id).and_then(|table| table.context(id))
@@ -284,11 +295,10 @@ pub struct MetricWidget<'a> {
     pub id: PaneId,
     pub model: &'a Model,
     pub views: &'a mut Views,
-    pub show_history: bool,
     pub history_seconds: f64,
 }
 impl Widget for MetricWidget<'_> {
-    type Settings = ();
+    type Settings = MetricSettings;
     type Message = String;
     fn context(&self, _: PaneId) -> Option<Context> {
         self.views.context(self.id)
@@ -315,7 +325,18 @@ impl Widget for MetricWidget<'_> {
         self.views.core_offset = self.views.core_offset.saturating_add_signed(delta as isize);
         Outcome::Handled
     }
-    fn configure(&mut self, _: &()) {}
+    fn configure(&mut self, settings: &MetricSettings) {
+        if settings.show_history {
+            self.views.history_visible.insert(self.id);
+        } else {
+            self.views.history_visible.remove(&self.id);
+        }
+        if let Some(options) = &settings.table
+            && let Some(table) = self.views.table_mut(self.id)
+        {
+            table.configure(options);
+        }
+    }
     fn render(&mut self, frame: &mut Frame, view: View) {
         match self.id {
             CPU => self.cpu(frame, view),
@@ -349,7 +370,7 @@ impl MetricWidget<'_> {
                 ),
             ]),
         );
-        if self.show_history && area.height >= 7 {
+        if self.views.show_history(self.id) && area.height >= 7 {
             let h = (area.height / 2).clamp(4, 9);
             let data: Vec<_> = self.model.cpu_history.iter().copied().collect();
             history(
@@ -455,7 +476,7 @@ impl MetricWidget<'_> {
                 Role::Muted,
             ),
         );
-        if self.show_history && area.height >= 8 {
+        if self.views.show_history(self.id) && area.height >= 8 {
             let data: Vec<_> = self.model.memory_history.iter().copied().collect();
             let h = area.height.saturating_sub(4);
             history(
@@ -529,7 +550,7 @@ impl MetricWidget<'_> {
                     Span::styled(format!("↑ {}", speed(v.up)), color(view.theme, PURPLE)),
                 ]),
             );
-            if self.show_history
+            if self.views.show_history(self.id)
                 && view.area.height >= 9
                 && let Some(points) = self.model.network_history.get(&v.name)
             {

@@ -4,7 +4,7 @@ mod content;
 mod metrics;
 mod views;
 
-use config::{PanelSettings, Settings, TablePanelSettings};
+use config::Settings;
 use content::Content;
 use metrics::{Control, Model, Sampler};
 use myr::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -29,7 +29,6 @@ use myr::{
         Overrides, ResolvedScreen, WatchOptions,
     },
     pane::{self, Pane, PaneHost, Placement, Presentation},
-    table::TableOptions,
     terminal::{self, Application},
     theme::{Role, Theme},
     widget::Event as WidgetEvent,
@@ -158,7 +157,7 @@ impl App {
             error: initial_error,
             quit: false,
         };
-        app.configure_tables();
+        app.configure_widgets()?;
         app.update_help();
         Ok(app)
     }
@@ -219,21 +218,18 @@ impl App {
         );
         self.input.reset();
     }
-    fn configure_tables(&mut self) {
-        for id in [DISKS, NETWORK] {
-            let Some(settings) = self
-                .screen
-                .pane(id)
-                .and_then(|pane| pane.widget.get::<TablePanelSettings>())
-            else {
-                continue;
-            };
-            self.views.table_mut(id).unwrap().configure(&TableOptions {
-                filtering: settings.filtering,
-                sorting: settings.sorting,
-                ..Default::default()
-            });
+    fn configure_widgets(&mut self) -> Result<(), layout::Error> {
+        for id in [CPU, MEMORY, DISKS, NETWORK] {
+            if let Some(settings) = self.screen.pane(id) {
+                settings.widget.configure(&mut MetricWidget {
+                    id,
+                    model: &self.model,
+                    views: &mut self.views,
+                    history_seconds: self.settings.history_seconds as f64,
+                })?;
+            }
         }
+        Ok(())
     }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
         let screen = configuration
@@ -252,7 +248,7 @@ impl App {
         self.input.set_keymap(actions::keymap(&self.actions)?);
         self.screen = screen;
         self.settings = settings;
-        self.configure_tables();
+        self.configure_widgets().map_err(|e| e.to_string())?;
         if let Some(sampler) = &self.sampler {
             sampler.send(Control::Interval(Duration::from_millis(
                 settings.interval_ms,
@@ -348,22 +344,10 @@ impl App {
         if !settings.border.value {
             pane = pane.borderless();
         }
-        let show_history = settings
-            .widget
-            .get::<PanelSettings>()
-            .map(|s| s.show_history)
-            .or_else(|| {
-                settings
-                    .widget
-                    .get::<TablePanelSettings>()
-                    .map(|s| s.show_history)
-            })
-            .unwrap();
         pane.with_widget(MetricWidget {
             id,
             model: &self.model,
             views: &mut self.views,
-            show_history,
             history_seconds: self.settings.history_seconds as f64,
         })
         .draw(frame, area, self.theme);

@@ -8,6 +8,7 @@ use myr::{
         WidgetSettings,
     },
     ratatui::layout::Size,
+    table::TableOptions,
 };
 use serde::Deserialize;
 
@@ -19,13 +20,13 @@ pub struct Settings {
 }
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PanelSettings {
+struct PanelSettings {
     pub show_history: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TablePanelSettings {
+struct TablePanelSettings {
     pub show_history: bool,
     pub filtering: bool,
     pub sorting: bool,
@@ -45,16 +46,32 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             kind,
             minimum,
             widget: if matches!(id, DISKS | NETWORK) {
-                WidgetSettings::typed::<TablePanelSettings>(Options::object([
-                    ("showHistory", true.into()),
-                    ("filtering", true.into()),
-                    ("sorting", true.into()),
-                ]))
+                WidgetSettings::new(
+                    Options::object([
+                        ("showHistory", true.into()),
+                        ("filtering", true.into()),
+                        ("sorting", true.into()),
+                    ]),
+                    |options| {
+                        let settings: TablePanelSettings = options.decode()?;
+                        Ok(MetricSettings {
+                            show_history: settings.show_history,
+                            table: Some(TableOptions {
+                                filtering: settings.filtering,
+                                sorting: settings.sorting,
+                                ..Default::default()
+                            }),
+                        })
+                    },
+                )
             } else {
-                WidgetSettings::typed::<PanelSettings>(Options::object([(
-                    "showHistory",
-                    true.into(),
-                )]))
+                WidgetSettings::new(Options::object([("showHistory", true.into())]), |options| {
+                    let settings: PanelSettings = options.decode()?;
+                    Ok(MetricSettings {
+                        show_history: settings.show_history,
+                        table: None,
+                    })
+                })
             },
             defaults: Default::default(),
         });

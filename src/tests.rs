@@ -462,3 +462,48 @@ fn shared_dispatch_does_not_run_a_command_when_clicking_another_pane() {
     assert_eq!(app.views.network.session.picker.query.value(), "en");
     assert!(app.error.is_none());
 }
+
+#[test]
+fn widget_configuration_preserves_filters_sort_and_hidden_view_state() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 140, 42);
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('/'));
+    app.event(Event::Paste("en1".into()));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('s'));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    let sort = app.views.network.session.sort;
+    app.views.core_offset = 3;
+    render(&mut app, 50, 20);
+    let doc = layout::parse(
+        "test.myr",
+        "pane cpu { showHistory: false } pane network { showHistory: false }",
+    )
+    .unwrap();
+    app.apply_config(app.definition.resolve(&doc.overrides).unwrap())
+        .unwrap();
+    assert!(!app.views.show_history(CPU));
+    assert!(!app.views.show_history(NETWORK));
+    assert!(app.views.show_history(MEMORY));
+    assert_eq!(app.views.network.session.picker.query.value(), "en1");
+    assert_eq!(app.views.network.session.sort, sort);
+    assert_eq!(
+        app.views
+            .network
+            .session
+            .picker
+            .rows
+            .current()
+            .map(String::as_str),
+        Some("en1")
+    );
+    assert_eq!(app.views.core_offset, 3);
+    assert_eq!(app.model.cpu_history.len(), 60);
+    app.apply_config(app.definition.resolve(&Overrides::default()).unwrap())
+        .unwrap();
+    assert!(app.views.show_history(CPU));
+    assert!(app.views.show_history(NETWORK));
+    assert_eq!(app.views.network.session.picker.query.value(), "en1");
+}

@@ -29,7 +29,6 @@ impl<'a> Content<'a> {
                 id,
                 model,
                 views,
-                show_history: true,
                 history_seconds,
             }),
         }
