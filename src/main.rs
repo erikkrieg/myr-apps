@@ -24,12 +24,12 @@ use myr::{
     interaction::{CommandDialog, CommandResult, InputDispatcher, InputResult},
     keys::Action,
     layout::{
-        self, ApplicationDefinition, ConfigEditor, ConfigWatcher, Configuration, EditScope,
-        Overrides, ResolvedScreen, WatchOptions,
+        self, ApplicationDefinition, ConfigEditor, ConfigSession, ConfigView, ConfigWatcher,
+        Configuration, EditScope, Overrides, ResolvedScreen, WatchOptions,
     },
     pane::{self, Pane, PaneHost, Placement, Presentation},
     terminal::{self, Application},
-    theme::{Role, Theme, ThemePicker, ThemeSelection},
+    theme::{Role, Theme},
     widget::Event as WidgetEvent,
 };
 use std::{
@@ -40,7 +40,6 @@ use std::{
 use views::*;
 
 enum Overlay {
-    Themes(Box<ThemePicker>),
     Panes(Box<ChoiceDialog<PaneId>>),
     Error,
 }
@@ -51,8 +50,7 @@ enum WidgetMessage {
 }
 struct App {
     definition: ApplicationDefinition,
-    configuration: Configuration,
-    theme_name: String,
+    configuration: ConfigSession,
     screen: ResolvedScreen,
     settings: Settings,
     focus: Focus,
@@ -67,7 +65,6 @@ struct App {
     sampler: Option<Sampler>,
     paused: bool,
     demo: bool,
-    theme: Theme,
     overlay: Option<Overlay>,
     terminal_size: Size,
     config_path: Option<PathBuf>,
@@ -105,7 +102,7 @@ impl App {
                 );
             }
         }
-        let views = Views::new(&model.sample, theme);
+        let views = Views::new(&model.sample);
         let actions = actions::catalog(path.is_some(), &screen);
         let keymap = actions::keymap(&actions)?;
         let help = HelpPane::new(Help::new(&[]));
@@ -134,8 +131,12 @@ impl App {
             None
         };
         let mut app = Self {
-            theme_name: configuration.app().theme_name.value.clone(),
-            configuration,
+            configuration: ConfigSession::new(
+                definition.clone(),
+                configuration,
+                path.clone(),
+                theme.color,
+            ),
             definition,
             screen,
             settings,
@@ -151,7 +152,6 @@ impl App {
             sampler,
             paused: false,
             demo,
-            theme,
             overlay: None,
             terminal_size: Size::default(),
             config_path: path,
@@ -170,7 +170,7 @@ impl App {
     }
     fn context(&mut self) -> Context {
         let host = self.access.focus(&self.focus).context();
-        Content::select(
+        let context = Content::select(
             host.pane,
             &mut self.help,
             &mut self.commands,
@@ -178,11 +178,12 @@ impl App {
             &self.model,
             self.settings.history_seconds as f64,
         )
-        .context(host)
+        .context(host);
+        self.configuration.context(context)
     }
     fn current_actions(&mut self) -> ActionCatalog {
         let host = self.access.focus(&self.focus).context();
-        Content::select(
+        let actions = Content::select(
             host.pane,
             &mut self.help,
             &mut self.commands,
@@ -192,7 +193,8 @@ impl App {
         )
         .active(&self.input, host)
         .expect("Valid monitor bindings")
-        .actions(&self.actions)
+        .actions(&self.actions);
+        self.configuration.actions(actions)
     }
     fn command_catalog(&mut self) -> Commands {
         self.current_actions()
@@ -209,7 +211,8 @@ impl App {
         if id == COMMANDS && self.active() != COMMANDS {
             self.command_origin = self.active();
             let commands = self.command_catalog();
-            self.commands.update_actions(commands, self.theme);
+            self.commands
+                .update_actions(commands, self.configuration.theme());
         }
         if id == HELP {
             self.update_help();
@@ -258,39 +261,16 @@ impl App {
                 settings.interval_ms,
             )));
         }
-        self.apply_theme(ThemeSelection {
-            name: configuration.app().theme_name.value.clone(),
-            theme: configuration.theme(self.theme.color),
-        });
-        self.configuration = configuration;
+        self.configuration.publish(configuration);
         self.input.reset();
         Ok(())
     }
-    fn apply_theme(&mut self, selection: ThemeSelection) {
-        self.theme = selection.theme;
-        self.theme_name = selection.name;
-        self.views.update(&self.model.sample, self.theme);
-        let commands = self.command_catalog();
-        self.commands.update_actions(commands, self.theme);
-    }
     fn action(&mut self, action: Action) {
-        if self.access.navigate(&mut self.focus, action) {
+        if self.configuration.action(action) || self.access.navigate(&mut self.focus, action) {
             return;
         }
         match action {
             Action::Custom("quit") => self.quit = true,
-            Action::Custom("theme") => {
-                let picker = ThemePicker::new(
-                    self.configuration.theme_choices(self.theme.color),
-                    ThemeSelection {
-                        name: self.theme_name.clone(),
-                        theme: self.theme,
-                    },
-                )
-                .expect("Active theme belongs to the resolved configuration");
-                self.input.reset();
-                self.overlay = Some(Overlay::Themes(Box::new(picker)));
-            }
             Action::Custom("pause") => {
                 self.paused = !self.paused;
                 if let Some(sampler) = &self.sampler {
@@ -304,7 +284,7 @@ impl App {
                 self.overlay = Some(Overlay::Panes(Box::new(pane::pane_chooser(
                     &self.screen,
                     self.terminal_size,
-                    self.theme,
+                    self.configuration.theme(),
                 ))))
             }
             Action::Custom("errors") => self.overlay = Some(Overlay::Error),
@@ -352,8 +332,14 @@ impl App {
             screen: frame.area(),
             focused,
             active: focused,
-            theme: self.theme,
+            theme: self.configuration.theme(),
         };
+        if self
+            .configuration
+            .draw_pane(frame, id, settings, presentation)
+        {
+            return;
+        }
         if id == HELP {
             if let Err(error) = self.help.draw(frame, settings, presentation) {
                 self.error = Some(error.to_string());
@@ -378,7 +364,7 @@ impl App {
             views: &mut self.views,
             history_seconds: self.settings.history_seconds as f64,
         })
-        .draw(frame, area, self.theme);
+        .draw(frame, area, self.configuration.theme());
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let now = Instant::now();
@@ -432,32 +418,6 @@ impl App {
             return false;
         };
         match overlay {
-            Overlay::Themes(picker) => {
-                if let Some(result) = picker.event(event, Instant::now()).message() {
-                    if matches!(result, myr::theme::ThemePickerResult::Accept(_))
-                        && let Some(path) = &self.config_path
-                    {
-                        match self.definition.save_theme(path, &result.selection().name) {
-                            Ok(reload) => {
-                                self.configuration = reload.configuration;
-                                self.pending = None;
-                                if let Some(watcher) = &self.watcher {
-                                    watcher.request_reload();
-                                }
-                            }
-                            Err(error) => {
-                                picker.set_error(error.to_string());
-                                return true;
-                            }
-                        }
-                    }
-                    self.apply_theme(result.selection().clone());
-                    if result.finished() {
-                        self.overlay = None;
-                        self.input.reset();
-                    }
-                }
-            }
             Overlay::Error => {
                 if matches!(event, WidgetEvent::Key(key) if key.code == KeyCode::Esc) {
                     self.overlay = None;
@@ -477,8 +437,17 @@ impl App {
 }
 
 impl Application for App {
+    fn configuration(&mut self) -> Option<ConfigView<'_>> {
+        Some(ConfigView {
+            session: &mut self.configuration,
+            screen: &self.screen,
+            host: &mut self.access,
+            focus: &mut self.focus,
+            terminal: self.terminal_size,
+        })
+    }
     fn theme(&self) -> Theme {
-        self.theme
+        self.configuration.theme()
     }
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
@@ -504,18 +473,19 @@ impl Application for App {
         let header =
             Layout::horizontal([Constraint::Min(0), Constraint::Length(20)]).split(rows[0]);
         frame.render_widget(
-            Paragraph::new(self.theme.line(title, Role::Strong)),
+            Paragraph::new(self.configuration.theme().line(title, Role::Strong)),
             header[0],
         );
         frame.render_widget(
-            Paragraph::new(self.theme.line(uptime, Role::Muted))
+            Paragraph::new(self.configuration.theme().line(uptime, Role::Muted))
                 .alignment(myr::ratatui::layout::Alignment::Right),
             header[1],
         );
         if self.active() != COMMANDS {
             self.command_origin = self.active();
             let commands = self.command_catalog();
-            self.commands.update_actions(commands, self.theme);
+            self.commands
+                .update_actions(commands, self.configuration.theme());
         }
         match self.access.arrange(
             self.screen.layout(),
@@ -543,9 +513,10 @@ impl Application for App {
             self.draw_pane(frame, id, rect);
         }
         let mut status = vec![
-            self.theme
+            self.configuration
+                .theme()
                 .span(format!("{}  ", self.context().mode.label()), Role::Muted),
-            self.theme.span(
+            self.configuration.theme().span(
                 if self.paused { "PAUSED" } else { "LIVE" },
                 if self.paused {
                     Role::Warning
@@ -553,7 +524,7 @@ impl Application for App {
                     Role::Positive
                 },
             ),
-            self.theme.span(
+            self.configuration.theme().span(
                 format!(
                     " · {:.1}s · {}s history",
                     self.settings.interval_ms as f64 / 1000.0,
@@ -563,13 +534,13 @@ impl Application for App {
             ),
         ];
         if let Some(error) = &self.error {
-            status.push(self.theme.span(format!(" · {error}"), Role::Negative));
+            status.push(
+                self.configuration
+                    .theme()
+                    .span(format!(" · {error}"), Role::Negative),
+            );
         }
         frame.render_widget(Paragraph::new(Line::from(status)), rows[2]);
-        if let Some(Overlay::Themes(picker)) = &mut self.overlay {
-            picker.render_floating(frame, self.theme);
-            return;
-        }
         if let Some(overlay) = &mut self.overlay {
             let rect = pane::clear_overlay(
                 frame,
@@ -580,12 +551,13 @@ impl Application for App {
                 },
             );
             match overlay {
-                Overlay::Themes(_) => unreachable!("Theme picker rendered above"),
-                Overlay::Panes(dialog) => dialog.render(frame, rect, self.theme),
+                Overlay::Panes(dialog) => dialog.render(frame, rect, self.configuration.theme()),
                 Overlay::Error => {
-                    let inner = Pane::new("errors")
-                        .focused(true)
-                        .render(frame, rect, self.theme);
+                    let inner = Pane::new("errors").focused(true).render(
+                        frame,
+                        rect,
+                        self.configuration.theme(),
+                    );
                     frame.render_widget(
                         Paragraph::new(self.error.as_deref().unwrap_or("No errors"))
                             .wrap(Wrap { trim: false }),
@@ -619,7 +591,7 @@ impl Application for App {
                 Ok(sample) if !self.paused => {
                     self.model
                         .accept(sample, self.settings.history_seconds as f64);
-                    self.views.update(&self.model.sample, self.theme);
+                    self.views.update(&self.model.sample);
                 }
                 Err(error) => self.error = Some(error),
                 _ => (),
@@ -647,7 +619,14 @@ impl Application for App {
                 }
             }
         }
-        if !self.context().mode.is_text()
+        if let Some(config) = self.configuration.take_update() {
+            self.pending = Some(config);
+            if let Some(watcher) = &self.watcher {
+                watcher.request_reload();
+            }
+        }
+        if !self.configuration.active()
+            && !self.context().mode.is_text()
             && self.overlay.is_none()
             && let Some(config) = self.pending.take()
         {

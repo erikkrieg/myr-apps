@@ -131,22 +131,22 @@ pub struct Views {
     pub network: TableWidget<String>,
 }
 impl Views {
-    pub fn new(sample: &Sample, theme: Theme) -> Self {
+    pub fn new(sample: &Sample) -> Self {
         Self {
             history_visible: [CPU, MEMORY, DISKS, NETWORK].into_iter().collect(),
             core_offset: 0,
-            disks: session(disk_table(sample, theme), disk_items(sample))
+            disks: session(disk_table(sample), disk_items(sample))
                 .with_empty_message("No mounted volumes reported"),
-            network: session(network_table(sample, theme), network_items(sample))
+            network: session(network_table(sample), network_items(sample))
                 .with_empty_message("No non-loopback interfaces reported"),
         }
     }
-    pub fn update(&mut self, sample: &Sample, theme: Theme) {
+    pub fn update(&mut self, sample: &Sample) {
         self.disks
-            .replace_items(disk_table(sample, theme), disk_items(sample))
+            .replace_items(disk_table(sample), disk_items(sample))
             .expect("Stable device columns");
         self.network
-            .replace_items(network_table(sample, theme), network_items(sample))
+            .replace_items(network_table(sample), network_items(sample))
             .expect("Stable device columns");
     }
     pub fn show_history(&self, id: PaneId) -> bool {
@@ -210,36 +210,33 @@ fn network_items(sample: &Sample) -> Vec<Item<String>> {
         .map(|v| Item::new(v.name.clone(), &v.name, "Network interface"))
         .collect()
 }
-fn disk_table(sample: &Sample, theme: Theme) -> Table<String> {
+fn disk_table(sample: &Sample) -> Table<String> {
     Table::new(
         vec![
-            Column::text("Volume", |v: &Volume| theme.line(&v.mount, Role::Text))
+            Column::text("Volume", |v: &Volume| v.mount.clone().into())
+                .role(Role::Text)
                 .sort_by(|v| v.mount.clone())
                 .default_sort(Direction::Ascending),
             Column::value("Used", |v: &Volume| {
-                theme.line(
-                    format!(
-                        "{:.0}%",
-                        percent(v.total.saturating_sub(v.available), v.total)
-                    ),
-                    Role::Strong,
+                format!(
+                    "{:.0}%",
+                    percent(v.total.saturating_sub(v.available), v.total)
                 )
+                .into()
             })
+            .role(Role::Strong)
             .sort_by(|v| (percent(v.total.saturating_sub(v.available), v.total) * 100.0) as u64),
-            Column::value("Free", |v: &Volume| {
-                theme.line(bytes(v.available as f64), Role::Text)
-            })
-            .sort_by(|v| v.available),
-            Column::value("Read/s", |v: &Volume| {
-                Line::styled(speed(v.read), theme.style(Role::Accent))
-            })
-            .sort_by(|v| v.read.unwrap_or(0.0) as u64)
-            .optional(),
-            Column::value("Write/s", |v: &Volume| {
-                Line::styled(speed(v.write), theme.style(Role::Warning))
-            })
-            .sort_by(|v| v.write.unwrap_or(0.0) as u64)
-            .optional(),
+            Column::value("Free", |v: &Volume| bytes(v.available as f64).into())
+                .role(Role::Text)
+                .sort_by(|v| v.available),
+            Column::value("Read/s", |v: &Volume| speed(v.read).into())
+                .role(Role::Accent)
+                .sort_by(|v| v.read.unwrap_or(0.0) as u64)
+                .optional(),
+            Column::value("Write/s", |v: &Volume| speed(v.write).into())
+                .role(Role::Warning)
+                .sort_by(|v| v.write.unwrap_or(0.0) as u64)
+                .optional(),
         ],
         sample
             .disks
@@ -250,20 +247,19 @@ fn disk_table(sample: &Sample, theme: Theme) -> Table<String> {
     )
     .unwrap()
 }
-fn network_table(sample: &Sample, theme: Theme) -> Table<String> {
+fn network_table(sample: &Sample) -> Table<String> {
     Table::new(
         vec![
-            Column::text("Interface", |v: &Interface| theme.line(&v.name, Role::Text))
+            Column::text("Interface", |v: &Interface| v.name.clone().into())
+                .role(Role::Text)
                 .sort_by(|v| v.name.clone()),
-            Column::value("Down", |v: &Interface| {
-                Line::styled(speed(v.down), theme.style(Role::Accent))
-            })
-            .sort_by(|v| v.down.unwrap_or(0.0) as u64)
-            .default_sort(Direction::Descending),
-            Column::value("Up", |v: &Interface| {
-                Line::styled(speed(v.up), theme.style(Role::Chart))
-            })
-            .sort_by(|v| v.up.unwrap_or(0.0) as u64),
+            Column::value("Down", |v: &Interface| speed(v.down).into())
+                .role(Role::Accent)
+                .sort_by(|v| v.down.unwrap_or(0.0) as u64)
+                .default_sort(Direction::Descending),
+            Column::value("Up", |v: &Interface| speed(v.up).into())
+                .role(Role::Chart)
+                .sort_by(|v| v.up.unwrap_or(0.0) as u64),
         ],
         sample
             .network

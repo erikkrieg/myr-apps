@@ -9,8 +9,7 @@ fn render(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
         .draw(|frame| {
-            app.theme().background(frame, frame.area());
-            app.draw(frame);
+            terminal::draw(app, frame);
         })
         .unwrap();
     terminal
@@ -22,7 +21,7 @@ fn render(app: &mut App, width: u16, height: u16) -> String {
         .collect()
 }
 fn key(app: &mut App, code: KeyCode) {
-    app.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 #[test]
 fn responsive_layout_and_hidden_pane_keep_the_same_view() {
@@ -61,7 +60,7 @@ fn filter_survives_new_samples_and_cancel_restores_selection() {
         key(&mut app, KeyCode::Char(c));
     }
     assert_eq!(app.context().mode, Mode::Filter);
-    app.views.update(&metrics::synthetic(61, 61.0), app.theme);
+    app.views.update(&metrics::synthetic(61, 61.0));
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
     assert_eq!(
         app.views.network.session.picker.rows.ids(),
@@ -88,7 +87,7 @@ fn command_quit_and_help_are_reachable() {
     assert_eq!(app.access.floating(), Some(HELP));
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('/'));
-    app.event(Event::Paste("pause".into()));
+    terminal::dispatch(&mut app, Event::Paste("pause".into()));
     assert!(render(&mut app, 120, 40).contains("Pause"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
@@ -150,7 +149,7 @@ fn throughput_sort_is_numeric_and_cursor_tracks_identity() {
     sample.network[0].down = Some(90.0);
     sample.network[1].down = Some(10000.0);
     sample.network[2].down = Some(1000.0);
-    app.views.update(&sample, app.theme);
+    app.views.update(&sample);
     assert_eq!(
         app.views.network.session.picker.rows.ids(),
         &["en1", "utun0", "en0"]
@@ -198,11 +197,17 @@ fn mouse_focus_and_core_scroll_work_in_the_display_widget() {
             modifiers: KeyModifiers::NONE,
         })
     };
-    app.event(event(MouseEventKind::Down(MouseButton::Left), 100, 5));
+    terminal::dispatch(
+        &mut app,
+        event(MouseEventKind::Down(MouseButton::Left), 100, 5),
+    );
     assert_eq!(app.active(), MEMORY);
-    app.event(event(MouseEventKind::Down(MouseButton::Left), 8, 5));
+    terminal::dispatch(
+        &mut app,
+        event(MouseEventKind::Down(MouseButton::Left), 8, 5),
+    );
     assert_eq!(app.active(), CPU);
-    app.event(event(MouseEventKind::ScrollDown, 8, 5));
+    terminal::dispatch(&mut app, event(MouseEventKind::ScrollDown, 8, 5));
     render(&mut app, 120, 40);
     assert_eq!(app.views.core_offset, 3);
     key(&mut app, KeyCode::Char('p'));
@@ -227,13 +232,13 @@ fn command_adapter_handles_paste_navigation_and_escape() {
     let mut app = App::new(true, None, false).unwrap();
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char(':'));
-    app.event(Event::Key(KeyEvent::new(
-        KeyCode::Char('j'),
-        KeyModifiers::CONTROL,
-    )));
+    terminal::dispatch(
+        &mut app,
+        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)),
+    );
     assert_eq!(app.active(), COMMANDS);
     assert_eq!(app.commands.selected(), Some(1));
-    app.event(Event::Paste("pause".into()));
+    terminal::dispatch(&mut app, Event::Paste("pause".into()));
     key(&mut app, KeyCode::Enter);
     assert!(app.paused);
     assert!(app.overlay.is_none());
@@ -249,12 +254,12 @@ fn floating_table_handles_cancel_before_close_and_keeps_sort_state() {
     render(&mut app, 50, 20);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('/'));
-    app.event(Event::Paste("en1".into()));
+    terminal::dispatch(&mut app, Event::Paste("en1".into()));
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.access.floating(), Some(NETWORK));
     assert_eq!(app.views.network.session.picker.query.value(), "");
     key(&mut app, KeyCode::Char('s'));
-    app.views.update(&metrics::synthetic(61, 61.0), app.theme);
+    app.views.update(&metrics::synthetic(61, 61.0));
     assert!(app.views.network.sort_is_open());
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.access.floating(), Some(NETWORK));
@@ -277,7 +282,7 @@ fn disabled_table_settings_remove_controls_and_contextual_actions() {
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('/'));
-    app.event(Event::Paste("en1".into()));
+    terminal::dispatch(&mut app, Event::Paste("en1".into()));
     let doc = layout::parse(
         "test.myr",
         "pane network { filtering: false, sorting: false }",
@@ -308,7 +313,7 @@ fn pane_chooser_uses_widget_filter_and_selection() {
     render(&mut app, 100, 35);
     app.action(Action::Custom("panes"));
     key(&mut app, KeyCode::Char('/'));
-    app.event(Event::Paste("network".into()));
+    terminal::dispatch(&mut app, Event::Paste("network".into()));
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.active(), NETWORK);
@@ -356,7 +361,7 @@ fn shortcuts_commands_and_help_share_available_actions() {
             .any(|c| c.action == Action::Sort)
     );
     key(&mut app, KeyCode::Char(':'));
-    app.event(Event::Paste("sort".into()));
+    terminal::dispatch(&mut app, Event::Paste("sort".into()));
     key(&mut app, KeyCode::Enter);
     assert!(app.views.network.sort_is_open());
     key(&mut app, KeyCode::Esc);
@@ -402,7 +407,7 @@ fn configured_command_pane_preserves_draft_and_dispatches_to_its_origin() {
     key(&mut app, KeyCode::Char(':'));
     assert_eq!(app.active(), COMMANDS);
     assert_eq!(app.access.floating(), None);
-    app.event(Event::Paste("sort".into()));
+    terminal::dispatch(&mut app, Event::Paste("sort".into()));
     assert!(render(&mut app, 120, 40).contains("actions"));
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), NETWORK);
@@ -450,18 +455,21 @@ fn shared_dispatch_does_not_run_a_command_when_clicking_another_pane() {
     render(&mut app, 120, 40);
     app.focus_pane(NETWORK);
     key(&mut app, KeyCode::Char(':'));
-    app.event(Event::Paste("quit".into()));
+    terminal::dispatch(&mut app, Event::Paste("quit".into()));
     render(&mut app, 120, 40);
-    app.event(Event::Mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: 10,
-        row: 6,
-        modifiers: KeyModifiers::NONE,
-    }));
+    terminal::dispatch(
+        &mut app,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 10,
+            row: 6,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
     assert_eq!(app.active(), NETWORK);
     assert!(!app.quit);
     key(&mut app, KeyCode::Char('/'));
-    app.event(Event::Paste("en".into()));
+    terminal::dispatch(&mut app, Event::Paste("en".into()));
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.context().mode, Mode::Normal);
     assert_eq!(app.views.network.session.picker.query.value(), "en");
@@ -474,7 +482,7 @@ fn widget_configuration_preserves_filters_sort_and_hidden_view_state() {
     render(&mut app, 140, 42);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('/'));
-    app.event(Event::Paste("en1".into()));
+    terminal::dispatch(&mut app, Event::Paste("en1".into()));
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Char('s'));
     key(&mut app, KeyCode::Char('j'));
@@ -519,7 +527,7 @@ fn successful_commands_clear_the_query_for_the_next_invocation() {
     render(&mut app, 120, 40);
     for paused in [true, false] {
         key(&mut app, KeyCode::Char(':'));
-        app.event(Event::Paste("pause".into()));
+        terminal::dispatch(&mut app, Event::Paste("pause".into()));
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.paused, paused);
         assert_eq!(app.active(), CPU);
@@ -559,10 +567,10 @@ fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
     }
     key(&mut app, KeyCode::Tab);
     assert_ne!(app.active(), MEMORY);
-    app.event(Event::Key(KeyEvent::new(
-        KeyCode::BackTab,
-        KeyModifiers::SHIFT,
-    )));
+    terminal::dispatch(
+        &mut app,
+        Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
+    );
     assert_eq!(app.active(), MEMORY);
     key(&mut app, KeyCode::Char(' '));
     assert!(app.paused);
@@ -583,12 +591,15 @@ fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
 fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     use myr::theme::BuiltinTheme;
     let mut app = App::new(true, None, false).unwrap();
-    assert_eq!(app.theme.palette(), BuiltinTheme::Lavender.palette());
+    assert_eq!(
+        app.configuration.theme().palette(),
+        BuiltinTheme::Lavender.palette()
+    );
     render(&mut app, 120, 40);
     app.action(Action::Custom("pause"));
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('/'));
-    app.event(Event::Paste("en1".into()));
+    terminal::dispatch(&mut app, Event::Paste("en1".into()));
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Char('s'));
     key(&mut app, KeyCode::Char('j'));
@@ -599,29 +610,48 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     key(&mut app, KeyCode::Char('n'));
     assert_eq!(app.access.floating(), Some(NETWORK));
     key(&mut app, KeyCode::Char(':'));
-    app.event(Event::Paste("theme".into()));
+    terminal::dispatch(&mut app, Event::Paste("theme".into()));
     key(&mut app, KeyCode::Enter);
-    assert!(matches!(app.overlay, Some(Overlay::Themes(_))));
-    assert_eq!(app.access.floating(), Some(NETWORK));
-    key(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.theme.palette(), BuiltinTheme::Slate.palette());
-    key(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.theme.palette(), BuiltinTheme::Paper.palette());
+    assert!(app.configuration.active());
+    assert_eq!(app.access.floating(), Some(myr::theme::THEMES));
+    key(&mut app, KeyCode::Char('/'));
+    assert_eq!(app.context().mode, Mode::Filter);
+    assert!(render(&mut app, 50, 20).contains("FILTER"));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.theme.palette(), BuiltinTheme::Lavender.palette());
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        app.configuration.theme().palette(),
+        BuiltinTheme::Slate.palette()
+    );
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        app.configuration.theme().palette(),
+        BuiltinTheme::Paper.palette()
+    );
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(
+        app.configuration.theme().palette(),
+        BuiltinTheme::Lavender.palette()
+    );
     assert!(app.overlay.is_none());
     app.action(Action::Custom("theme"));
     key(&mut app, KeyCode::Char('G'));
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.theme_name, "paper");
+    assert_eq!(
+        app.configuration.theme().palette(),
+        BuiltinTheme::Paper.palette()
+    );
     assert!(app.overlay.is_none());
     app.action(Action::Custom("theme"));
-    let Some(Overlay::Themes(picker)) = &app.overlay else {
-        panic!("Missing theme picker")
-    };
-    assert_eq!(picker.selected(), Some("paper"));
+    assert_eq!(
+        app.configuration.theme().palette(),
+        BuiltinTheme::Paper.palette()
+    );
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.configuration.app().theme_name.value, "lavender");
+    assert_eq!(
+        app.configuration.configuration().app().theme_name.value,
+        "lavender"
+    );
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
     assert_eq!(
         app.views
@@ -641,7 +671,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     app.update_help();
     app.focus_pane(HELP);
     key(&mut app, KeyCode::Char('/'));
-    app.event(Event::Paste("theme".into()));
+    terminal::dispatch(&mut app, Event::Paste("theme".into()));
     assert!(render(&mut app, 120, 40).contains(":theme"));
 }
 
@@ -649,16 +679,23 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
 fn configured_theme_recolors_charts_gauges_and_cached_tables() {
     use myr::ratatui::style::Color;
     let mut app = App::new(true, None, false).unwrap();
-    app.theme.color = true;
+    app.configuration = ConfigSession::new(
+        app.definition.clone(),
+        app.configuration.configuration().clone(),
+        None,
+        true,
+    );
     let document = layout::parse("colors.myr", "app {theme:'custom',themes:{custom:{base:'paper',colors:{accent:'#123456',chart:'#234567',positive:'#345678'}}}}").unwrap();
     app.apply_config(app.definition.resolve(&document.overrides).unwrap())
         .unwrap();
-    assert_eq!(app.theme_name, "custom");
+    assert_eq!(
+        app.configuration.configuration().app().theme_name.value,
+        "custom"
+    );
     let mut terminal = Terminal::new(TestBackend::new(140, 42)).unwrap();
     terminal
         .draw(|frame| {
-            app.theme().background(frame, frame.area());
-            app.draw(frame);
+            terminal::draw(&mut app, frame);
         })
         .unwrap();
     let buffer = terminal.backend().buffer();
@@ -684,5 +721,39 @@ fn configured_theme_recolors_charts_gauges_and_cached_tables() {
     );
     app.apply_config(app.definition.resolve(&Overrides::default()).unwrap())
         .unwrap();
-    assert_eq!(app.theme_name, "lavender");
+    assert_eq!(
+        app.configuration.configuration().app().theme_name.value,
+        "lavender"
+    );
+}
+
+#[test]
+fn framework_theme_pane_can_be_placed_in_monitor_layout() {
+    let mut app = App::new(true, None, false).unwrap();
+    let document = layout::parse(
+        "user.myr",
+        "pane themes {title:'appearance',border:false} screen monitor [cpu themes themes]",
+    )
+    .unwrap();
+    app.apply_config(app.definition.resolve(&document.overrides).unwrap())
+        .unwrap();
+    let before = app.model.cpu_history.clone();
+    assert!(render(&mut app, 120, 40).contains("appearance"));
+    app.action(Action::Custom("theme"));
+    key(&mut app, KeyCode::Char('G'));
+    assert_eq!(app.access.floating(), None);
+    assert_eq!(app.active(), myr::theme::THEMES);
+    assert_eq!(
+        app.configuration.theme().palette(),
+        myr::theme::BuiltinTheme::Paper.palette()
+    );
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), CPU);
+    assert!(!app.configuration.active());
+    assert_eq!(app.model.cpu_history, before);
+    key(&mut app, KeyCode::Char(':'));
+    terminal::dispatch(&mut app, Event::Paste("theme".into()));
+    assert!(render(&mut app, 120, 40).contains("Preview and choose a theme"));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), CPU);
 }
