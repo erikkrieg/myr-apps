@@ -24,14 +24,14 @@
       "locked": {
         "lastModified": 1795924736,
         "narHash": "sha256-7RdJ18FpLGI0Jrr1Sn+LUqkQWUkyCBIp7ANTg/20PTc=",
-        "ref": "codex/widget-composition",
+        "ref": "main",
         "rev": "829ca4a36a6dbace7accf969abe538a7696b44b6",
         "revCount": 76,
         "type": "git",
         "url": "ssh://git@github.com/erikkrieg/myr"
       },
       "original": {
-        "ref": "codex/widget-composition",
+        "ref": "main",
         "type": "git",
         "url": "ssh://git@github.com/erikkrieg/myr"
       }
