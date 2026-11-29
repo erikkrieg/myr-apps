@@ -30,7 +30,6 @@ use myr::{
     },
     pane::{self, Pane, PaneHost, Placement, Presentation},
     pane_hotkeys::PaneMetadata,
-    screen::{Destination, Route, ScreenCatalog, ScreenDefinition, ScreenId},
     table::TableOptions,
     terminal::{self, Application},
     theme::{Role, Theme},
@@ -43,35 +42,8 @@ use std::{
 };
 use views::*;
 
-#[derive(Clone, PartialEq, Eq)]
-struct MonitorRoute;
-impl Route for MonitorRoute {
-    fn screen_id(&self) -> ScreenId {
-        ScreenId("monitor")
-    }
-}
-struct CommandsOnly;
-impl ScreenCatalog for CommandsOnly {
-    type Route = MonitorRoute;
-    type State = ();
-    fn definitions(&self) -> &[ScreenDefinition] {
-        &[]
-    }
-    fn load(&self, _: &MonitorRoute) -> Result<(), String> {
-        Ok(())
-    }
-    fn title(&self, _: &MonitorRoute, _: &()) -> String {
-        "monitor".into()
-    }
-    fn resolve(&self, _: &str, _: &MonitorRoute) -> Result<MonitorRoute, String> {
-        Err("This monitor has one active screen".into())
-    }
-    fn complete(&self, _: &str, _: &MonitorRoute) -> Vec<Destination<MonitorRoute>> {
-        vec![]
-    }
-}
 enum Overlay {
-    Commands(Box<CommandDialog<MonitorRoute>>),
+    Commands(Box<CommandDialog>),
     Panes(Box<ChoiceDialog<PaneId>>),
     Error,
 }
@@ -385,10 +357,8 @@ impl App {
             Action::Help => self.focus_pane(HELP),
             Action::Commands => {
                 self.overlay = Some(Overlay::Commands(Box::new(
-                    CommandDialog::new(
+                    CommandDialog::from_commands(
                         Commands::new(self.commands()).unwrap(),
-                        &CommandsOnly,
-                        &MonitorRoute,
                         self.theme,
                     )
                     .with_title("commands"),
@@ -529,9 +499,7 @@ impl App {
         let Some(Overlay::Commands(dialog)) = &mut self.overlay else {
             return false;
         };
-        let outcome = dialog
-            .view(&CommandsOnly, &MonitorRoute, self.theme)
-            .event(event, Instant::now());
+        let outcome = dialog.event(event, Instant::now());
         match outcome {
             myr::widget::Outcome::Message(CommandResult::Close) => self.overlay = None,
             myr::widget::Outcome::Message(

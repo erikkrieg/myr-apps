@@ -375,7 +375,7 @@ dependencies = [
 [[package]]
 name = "myr"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fwidget-composition#b0d8d07e9aa7ea5bff2047520748608c9ce654f8"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fwidget-composition#f2f4ed25f3b8e480e52d618f74776c66283855cb"
 dependencies = [
  "crossterm",
  "json5",
@@ -395,7 +395,7 @@ dependencies = [
 [[package]]
 name = "myr-language"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fwidget-composition#b0d8d07e9aa7ea5bff2047520748608c9ce654f8"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fwidget-composition#f2f4ed25f3b8e480e52d618f74776c66283855cb"
 dependencies = [
  "json5",
  "myr-layout",
@@ -407,7 +407,7 @@ dependencies = [
 [[package]]
 name = "myr-layout"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fwidget-composition#b0d8d07e9aa7ea5bff2047520748608c9ce654f8"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fwidget-composition#f2f4ed25f3b8e480e52d618f74776c66283855cb"
 dependencies = [
  "json5",
  "serde",
@@ -425,7 +425,7 @@ dependencies = [
 [[package]]
 name = "myr-neovim"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fwidget-composition#b0d8d07e9aa7ea5bff2047520748608c9ce654f8"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fwidget-composition#f2f4ed25f3b8e480e52d618f74776c66283855cb"
 
 [[package]]
 name = "ntapi"
