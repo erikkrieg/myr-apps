@@ -11,9 +11,8 @@ use myr::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use myr::ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect, Size},
-    style::{Color, Style},
     text::Line,
-    widgets::{Block, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 use myr::{
     Widget,
@@ -30,7 +29,7 @@ use myr::{
     },
     pane::{self, Pane, PaneHost, Placement, Presentation},
     terminal::{self, Application},
-    theme::{Role, Theme},
+    theme::{Role, Theme, ThemePicker, ThemeSelection},
     widget::Event as WidgetEvent,
 };
 use std::{
@@ -41,6 +40,7 @@ use std::{
 use views::*;
 
 enum Overlay {
+    Themes(Box<ThemePicker>),
     Panes(Box<ChoiceDialog<PaneId>>),
     Error,
 }
@@ -51,6 +51,8 @@ enum WidgetMessage {
 }
 struct App {
     definition: ApplicationDefinition,
+    configuration: Configuration,
+    theme_name: String,
     screen: ResolvedScreen,
     settings: Settings,
     focus: Focus,
@@ -93,7 +95,7 @@ impl App {
             .clone();
         let settings = *configuration.app().custom.get::<Settings>().unwrap();
         let focus = Focus::new(screen.layout().panes(), CPU)?;
-        let theme = Theme::new(std::env::var_os("NO_COLOR").is_none());
+        let theme = configuration.theme(std::env::var_os("NO_COLOR").is_none());
         let mut model = Model::default();
         if demo {
             for i in 0..60 {
@@ -132,6 +134,8 @@ impl App {
             None
         };
         let mut app = Self {
+            theme_name: configuration.app().theme_name.value.clone(),
+            configuration,
             definition,
             screen,
             settings,
@@ -254,8 +258,20 @@ impl App {
                 settings.interval_ms,
             )));
         }
+        self.apply_theme(ThemeSelection {
+            name: configuration.app().theme_name.value.clone(),
+            theme: configuration.theme(self.theme.color),
+        });
+        self.configuration = configuration;
         self.input.reset();
         Ok(())
+    }
+    fn apply_theme(&mut self, selection: ThemeSelection) {
+        self.theme = selection.theme;
+        self.theme_name = selection.name;
+        self.views.update(&self.model.sample, self.theme);
+        let commands = self.command_catalog();
+        self.commands.update_actions(commands, self.theme);
     }
     fn action(&mut self, action: Action) {
         if self.access.navigate(&mut self.focus, action) {
@@ -263,6 +279,18 @@ impl App {
         }
         match action {
             Action::Custom("quit") => self.quit = true,
+            Action::Custom("theme") => {
+                let picker = ThemePicker::new(
+                    self.configuration.theme_choices(self.theme.color),
+                    ThemeSelection {
+                        name: self.theme_name.clone(),
+                        theme: self.theme,
+                    },
+                )
+                .expect("Active theme belongs to the resolved configuration");
+                self.input.reset();
+                self.overlay = Some(Overlay::Themes(Box::new(picker)));
+            }
             Action::Custom("pause") => {
                 self.paused = !self.paused;
                 if let Some(sampler) = &self.sampler {
@@ -404,6 +432,32 @@ impl App {
             return false;
         };
         match overlay {
+            Overlay::Themes(picker) => {
+                if let Some(result) = picker.event(event, Instant::now()).message() {
+                    if matches!(result, myr::theme::ThemePickerResult::Accept(_))
+                        && let Some(path) = &self.config_path
+                    {
+                        match self.definition.save_theme(path, &result.selection().name) {
+                            Ok(reload) => {
+                                self.configuration = reload.configuration;
+                                self.pending = None;
+                                if let Some(watcher) = &self.watcher {
+                                    watcher.request_reload();
+                                }
+                            }
+                            Err(error) => {
+                                picker.set_error(error.to_string());
+                                return true;
+                            }
+                        }
+                    }
+                    self.apply_theme(result.selection().clone());
+                    if result.finished() {
+                        self.overlay = None;
+                        self.input.reset();
+                    }
+                }
+            }
             Overlay::Error => {
                 if matches!(event, WidgetEvent::Key(key) if key.code == KeyCode::Esc) {
                     self.overlay = None;
@@ -423,19 +477,12 @@ impl App {
 }
 
 impl Application for App {
+    fn theme(&self) -> Theme {
+        self.theme
+    }
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.terminal_size = area.as_size();
-        if self.theme.color {
-            frame.render_widget(
-                Block::new().style(
-                    Style::default()
-                        .bg(Color::Rgb(18, 20, 30))
-                        .fg(Color::Rgb(217, 224, 237)),
-                ),
-                area,
-            );
-        }
         let rows = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(0),
@@ -519,6 +566,10 @@ impl Application for App {
             status.push(self.theme.span(format!(" · {error}"), Role::Negative));
         }
         frame.render_widget(Paragraph::new(Line::from(status)), rows[2]);
+        if let Some(Overlay::Themes(picker)) = &mut self.overlay {
+            picker.render_floating(frame, self.theme);
+            return;
+        }
         if let Some(overlay) = &mut self.overlay {
             let rect = pane::clear_overlay(
                 frame,
@@ -529,6 +580,7 @@ impl Application for App {
                 },
             );
             match overlay {
+                Overlay::Themes(_) => unreachable!("Theme picker rendered above"),
                 Overlay::Panes(dialog) => dialog.render(frame, rect, self.theme),
                 Overlay::Error => {
                     let inner = Pane::new("errors")

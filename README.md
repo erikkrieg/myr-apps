@@ -46,17 +46,27 @@ With Rust 1.90 or newer already installed, the same Cargo commands work without 
 | `s` | Choose the table's sort column and direction |
 | `Space` | Pause / resume sampling |
 | `?` | Contextual help |
-| `:` | Commands, including `panes`, `pause`, and `errors` |
+| `:` | Commands, including `panes`, `pause`, `theme`, and `errors` |
+| `:theme` | Open the floating theme picker; focus a theme to preview the whole monitor |
 | `q` or `:q!` | Quit |
 
 Click a pane to focus it. On smaller terminals, use its letter or `:panes` to open an omitted pane as a floating pane; `Esc` closes it. Its filter and selected device survive resizing. Escape cancels active filtering or sorting before closing the pane.
+
+`:theme` lists Myr's built-in and configured custom themes. Use `j`/`k`, arrows,
+or a row click to preview; `/` filters the list. Enter saves `app.theme` in your
+user configuration for the next launch; Esc restores the opening theme without
+saving. While filtering, Enter or Esc first finishes or cancels the filter.
+
+Sampling, history, selection, and table filters
+continue unchanged. Previewing does not write your configuration. A save error stays
+in the picker so you can retry or cancel. `--no-config` keeps choices for the session.
 
 ## Configure
 
 Myr reads overrides from `~/.config/myr-monitor/ui.myr`, or `$XDG_CONFIG_HOME/myr-monitor/ui.myr` when set. The file is optional. Changes reload while the monitor runs; invalid changes leave the previous configuration active and show an error. Use `:errors` to read the full message.
 
 ```myr
-app { intervalMs: 1500, historySeconds: 120 }
+app { theme: 'slate', intervalMs: 1500, historySeconds: 120 }
 pane cpu { title: 'processor' }
 pane memory { showHistory: false }
 
@@ -74,12 +84,20 @@ Grids use equal cells and repeated pane names for spans. Supplying a screen layo
 
 | Setting | Default | Accepted values |
 | --- | --- | --- |
+| `app.theme` | `'lavender'` | `terminal`, `lavender`, `slate`, `paper`, or a configured custom theme |
 | `app.intervalMs` | `1000` | `500`–`10000` milliseconds |
 | `app.historySeconds` | `60` | `10`–`300` seconds |
 | Disk/network `filtering` | `true` | Show filter controls and enable `/` |
 | Disk/network `sorting` | `true` | Show sort controls and enable `s`; preserves the current order when disabled |
 | `pane.showHistory` | `true` | Show the CPU, memory, or network history chart |
 | Pane `title`, `border`, `floating` | [Built-in configuration](src/app.myr) | Myr pane presentation settings |
+
+Custom palettes and reusable JSON5 theme files use Myr's
+[theme configuration](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/recipes/themes.md).
+Changes to the selected theme file reload live. Invalid edits keep the last good
+palette; an unavailable theme in the picker shows an error without changing the
+preview. A valid configuration reload reapplies the configured theme. `NO_COLOR`
+disables palette colors.
 
 `:editConfig`, `:editScreenConfig`, and `:editPaneConfig` use Myr's scoped configuration editor and `$EDITOR`. For a temporary configuration file:
 

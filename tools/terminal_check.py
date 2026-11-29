@@ -243,5 +243,92 @@ def check():
     print("PASS: live sampling smoke check (no live capture saved)")
 
 
+def wait_background(session, value, timeout=4):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        session.read()
+        if session.screen.buffer[0][0].bg == value:
+            return
+    raise AssertionError(f"Expected background {value}, got {session.screen.buffer[0][0].bg}")
+
+
+def check_themes():
+    with tempfile.TemporaryDirectory(prefix="myr-monitor-themes-") as folder:
+        root = Path(folder)
+        path = root / "ui.myr"
+        palette = root / "dusk.json5"
+        palette.write_text("{base:'slate',colors:{accent:'#e7a0d6'}}")
+        source = "app {theme:'lavender',themes:{dusk:{file:'dusk.json5'},unavailable:{file:'missing.json5'}}}"
+        path.write_text(source)
+        session = Session(args=("--demo", "--config", str(path)))
+        try:
+            wait_background(session, "181622")
+            session.send(" n/en1\rsjj\r")
+            session.wait_for("PAUSED")
+            session.wait_for("Filter: en1")
+            session.send(":theme\rj")
+            session.wait_for("Themes")
+            wait_background(session, "17212d")
+            session.send("/paper")
+            wait_background(session, "f5f1e9")
+            capture(session.screen, Path(tempfile.gettempdir()) / "myr-monitor-theme-picker.png")
+            session.send("\x1b")
+            wait_background(session, "17212d")
+            session.send("\x1b")
+            wait_background(session, "181622")
+            assert "Themes" not in session.text()
+            assert path.read_text() == source
+            session.send(":theme\rG")
+            session.wait_for("missing.json5")
+            session.send("\r")
+            assert "Themes" in session.text()
+            assert session.screen.buffer[0][0].bg == "181622"
+            session.send("/dusk\r\r")
+            wait_background(session, "17212d")
+            assert "Themes" not in session.text()
+            session.send(":theme\r")
+            session.wait_for("Themes")
+            y = next(y for y, line in enumerate(session.screen.display) if "paper" in line)
+            x = session.screen.display[y].index("paper")
+            session.send(f"\x1b[<0;{x+1};{y+1}M\x1b[<0;{x+1};{y+1}m")
+            wait_background(session, "f5f1e9")
+            session.send("\x1b")
+            wait_background(session, "17212d")
+            session.wait_for("PAUSED")
+            session.wait_for("Filter: en1")
+            saved = source.replace("'lavender'", '\"dusk\"')
+            assert path.read_text() == saved
+            session.send(":theme\r/paper\r")
+            path.write_text("app {")
+            session.send("\r")
+            assert "Themes" in session.text(), "A save error closed the picker"
+            assert path.read_text() == "app {", "Invalid config was overwritten"
+            session.send("\x1b")
+            wait_background(session, "17212d")
+            path.write_text(saved + "\npane cpu {title:'configured'}")
+            session.wait_for("configured")
+            palette.write_text("{base:'paper'}")
+            wait_background(session, "f5f1e9")
+            capture(session.screen, Path(tempfile.gettempdir()) / "myr-monitor-paper.png")
+            palette.write_text("{colors:{accent:'not-a-color'}}")
+            session.wait_for("Expected #RRGGBB")
+            assert session.screen.buffer[0][0].bg == "f5f1e9"
+            palette.write_text("{base:'slate'}")
+            wait_background(session, "17212d")
+            session.wait_for("Filter: en1")
+            session.send(":q!\r")
+            session.process.wait(timeout=3)
+        finally:
+            session.close()
+        reopened = Session(args=("--demo", "--config", str(path)))
+        try:
+            wait_background(reopened, "17212d")
+            reopened.wait_for("configured")
+        finally:
+            reopened.close()
+    print("PASS: theme startup, floating preview, filter, mouse, cancellation, save/reopen, error recovery, retained state and live palette reload")
+
+
 if __name__ == "__main__":
     check()
+    check_themes()

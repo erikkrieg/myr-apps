@@ -2,7 +2,6 @@ use crate::metrics::{Interface, Model, Sample, Volume, percent};
 use myr::ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Style},
     symbols::Marker,
     text::{Line, Span},
     widgets::{Axis, Chart, Dataset, Gauge, GraphType, Paragraph},
@@ -31,11 +30,6 @@ pub const PANES: myr::pane_hotkeys::PaneSet<6> = myr::pane_set![
     (HELP, "help"),
     (COMMANDS, "commands"),
 ];
-const CYAN: Color = Color::Rgb(112, 212, 224);
-const GREEN: Color = Color::Rgb(151, 210, 143);
-const PURPLE: Color = Color::Rgb(190, 163, 245);
-const GOLD: Color = Color::Rgb(233, 193, 120);
-
 pub fn bytes(value: f64) -> String {
     let units = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = value.max(0.0);
@@ -55,13 +49,6 @@ fn speed(value: Option<f64>) -> String {
         .map(|v| format!("{}/s", bytes(v)))
         .unwrap_or_else(|| "—".into())
 }
-fn color(theme: Theme, value: Color) -> Style {
-    if theme.color {
-        Style::default().fg(value)
-    } else {
-        Style::default()
-    }
-}
 fn line(frame: &mut Frame, area: Rect, content: impl Into<Line<'static>>) {
     frame.render_widget(Paragraph::new(content.into()), area);
 }
@@ -72,17 +59,13 @@ fn top(area: &mut Rect, height: u16) -> Rect {
     area.height -= n;
     result
 }
-fn meter(frame: &mut Frame, area: Rect, value: f64, label: String, style: Style) {
+fn meter(frame: &mut Frame, area: Rect, value: f64, label: String, theme: Theme, role: Role) {
     if area.height == 0 {
         return;
     }
     frame.render_widget(
         Gauge::default()
-            .gauge_style(if style.fg.is_some() {
-                style.bg(Color::Rgb(18, 20, 30))
-            } else {
-                style
-            })
+            .gauge_style(theme.base_style().patch(theme.style(role)))
             .ratio((value / 100.0).clamp(0.0, 1.0))
             .label(label),
         area,
@@ -91,7 +74,7 @@ fn meter(frame: &mut Frame, area: Rect, value: f64, label: String, style: Style)
 fn history(
     frame: &mut Frame,
     area: Rect,
-    series: &[(&[(f64, f64)], Color)],
+    series: &[(&[(f64, f64)], Role)],
     window: (f64, f64),
     max: f64,
     theme: Theme,
@@ -103,12 +86,12 @@ fn history(
     }
     let datasets = series
         .iter()
-        .map(|(data, tint)| {
+        .map(|(data, role)| {
             Dataset::default()
                 .data(data)
                 .graph_type(GraphType::Line)
                 .marker(Marker::Braille)
-                .style(color(theme, *tint))
+                .style(theme.style(*role))
         })
         .collect();
     let ceiling = if percentage {
@@ -118,6 +101,7 @@ fn history(
     };
     frame.render_widget(
         Chart::new(datasets)
+            .style(theme.base_style())
             .x_axis(
                 Axis::default()
                     .bounds([now - seconds, now])
@@ -247,12 +231,12 @@ fn disk_table(sample: &Sample, theme: Theme) -> Table<String> {
             })
             .sort_by(|v| v.available),
             Column::value("Read/s", |v: &Volume| {
-                Line::styled(speed(v.read), color(theme, CYAN))
+                Line::styled(speed(v.read), theme.style(Role::Accent))
             })
             .sort_by(|v| v.read.unwrap_or(0.0) as u64)
             .optional(),
             Column::value("Write/s", |v: &Volume| {
-                Line::styled(speed(v.write), color(theme, GOLD))
+                Line::styled(speed(v.write), theme.style(Role::Warning))
             })
             .sort_by(|v| v.write.unwrap_or(0.0) as u64)
             .optional(),
@@ -272,12 +256,12 @@ fn network_table(sample: &Sample, theme: Theme) -> Table<String> {
             Column::text("Interface", |v: &Interface| theme.line(&v.name, Role::Text))
                 .sort_by(|v| v.name.clone()),
             Column::value("Down", |v: &Interface| {
-                Line::styled(speed(v.down), color(theme, CYAN))
+                Line::styled(speed(v.down), theme.style(Role::Accent))
             })
             .sort_by(|v| v.down.unwrap_or(0.0) as u64)
             .default_sort(Direction::Descending),
             Column::value("Up", |v: &Interface| {
-                Line::styled(speed(v.up), color(theme, PURPLE))
+                Line::styled(speed(v.up), theme.style(Role::Chart))
             })
             .sort_by(|v| v.up.unwrap_or(0.0) as u64),
         ],
@@ -362,7 +346,7 @@ impl MetricWidget<'_> {
                     } else {
                         "sampling… ".into()
                     },
-                    color(view.theme, CYAN).bold(),
+                    view.theme.style(Role::Accent).bold(),
                 ),
                 view.theme.span(
                     format!("total · {} logical cores", sample.cpu.len()),
@@ -376,7 +360,7 @@ impl MetricWidget<'_> {
             history(
                 frame,
                 top(&mut area, h),
-                &[(&data, CYAN)],
+                &[(&data, Role::Accent)],
                 (sample.elapsed, self.history_seconds),
                 100.0,
                 view.theme,
@@ -418,7 +402,12 @@ impl MetricWidget<'_> {
                 } else {
                     format!("{:02}  …", index + 1)
                 },
-                color(view.theme, if *usage >= 80.0 { GOLD } else { GREEN }),
+                view.theme,
+                if *usage >= 80.0 {
+                    Role::Warning
+                } else {
+                    Role::Positive
+                },
             );
         }
         if area.height > 0 {
@@ -448,7 +437,7 @@ impl MetricWidget<'_> {
             top(&mut area, 1),
             Line::styled(
                 format!("{} used", bytes(s.memory_used as f64)),
-                color(view.theme, PURPLE).bold(),
+                view.theme.style(Role::Chart).bold(),
             ),
         );
         line(
@@ -466,7 +455,8 @@ impl MetricWidget<'_> {
             top(&mut area, 1),
             value,
             format!("RAM {value:.1}%"),
-            color(view.theme, PURPLE),
+            view.theme,
+            Role::Chart,
         );
         line(
             frame,
@@ -482,7 +472,7 @@ impl MetricWidget<'_> {
             history(
                 frame,
                 top(&mut area, h),
-                &[(&data, PURPLE)],
+                &[(&data, Role::Chart)],
                 (s.elapsed, self.history_seconds),
                 100.0,
                 view.theme,
@@ -499,7 +489,8 @@ impl MetricWidget<'_> {
                 bytes(s.swap_used as f64),
                 bytes(s.swap_total as f64)
             ),
-            color(view.theme, GOLD),
+            view.theme,
+            Role::Warning,
         );
     }
     fn disks(&mut self, frame: &mut Frame, mut view: View) {
@@ -526,7 +517,8 @@ impl MetricWidget<'_> {
                     bytes(v.available as f64),
                     bytes(v.total as f64)
                 ),
-                color(view.theme, GREEN),
+                view.theme,
+                Role::Positive,
             );
             top(&mut view.area, 1);
         }
@@ -546,8 +538,11 @@ impl MetricWidget<'_> {
                 top(&mut view.area, 1),
                 Line::from(vec![
                     view.theme.span(format!("{}  ", v.name), Role::Strong),
-                    Span::styled(format!("↓ {}  ", speed(v.down)), color(view.theme, CYAN)),
-                    Span::styled(format!("↑ {}", speed(v.up)), color(view.theme, PURPLE)),
+                    Span::styled(
+                        format!("↓ {}  ", speed(v.down)),
+                        view.theme.style(Role::Accent),
+                    ),
+                    Span::styled(format!("↑ {}", speed(v.up)), view.theme.style(Role::Chart)),
                 ]),
             );
             if self.views.show_history(self.id)
@@ -565,7 +560,7 @@ impl MetricWidget<'_> {
                 history(
                     frame,
                     top(&mut view.area, h),
-                    &[(&down, CYAN), (&up, PURPLE)],
+                    &[(&down, Role::Accent), (&up, Role::Chart)],
                     (self.model.sample.elapsed, self.history_seconds),
                     max,
                     view.theme,

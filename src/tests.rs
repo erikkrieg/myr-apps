@@ -7,7 +7,12 @@ use myr::{
 };
 fn render(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal
+        .draw(|frame| {
+            app.theme().background(frame, frame.area());
+            app.draw(frame);
+        })
+        .unwrap();
     terminal
         .backend()
         .buffer()
@@ -572,4 +577,112 @@ fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
                 .any(|entry| entry.action == action)
         );
     }
+}
+
+#[test]
+fn theme_picker_previews_and_restores_without_losing_monitor_state() {
+    use myr::theme::BuiltinTheme;
+    let mut app = App::new(true, None, false).unwrap();
+    assert_eq!(app.theme.palette(), BuiltinTheme::Lavender.palette());
+    render(&mut app, 120, 40);
+    app.action(Action::Custom("pause"));
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('/'));
+    app.event(Event::Paste("en1".into()));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('s'));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    let sort = app.views.network.session.sort;
+    let history = app.model.cpu_history.clone();
+    render(&mut app, 50, 20);
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.access.floating(), Some(NETWORK));
+    key(&mut app, KeyCode::Char(':'));
+    app.event(Event::Paste("theme".into()));
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(app.overlay, Some(Overlay::Themes(_))));
+    assert_eq!(app.access.floating(), Some(NETWORK));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.theme.palette(), BuiltinTheme::Slate.palette());
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.theme.palette(), BuiltinTheme::Paper.palette());
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.theme.palette(), BuiltinTheme::Lavender.palette());
+    assert!(app.overlay.is_none());
+    app.action(Action::Custom("theme"));
+    key(&mut app, KeyCode::Char('G'));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.theme_name, "paper");
+    assert!(app.overlay.is_none());
+    app.action(Action::Custom("theme"));
+    let Some(Overlay::Themes(picker)) = &app.overlay else {
+        panic!("Missing theme picker")
+    };
+    assert_eq!(picker.selected(), Some("paper"));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.configuration.app().theme_name.value, "lavender");
+    assert_eq!(app.views.network.session.picker.query.value(), "en1");
+    assert_eq!(
+        app.views
+            .network
+            .session
+            .picker
+            .rows
+            .current()
+            .map(String::as_str),
+        Some("en1")
+    );
+    assert_eq!(app.views.network.session.sort, sort);
+    assert_eq!(app.model.cpu_history, history);
+    assert!(app.paused);
+    assert_eq!(app.active(), NETWORK);
+    assert_eq!(app.access.floating(), Some(NETWORK));
+    app.update_help();
+    app.focus_pane(HELP);
+    key(&mut app, KeyCode::Char('/'));
+    app.event(Event::Paste("theme".into()));
+    assert!(render(&mut app, 120, 40).contains(":theme"));
+}
+
+#[test]
+fn configured_theme_recolors_charts_gauges_and_cached_tables() {
+    use myr::ratatui::style::Color;
+    let mut app = App::new(true, None, false).unwrap();
+    app.theme.color = true;
+    let document = layout::parse("colors.myr", "app {theme:'custom',themes:{custom:{base:'paper',colors:{accent:'#123456',chart:'#234567',positive:'#345678'}}}}").unwrap();
+    app.apply_config(app.definition.resolve(&document.overrides).unwrap())
+        .unwrap();
+    assert_eq!(app.theme_name, "custom");
+    let mut terminal = Terminal::new(TestBackend::new(140, 42)).unwrap();
+    terminal
+        .draw(|frame| {
+            app.theme().background(frame, frame.area());
+            app.draw(frame);
+        })
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[(0, 0)].bg, Color::Rgb(245, 241, 233));
+    for (name, rgb, bounds) in [
+        ("cpu", Color::Rgb(18, 52, 86), (0, 105, 2, 21)),
+        ("memory", Color::Rgb(35, 69, 103), (105, 140, 2, 21)),
+        ("disks", Color::Rgb(52, 86, 120), (0, 70, 21, 41)),
+        ("network", Color::Rgb(18, 52, 86), (70, 140, 21, 41)),
+    ] {
+        let (left, right, top, bottom) = bounds;
+        assert!(
+            (top..bottom).any(|y| (left..right).any(|x| buffer[(x, y)].fg == rgb)),
+            "{name} did not use the theme"
+        );
+    }
+    assert!(
+        !buffer
+            .content
+            .iter()
+            .any(|cell| cell.bg == Color::Rgb(18, 20, 30)),
+        "Hardcoded gauge or background color survived"
+    );
+    app.apply_config(app.definition.resolve(&Overrides::default()).unwrap())
+        .unwrap();
+    assert_eq!(app.theme_name, "lavender");
 }
