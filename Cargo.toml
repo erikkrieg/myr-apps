@@ -1,0 +1,14 @@
+[package]
+name = "myr-monitor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[dependencies]
+myr = { git = "ssh://git@github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
+sysinfo = { version = "0.37.2", default-features = false, features = ["system", "disk", "network"] }
+serde = { version = "1", features = ["derive"] }
+
+[profile.dev]
+debug = "line-tables-only"

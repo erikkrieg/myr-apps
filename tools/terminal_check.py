@@ -1,0 +1,238 @@
+"""Exercise the built binary through a PTY; capture synthetic terminal cells."""
+import codecs
+from collections import namedtuple
+import fcntl
+import os
+from pathlib import Path
+import pty
+import select
+import signal
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+import pyte
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+StyledChar = namedtuple("StyledChar", [*pyte.screens.Char._fields, "dim"])
+class Screen(pyte.Screen):
+    @property
+    def default_char(self):
+        return StyledChar(**super().default_char._asdict(), dim=False)
+
+    def set_margins(self, *params, private=False):
+        if not private:
+            super().set_margins(*params)
+
+    def select_graphic_rendition(self, *attrs):
+        dim = getattr(self.cursor.attrs, "dim", False)
+        normalized = []
+        index = 0
+        while index < len(attrs):
+            attr = attrs[index]
+            if attr in (38, 48) and index + 1 < len(attrs):
+                size = 3 if attrs[index + 1] == 5 else 5
+                sequence = attrs[index:index + size]
+                if len(sequence) == 3 and sequence[1] == 5 and 0 <= sequence[2] < 16:
+                    value = sequence[2]
+                    normalized.append((30 if attr == 38 else 40) + value + (52 if value >= 8 else 0))
+                else:
+                    normalized.extend(sequence)
+                index += size
+                continue
+            if attr in (0, 22):
+                dim = False
+            elif attr == 2:
+                dim = True
+            normalized.append(attr)
+            index += 1
+        super().select_graphic_rendition(*normalized)
+        values = self.cursor.attrs._asdict()
+        values["dim"] = dim if attrs else False
+        self.cursor.attrs = StyledChar(**values)
+
+
+class Session:
+    def __init__(self, width=140, height=42, args=("--demo", "--no-config")):
+        self.master, self.slave = pty.openpty()
+        self.original = termios.tcgetattr(self.slave)
+        self.screen = Screen(width, height)
+        self.screen.write_process_input = lambda value: os.write(self.master, value.encode())
+        self.stream = pyte.Stream(self.screen)
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.resize(width, height)
+        env = dict(os.environ, TERM="xterm-256color")
+        env.pop("NO_COLOR", None)
+        self.process = subprocess.Popen([str(ROOT / "target/debug/myr-monitor"), *args], stdin=self.slave, stdout=self.slave, stderr=self.slave, env=env, start_new_session=True)
+        self.wait_for("NORMAL")
+
+    def resize(self, width, height):
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
+        self.screen.resize(height, width)
+        if hasattr(self, "process"):
+            os.kill(self.process.pid, signal.SIGWINCH)
+
+    def read(self, seconds=0.15):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if select.select([self.master], [], [], max(0, end - time.monotonic()))[0]:
+                try:
+                    data = os.read(self.master, 131072)
+                except OSError:
+                    break
+                self.stream.feed(self.decoder.decode(data))
+
+    def text(self):
+        return "\n".join(self.screen.display)
+
+    def wait_for(self, text, timeout=4):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            self.read()
+            if text in self.text():
+                return
+            if self.process.poll() is not None:
+                break
+        raise AssertionError(f"Missing {text!r}:\n{self.text()}")
+
+    def send(self, keys):
+        os.write(self.master, keys.encode())
+        self.read()
+
+    def close(self):
+        try:
+            if self.process.poll() is None:
+                self.send("\x03")
+            self.process.wait(timeout=3)
+            assert self.process.returncode == 0
+            assert termios.tcgetattr(self.slave) == self.original, "Terminal mode not restored"
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
+                self.process.wait()
+            os.close(self.master)
+            os.close(self.slave)
+
+
+PALETTE = dict(default="#d9e0ed", black="#12141e", white="#d9e0ed", brightwhite="#ffffff", red="#ff6f80", green="#6eed98", brown="#e9c178", yellow="#e9c178", blue="#bea3f5", magenta="#ee77cc", cyan="#70d4e0", brightblack="#555363")
+
+
+def color(value, default):
+    return PALETTE.get(value, "#" + value if len(value) == 6 else default)
+
+
+def capture(screen, path):
+    scale = 2
+    cw, ch, margin = 10 * scale, 20 * scale, 12 * scale
+    font = Path("/System/Library/Fonts/Menlo.ttc")
+    if not font.exists():
+        raise RuntimeError("PNG capture requires Menlo; terminal checks remain portable")
+    fonts = [ImageFont.truetype(str(font), 15 * scale, index=i) for i in range(4)]
+    image = Image.new("RGB", (screen.columns * cw + 2 * margin, screen.lines * ch + 2 * margin), "#12141e")
+    draw = ImageDraw.Draw(image)
+    cells = []
+    for y in range(screen.lines):
+        for x in range(screen.columns):
+            c = screen.buffer[y][x]
+            fg = color(c.fg, "#d9e0ed")
+            bg = color(c.bg, "#12141e") if c.bg != "default" else "#12141e"
+            if c.dim:
+                fg = "#" + "".join(f"{int(int(fg[i:i+2], 16) * 0.66):02x}" for i in (1, 3, 5))
+            if c.reverse:
+                fg, bg = bg, fg
+            left, top = margin + x * cw, margin + y * ch
+            draw.rectangle((left, top, left + cw - 1, top + ch - 1), fill=bg)
+            cells.append((c, fg, left, top))
+    lines = {"─": "lr", "│": "ud", "┌": "rd", "┐": "ld", "└": "ru", "┘": "lu", "┼": "udlr", "┬": "ldr", "┴": "lur", "├": "urd", "┤": "uld"}
+    for c, fg, x, y in cells:
+        code = ord(c.data) if len(c.data) == 1 else 0
+        if c.data in lines:
+            center = (x + cw // 2, y + ch // 2)
+            ends = {"l": (x, center[1]), "r": (x + cw, center[1]), "u": (center[0], y), "d": (center[0], y + ch)}
+            for direction in lines[c.data]:
+                draw.line((center, ends[direction]), fill=fg, width=scale)
+        elif code == 0x2588 or code == 0x2590:
+            draw.rectangle((x if code == 0x2588 else x + cw // 2, y, x + cw - 1, y + ch - 1), fill=fg)
+        elif 0x2800 <= code <= 0x28ff:
+            for bit, (dx, dy) in enumerate([(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)]):
+                if (code - 0x2800) & (1 << bit):
+                    px, py = x + cw * (0.25 + 0.5 * dx), y + ch * (0.125 + 0.25 * dy)
+                    draw.ellipse((px - 1, py - 1, px + 1, py + 1), fill=fg)
+        else:
+            draw.text((x, y + 15 * scale), c.data, font=fonts[int(c.bold) + 2 * int(c.italics)], fill=fg, anchor="ls")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path)
+
+
+def check():
+    session = Session()
+    try:
+        for text in ("12 logical cores", "32.0 GiB", "network", "disks"):
+            session.wait_for(text)
+        session.send(" ")
+        session.wait_for("PAUSED")
+        capture(session.screen, ROOT / "docs/assets/monitor.png")
+        session.send("\x1b[<0;110;8M\x1b[<0;110;8m")
+        session.send("?")
+        session.wait_for("Focused pane")
+        session.send("\x1b")
+        session.send("n/en1")
+        session.wait_for("FILTER")
+        session.send("\r")
+        session.wait_for("Filter: en1")
+        session.send("s")
+        session.wait_for("sort")
+        session.send("jj\r")
+        session.send("?")
+        session.wait_for("Focused pane")
+        session.send("\x1b")
+        session.resize(50, 20)
+        session.read(0.3)
+        session.send("n")
+        session.wait_for("network")
+        session.send("\x1b")
+        assert "network" not in session.text(), "Hidden pane failed to close"
+        session.resize(140, 42)
+        session.read(0.3)
+        session.wait_for("Filter: en1")
+        session.send(":q!\r")
+        session.process.wait(timeout=3)
+    finally:
+        session.close()
+    print("PASS: keyboard, filtering, sort picker, help, resize, retained pane state, force quit, terminal restoration")
+    with tempfile.TemporaryDirectory(prefix="myr-monitor-") as folder:
+        path = Path(folder) / "ui.myr"
+        path.write_text("pane cpu { title: 'processor' }\n")
+        session = Session(args=("--demo", "--config", str(path)))
+        try:
+            session.wait_for("processor")
+            path.write_text("pane cpu { title: 'live reload' }\napp { intervalMs: 500 }\n")
+            session.wait_for("live reload")
+            session.wait_for("0.5s")
+            path.write_text("app { intervalMs: 1 }\n")
+            session.wait_for("between 500 and 10000")
+            assert "live reload" in session.text()
+            path.write_text("pane cpu { title: 'recovered' }\n")
+            session.wait_for("recovered")
+        finally:
+            session.close()
+    print("PASS: initial user config, live reload, invalid config recovery")
+    session = Session(args=("--no-config",))
+    try:
+        session.read(2.2)
+        assert "0 logical cores" not in session.text()
+        assert "sampling…" not in session.text()
+        assert "No mounted volumes reported" not in session.text()
+        assert "Metric sampler failed" not in session.text()
+    finally:
+        session.close()
+    print("PASS: live sampling smoke check (no live capture saved)")
+
+
+if __name__ == "__main__":
+    check()

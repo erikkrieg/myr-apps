@@ -1,0 +1,183 @@
+use super::*;
+use myr::{
+    crossterm::event::KeyEvent,
+    ratatui::{Terminal, backend::TestBackend},
+};
+fn render(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect()
+}
+fn key(app: &mut App, code: KeyCode) {
+    app.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+}
+#[test]
+fn responsive_layout_and_hidden_pane_keep_the_same_view() {
+    let mut app = App::new(true, None, false).unwrap();
+    let wide = render(&mut app, 160, 48);
+    for label in [
+        "cpu",
+        "memory",
+        "disks",
+        "network",
+        "32.0 GiB",
+        "12 logical cores",
+    ] {
+        assert!(wide.contains(label), "{label}");
+    }
+    render(&mut app, 50, 20);
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.access.floating(), Some(NETWORK));
+    let selected = app.views.network.picker.rows.current().cloned();
+    assert!(render(&mut app, 50, 20).contains("network"));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.access.floating(), None);
+    render(&mut app, 160, 48);
+    assert_eq!(selected, app.views.network.picker.rows.current().cloned());
+}
+#[test]
+fn filter_survives_new_samples_and_cancel_restores_selection() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('/'));
+    for c in "en1".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(app.context().mode, Mode::Filter);
+    app.views.update(&metrics::synthetic(61, 61.0), app.theme);
+    assert_eq!(app.views.network.picker.query.value(), "en1");
+    assert_eq!(app.views.network.picker.rows.ids(), &["en1".to_string()]);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.views.network.picker.query.value(), "");
+    assert_eq!(
+        app.views.network.picker.rows.current().map(String::as_str),
+        Some("en0")
+    );
+}
+#[test]
+fn command_quit_and_help_are_reachable() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    key(&mut app, KeyCode::Char('?'));
+    assert_eq!(app.access.floating(), Some(HELP));
+    assert!(render(&mut app, 120, 40).contains("Pause"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char(':'));
+    for c in "q!".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(app.finished());
+}
+#[test]
+fn cpu_history_does_not_depend_on_widget_visibility() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    let before = app.model.cpu_history.clone();
+    app.action(Action::Custom("pause"));
+    assert!(app.paused);
+    for size in [(40, 12), (80, 30), (120, 40)] {
+        render(&mut app, size.0, size.1);
+    }
+    assert_eq!(before, app.model.cpu_history);
+}
+
+#[test]
+fn config_changes_validate_and_preserve_selection_and_history() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    app.views.network.picker.rows.select(&"en1".to_owned());
+    let doc = layout::parse("test.myr", "app { intervalMs: 1500, historySeconds: 30 } pane cpu { title: 'processor', showHistory: false }").unwrap();
+    let configuration = app.definition.resolve(&doc.overrides).unwrap();
+    app.apply_config(configuration).unwrap();
+    let output = render(&mut app, 120, 40);
+    assert!(output.contains("processor"));
+    assert_eq!(app.settings.interval_ms, 1500);
+    assert_eq!(app.model.cpu_history.len(), 60);
+    assert_eq!(
+        app.views.network.picker.rows.current().map(String::as_str),
+        Some("en1")
+    );
+    let invalid = layout::parse("bad.myr", "app { intervalMs: 1 }").unwrap();
+    assert!(app.definition.resolve(&invalid.overrides).is_err());
+    assert_eq!(app.settings.interval_ms, 1500);
+}
+#[test]
+fn throughput_sort_is_numeric_and_cursor_tracks_identity() {
+    let mut app = App::new(true, None, false).unwrap();
+    let mut sample = metrics::synthetic(0, 0.0);
+    sample.network[0].down = Some(90.0);
+    sample.network[1].down = Some(10000.0);
+    sample.network[2].down = Some(1000.0);
+    app.views.update(&sample, app.theme);
+    assert_eq!(
+        app.views.network.picker.rows.ids(),
+        &["en1", "utun0", "en0"]
+    );
+    assert_eq!(
+        app.views.network.picker.rows.current().map(String::as_str),
+        Some("en0")
+    );
+}
+
+#[test]
+fn sort_picker_binding_changes_the_actual_order() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('s'));
+    assert!(matches!(app.overlay, Some(Overlay::Sort { .. })));
+    render(&mut app, 120, 40);
+    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.overlay.is_none());
+    assert_eq!(
+        app.views.network.picker.rows.ids(),
+        &["utun0", "en1", "en0"]
+    );
+}
+
+#[test]
+fn mouse_focus_and_core_scroll_work_in_the_display_widget() {
+    use myr::crossterm::event::MouseEvent;
+    let mut app = App::new(true, None, false).unwrap();
+    app.model.sample.cpu = vec![25.0; 96];
+    render(&mut app, 120, 40);
+    let event = |kind, column, row| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    app.event(event(MouseEventKind::Down(MouseButton::Left), 100, 5));
+    assert_eq!(app.active(), MEMORY);
+    app.event(event(MouseEventKind::Down(MouseButton::Left), 8, 5));
+    assert_eq!(app.active(), CPU);
+    app.event(event(MouseEventKind::ScrollDown, 8, 5));
+    render(&mut app, 120, 40);
+    assert_eq!(app.views.core_offset, 3);
+    key(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.context().mode, Mode::Pane);
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.active(), MEMORY);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.context().mode, Mode::Normal);
+}
+
+#[test]
+fn an_empty_configured_title_can_render_without_panicking() {
+    let mut app = App::new(true, None, false).unwrap();
+    let document = layout::parse("test.myr", "pane cpu { title: '' }").unwrap();
+    app.apply_config(app.definition.resolve(&document.overrides).unwrap())
+        .unwrap();
+    assert!(render(&mut app, 120, 40).contains("logical cores"));
+}
