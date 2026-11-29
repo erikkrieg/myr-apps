@@ -375,7 +375,7 @@ dependencies = [
 [[package]]
 name = "myr"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Ftable-interactions#e94c27156b9fc5aa272a45182a075a3ff6323828"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#e94c27156b9fc5aa272a45182a075a3ff6323828"
 dependencies = [
  "crossterm",
  "json5",
@@ -395,7 +395,7 @@ dependencies = [
 [[package]]
 name = "myr-language"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Ftable-interactions#e94c27156b9fc5aa272a45182a075a3ff6323828"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#e94c27156b9fc5aa272a45182a075a3ff6323828"
 dependencies = [
  "json5",
  "myr-layout",
@@ -407,7 +407,7 @@ dependencies = [
 [[package]]
 name = "myr-layout"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Ftable-interactions#e94c27156b9fc5aa272a45182a075a3ff6323828"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#e94c27156b9fc5aa272a45182a075a3ff6323828"
 dependencies = [
  "json5",
  "serde",
@@ -425,7 +425,7 @@ dependencies = [
 [[package]]
 name = "myr-neovim"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Ftable-interactions#e94c27156b9fc5aa272a45182a075a3ff6323828"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#e94c27156b9fc5aa272a45182a075a3ff6323828"
 
 [[package]]
 name = "ntapi"

@@ -1,6 +1,6 @@
 # Building a system monitor with Myr
 
-This is an independent consumer exercise: one screen with CPU, memory, disk, and network widgets. It uses Myr's public Git dependency without path patches. It now consumes the `codex/table-interactions` feature branch while the framework changes await integration.
+This is an independent consumer exercise: one screen with CPU, memory, disk, and network widgets. It uses Myr's public Git dependency without path patches. It follows Myr’s `main` branch, including the shared table composition and pane event routing.
 
 **Result:** the model boundary works well. Most integration effort went into connecting interaction components. The observations below are evidence from this app, not an approved feature plan.
 
