@@ -375,7 +375,7 @@ dependencies = [
 [[package]]
 name = "myr"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Ftheme-gradients#9002b8e78ff445b4f5fec7c4fd007d51d7272023"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#8bc3d568a1ad4d6321fb14eda49d0d8959aa1cfd"
 dependencies = [
  "crossterm",
  "json5",
@@ -395,7 +395,7 @@ dependencies = [
 [[package]]
 name = "myr-language"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Ftheme-gradients#9002b8e78ff445b4f5fec7c4fd007d51d7272023"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#8bc3d568a1ad4d6321fb14eda49d0d8959aa1cfd"
 dependencies = [
  "json5",
  "myr-layout",
@@ -407,7 +407,7 @@ dependencies = [
 [[package]]
 name = "myr-layout"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Ftheme-gradients#9002b8e78ff445b4f5fec7c4fd007d51d7272023"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#8bc3d568a1ad4d6321fb14eda49d0d8959aa1cfd"
 dependencies = [
  "json5",
  "serde",
@@ -425,7 +425,7 @@ dependencies = [
 [[package]]
 name = "myr-neovim"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Ftheme-gradients#9002b8e78ff445b4f5fec7c4fd007d51d7272023"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#8bc3d568a1ad4d6321fb14eda49d0d8959aa1cfd"
 
 [[package]]
 name = "ntapi"
