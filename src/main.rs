@@ -1,3 +1,4 @@
+mod actions;
 mod config;
 mod metrics;
 mod views;
@@ -16,14 +17,13 @@ use myr::ratatui::{
 };
 use myr::{
     Widget,
+    actions::ActionCatalog,
     choice::{ChoiceDialog, ChoiceResult},
-    commands::{Command, Commands},
+    commands::Commands,
     focus::{Context, Focus, Mode, PaneId},
     help::{Help, HelpPane},
     interaction::{CommandDialog, CommandResult},
-    keys::{
-        Action, Binding, BindingGroup, CommandScope, Dispatch, Key, Keymap, KeymapOptions, Keys,
-    },
+    keys::{Action, Dispatch, Keymap, Keys},
     layout::{
         self, ApplicationDefinition, ConfigEditor, ConfigWatcher, Configuration, EditScope,
         Overrides, ResolvedScreen, WatchOptions,
@@ -54,6 +54,7 @@ struct App {
     focus: Focus,
     access: PaneHost<()>,
     keymap: Keymap,
+    actions: ActionCatalog,
     keys: Keys,
     model: Model,
     views: Views,
@@ -101,58 +102,8 @@ impl App {
             }
         }
         let views = Views::new(&model.sample, theme);
-        let mut bindings = Keymap::standard();
-        bindings.retain(|b| {
-            b.kind != Some(myr::focus::Kind::Rows)
-                && !matches!(
-                    b.action,
-                    Action::Toggle
-                        | Action::Visual
-                        | Action::Insert
-                        | Action::Parent
-                        | Action::Back
-                        | Action::Forward
-                        | Action::Accept
-                )
-        });
-        for (id, key, title) in [
-            (CPU, 'c', "Focus cpu"),
-            (MEMORY, 'm', "Focus memory"),
-            (DISKS, 'd', "Focus disks"),
-            (NETWORK, 'n', "Focus network"),
-        ] {
-            bindings.push(
-                Binding::new(vec![Key::char(key)], Action::FocusPane(id), title)
-                    .command_scope(CommandScope::Screen),
-            );
-        }
-        bindings.push(Binding::new(
-            vec![Key::char(' ')],
-            Action::Custom("pause"),
-            "Pause / resume sampling",
-        ));
-        bindings.push(Binding::new(
-            vec![Key::char('q')],
-            Action::Custom("quit"),
-            "Quit monitor",
-        ));
-        for (key, action, label) in [
-            ('j', Action::Down, "Scroll cores down"),
-            ('k', Action::Up, "Scroll cores up"),
-        ] {
-            bindings.push(
-                Binding::new(vec![Key::char(key)], action, label)
-                    .pane(CPU)
-                    .kind(myr::focus::Kind::Display)
-                    .command_scope(CommandScope::Pane),
-            );
-        }
-        let keymap = Keymap::with_options(
-            bindings,
-            KeymapOptions {
-                counted_motions: false,
-            },
-        )?;
+        let actions = actions::catalog(path.is_some());
+        let keymap = actions::keymap(&actions)?;
         let help = HelpPane::new(Help::new(&[]));
         let watcher = if live {
             path.as_ref()
@@ -185,6 +136,7 @@ impl App {
             focus,
             access: PaneHost::default(),
             keymap,
+            actions,
             keys: Keys::default(),
             model,
             views,
@@ -223,71 +175,48 @@ impl App {
             context
         }
     }
-    fn commands(&self) -> Vec<Command> {
-        let mut commands = vec![
-            Command::new("quit", "Quit monitor", Action::Custom("quit")).aliases(&["q", "q!"]),
-            Command::new("pause", "Pause or resume sampling", Action::Custom("pause")),
-            Command::new(
-                "panes",
-                "Focus or open a hidden pane",
-                Action::Custom("panes"),
-            ),
-            Command::new("help", "Show contextual help", Action::Help),
-            Command::new("errors", "Inspect the last error", Action::Custom("errors")),
-        ];
-        if self.config_path.is_some() {
-            commands.extend(layout::edit_commands());
-            commands.push(Command::new(
-                "reloadConfig",
-                "Reload user configuration",
-                Action::Custom("reloadConfig"),
-            ));
-        }
-        commands
-    }
-    fn update_help(&mut self) {
+    fn current_actions(&self) -> ActionCatalog {
         let context = self.context();
-        let widget_bindings = if let Some(table) = self.views.table(context.pane) {
+        let widget_bindings = if context.pane == HELP {
+            self.help.bindings(HELP)
+        } else if let Some(table) = self.views.table(context.pane) {
             table.bindings(context.pane)
         } else {
             Vec::new()
         };
-        let bindings: Vec<_> = self
-            .keymap
-            .active(context)
-            .filter(|binding| {
-                !widget_bindings
-                    .iter()
-                    .any(|b| b.matches(context) && b.keys == binding.keys)
-            })
-            .chain(widget_bindings.iter().filter(|b| b.matches(context)))
-            .collect();
-        let groups = [
-            ("Focused pane", CommandScope::Pane),
-            ("Screen", CommandScope::Screen),
-            ("Application", CommandScope::Application),
-        ]
-        .map(|(name, scope)| {
-            (
-                name,
-                bindings
-                    .iter()
-                    .copied()
-                    .filter(|b| b.command_scope == scope)
-                    .collect(),
-            )
-        });
-        let mut help = Help::new(&groups).with_commands(
-            "Application",
-            BindingGroup::Custom("Monitor"),
-            self.commands()
-                .into_iter()
-                .filter(|c| !c.name.starts_with("edit")),
+        let mut catalog = ActionCatalog::new(
+            self.keymap
+                .active(context)
+                .filter(|binding| {
+                    !widget_bindings
+                        .iter()
+                        .any(|b| b.matches(context) && b.keys == binding.keys)
+                })
+                .chain(widget_bindings.iter().filter(|b| b.matches(context)))
+                .cloned()
+                .map(Into::into)
+                .collect(),
         );
-        if self.config_path.is_some() {
-            help = layout::edit_help(help, "Focused pane", "Screen", "Application");
+        for definition in self.actions.entries.iter().filter(|d| {
+            d.command.is_some()
+                && (d.shortcuts.is_empty() || d.bindings().iter().any(|b| b.matches(context)))
+        }) {
+            let mut definition = definition.clone();
+            definition.shortcuts.clear();
+            catalog.define(definition);
         }
-        self.help.update(help);
+        catalog
+    }
+    fn commands(&self) -> Commands {
+        self.current_actions()
+            .commands()
+            .expect("Unique action commands")
+    }
+    fn update_help(&mut self) {
+        self.help.update(
+            self.current_actions()
+                .help("Focused pane", "Screen", "Application"),
+        );
     }
     fn focus_pane(&mut self, id: PaneId) {
         if id == HELP {
@@ -357,11 +286,8 @@ impl App {
             Action::Help => self.focus_pane(HELP),
             Action::Commands => {
                 self.overlay = Some(Overlay::Commands(Box::new(
-                    CommandDialog::from_commands(
-                        Commands::new(self.commands()).unwrap(),
-                        self.theme,
-                    )
-                    .with_title("commands"),
+                    CommandDialog::from_commands(self.commands(), self.theme)
+                        .with_title("commands"),
                 )))
             }
             Action::Custom("panes") => {
@@ -506,7 +432,9 @@ impl App {
                 CommandResult::Action(action) | CommandResult::Invocation(action, _),
             ) => {
                 self.overlay = None;
-                self.action(action);
+                if !self.widget_event(WidgetEvent::Action(action, 1)) {
+                    self.action(action);
+                }
             }
             _ => (),
         }

@@ -1,6 +1,7 @@
 use super::*;
 use myr::{
     crossterm::event::KeyEvent,
+    keys::CommandScope,
     ratatui::{Terminal, backend::TestBackend},
 };
 fn render(app: &mut App, width: u16, height: u16) -> String {
@@ -79,7 +80,11 @@ fn command_quit_and_help_are_reachable() {
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('?'));
     assert_eq!(app.access.floating(), Some(HELP));
+    render(&mut app, 120, 40);
+    key(&mut app, KeyCode::Char('/'));
+    app.event(Event::Paste("pause".into()));
     assert!(render(&mut app, 120, 40).contains("Pause"));
+    key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char(':'));
     for c in "q!".chars() {
@@ -310,4 +315,74 @@ fn pane_chooser_uses_widget_filter_and_selection() {
     assert!(matches!(app.overlay, Some(Overlay::Panes(_))));
     key(&mut app, KeyCode::Esc);
     assert!(app.overlay.is_none());
+}
+
+#[test]
+fn shortcuts_commands_and_help_share_available_actions() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    for action in [
+        Action::Custom("quit"),
+        Action::Custom("pause"),
+        Action::Help,
+    ] {
+        let catalog = app.current_actions();
+        let entries: Vec<_> = catalog
+            .entries
+            .iter()
+            .filter(|entry| entry.action == action)
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let entry = entries[0];
+        assert!(entry.command.is_some());
+        assert!(!entry.shortcuts.is_empty());
+        assert_eq!(entry.as_command().unwrap().description, entry.label);
+    }
+    assert!(
+        !app.commands()
+            .entries()
+            .iter()
+            .any(|c| c.name.starts_with("edit"))
+    );
+    key(&mut app, KeyCode::Char('n'));
+    assert!(
+        app.commands()
+            .entries()
+            .iter()
+            .any(|c| c.action == Action::Sort)
+    );
+    key(&mut app, KeyCode::Char(':'));
+    app.event(Event::Paste("sort".into()));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.views.network.sort_is_open());
+    key(&mut app, KeyCode::Esc);
+    let doc = layout::parse(
+        "test.myr",
+        "pane network { filtering: false, sorting: false }",
+    )
+    .unwrap();
+    app.apply_config(app.definition.resolve(&doc.overrides).unwrap())
+        .unwrap();
+    assert!(
+        !app.commands()
+            .entries()
+            .iter()
+            .any(|c| matches!(c.action, Action::Sort | Action::Filter))
+    );
+    let configured = actions::catalog(true);
+    for (name, scope) in [
+        ("editPaneConfig", CommandScope::Pane),
+        ("editScreenConfig", CommandScope::Screen),
+        ("editAppConfig", CommandScope::Application),
+    ] {
+        assert_eq!(
+            configured
+                .entries
+                .iter()
+                .find(|e| e.command.as_ref().is_some_and(|c| c.name == name))
+                .unwrap()
+                .scope,
+            scope
+        );
+    }
 }
