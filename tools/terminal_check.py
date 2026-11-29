@@ -313,8 +313,11 @@ def check_themes():
             wait_background(session, "f5f1e9")
             capture(session.screen, Path(tempfile.gettempdir()) / "myr-monitor-paper.png")
             palette.write_text("{colors:{accent:'not-a-color'}}")
-            session.wait_for("Expected #RRGGBB")
+            # Long paths can truncate the footer; inspect the complete diagnostic in its pane.
+            session.send(":errors\r")
+            session.wait_for("#RRGGBB")
             assert session.screen.buffer[0][0].bg == "f5f1e9"
+            session.send("\x1b")
             palette.write_text("{base:'slate'}")
             wait_background(session, "17212d")
             session.wait_for("Filter: en1")
