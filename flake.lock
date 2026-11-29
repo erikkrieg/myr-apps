@@ -24,14 +24,14 @@
       "locked": {
         "lastModified": 1795926891,
         "narHash": "sha256-z3Sig/fnTH9E0hgr0vg+AK7iHIDDJLqPjiXHG3oRnDI=",
-        "ref": "codex/monitor-active-actions",
+        "ref": "main",
         "rev": "60c554f2d361713372aca5da3c82116a3c53218b",
         "revCount": 79,
         "type": "git",
         "url": "ssh://git@github.com/erikkrieg/myr"
       },
       "original": {
-        "ref": "codex/monitor-active-actions",
+        "ref": "main",
         "type": "git",
         "url": "ssh://git@github.com/erikkrieg/myr"
       }
