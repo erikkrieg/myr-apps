@@ -1,0 +1,112 @@
+# Myr Monitor
+
+A small btop-style system monitor built with [Myr](https://github.com/erikkrieg/myr). Watch CPU cores, memory, disks, and network traffic in live, rearrangeable panes.
+
+<details>
+<summary>Table of contents</summary>
+
+- [Run](#run)
+- [Controls](#controls)
+- [Configure](#configure)
+- [Metric meanings](#metric-meanings)
+- [Development](#development)
+
+</details>
+
+![CPU history and core gauges, memory and swap, disk capacity and throughput, and network history](docs/assets/monitor.png)
+
+## Run
+
+You need Nix with flakes enabled and SSH access to the private Myr repository. From this directory:
+
+```sh
+nix develop
+cargo run --locked
+```
+
+Four panes appear in a sufficiently large terminal. Readings update once a second. CPU and throughput measurements need a second sample before they become available.
+
+To explore with synthetic metrics:
+
+```sh
+cargo run --locked -- --demo --no-config
+```
+
+With Rust 1.90 or newer already installed, the same Cargo commands work without Nix. Verified on Apple Silicon macOS; other platforms have not been exercised here.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `c` / `m` / `d` / `n` | Focus CPU / memory / disks / network |
+| `p`, then `h` `j` `k` `l` | Move between panes; `Esc` returns to normal mode |
+| `Tab` / `Shift-Tab` | Next / previous visible pane |
+| `j` / `k`, arrows, mouse wheel | Navigate a table; `j` / `k` and wheel scroll CPU cores |
+| `/` | Filter the focused table; `Enter` accepts, `Esc` cancels |
+| `s` | Choose the table's sort column and direction |
+| `Space` | Pause / resume sampling |
+| `?` | Contextual help |
+| `:` | Commands, including `panes`, `pause`, and `errors` |
+| `q` or `:q!` | Quit |
+
+Click a pane to focus it. On smaller terminals, use its letter or `:panes` to open an omitted pane as a floating pane; `Esc` closes it. Its filter and selected device survive resizing.
+
+## Configure
+
+Myr reads overrides from `~/.config/myr-monitor/ui.myr`, or `$XDG_CONFIG_HOME/myr-monitor/ui.myr` when set. The file is optional. Changes reload while the monitor runs; invalid changes leave the previous configuration active and show an error. Use `:errors` to read the full message.
+
+```myr
+app { intervalMs: 1500, historySeconds: 120 }
+pane cpu { title: 'processor' }
+pane memory { showHistory: false }
+
+screen monitor [
+  cpu     cpu
+  memory  network
+  disks   disks
+] cols < 80 [
+  cpu
+  memory
+]
+```
+
+Grids use equal cells and repeated pane names for spans. Supplying a screen layout replaces its built-in layout and size variants. Pane settings alone inherit the layout.
+
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| `app.intervalMs` | `1000` | `500`–`10000` milliseconds |
+| `app.historySeconds` | `60` | `10`–`300` seconds |
+| `pane.showHistory` | `true` | Show the CPU, memory, or network history chart |
+| Pane `title`, `border`, `floating` | [Built-in configuration](src/app.myr) | Myr pane presentation settings |
+
+`:editConfig`, `:editScreenConfig`, and `:editPaneConfig` use Myr's scoped configuration editor and `$EDITOR`. For a temporary configuration file:
+
+```sh
+cargo run --locked -- --config /tmp/monitor.myr
+```
+
+## Metric meanings
+
+- **CPU:** average usage across logical cores, individual core gauges, and 1/5/15-minute load averages. History uses elapsed seconds, not sample counts.
+- **Memory:** used and available RAM, total RAM, and swap usage, as reported by the operating system.
+- **Disks:** mounted volume capacity and read/write throughput where the OS exposes it. The bar represents used space. Volumes can share storage—particularly APFS volumes—so their capacities are not added together.
+- **Network:** receive/transmit rates for the selected non-loopback interface, plus cumulative interface counters. Values are bytes per second, with binary units. Interfaces can overlap, such as a VPN and its physical interface, so there is no aggregate traffic total.
+
+An em dash means a rate is not yet available, including the first sample or a counter reset. Pause stops collection and freezes the display. Resume establishes fresh counter baselines before calculating rates again.
+
+## Development
+
+This repository consumes Myr through Git, outside the framework workspace. Sampling and bounded histories belong to the app; Myr supplies modal input, tables, pane focus, responsive layouts, help, commands, and configuration editing/reload.
+
+[Framework assessment](docs/framework-feedback.md) records what worked and where integration required extra code.
+
+Inside `nix develop`, run these serially:
+
+```sh
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked
+python tools/terminal_check.py
+```
+
+The terminal check exercises the built binary, validates terminal restoration, checks live configuration changes, and regenerates the synthetic screenshot. PNG rendering uses macOS Menlo. It also briefly samples live metrics without saving a live screenshot. Dependencies and build output stay in `.cargo-home` and `target`.
