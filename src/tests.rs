@@ -685,7 +685,7 @@ fn configured_theme_recolors_charts_gauges_and_cached_tables() {
         None,
         true,
     );
-    let document = layout::parse("colors.myr", "app {theme:'custom',themes:{custom:{base:'paper',colors:{accent:'#123456',chart:'#234567',positive:'#345678'}}}}").unwrap();
+    let document = layout::parse("colors.myr", "app {theme:'custom',themes:{custom:{base:'paper',colors:{accent:'#123456',accent2:'#234567',positive:'#345678'}}}}").unwrap();
     app.apply_config(app.definition.resolve(&document.overrides).unwrap())
         .unwrap();
     assert_eq!(

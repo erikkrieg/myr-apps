@@ -162,7 +162,7 @@ fn network_history(
     history(
         frame,
         area,
-        &[(down, Role::Accent), (up, Role::Chart)],
+        &[(down, Role::Accent), (up, Role::Accent2)],
         window,
         max,
         theme,
@@ -178,8 +178,8 @@ fn network_history(
             theme.gradient(palette.accent, palette.warning),
         ),
         (
-            theme.style(Role::Chart).fg,
-            theme.gradient(palette.chart, palette.positive),
+            theme.style(Role::Accent2).fg,
+            theme.gradient(palette.accent2, palette.positive),
         ),
     ];
     // Chart reserves the bottom two rows for the x axis and its labels.
@@ -339,7 +339,7 @@ fn network_table(sample: &Sample) -> Table<String> {
                 .sort_by(|v| v.down.unwrap_or(0.0) as u64)
                 .default_sort(Direction::Descending),
             Column::value("Up", |v: &Interface| speed(v.up).into())
-                .role(Role::Chart)
+                .role(Role::Accent2)
                 .sort_by(|v| v.up.unwrap_or(0.0) as u64),
         ],
         sample
@@ -510,7 +510,7 @@ impl MetricWidget<'_> {
             top(&mut area, 1),
             Line::styled(
                 format!("{} used", bytes(s.memory_used as f64)),
-                view.theme.style(Role::Chart).bold(),
+                view.theme.style(Role::Accent2).bold(),
             ),
         );
         line(
@@ -529,7 +529,7 @@ impl MetricWidget<'_> {
             value,
             format!("RAM {value:.1}%"),
             view.theme,
-            [view.theme.palette().chart, view.theme.palette().accent],
+            [view.theme.palette().accent2, view.theme.palette().accent],
         );
         line(
             frame,
@@ -545,7 +545,7 @@ impl MetricWidget<'_> {
             history(
                 frame,
                 top(&mut area, h),
-                &[(&data, Role::Chart)],
+                &[(&data, Role::Accent2)],
                 (s.elapsed, self.history_seconds),
                 100.0,
                 view.theme,
@@ -600,7 +600,7 @@ impl MetricWidget<'_> {
                     percent(v.total.saturating_sub(v.available), v.total)
                 ),
                 view.theme,
-                [view.theme.palette().positive, view.theme.palette().chart],
+                [view.theme.palette().positive, view.theme.palette().accent2],
             );
             line(
                 frame,
@@ -635,7 +635,10 @@ impl MetricWidget<'_> {
                         format!("↓ {}  ", speed(v.down)),
                         view.theme.style(Role::Accent),
                     ),
-                    Span::styled(format!("↑ {}", speed(v.up)), view.theme.style(Role::Chart)),
+                    Span::styled(
+                        format!("↑ {}", speed(v.up)),
+                        view.theme.style(Role::Accent2),
+                    ),
                 ]),
             );
             if self.views.show_history(self.id)
@@ -698,7 +701,7 @@ mod gradient_tests {
                     history(
                         frame,
                         area,
-                        &[(&down, Role::Accent), (&up, Role::Chart)],
+                        &[(&down, Role::Accent), (&up, Role::Accent2)],
                         (60.0, 60.0),
                         100.0,
                         theme,
@@ -806,7 +809,7 @@ mod gradient_tests {
                         150.0,
                         "load".into(),
                         theme,
-                        [theme.palette().chart, theme.palette().accent],
+                        [theme.palette().accent2, theme.palette().accent],
                     );
                 })
                 .unwrap();
