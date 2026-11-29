@@ -507,3 +507,16 @@ fn widget_configuration_preserves_filters_sort_and_hidden_view_state() {
     assert!(app.views.show_history(NETWORK));
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
 }
+
+#[test]
+fn successful_commands_clear_the_query_for_the_next_invocation() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    for paused in [true, false] {
+        key(&mut app, KeyCode::Char(':'));
+        app.event(Event::Paste("pause".into()));
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.paused, paused);
+        assert_eq!(app.active(), CPU);
+    }
+}

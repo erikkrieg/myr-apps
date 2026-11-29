@@ -24,6 +24,10 @@ This is an independent consumer exercise: one screen with CPU, memory, disk, and
 | Separate shortcut, command and help definitions | `ActionCatalog` combines app actions with the active widget bindings. Config editing retains its pane/screen/application scopes. |
 | Hard-coded command overlay and duplicated pane keys | Commands use `spec`/`draw` and `.myr` placement. `PaneSet` supplies keys and title mnemonics; help labels follow configured titles. |
 | Key decoding and active-binding merging in the event loop | `InputDispatcher` applies the same binding precedence for dispatch and discovery, using `PaneHost` for navigation. |
+| Rebuilding help/commands from effective shortcuts | `ActiveInput::actions` attaches app metadata while preserving resolved shortcuts and command-only actions. |
+| Repeating host/widget mode precedence | `context_for` and `active_for` share the dispatch rule. A local borrowed `Content` adapter selects the concrete widget and maps its messages. |
+| Downcasting settings during rendering and configuring tables separately | Display/table schemas decode to the metric widget's settings contract; `ResolvedSettings::configure` applies presentation changes to retained views. |
+| Reconstructing the palette after successful commands | `CommandDialog::reset_input` clears the draft while retaining commands and presentation. |
 
 The monitor retains `TableWidget<String>` for disks and network. Myr owns filter
 controls, input placement, sort choices, keyboard/mouse interaction and contextual

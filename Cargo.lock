@@ -375,7 +375,7 @@ dependencies = [
 [[package]]
 name = "myr"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fmonitor-active-actions#1f6765e73407ca112850f8f6f5cf8a606e8adab5"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fmonitor-active-actions#60c554f2d361713372aca5da3c82116a3c53218b"
 dependencies = [
  "crossterm",
  "json5",
@@ -395,7 +395,7 @@ dependencies = [
 [[package]]
 name = "myr-language"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fmonitor-active-actions#1f6765e73407ca112850f8f6f5cf8a606e8adab5"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fmonitor-active-actions#60c554f2d361713372aca5da3c82116a3c53218b"
 dependencies = [
  "json5",
  "myr-layout",
@@ -407,7 +407,7 @@ dependencies = [
 [[package]]
 name = "myr-layout"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fmonitor-active-actions#1f6765e73407ca112850f8f6f5cf8a606e8adab5"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fmonitor-active-actions#60c554f2d361713372aca5da3c82116a3c53218b"
 dependencies = [
  "json5",
  "serde",
@@ -425,7 +425,7 @@ dependencies = [
 [[package]]
 name = "myr-neovim"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fmonitor-active-actions#1f6765e73407ca112850f8f6f5cf8a606e8adab5"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=codex%2Fmonitor-active-actions#60c554f2d361713372aca5da3c82116a3c53218b"
 
 [[package]]
 name = "ntapi"

@@ -393,7 +393,7 @@ impl App {
             CommandResult::Close => self.focus_pane(self.command_origin),
             CommandResult::Action(action) | CommandResult::Invocation(action, _) => {
                 self.focus_pane(self.command_origin);
-                self.commands = CommandDialog::from_commands(self.command_catalog(), self.theme);
+                self.commands.reset_input();
                 self.widget_event(WidgetEvent::Action(action, 1));
             }
             _ => (),
