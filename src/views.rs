@@ -150,6 +150,55 @@ fn history(
     );
 }
 
+fn network_history(
+    frame: &mut Frame,
+    area: Rect,
+    down: &[(f64, f64)],
+    up: &[(f64, f64)],
+    window: (f64, f64),
+    max: f64,
+    theme: Theme,
+) {
+    history(
+        frame,
+        area,
+        &[(down, Role::Accent), (up, Role::Chart)],
+        window,
+        max,
+        theme,
+        false,
+    );
+    if area.width < 12 || area.height < 3 {
+        return;
+    }
+    let palette = theme.palette();
+    let ramps = [
+        (
+            theme.style(Role::Accent).fg,
+            theme.gradient(palette.accent, palette.warning),
+        ),
+        (
+            theme.style(Role::Chart).fg,
+            theme.gradient(palette.chart, palette.positive),
+        ),
+    ];
+    // Chart reserves the bottom two rows for the x axis and its labels.
+    let plot_height = usize::from(area.height - 2);
+    for row in 0..plot_height {
+        for x in area.left()..area.right() {
+            let cell = &mut frame.buffer_mut()[(x, area.y + row as u16)];
+            if cell
+                .symbol()
+                .chars()
+                .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
+                && let Some((_, ramp)) = ramps.iter().find(|(color, _)| *color == Some(cell.fg))
+            {
+                cell.set_fg(ramp.step(plot_height - 1 - row, plot_height));
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct MetricSettings {
     pub show_history: bool,
@@ -601,14 +650,14 @@ impl MetricWidget<'_> {
                     .fold(1024.0_f64, f64::max)
                     * 1.1;
                 let h = (view.area.height / 2).min(7);
-                history(
+                network_history(
                     frame,
                     top(&mut view.area, h),
-                    &[(&down, Role::Accent), (&up, Role::Chart)],
+                    &down,
+                    &up,
                     (self.model.sample.elapsed, self.history_seconds),
                     max,
                     view.theme,
-                    false,
                 );
             }
             line(
@@ -635,6 +684,85 @@ mod gradient_tests {
         ratatui::{Terminal, backend::TestBackend, style::Color},
         theme::BuiltinTheme,
     };
+
+    #[test]
+    fn network_history_colors_follow_height_without_recoloring_axes() {
+        let down = [(0.0, 100.0), (30.0, 100.0), (30.0, 0.0), (60.0, 0.0)];
+        let up = [(0.0, 50.0), (60.0, 50.0)];
+        let area = Rect::new(2, 1, 28, 7);
+        for color in [true, false] {
+            let theme = Theme::builtin(BuiltinTheme::Lavender, color);
+            let mut plain = Terminal::new(TestBackend::new(32, 9)).unwrap();
+            plain
+                .draw(|frame| {
+                    history(
+                        frame,
+                        area,
+                        &[(&down, Role::Accent), (&up, Role::Chart)],
+                        (60.0, 60.0),
+                        100.0,
+                        theme,
+                        false,
+                    )
+                })
+                .unwrap();
+            let mut shaded = Terminal::new(TestBackend::new(32, 9)).unwrap();
+            shaded
+                .draw(|frame| network_history(frame, area, &down, &up, (60.0, 60.0), 100.0, theme))
+                .unwrap();
+            let mut top_colors = Vec::new();
+            let mut bottom_colors = Vec::new();
+            let mut middle_colors = Vec::new();
+            for y in 0..9 {
+                for x in 0..32 {
+                    let before = &plain.backend().buffer()[(x, y)];
+                    let after = &shaded.backend().buffer()[(x, y)];
+                    assert_eq!(before.symbol(), after.symbol());
+                    assert_eq!(before.bg, after.bg);
+                    assert_eq!(before.modifier, after.modifier);
+                    if before
+                        .symbol()
+                        .chars()
+                        .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
+                    {
+                        match y {
+                            1 => top_colors.push(after.fg),
+                            3 => middle_colors.push(after.fg),
+                            5 => bottom_colors.push(after.fg),
+                            _ => {}
+                        }
+                        if !color {
+                            assert_eq!(after.fg, Color::Reset);
+                        }
+                    } else {
+                        assert_eq!(before.fg, after.fg);
+                    }
+                }
+            }
+            assert!(
+                !top_colors.is_empty() && !bottom_colors.is_empty() && !middle_colors.is_empty()
+            );
+            assert!(
+                top_colors
+                    .iter()
+                    .all(|c| *c == theme.style(Role::Warning).fg.unwrap_or(Color::Reset)),
+                "color={color}: {top_colors:?}, expected {:?}",
+                theme.style(Role::Warning).fg
+            );
+            assert!(
+                bottom_colors
+                    .iter()
+                    .all(|c| *c == theme.style(Role::Accent).fg.unwrap_or(Color::Reset))
+            );
+            if color {
+                assert!(
+                    middle_colors
+                        .iter()
+                        .all(|c| *c == Color::Rgb(155, 191, 204))
+                );
+            }
+        }
+    }
 
     #[test]
     fn gradient_meter_keeps_labels_separate_and_encodes_the_value_in_its_length() {
