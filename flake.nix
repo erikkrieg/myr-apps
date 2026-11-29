@@ -1,6 +1,6 @@
 {
   description = "Independent Myr system monitor";
-  inputs.myr.url = "git+ssh://git@github.com/erikkrieg/myr?ref=codex/theme-runtime";
+  inputs.myr.url = "git+ssh://git@github.com/erikkrieg/myr?ref=codex/theme-gradients";
   outputs = { myr, ... }:
     let
       systems = [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ];

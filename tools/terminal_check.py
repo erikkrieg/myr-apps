@@ -5,6 +5,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -58,7 +59,7 @@ class Screen(pyte.Screen):
 
 
 class Session:
-    def __init__(self, width=140, height=42, args=("--demo", "--no-config")):
+    def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None):
         self.master, self.slave = pty.openpty()
         self.original = termios.tcgetattr(self.slave)
         self.screen = Screen(width, height)
@@ -68,6 +69,7 @@ class Session:
         self.resize(width, height)
         env = dict(os.environ, TERM="xterm-256color")
         env.pop("NO_COLOR", None)
+        env.update(env_overrides or {})
         self.process = subprocess.Popen([str(ROOT / "target/debug/myr-monitor"), *args], stdin=self.slave, stdout=self.slave, stderr=self.slave, env=env, start_new_session=True)
         self.wait_for("NORMAL")
 
@@ -329,6 +331,49 @@ def check_themes():
     print("PASS: theme startup, floating preview, filter, mouse, cancellation, save/reopen, error recovery, retained state and live palette reload")
 
 
+def check_gradients(artifacts=None):
+    artifacts = Path(artifacts or tempfile.gettempdir())
+    blocks = set("█▏▎▍▌▋▊▉")
+
+    def ramp_colors(session):
+        return {cell.fg for row in session.screen.buffer.values() for cell in row.values()
+                if cell.data in blocks}
+
+    cases = [(name, width, False) for name in ("lavender", "paper") for width in (80, 120)]
+    cases += [("slate", 120, False), ("terminal", 120, False), ("paper", 120, True)]
+    with tempfile.TemporaryDirectory(prefix="myr-gradients-") as folder:
+        config = Path(folder) / "ui.myr"
+        for theme, width, monochrome in cases:
+            config.write_text(f"app {{theme:'{theme}'}}")
+            session = Session(width=width, height=36, args=("--demo", "--config", str(config)),
+                              env_overrides={"NO_COLOR": "1"} if monochrome else None)
+            try:
+                session.send(" ")
+                session.wait_for("PAUSED")
+                colors = ramp_colors(session)
+                assert colors, "Missing meter marks"
+                if monochrome:
+                    assert colors == {"default"}, colors
+                elif theme == "terminal":
+                    assert not any(re.fullmatch("[0-9a-f]{6}", color) for color in colors), colors
+                else:
+                    assert len(colors) >= 6, colors
+                name = f"myr-gradients-{'mono' if monochrome else theme}-{width}.png"
+                capture(session.screen, artifacts / name)
+                if theme == "lavender" and width == 120:
+                    session.send(":theme\r/paper")
+                    wait_background(session, "f5f1e9")
+                    assert ramp_colors(session) != colors
+                    session.send("\x1b")
+                    session.send("\x1b")
+                    wait_background(session, "181622")
+                    assert ramp_colors(session) == colors
+            finally:
+                session.close()
+    print("PASS: gradient ramps, theme preview/cancel, ANSI fallback and monochrome at 80/120 columns")
+
+
 if __name__ == "__main__":
     check()
     check_themes()
+    check_gradients()

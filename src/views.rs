@@ -4,7 +4,7 @@ use myr::ratatui::{
     layout::Rect,
     symbols::Marker,
     text::{Line, Span},
-    widgets::{Axis, Chart, Dataset, Gauge, GraphType, Paragraph},
+    widgets::{Axis, Chart, Dataset, GraphType, Paragraph},
 };
 use myr::{
     Widget,
@@ -12,7 +12,7 @@ use myr::{
     keys::{Action, Binding, CommandScope, Key},
     picker::{Item, Picker},
     table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
-    theme::{Role, Theme},
+    theme::{Role, Theme, ThemeColor},
     widget::{Event, Outcome, View},
 };
 
@@ -59,18 +59,50 @@ fn top(area: &mut Rect, height: u16) -> Rect {
     area.height -= n;
     result
 }
-fn meter(frame: &mut Frame, area: Rect, value: f64, label: String, theme: Theme, role: Role) {
-    if area.height == 0 {
+fn meter(
+    frame: &mut Frame,
+    area: Rect,
+    value: f64,
+    label: String,
+    theme: Theme,
+    colors: [ThemeColor; 2],
+) {
+    if area.is_empty() {
         return;
     }
-    frame.render_widget(
-        Gauge::default()
-            .gauge_style(theme.base_style().patch(theme.style(role)))
-            .ratio((value / 100.0).clamp(0.0, 1.0))
-            .label(label),
-        area,
+    let label = theme.line(label, Role::Text);
+    let label_width = (label.width().min(usize::from(area.width / 2))) as u16;
+    line(frame, Rect::new(area.x, area.y, label_width, 1), label);
+    let padding = (area.width - label_width).min(2);
+    let bar = Rect::new(
+        area.x + label_width + padding,
+        area.y,
+        area.width - label_width - padding,
+        1,
     );
+    let gradient = theme.gradient(colors[0], colors[1]);
+    let ratio = if value.is_finite() {
+        (value / 100.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let fill = ratio * f64::from(bar.width);
+    let blocks = ["─", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
+    for column in 0..bar.width {
+        let level = ((fill - f64::from(column)).clamp(0.0, 1.0) * 8.0).round() as usize;
+        let style = if level == 0 {
+            theme.style(Role::Muted)
+        } else {
+            theme
+                .base_style()
+                .fg(gradient.step(usize::from(column), usize::from(bar.width)))
+        };
+        frame.buffer_mut()[(bar.x + column, bar.y)]
+            .set_symbol(blocks[level])
+            .set_style(style);
+    }
 }
+
 fn history(
     frame: &mut Frame,
     area: Rect,
@@ -399,11 +431,7 @@ impl MetricWidget<'_> {
                     format!("{:02}  …", index + 1)
                 },
                 view.theme,
-                if *usage >= 80.0 {
-                    Role::Warning
-                } else {
-                    Role::Positive
-                },
+                [view.theme.palette().positive, view.theme.palette().warning],
             );
         }
         if area.height > 0 {
@@ -452,7 +480,7 @@ impl MetricWidget<'_> {
             value,
             format!("RAM {value:.1}%"),
             view.theme,
-            Role::Chart,
+            [view.theme.palette().chart, view.theme.palette().accent],
         );
         line(
             frame,
@@ -480,13 +508,23 @@ impl MetricWidget<'_> {
             frame,
             top(&mut area, 1),
             percent(s.swap_used, s.swap_total),
-            format!(
-                "Swap {} / {}",
-                bytes(s.swap_used as f64),
-                bytes(s.swap_total as f64)
-            ),
+            format!("Swap {:.1}%", percent(s.swap_used, s.swap_total)),
             view.theme,
-            Role::Warning,
+            [view.theme.palette().warning, view.theme.palette().negative],
+        );
+        line(
+            frame,
+            top(&mut area, 1),
+            view.theme
+                .line(format!("{} used", bytes(s.swap_used as f64)), Role::Muted),
+        );
+        line(
+            frame,
+            top(&mut area, 1),
+            view.theme.line(
+                format!("of {} swap", bytes(s.swap_total as f64)),
+                Role::Muted,
+            ),
         );
     }
     fn disks(&mut self, frame: &mut Frame, mut view: View) {
@@ -509,14 +547,24 @@ impl MetricWidget<'_> {
                 top(&mut view.area, 1),
                 percent(v.total.saturating_sub(v.available), v.total),
                 format!(
-                    "{} free of {}",
-                    bytes(v.available as f64),
-                    bytes(v.total as f64)
+                    "{:.1}% used",
+                    percent(v.total.saturating_sub(v.available), v.total)
                 ),
                 view.theme,
-                Role::Positive,
+                [view.theme.palette().positive, view.theme.palette().chart],
             );
-            top(&mut view.area, 1);
+            line(
+                frame,
+                top(&mut view.area, 1),
+                view.theme.line(
+                    format!(
+                        "{} free of {}",
+                        bytes(v.available as f64),
+                        bytes(v.total as f64)
+                    ),
+                    Role::Muted,
+                ),
+            );
         }
         self.views.disks.render(frame, view);
     }
@@ -577,5 +625,71 @@ impl MetricWidget<'_> {
             );
         }
         self.views.network.render(frame, view);
+    }
+}
+
+#[cfg(test)]
+mod gradient_tests {
+    use super::*;
+    use myr::{
+        ratatui::{Terminal, backend::TestBackend, style::Color},
+        theme::BuiltinTheme,
+    };
+
+    #[test]
+    fn gradient_meter_keeps_labels_separate_and_encodes_the_value_in_its_length() {
+        let theme = Theme::builtin(BuiltinTheme::Paper, true);
+        let mut terminal = Terminal::new(TestBackend::new(16, 1)).unwrap();
+        terminal
+            .draw(|frame| {
+                theme.background(frame, frame.area());
+                meter(
+                    frame,
+                    frame.area(),
+                    50.0,
+                    "load".into(),
+                    theme,
+                    [ThemeColor::Rgb(0, 0, 0), ThemeColor::Rgb(180, 90, 0)],
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 0)].symbol(), "l");
+        assert_eq!(buffer[(0, 0)].fg, Color::Rgb(41, 43, 56));
+        assert_eq!(buffer[(6, 0)].symbol(), "█");
+        assert_eq!(buffer[(6, 0)].fg, Color::Rgb(0, 0, 0));
+        assert_eq!(buffer[(10, 0)].symbol(), "█");
+        assert_eq!(buffer[(10, 0)].fg, Color::Rgb(80, 40, 0));
+        assert_eq!(buffer[(11, 0)].symbol(), "─");
+        assert_eq!(buffer[(15, 0)].symbol(), "─");
+    }
+
+    #[test]
+    fn gradient_meter_handles_narrow_areas_and_no_color() {
+        let theme = Theme::builtin(BuiltinTheme::Lavender, false);
+        for width in [1, 2, 3, 16] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
+            terminal
+                .draw(|frame| {
+                    theme.background(frame, frame.area());
+                    meter(
+                        frame,
+                        frame.area(),
+                        150.0,
+                        "load".into(),
+                        theme,
+                        [theme.palette().chart, theme.palette().accent],
+                    );
+                })
+                .unwrap();
+            assert!(
+                terminal
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .all(|cell| cell.fg == Color::Reset)
+            );
+        }
     }
 }
