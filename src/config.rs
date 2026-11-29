@@ -22,6 +22,14 @@ pub struct PanelSettings {
     pub show_history: bool,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TablePanelSettings {
+    pub show_history: bool,
+    pub filtering: bool,
+    pub sorting: bool,
+}
+
 pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>> {
     let mut panes = Vec::new();
     for (id, kind, minimum) in [
@@ -35,10 +43,18 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             id,
             kind,
             minimum,
-            widget: WidgetSettings::typed::<PanelSettings>(Options::object([(
-                "showHistory",
-                true.into(),
-            )])),
+            widget: if matches!(id, DISKS | NETWORK) {
+                WidgetSettings::typed::<TablePanelSettings>(Options::object([
+                    ("showHistory", true.into()),
+                    ("filtering", true.into()),
+                    ("sorting", true.into()),
+                ]))
+            } else {
+                WidgetSettings::typed::<PanelSettings>(Options::object([(
+                    "showHistory",
+                    true.into(),
+                )]))
+            },
             defaults: Default::default(),
         });
     }

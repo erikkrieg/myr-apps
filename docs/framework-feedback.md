@@ -1,6 +1,6 @@
 # Building a system monitor with Myr
 
-This is an independent consumer exercise: one screen with CPU, memory, disk, and network widgets. It uses Myr's public Git dependency without a path patch or changes to the framework.
+This is an independent consumer exercise: one screen with CPU, memory, disk, and network widgets. It uses Myr's public Git dependency without path patches. It now consumes the `codex/table-interactions` feature branch while the framework changes await integration.
 
 **Result:** the model boundary works well. Most integration effort went into connecting interaction components. The observations below are evidence from this app, not an approved feature plan.
 
@@ -23,22 +23,26 @@ This is an independent consumer exercise: one screen with CPU, memory, disk, and
 
 A command-only constructor could remove this scaffolding. The existing destination-aware API remains useful for apps with multiple screens.
 
-### Table composition is spread across several APIs
+### Resolved: table controls and event routing
 
-`TableSession` retains table interaction state, but the host still connects:
+The monitor now retains `TableWidget<String>` for disks and network. Myr owns
+filter controls, input placement, sort choices, keyboard/mouse interaction and
+contextual bindings. The app supplies `Table` columns and searchable `Item`s.
+`replace_items` retains interaction state as samples arrive, including a filter
+cancel snapshot refreshed against the latest devices.
 
-- filter controls and input placement;
-- an explicit `sort_binding` and a sort-choice dialog;
-- key dispatch, mouse selection, and overlay lifecycle;
-- `Table` rows and `Picker` items with matching identities.
+The app no longer constructs a sort overlay or paints its own filter and sort
+controls. It exposes `filtering` and `sorting` booleans for disk/network panes and
+maps those to `TableOptions`; columns remain app-defined. For example:
 
-I initially displayed a sort hint without registering its binding. The PTY check caught that application error; the monitor now registers the framework binding and has a regression test for it. A small composition example or helper that keeps controls, bindings, and actions together would make this mistake harder to introduce.
+```myr
+pane network { filtering: true, sorting: false }
+```
 
-### Escape needs host precedence
-
-`TableSession` consumes normal-mode Escape to clear selection marks. The host also uses Escape to close a floating pane. This app explicitly gives closing an unedited floating pane priority; active filter editing still gets Escape first.
-
-A documented event-routing recipe would help establish this precedence. It should preserve the distinction between application navigation and widget input.
+`PaneHost::route_event` gives widgets first refusal outside Pane mode and handles
+unconsumed navigation. Escape cancels a filter, sort chooser or selection before
+closing a floating pane. The monitor also uses the existing command widget
+adapter and keeps CPU scrolling in its custom widget.
 
 ### Key validation needs both pane and widget kind
 
@@ -54,11 +58,11 @@ Typed numeric settings work, but their Rust defaults use `Options::new(Value::Nu
 
 The monitor validates one-screen composition, custom drawing, tables, live updates, and configuration. It does not establish anything about large screen catalogs, editable domain models, or persisted sessions.
 
-The app implements its own lightweight error view and sampling policy. Those are application choices, not evidence that Myr lacks a logs pane or background-work facilities. Likewise, exposing only `showHistory` for these widgets is deliberate; it does not constrain arbitrary app-defined settings.
+The app implements its own lightweight error view and sampling policy. Those are application choices, not evidence that Myr lacks a logs pane or background-work facilities. The app chooses which widget settings to expose; using a framework table does not expose its column schema automatically.
 
 ## Validation
 
 - Rust tests cover rate calculations and counter resets, bounded history, numeric sorting, filter retention, configuration validation, hidden-pane retention, help, and command dispatch.
 - PTY checks exercise the compiled binary with synthetic metrics, followed by a brief live sampling check on Apple Silicon macOS.
 - The screenshot is rendered from terminal cells produced by the binary. Live machine details are not saved in it.
-- Myr's own source and checkout are unchanged. Other operating systems have not been tested.
+- Myr composition and routing have focused framework coverage; this app validates them through a Git dependency. Other operating systems have not been tested.

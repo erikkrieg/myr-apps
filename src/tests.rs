@@ -34,12 +34,15 @@ fn responsive_layout_and_hidden_pane_keep_the_same_view() {
     render(&mut app, 50, 20);
     key(&mut app, KeyCode::Char('n'));
     assert_eq!(app.access.floating(), Some(NETWORK));
-    let selected = app.views.network.picker.rows.current().cloned();
+    let selected = app.views.network.session.picker.rows.current().cloned();
     assert!(render(&mut app, 50, 20).contains("network"));
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.access.floating(), None);
     render(&mut app, 160, 48);
-    assert_eq!(selected, app.views.network.picker.rows.current().cloned());
+    assert_eq!(
+        selected,
+        app.views.network.session.picker.rows.current().cloned()
+    );
 }
 #[test]
 fn filter_survives_new_samples_and_cancel_restores_selection() {
@@ -52,12 +55,21 @@ fn filter_survives_new_samples_and_cancel_restores_selection() {
     }
     assert_eq!(app.context().mode, Mode::Filter);
     app.views.update(&metrics::synthetic(61, 61.0), app.theme);
-    assert_eq!(app.views.network.picker.query.value(), "en1");
-    assert_eq!(app.views.network.picker.rows.ids(), &["en1".to_string()]);
-    key(&mut app, KeyCode::Esc);
-    assert_eq!(app.views.network.picker.query.value(), "");
+    assert_eq!(app.views.network.session.picker.query.value(), "en1");
     assert_eq!(
-        app.views.network.picker.rows.current().map(String::as_str),
+        app.views.network.session.picker.rows.ids(),
+        &["en1".to_string()]
+    );
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.views.network.session.picker.query.value(), "");
+    assert_eq!(
+        app.views
+            .network
+            .session
+            .picker
+            .rows
+            .current()
+            .map(String::as_str),
         Some("en0")
     );
 }
@@ -93,7 +105,12 @@ fn cpu_history_does_not_depend_on_widget_visibility() {
 fn config_changes_validate_and_preserve_selection_and_history() {
     let mut app = App::new(true, None, false).unwrap();
     render(&mut app, 120, 40);
-    app.views.network.picker.rows.select(&"en1".to_owned());
+    app.views
+        .network
+        .session
+        .picker
+        .rows
+        .select(&"en1".to_owned());
     let doc = layout::parse("test.myr", "app { intervalMs: 1500, historySeconds: 30 } pane cpu { title: 'processor', showHistory: false }").unwrap();
     let configuration = app.definition.resolve(&doc.overrides).unwrap();
     app.apply_config(configuration).unwrap();
@@ -102,7 +119,13 @@ fn config_changes_validate_and_preserve_selection_and_history() {
     assert_eq!(app.settings.interval_ms, 1500);
     assert_eq!(app.model.cpu_history.len(), 60);
     assert_eq!(
-        app.views.network.picker.rows.current().map(String::as_str),
+        app.views
+            .network
+            .session
+            .picker
+            .rows
+            .current()
+            .map(String::as_str),
         Some("en1")
     );
     let invalid = layout::parse("bad.myr", "app { intervalMs: 1 }").unwrap();
@@ -118,11 +141,17 @@ fn throughput_sort_is_numeric_and_cursor_tracks_identity() {
     sample.network[2].down = Some(1000.0);
     app.views.update(&sample, app.theme);
     assert_eq!(
-        app.views.network.picker.rows.ids(),
+        app.views.network.session.picker.rows.ids(),
         &["en1", "utun0", "en0"]
     );
     assert_eq!(
-        app.views.network.picker.rows.current().map(String::as_str),
+        app.views
+            .network
+            .session
+            .picker
+            .rows
+            .current()
+            .map(String::as_str),
         Some("en0")
     );
 }
@@ -133,13 +162,13 @@ fn sort_picker_binding_changes_the_actual_order() {
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('s'));
-    assert!(matches!(app.overlay, Some(Overlay::Sort { .. })));
+    assert!(app.views.network.sort_is_open());
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('k'));
     key(&mut app, KeyCode::Enter);
-    assert!(app.overlay.is_none());
+    assert!(!app.views.network.sort_is_open());
     assert_eq!(
-        app.views.network.picker.rows.ids(),
+        app.views.network.session.picker.rows.ids(),
         &["utun0", "en1", "en0"]
     );
 }
@@ -203,4 +232,63 @@ fn command_adapter_handles_paste_navigation_and_escape() {
     key(&mut app, KeyCode::Esc);
     assert!(!app.quit);
     assert!(app.overlay.is_none());
+}
+
+#[test]
+fn floating_table_handles_cancel_before_close_and_keeps_sort_state() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 50, 20);
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('/'));
+    app.event(Event::Paste("en1".into()));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.access.floating(), Some(NETWORK));
+    assert_eq!(app.views.network.session.picker.query.value(), "");
+    key(&mut app, KeyCode::Char('s'));
+    app.views.update(&metrics::synthetic(61, 61.0), app.theme);
+    assert!(app.views.network.sort_is_open());
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.access.floating(), Some(NETWORK));
+    key(&mut app, KeyCode::Char('p'));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.access.floating(), Some(NETWORK));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.access.floating(), None);
+}
+
+#[test]
+fn disabled_table_settings_remove_controls_and_contextual_actions() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('?'));
+    let help = render(&mut app, 120, 40);
+    assert!(help.contains("Sort by column"));
+    assert!(help.contains("Filter rows"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('/'));
+    app.event(Event::Paste("en1".into()));
+    let doc = layout::parse(
+        "test.myr",
+        "pane network { filtering: false, sorting: false }",
+    )
+    .unwrap();
+    app.apply_config(app.definition.resolve(&doc.overrides).unwrap())
+        .unwrap();
+    assert_eq!(app.views.network.session.picker.query.value(), "");
+    assert_eq!(app.context().mode, Mode::Normal);
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Char('s'));
+    assert!(!app.views.network.is_editing());
+    key(&mut app, KeyCode::Char('?'));
+    let help = render(&mut app, 120, 40);
+    assert!(!help.contains("Sort by column"));
+    assert!(!help.contains("Filter rows"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('d'));
+    key(&mut app, KeyCode::Char('s'));
+    assert!(app.views.disks.sort_is_open());
+    let cpu = layout::parse("test.myr", "pane cpu { sorting: false }").unwrap();
+    assert!(app.definition.resolve(&cpu.overrides).is_err());
 }

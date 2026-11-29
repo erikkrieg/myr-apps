@@ -195,6 +195,15 @@ def check():
         session.read(0.3)
         session.send("n")
         session.wait_for("network")
+        session.send("/")
+        session.wait_for("FILTER")
+        session.send("\x1b")
+        assert "network" in session.text(), "Filter cancel closed the pane"
+        session.send("s")
+        session.wait_for("sort")
+        capture(session.screen, Path(tempfile.gettempdir()) / "myr-monitor-sort.png")
+        session.send("\x1b")
+        assert "network" in session.text(), "Sort cancel closed the pane"
         session.send("\x1b")
         assert "network" not in session.text(), "Hidden pane failed to close"
         session.resize(140, 42)

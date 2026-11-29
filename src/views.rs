@@ -10,10 +10,9 @@ use myr::ratatui::{
 use myr::{
     Widget,
     focus::PaneId,
-    input_area::{InputArea, InputPlacement},
     keys::Action,
     picker::{Item, Picker},
-    table::{Column, Direction, Table, TableSession},
+    table::{Column, Direction, Table, TableSession, TableWidget},
     theme::{Role, Theme},
     widget::{Event, Outcome, View},
 };
@@ -128,37 +127,35 @@ fn history(
 
 pub struct Views {
     pub core_offset: usize,
-    pub disks: TableSession<String>,
-    pub network: TableSession<String>,
+    pub disks: TableWidget<String>,
+    pub network: TableWidget<String>,
 }
 impl Views {
     pub fn new(sample: &Sample, theme: Theme) -> Self {
         Self {
             core_offset: 0,
-            disks: session(disk_table(sample, theme), disk_items(sample)),
-            network: session(network_table(sample, theme), network_items(sample)),
+            disks: session(disk_table(sample, theme), disk_items(sample))
+                .with_empty_message("No mounted volumes reported"),
+            network: session(network_table(sample, theme), network_items(sample))
+                .with_empty_message("No non-loopback interfaces reported"),
         }
     }
     pub fn update(&mut self, sample: &Sample, theme: Theme) {
-        replace(
-            &mut self.disks,
-            disk_table(sample, theme),
-            disk_items(sample),
-        );
-        replace(
-            &mut self.network,
-            network_table(sample, theme),
-            network_items(sample),
-        );
+        self.disks
+            .replace_items(disk_table(sample, theme), disk_items(sample))
+            .expect("Stable device columns");
+        self.network
+            .replace_items(network_table(sample, theme), network_items(sample))
+            .expect("Stable device columns");
     }
-    pub fn table(&self, id: PaneId) -> Option<&TableSession<String>> {
+    pub fn table(&self, id: PaneId) -> Option<&TableWidget<String>> {
         match id {
             DISKS => Some(&self.disks),
             NETWORK => Some(&self.network),
             _ => None,
         }
     }
-    pub fn table_mut(&mut self, id: PaneId) -> Option<&mut TableSession<String>> {
+    pub fn table_mut(&mut self, id: PaneId) -> Option<&mut TableWidget<String>> {
         match id {
             DISKS => Some(&mut self.disks),
             NETWORK => Some(&mut self.network),
@@ -166,18 +163,11 @@ impl Views {
         }
     }
 }
-fn session(table: Table<String>, items: Vec<Item<String>>) -> TableSession<String> {
-    TableSession::new(table, Picker::new(items).expect("Unique device identities"))
-        .expect("Matching table and picker")
-}
-fn replace(session: &mut TableSession<String>, table: Table<String>, items: Vec<Item<String>>) {
-    let mut picker = Picker::new(items).expect("Unique device identities");
-    picker.query = session.picker.query.clone();
-    picker.refresh();
-    let visible = picker.rows.ids().to_vec();
-    session
-        .replace(table, picker, visible)
-        .expect("Stable device columns");
+fn session(table: Table<String>, items: Vec<Item<String>>) -> TableWidget<String> {
+    TableWidget::new(
+        TableSession::new(table, Picker::new(items).expect("Unique device identities"))
+            .expect("Matching table and picker"),
+    )
 }
 fn disk_items(sample: &Sample) -> Vec<Item<String>> {
     sample
@@ -454,7 +444,7 @@ impl MetricWidget<'_> {
         );
     }
     fn disks(&mut self, frame: &mut Frame, mut view: View) {
-        if let Some(selected) = self.views.disks.picker.rows.current()
+        if let Some(selected) = self.views.disks.session.picker.rows.current()
             && let Some(v) = self
                 .model
                 .sample
@@ -481,15 +471,10 @@ impl MetricWidget<'_> {
             );
             top(&mut view.area, 1);
         }
-        render_table(
-            frame,
-            view,
-            &mut self.views.disks,
-            "No mounted volumes reported",
-        );
+        self.views.disks.render(frame, view);
     }
     fn network(&mut self, frame: &mut Frame, mut view: View) {
-        if let Some(selected) = self.views.network.picker.rows.current()
+        if let Some(selected) = self.views.network.session.picker.rows.current()
             && let Some(v) = self
                 .model
                 .sample
@@ -541,62 +526,6 @@ impl MetricWidget<'_> {
                 ),
             );
         }
-        render_table(
-            frame,
-            view,
-            &mut self.views.network,
-            "No non-loopback interfaces reported",
-        );
-    }
-}
-fn render_table(
-    frame: &mut Frame,
-    mut view: View,
-    session: &mut TableSession<String>,
-    empty: &str,
-) {
-    let filter = session.filter.as_ref().map(|_| {
-        InputArea::new(
-            InputPlacement::bottom_border(),
-            view.outer,
-            view.area,
-            view.bordered,
-            frame.area(),
-        )
-    });
-    if let Some(input) = &filter {
-        view.area = input.body;
-    }
-    let query = session.picker.query.value();
-    let sort = session.table.sort_label(session.sort).unwrap_or_default();
-    line(
-        frame,
-        top(&mut view.area, 1),
-        view.theme.hint_line(&[
-            (
-                "/",
-                &format!("Filter: {}", if query.is_empty() { "—" } else { query }),
-            ),
-            ("s", &format!("Sort: {sort}")),
-        ]),
-    );
-    if session.picker.rows.ids().is_empty() {
-        line(
-            frame,
-            view.area,
-            view.theme.line(
-                if query.is_empty() {
-                    empty
-                } else {
-                    "No matching devices"
-                },
-                Role::Muted,
-            ),
-        );
-    } else {
-        session.render(frame, view);
-    }
-    if let (Some(area), Some(filter)) = (filter, &session.filter) {
-        area.render(frame, &filter.input, "/ ", view.focused, view.theme);
+        self.views.network.render(frame, view);
     }
 }

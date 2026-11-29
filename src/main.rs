@@ -2,7 +2,7 @@ mod config;
 mod metrics;
 mod views;
 
-use config::{PanelSettings, Settings};
+use config::{PanelSettings, Settings, TablePanelSettings};
 use metrics::{Control, Model, Sampler};
 use myr::crossterm::event::{
     Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
@@ -18,7 +18,7 @@ use myr::{
     Widget,
     choice::{ChoiceDialog, ChoiceResult},
     commands::{Command, Commands},
-    focus::{Context, Direction, Focus, Mode, PaneId},
+    focus::{Context, Focus, Mode, PaneId},
     help::{Help, HelpPane},
     interaction::{CommandDialog, CommandResult},
     keys::{
@@ -30,9 +30,8 @@ use myr::{
     },
     pane::{self, Pane, PaneHost, Placement, Presentation},
     pane_hotkeys::PaneMetadata,
-    picker::{Item, Picker},
     screen::{Destination, Route, ScreenCatalog, ScreenDefinition, ScreenId},
-    table::{Column, Sort, Table},
+    table::TableOptions,
     terminal::{self, Application},
     theme::{Role, Theme},
     widget::Event as WidgetEvent,
@@ -74,11 +73,6 @@ impl ScreenCatalog for CommandsOnly {
 enum Overlay {
     Commands(Box<CommandDialog<MonitorRoute>>),
     Panes(Box<ChoiceDialog<PaneId>>),
-    Sort {
-        pane: PaneId,
-        dialog: Box<ChoiceDialog<usize>>,
-        sorts: Vec<Sort>,
-    },
     Error,
 }
 struct App {
@@ -137,16 +131,17 @@ impl App {
         let views = Views::new(&model.sample, theme);
         let mut bindings = Keymap::standard();
         bindings.retain(|b| {
-            !matches!(
-                b.action,
-                Action::Toggle
-                    | Action::Visual
-                    | Action::Insert
-                    | Action::Parent
-                    | Action::Back
-                    | Action::Forward
-                    | Action::Accept
-            )
+            b.kind != Some(myr::focus::Kind::Rows)
+                && !matches!(
+                    b.action,
+                    Action::Toggle
+                        | Action::Visual
+                        | Action::Insert
+                        | Action::Parent
+                        | Action::Back
+                        | Action::Forward
+                        | Action::Accept
+                )
         });
         for (id, key, title) in [
             (CPU, 'c', "Focus cpu"),
@@ -180,10 +175,6 @@ impl App {
                     .command_scope(CommandScope::Pane),
             );
         }
-        bindings.extend([
-            myr::table::sort_binding(DISKS),
-            myr::table::sort_binding(NETWORK),
-        ]);
         let keymap = Keymap::with_options(
             bindings,
             KeymapOptions {
@@ -240,6 +231,7 @@ impl App {
             error: initial_error,
             quit: false,
         };
+        app.configure_tables();
         app.update_help();
         Ok(app)
     }
@@ -282,7 +274,22 @@ impl App {
         commands
     }
     fn update_help(&mut self) {
-        let bindings: Vec<_> = self.keymap.active(self.context()).collect();
+        let context = self.context();
+        let widget_bindings = if let Some(table) = self.views.table(context.pane) {
+            table.bindings(context.pane)
+        } else {
+            Vec::new()
+        };
+        let bindings: Vec<_> = self
+            .keymap
+            .active(context)
+            .filter(|binding| {
+                !widget_bindings
+                    .iter()
+                    .any(|b| b.matches(context) && b.keys == binding.keys)
+            })
+            .chain(widget_bindings.iter().filter(|b| b.matches(context)))
+            .collect();
         let groups = [
             ("Focused pane", CommandScope::Pane),
             ("Screen", CommandScope::Screen),
@@ -322,6 +329,22 @@ impl App {
         );
         self.keys.reset();
     }
+    fn configure_tables(&mut self) {
+        for id in [DISKS, NETWORK] {
+            let Some(settings) = self
+                .screen
+                .pane(id)
+                .and_then(|pane| pane.widget.get::<TablePanelSettings>())
+            else {
+                continue;
+            };
+            self.views.table_mut(id).unwrap().configure(&TableOptions {
+                filtering: settings.filtering,
+                sorting: settings.sorting,
+                ..Default::default()
+            });
+        }
+    }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
         let screen = configuration
             .screen(self.screen.name())
@@ -337,6 +360,7 @@ impl App {
         self.focus = focus;
         self.screen = screen;
         self.settings = settings;
+        self.configure_tables();
         if let Some(sampler) = &self.sampler {
             sampler.send(Control::Interval(Duration::from_millis(
                 settings.interval_ms,
@@ -346,6 +370,9 @@ impl App {
         Ok(())
     }
     fn action(&mut self, action: Action) {
+        if self.access.navigate(&mut self.focus, action) {
+            return;
+        }
         match action {
             Action::Custom("quit") => self.quit = true,
             Action::Custom("pause") => {
@@ -355,41 +382,6 @@ impl App {
                 }
             }
             Action::FocusPane(id) => self.focus_pane(id),
-            Action::PaneMode => {
-                self.access.focus_mut(&mut self.focus).set_mode(Mode::Pane);
-            }
-            Action::NormalMode => {
-                self.access
-                    .focus_mut(&mut self.focus)
-                    .set_mode(Mode::Normal);
-            }
-            Action::FocusNext => self.access.focus_mut(&mut self.focus).cycle(false),
-            Action::FocusPrevious => self.access.focus_mut(&mut self.focus).cycle(true),
-            Action::FocusLeft => self
-                .access
-                .focus_mut(&mut self.focus)
-                .move_to(Direction::Left),
-            Action::FocusRight => self
-                .access
-                .focus_mut(&mut self.focus)
-                .move_to(Direction::Right),
-            Action::FocusUp => self
-                .access
-                .focus_mut(&mut self.focus)
-                .move_to(Direction::Up),
-            Action::FocusDown => self
-                .access
-                .focus_mut(&mut self.focus)
-                .move_to(Direction::Down),
-            Action::Escape => {
-                if self.context().mode != Mode::Normal {
-                    self.access
-                        .focus_mut(&mut self.focus)
-                        .set_mode(Mode::Normal);
-                } else {
-                    self.access.close(&mut self.focus);
-                }
-            }
             Action::Help => self.focus_pane(HELP),
             Action::Commands => {
                 self.overlay = Some(Overlay::Commands(Box::new(
@@ -441,37 +433,6 @@ impl App {
                     }
                 }
             }
-            Action::Sort => {
-                if let Some(session) = self.views.table(self.active()) {
-                    let choices = session.table.sort_choices();
-                    let items = choices
-                        .iter()
-                        .enumerate()
-                        .map(|(i, choice)| Item::new(i, &choice.label, ""))
-                        .collect();
-                    let mut picker = Picker::new(items).unwrap();
-                    if let Some(index) = choices.iter().position(|c| Some(c.sort) == session.sort) {
-                        picker.rows.select(&index);
-                    }
-                    let rows = choices
-                        .iter()
-                        .enumerate()
-                        .map(|(i, c)| (i, c.label.clone()))
-                        .collect();
-                    let table = Table::new(
-                        vec![Column::text("", |s: &String| s.clone().into()).unsortable()],
-                        rows,
-                        None,
-                    )
-                    .unwrap()
-                    .without_header();
-                    self.overlay = Some(Overlay::Sort {
-                        pane: self.active(),
-                        dialog: Box::new(ChoiceDialog::new(PaneId("sort"), "sort", picker, table)),
-                        sorts: choices.iter().map(|c| c.sort).collect(),
-                    });
-                }
-            }
             _ => (),
         }
     }
@@ -513,12 +474,22 @@ impl App {
         if !settings.border.value {
             pane = pane.borderless();
         }
-        let panel = *settings.widget.get::<PanelSettings>().unwrap();
+        let show_history = settings
+            .widget
+            .get::<PanelSettings>()
+            .map(|s| s.show_history)
+            .or_else(|| {
+                settings
+                    .widget
+                    .get::<TablePanelSettings>()
+                    .map(|s| s.show_history)
+            })
+            .unwrap();
         pane.with_widget(MetricWidget {
             id,
             model: &self.model,
             views: &mut self.views,
-            show_history: panel.show_history,
+            show_history,
             history_seconds: self.settings.history_seconds as f64,
         })
         .draw(frame, area, self.theme);
@@ -526,20 +497,31 @@ impl App {
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let id = self.active();
         if id == HELP {
-            return !matches!(
-                self.help.event(event, Instant::now()),
-                myr::widget::Outcome::Ignored
-            );
+            let outcome =
+                self.access
+                    .route_event(&mut self.focus, &mut self.help, event, Instant::now());
+            return match outcome {
+                myr::widget::Outcome::Message(action) => {
+                    self.action(action);
+                    true
+                }
+                myr::widget::Outcome::Handled => true,
+                myr::widget::Outcome::Ignored => false,
+            };
         }
         !matches!(
-            MetricWidget {
-                id,
-                model: &self.model,
-                views: &mut self.views,
-                show_history: true,
-                history_seconds: self.settings.history_seconds as f64,
-            }
-            .event(event, Instant::now()),
+            self.access.route_event(
+                &mut self.focus,
+                &mut MetricWidget {
+                    id,
+                    model: &self.model,
+                    views: &mut self.views,
+                    show_history: true,
+                    history_seconds: self.settings.history_seconds as f64,
+                },
+                event,
+                Instant::now()
+            ),
             myr::widget::Outcome::Ignored
         )
     }
@@ -580,23 +562,6 @@ impl App {
                     ChoiceResult::Accept(id) => {
                         keep = false;
                         self.focus_pane(id);
-                    }
-                    ChoiceResult::Close => keep = false,
-                    _ => (),
-                }
-            }
-            Overlay::Sort {
-                pane,
-                dialog,
-                sorts,
-            } => {
-                let result = choice_key(&mut self.keys, &self.keymap, dialog, key);
-                match result {
-                    ChoiceResult::Accept(index) => {
-                        if let Some(table) = self.views.table_mut(*pane) {
-                            self.error = table.set_sort(sorts[index]).err().map(str::to_string);
-                        }
-                        keep = false;
                     }
                     ChoiceResult::Close => keep = false,
                     _ => (),
@@ -752,7 +717,6 @@ impl Application for App {
             match overlay {
                 Overlay::Commands(dialog) => dialog.render(frame, rect, self.theme),
                 Overlay::Panes(dialog) => dialog.render(frame, rect, self.theme),
-                Overlay::Sort { dialog, .. } => dialog.render(frame, rect, self.theme),
                 Overlay::Error => {
                     let inner = Pane::new("errors")
                         .focused(true)
@@ -780,6 +744,9 @@ impl Application for App {
                     self.overlay_key(key);
                     return true;
                 }
+                if self.widget_event(WidgetEvent::Key(key)) {
+                    return true;
+                }
                 let context = self.context();
                 if context.mode.is_text() && key.code == KeyCode::Enter {
                     self.widget_event(WidgetEvent::Action(Action::Accept, 1));
@@ -788,12 +755,7 @@ impl Application for App {
                 let dispatch = self.keys.feed(&self.keymap, context, key, Instant::now());
                 match dispatch {
                     Dispatch::Action(action, count) => {
-                        if context.mode == Mode::Pane
-                            || (action == Action::Escape
-                                && context.mode == Mode::Normal
-                                && self.access.floating().is_some())
-                            || !self.widget_event(WidgetEvent::Action(action, count.unwrap_or(1)))
-                        {
+                        if !self.widget_event(WidgetEvent::Action(action, count.unwrap_or(1))) {
                             self.action(action);
                         }
                     }
@@ -808,8 +770,6 @@ impl Application for App {
                     return true;
                 }
                 if let Some(Overlay::Panes(dialog)) = &mut self.overlay {
-                    dialog.paste(&text);
-                } else if let Some(Overlay::Sort { dialog, .. }) = &mut self.overlay {
                     dialog.paste(&text);
                 } else if self.overlay.is_none() {
                     self.widget_event(WidgetEvent::Paste(text));
@@ -830,7 +790,6 @@ impl Application for App {
                     match overlay {
                         Overlay::Commands(_) => unreachable!("CommandView handles input"),
                         Overlay::Panes(dialog) => choice_mouse(dialog, mouse),
-                        Overlay::Sort { dialog, .. } => choice_mouse(dialog, mouse),
                         Overlay::Error => (),
                     }
                     return true;

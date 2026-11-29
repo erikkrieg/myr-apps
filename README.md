@@ -49,7 +49,7 @@ With Rust 1.90 or newer already installed, the same Cargo commands work without 
 | `:` | Commands, including `panes`, `pause`, and `errors` |
 | `q` or `:q!` | Quit |
 
-Click a pane to focus it. On smaller terminals, use its letter or `:panes` to open an omitted pane as a floating pane; `Esc` closes it. Its filter and selected device survive resizing.
+Click a pane to focus it. On smaller terminals, use its letter or `:panes` to open an omitted pane as a floating pane; `Esc` closes it. Its filter and selected device survive resizing. Escape cancels active filtering or sorting before closing the pane.
 
 ## Configure
 
@@ -76,6 +76,8 @@ Grids use equal cells and repeated pane names for spans. Supplying a screen layo
 | --- | --- | --- |
 | `app.intervalMs` | `1000` | `500`–`10000` milliseconds |
 | `app.historySeconds` | `60` | `10`–`300` seconds |
+| Disk/network `filtering` | `true` | Show filter controls and enable `/` |
+| Disk/network `sorting` | `true` | Show sort controls and enable `s`; preserves the current order when disabled |
 | `pane.showHistory` | `true` | Show the CPU, memory, or network history chart |
 | Pane `title`, `border`, `floating` | [Built-in configuration](src/app.myr) | Myr pane presentation settings |
 
