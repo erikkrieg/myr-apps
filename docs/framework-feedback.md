@@ -28,6 +28,7 @@ This is an independent consumer exercise: one screen with CPU, memory, disk, and
 | Repeating host/widget mode precedence | `context_for` and `active_for` share the dispatch rule. A local borrowed `Content` adapter selects the concrete widget and maps its messages. |
 | Downcasting settings during rendering and configuring tables separately | Display/table schemas decode to the metric widget's settings contract; `ResolvedSettings::configure` applies presentation changes to retained views. |
 | Reconstructing the palette after successful commands | `CommandDialog::reset_input` clears the draft while retaining commands and presentation. |
+| Filtering the complete default keymap with a list of unsupported actions | `Keymap::defaults` selects common controls and pane navigation; widgets contribute their own interaction. |
 
 The monitor retains `TableWidget<String>` for disks and network. Myr owns filter
 controls, input placement, sort choices, keyboard/mouse interaction and contextual

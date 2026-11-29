@@ -2,8 +2,7 @@ use crate::views::*;
 use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
-    focus::Kind,
-    keys::{Action, Key, Keymap, KeymapOptions},
+    keys::{Action, DefaultBindings, Key, Keymap},
     layout, pane,
 };
 
@@ -47,27 +46,7 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
 }
 
 pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
-    let bindings = Keymap::standard()
-        .into_iter()
-        .filter(|b| {
-            b.kind != Some(Kind::Rows)
-                && !matches!(
-                    b.action,
-                    Action::Toggle
-                        | Action::Visual
-                        | Action::Insert
-                        | Action::Parent
-                        | Action::Back
-                        | Action::Forward
-                        | Action::Accept
-                )
-        })
-        .chain(actions.bindings())
-        .collect();
-    Keymap::with_options(
-        bindings,
-        KeymapOptions {
-            counted_motions: false,
-        },
-    )
+    let mut bindings = Keymap::defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation]);
+    bindings.extend(actions.bindings());
+    Keymap::new(bindings)
 }

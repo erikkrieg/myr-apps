@@ -520,3 +520,56 @@ fn successful_commands_clear_the_query_for_the_next_invocation() {
         assert_eq!(app.active(), CPU);
     }
 }
+
+#[test]
+fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 140, 42);
+    assert_eq!(app.active(), CPU);
+    key(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.context().mode, Mode::Pane);
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.active(), MEMORY);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.context().mode, Mode::Normal);
+    for action in [
+        Action::Down,
+        Action::Filter,
+        Action::Sort,
+        Action::Accept,
+        Action::Insert,
+        Action::Parent,
+        Action::Back,
+        Action::Forward,
+        Action::Toggle,
+        Action::Visual,
+    ] {
+        assert!(
+            !app.current_actions()
+                .entries
+                .iter()
+                .any(|entry| entry.action == action),
+            "unexpected action: {action:?}"
+        );
+    }
+    key(&mut app, KeyCode::Tab);
+    assert_ne!(app.active(), MEMORY);
+    app.event(Event::Key(KeyEvent::new(
+        KeyCode::BackTab,
+        KeyModifiers::SHIFT,
+    )));
+    assert_eq!(app.active(), MEMORY);
+    key(&mut app, KeyCode::Char(' '));
+    assert!(app.paused);
+    key(&mut app, KeyCode::Char(' '));
+    assert!(!app.paused);
+    key(&mut app, KeyCode::Char('n'));
+    for action in [Action::Down, Action::Filter, Action::Sort] {
+        assert!(
+            app.current_actions()
+                .entries
+                .iter()
+                .any(|entry| entry.action == action)
+        );
+    }
+}
