@@ -292,3 +292,22 @@ fn disabled_table_settings_remove_controls_and_contextual_actions() {
     let cpu = layout::parse("test.myr", "pane cpu { sorting: false }").unwrap();
     assert!(app.definition.resolve(&cpu.overrides).is_err());
 }
+
+#[test]
+fn pane_chooser_uses_widget_filter_and_selection() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 100, 35);
+    app.action(Action::Custom("panes"));
+    key(&mut app, KeyCode::Char('/'));
+    app.event(Event::Paste("network".into()));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), NETWORK);
+    assert!(app.overlay.is_none());
+    app.action(Action::Custom("panes"));
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(app.overlay, Some(Overlay::Panes(_))));
+    key(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+}

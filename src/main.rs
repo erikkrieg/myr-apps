@@ -544,74 +544,30 @@ impl App {
         }
         true
     }
-    fn overlay_key(&mut self, key: myr::crossterm::event::KeyEvent) {
-        let Some(mut overlay) = self.overlay.take() else {
-            return;
+    fn overlay_event(&mut self, event: WidgetEvent) -> bool {
+        let Some(overlay) = &mut self.overlay else {
+            return false;
         };
-        let mut keep = true;
-        match &mut overlay {
-            Overlay::Commands(_) => unreachable!("CommandView handles input"),
+        match overlay {
+            Overlay::Commands(_) => return false,
             Overlay::Error => {
-                if key.code == KeyCode::Esc {
-                    keep = false;
+                if matches!(event, WidgetEvent::Key(key) if key.code == KeyCode::Esc) {
+                    self.overlay = None;
                 }
             }
-            Overlay::Panes(dialog) => {
-                let result = choice_key(&mut self.keys, &self.keymap, dialog, key);
-                match result {
-                    ChoiceResult::Accept(id) => {
-                        keep = false;
-                        self.focus_pane(id);
-                    }
-                    ChoiceResult::Close => keep = false,
-                    _ => (),
+            Overlay::Panes(dialog) => match dialog.event(event, Instant::now()).message() {
+                Some(ChoiceResult::Accept(id)) => {
+                    self.overlay = None;
+                    self.focus_pane(id);
                 }
-            }
+                Some(ChoiceResult::Close) => self.overlay = None,
+                _ => (),
+            },
         }
-        if keep {
-            self.overlay = Some(overlay);
-        }
+        true
     }
 }
-fn choice_mouse<Id: Clone + Ord>(
-    dialog: &mut ChoiceDialog<Id>,
-    mouse: myr::crossterm::event::MouseEvent,
-) {
-    match mouse.kind {
-        MouseEventKind::Down(MouseButton::Left) => {
-            dialog.focus_at(Position::new(mouse.column, mouse.row));
-        }
-        MouseEventKind::ScrollDown => {
-            dialog.picker.rows.scroll(3);
-        }
-        MouseEventKind::ScrollUp => {
-            dialog.picker.rows.scroll(-3);
-        }
-        _ => (),
-    }
-}
-fn choice_key<Id: Clone + Ord>(
-    keys: &mut Keys,
-    keymap: &Keymap,
-    dialog: &mut ChoiceDialog<Id>,
-    key: myr::crossterm::event::KeyEvent,
-) -> ChoiceResult<Id> {
-    if key.code == KeyCode::Enter {
-        return dialog.action(Action::Accept);
-    }
-    if key.code == KeyCode::Char('/') && dialog.context().mode == Mode::Normal {
-        dialog.begin_filter();
-        return ChoiceResult::None;
-    }
-    match keys.feed(keymap, dialog.context(), key, Instant::now()) {
-        Dispatch::Action(a, _) => dialog.action(a),
-        Dispatch::Text(key) => {
-            dialog.text(key);
-            ChoiceResult::None
-        }
-        _ => ChoiceResult::None,
-    }
-}
+
 impl Application for App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
@@ -740,8 +696,7 @@ impl Application for App {
                 if self.command_event(WidgetEvent::Key(key)) {
                     return true;
                 }
-                if self.overlay.is_some() {
-                    self.overlay_key(key);
+                if self.overlay_event(WidgetEvent::Key(key)) {
                     return true;
                 }
                 if self.widget_event(WidgetEvent::Key(key)) {
@@ -769,9 +724,7 @@ impl Application for App {
                 if self.command_event(WidgetEvent::Paste(text.clone())) {
                     return true;
                 }
-                if let Some(Overlay::Panes(dialog)) = &mut self.overlay {
-                    dialog.paste(&text);
-                } else if self.overlay.is_none() {
+                if !self.overlay_event(WidgetEvent::Paste(text.clone())) {
                     self.widget_event(WidgetEvent::Paste(text));
                 }
             }
@@ -782,16 +735,7 @@ impl Application for App {
                         .contains(Position::new(mouse.column, mouse.row))
                         && self.command_event(WidgetEvent::Mouse(mouse));
                 }
-                if let Some(overlay) = &mut self.overlay {
-                    let position = Position::new(mouse.column, mouse.row);
-                    if !self.overlay_area.contains(position) {
-                        return false;
-                    }
-                    match overlay {
-                        Overlay::Commands(_) => unreachable!("CommandView handles input"),
-                        Overlay::Panes(dialog) => choice_mouse(dialog, mouse),
-                        Overlay::Error => (),
-                    }
+                if self.overlay_event(WidgetEvent::Mouse(mouse)) {
                     return true;
                 }
                 if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
