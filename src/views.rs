@@ -11,10 +11,11 @@ use myr::{
     Widget,
     focus::PaneId,
     input_area::{InputArea, InputPlacement},
+    keys::Action,
     picker::{Item, Picker},
     table::{Column, Direction, Table, TableSession},
     theme::{Role, Theme},
-    widget::View,
+    widget::{Event, Outcome, View},
 };
 
 pub const CPU: PaneId = PaneId("cpu");
@@ -266,7 +267,26 @@ pub struct MetricWidget<'a> {
 }
 impl Widget for MetricWidget<'_> {
     type Settings = ();
-    type Message = std::convert::Infallible;
+    type Message = String;
+    fn event(&mut self, event: Event, now: std::time::Instant) -> Outcome<String> {
+        if let Some(table) = self.views.table_mut(self.id) {
+            return table.event(event, now);
+        }
+        if self.id != CPU {
+            return Outcome::Ignored;
+        }
+        let delta = match event {
+            Event::Action(Action::Down, count) => count as i32,
+            Event::Action(Action::Up, count) => -(count as i32),
+            Event::Mouse(mouse) => match myr::scroll::wheel_delta(mouse) {
+                Some(delta) => delta,
+                None => return Outcome::Ignored,
+            },
+            _ => return Outcome::Ignored,
+        };
+        self.views.core_offset = self.views.core_offset.saturating_add_signed(delta as isize);
+        Outcome::Handled
+    }
     fn configure(&mut self, _: &()) {}
     fn render(&mut self, frame: &mut Frame, view: View) {
         match self.id {

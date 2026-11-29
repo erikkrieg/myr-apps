@@ -181,3 +181,26 @@ fn an_empty_configured_title_can_render_without_panicking() {
         .unwrap();
     assert!(render(&mut app, 120, 40).contains("logical cores"));
 }
+
+#[test]
+fn command_adapter_handles_paste_navigation_and_escape() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    key(&mut app, KeyCode::Char(':'));
+    app.event(Event::Key(KeyEvent::new(
+        KeyCode::Char('j'),
+        KeyModifiers::CONTROL,
+    )));
+    match &app.overlay {
+        Some(Overlay::Commands(dialog)) => assert_eq!(dialog.selected(), Some(1)),
+        _ => panic!("Commands must remain open"),
+    }
+    app.event(Event::Paste("pause".into()));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.paused);
+    assert!(app.overlay.is_none());
+    key(&mut app, KeyCode::Char(':'));
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.quit);
+    assert!(app.overlay.is_none());
+}

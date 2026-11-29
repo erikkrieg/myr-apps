@@ -472,12 +472,6 @@ impl App {
                     });
                 }
             }
-            Action::Down if self.active() == CPU => {
-                self.views.core_offset = self.views.core_offset.saturating_add(1)
-            }
-            Action::Up if self.active() == CPU => {
-                self.views.core_offset = self.views.core_offset.saturating_sub(1)
-            }
             _ => (),
         }
     }
@@ -537,31 +531,44 @@ impl App {
                 myr::widget::Outcome::Ignored
             );
         }
-        if let Some(table) = self.views.table_mut(id) {
-            return !matches!(
-                table.event(event, Instant::now()),
-                myr::widget::Outcome::Ignored
-            );
+        !matches!(
+            MetricWidget {
+                id,
+                model: &self.model,
+                views: &mut self.views,
+                show_history: true,
+                history_seconds: self.settings.history_seconds as f64,
+            }
+            .event(event, Instant::now()),
+            myr::widget::Outcome::Ignored
+        )
+    }
+    fn command_event(&mut self, event: WidgetEvent) -> bool {
+        let Some(Overlay::Commands(dialog)) = &mut self.overlay else {
+            return false;
+        };
+        let outcome = dialog
+            .view(&CommandsOnly, &MonitorRoute, self.theme)
+            .event(event, Instant::now());
+        match outcome {
+            myr::widget::Outcome::Message(CommandResult::Close) => self.overlay = None,
+            myr::widget::Outcome::Message(
+                CommandResult::Action(action) | CommandResult::Invocation(action, _),
+            ) => {
+                self.overlay = None;
+                self.action(action);
+            }
+            _ => (),
         }
-        false
+        true
     }
     fn overlay_key(&mut self, key: myr::crossterm::event::KeyEvent) {
         let Some(mut overlay) = self.overlay.take() else {
             return;
         };
         let mut keep = true;
-        let mut action = None;
         match &mut overlay {
-            Overlay::Commands(dialog) => {
-                match dialog.key(key, &CommandsOnly, &MonitorRoute, self.theme) {
-                    CommandResult::Close => keep = false,
-                    CommandResult::Action(a) | CommandResult::Invocation(a, _) => {
-                        keep = false;
-                        action = Some(a);
-                    }
-                    _ => (),
-                }
-            }
+            Overlay::Commands(_) => unreachable!("CommandView handles input"),
             Overlay::Error => {
                 if key.code == KeyCode::Esc {
                     keep = false;
@@ -598,9 +605,6 @@ impl App {
         }
         if keep {
             self.overlay = Some(overlay);
-        }
-        if let Some(action) = action {
-            self.action(action);
         }
     }
 }
@@ -769,6 +773,9 @@ impl Application for App {
                     self.quit = true;
                     return true;
                 }
+                if self.command_event(WidgetEvent::Key(key)) {
+                    return true;
+                }
                 if self.overlay.is_some() {
                     self.overlay_key(key);
                     return true;
@@ -797,9 +804,10 @@ impl Application for App {
                 }
             }
             Event::Paste(text) => {
-                if let Some(Overlay::Commands(dialog)) = &mut self.overlay {
-                    dialog.paste(&text, &CommandsOnly, &MonitorRoute, self.theme);
-                } else if let Some(Overlay::Panes(dialog)) = &mut self.overlay {
+                if self.command_event(WidgetEvent::Paste(text.clone())) {
+                    return true;
+                }
+                if let Some(Overlay::Panes(dialog)) = &mut self.overlay {
                     dialog.paste(&text);
                 } else if let Some(Overlay::Sort { dialog, .. }) = &mut self.overlay {
                     dialog.paste(&text);
@@ -808,24 +816,19 @@ impl Application for App {
                 }
             }
             Event::Mouse(mouse) => {
+                if matches!(self.overlay, Some(Overlay::Commands(_))) {
+                    return self
+                        .overlay_area
+                        .contains(Position::new(mouse.column, mouse.row))
+                        && self.command_event(WidgetEvent::Mouse(mouse));
+                }
                 if let Some(overlay) = &mut self.overlay {
                     let position = Position::new(mouse.column, mouse.row);
                     if !self.overlay_area.contains(position) {
                         return false;
                     }
                     match overlay {
-                        Overlay::Commands(dialog) => match mouse.kind {
-                            MouseEventKind::Down(MouseButton::Left) => {
-                                dialog.focus_at(position);
-                            }
-                            MouseEventKind::ScrollDown => {
-                                dialog.scroll(3);
-                            }
-                            MouseEventKind::ScrollUp => {
-                                dialog.scroll(-3);
-                            }
-                            _ => (),
-                        },
+                        Overlay::Commands(_) => unreachable!("CommandView handles input"),
                         Overlay::Panes(dialog) => choice_mouse(dialog, mouse),
                         Overlay::Sort { dialog, .. } => choice_mouse(dialog, mouse),
                         Overlay::Error => (),
@@ -841,19 +844,7 @@ impl Application for App {
                         self.access.focus_mut(&mut self.focus).focus(id);
                     }
                 }
-                if self.active() == CPU {
-                    match mouse.kind {
-                        MouseEventKind::ScrollDown => {
-                            self.views.core_offset = self.views.core_offset.saturating_add(3)
-                        }
-                        MouseEventKind::ScrollUp => {
-                            self.views.core_offset = self.views.core_offset.saturating_sub(3)
-                        }
-                        _ => (),
-                    }
-                } else {
-                    self.widget_event(WidgetEvent::Mouse(mouse));
-                }
+                self.widget_event(WidgetEvent::Mouse(mouse));
             }
             Event::Resize(_, _) => (),
             _ => return false,
