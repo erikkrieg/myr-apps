@@ -1,5 +1,5 @@
 {
-  description = "Independent Myr system monitor";
+  description = "Independent Myr sample applications";
   inputs.myr.url = "git+ssh://git@github.com/erikkrieg/myr?ref=main";
   outputs = { myr, ... }:
     let

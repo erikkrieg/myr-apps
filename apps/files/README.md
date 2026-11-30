@@ -1,0 +1,127 @@
+# Myr Files
+
+Browse directories with a sortable file list, a text preview, and file details.
+Bookmark useful locations and open a selected file in your own editor.
+
+<details>
+<summary>Table of contents</summary>
+
+- [Run](#run)
+- [Controls](#controls)
+- [Configure](#configure)
+- [Preview behavior](#preview-behavior)
+- [Framework integration](#framework-integration)
+
+</details>
+
+![File browser with the README selected, its preview, and metadata.](../../docs/assets/files.png)
+
+## Run
+
+From the repository root, with the [development environment](../../README.md#run) available:
+
+```sh
+cargo run --locked -p myr-files -- /path/to/directory
+```
+
+Omit the path to browse the current directory. To try disposable sample files:
+
+```sh
+cargo run --locked -p myr-files -- --demo --no-config
+```
+
+The browser does not rename, delete, copy, or modify browsed files. Pressing `e`
+explicitly opens a regular file in `$EDITOR` (or `$VISUAL` if `EDITOR` is unset);
+your editor can save changes. Myr uses its terminal/multiplexer handoff and refreshes
+the listing and preview when the editor exits.
+
+## Controls
+
+| Key or command | Action |
+| --- | --- |
+| `j` / `k`, arrows, wheel | Move through files; scroll preview/details when focused |
+| `Enter` / `l` in files | Open a directory or focus the selected file's preview |
+| `h` | Visit the parent directory |
+| `Ctrl-o` / `:back` | Restore the previous directory visit, including its filter and selection |
+| `:forward` | Restore the next visit |
+| `:cd PATH` | Open an absolute path or a path relative to the current directory; spaces are accepted without quotes; `.` and `..` are resolved logically |
+| `f` / `v` / `d` / `b` | Focus files / preview / details / bookmarks |
+| `Tab` / `Shift-Tab` | Cycle visible panes |
+| `p`, then `h` / `j` / `k` / `l` | Move focus spatially; `Esc` leaves Pane mode |
+| `/` | Filter files or bookmarks; `Enter` accepts, `Esc` cancels |
+| `s` | Pick the sort column and direction |
+| `H` | Show/hide dotfiles |
+| `B` | Bookmark/unbookmark the current directory |
+| `r` | Refresh the directory and preview |
+| `e` | Open the selected regular file in `$EDITOR` |
+| `?` / `:` | Contextual help / commands |
+| `:theme` | Preview and select a Myr theme |
+| `q` / `:q!` / `Ctrl-c` | Quit |
+
+Click to focus a pane. The preview follows the selected row. On a narrow terminal,
+`v`, `d`, `b`, or `:panes` opens content that does not fit as a floating pane.
+Escape closes it after finishing any active filter or sort interaction.
+
+Bookmarks are saved in `~/.config/myr-files/bookmarks.json`; `$XDG_CONFIG_HOME`
+replaces `~/.config`. Demo bookmarks last only for that run. `--no-config` disables
+saved configuration and bookmarks. You can provide separate paths explicitly:
+
+```sh
+cargo run --locked -p myr-files -- . --config /tmp/files.myr --bookmarks /tmp/bookmarks.json
+```
+
+## Configure
+
+The optional user layout lives at `~/.config/myr-files/ui.myr`, respecting
+`$XDG_CONFIG_HOME`. Changes reload live; invalid edits retain the previous layout.
+The `:theme` picker saves the accepted theme there.
+
+```myr
+app { theme: 'catppuccin-mocha' }
+pane files { filtering: true, sorting: true }
+pane preview { wrap: false }
+
+screen browser [
+  bookmarks files files preview preview
+  bookmarks files files details details
+] cols < 80 [
+  files
+]
+```
+
+The [embedded defaults](src/app.myr) define the responsive layout. Layouts use equal
+cells, repeated names for spans, and terminal-size conditions. Files and bookmarks
+expose `filtering` and `sorting`; preview and details expose `wrap`. Columns remain
+app-defined. `help`, `commands`, and Myr's `themes` pane can also be placed and configured.
+
+Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` for Myr's scoped editor.
+
+## Preview behavior
+
+- Reads run in background workers; selection changes invalidate obsolete results.
+- UTF-8 previews read at most **64 KiB** of content. JSON/JSON5 files use Myr highlighting.
+- Empty, binary, non-UTF-8, symlink, and special files have explicit preview states.
+- Symlinks are displayed, but the preview does not follow them. Special files are not read.
+- Control characters are displayed as text, so file content cannot emit terminal commands.
+- A refresh failure appears in its pane. `r` retries; parent and history navigation remain available.
+
+## Framework integration
+
+| Myr owns | The app owns |
+| --- | --- |
+| `TableWidget`: filtering, sorting, selection, mouse interaction | Directory entries, metadata and table columns |
+| `Router`: typed destinations and retained visits | Directory identities and parent relationships |
+| `Resource`: request relevance and loading/error state | Filesystem workers, bounded reads and refresh policy |
+| `PaneHost`, `.myr`, `ConfigSession` | Widget storage and interpreting app actions |
+| Help, commands, theme picker and editor handoff | Bookmarks and explicit editor requests |
+
+Two areas still require visible integration code: choosing the active widget and
+mapping its messages in [`content.rs`](src/content.rs), and configuring/publishing
+retained views in [`main.rs`](src/main.rs). The text preview supplies navigation
+bindings around `TextView`; that component provides scrolling behavior but does
+not contribute its own key bindings. These are observations from this app, not
+proposals to expand the framework automatically.
+
+Myr's existing `FileBrowser` is a file-selection dialog. This app uses its generic
+`TableWidget` to support sortable metadata columns and independent preview/details
+panes without implementing another filtering or sorting interaction.
