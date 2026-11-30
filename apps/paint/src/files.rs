@@ -1,28 +1,10 @@
 use crate::{App, Editor, Ink, views::*};
-use myr::{
-    Widget,
-    crossterm::event::{MouseButton, MouseEventKind},
-    focus::{Context, PaneId},
-    form::Field,
-    keys::{Action, Binding},
-    picker::{Item, Picker},
-    ratatui::{
-        Frame,
-        layout::{Position, Rect},
-        widgets::{Paragraph, Wrap},
-    },
-    table::{Column, Table, TableOptions, TableSession, TableWidget},
-    theme::Role,
-    widget::{Event, Outcome, View},
-};
+use myr::{confirmation::Confirmation, focus::PaneId, form::Field, keys::Action};
 use myr_paint::{
     Canvas, color,
     document::{self, Document},
 };
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::path::{Path, PathBuf};
 
 pub const PATH: PaneId = PaneId("path");
 #[derive(Clone)]
@@ -99,104 +81,31 @@ pub fn file_editor(pane: PaneId, path: &str) -> Editor {
     Editor::new(vec![Field::new(PATH, "file path", path)], button, hint)
 }
 
-pub struct Prompt {
-    table: TableWidget<Decision>,
-    text: String,
+pub type Prompt = Confirmation<Decision>;
+pub fn unsaved_prompt() -> Prompt {
+    Confirmation::new(
+        "Save your work before continuing?",
+        vec![
+            (Decision::Save, "Save work".into()),
+            (Decision::Discard, "Discard changes".into()),
+            (Decision::Cancel, "Cancel".into()),
+        ],
+        Decision::Cancel,
+    )
+    .unwrap()
+    .with_initial(&Decision::Save)
+    .unwrap()
 }
-impl Prompt {
-    pub fn unsaved() -> Self {
-        Self::new(
-            "Save your work before continuing?",
-            &[
-                (Decision::Save, "Save work"),
-                (Decision::Discard, "Discard changes"),
-                (Decision::Cancel, "Cancel"),
-            ],
-        )
-    }
-    pub fn overwrite(path: &Path) -> Self {
-        Self::new(
-            &format!("Replace {}?", path.display()),
-            &[
-                (Decision::Cancel, "Cancel"),
-                (Decision::Replace, "Replace file"),
-            ],
-        )
-    }
-    fn new(text: &str, choices: &[(Decision, &str)]) -> Self {
-        let table = Table::new(
-            vec![Column::text("", |s: &String| s.clone().into()).unsortable()],
-            choices.iter().map(|(id, s)| (*id, s.to_string())).collect(),
-            None,
-        )
-        .unwrap()
-        .without_header();
-        let picker = Picker::new(
-            choices
-                .iter()
-                .map(|(id, s)| Item::new(*id, *s, ""))
-                .collect(),
-        )
-        .unwrap();
-        let mut table = TableWidget::new(TableSession::new(table, picker).unwrap());
-        table.configure(&TableOptions {
-            filtering: false,
-            sorting: false,
-            activate: true,
-            ..Default::default()
-        });
-        Self {
-            table,
-            text: text.into(),
-        }
-    }
-}
-impl Widget for Prompt {
-    type Settings = ();
-    type Message = Decision;
-    fn configure(&mut self, _: &()) {}
-    fn context(&self, pane: PaneId) -> Option<Context> {
-        self.table.context(pane)
-    }
-    fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        self.table.bindings(pane)
-    }
-    fn render(&mut self, frame: &mut Frame, view: View) {
-        let heading = Rect::new(
-            view.area.x,
-            view.area.y,
-            view.area.width,
-            view.area.height.min(3),
-        );
-        frame.render_widget(
-            Paragraph::new(view.theme.line(&self.text, Role::Warning)).wrap(Wrap { trim: false }),
-            heading,
-        );
-        let area = Rect::new(
-            view.area.x,
-            heading.bottom(),
-            view.area.width,
-            view.area.height - heading.height,
-        );
-        self.table.render(frame, View { area, ..view });
-    }
-    fn event(&mut self, event: Event, now: Instant) -> Outcome<Decision> {
-        if matches!(event, Event::Action(Action::Escape | Action::Parent, _)) {
-            return Outcome::Message(Decision::Cancel);
-        }
-        if let Event::Mouse(mouse) = &event
-            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && let Some(id) = self
-                .table
-                .session
-                .picker
-                .rows
-                .row_at(Position::new(mouse.column, mouse.row))
-        {
-            return Outcome::Message(*id);
-        }
-        self.table.event(event, now)
-    }
+pub fn overwrite_prompt(path: &Path) -> Prompt {
+    Confirmation::new(
+        format!("Replace {}?", path.display()),
+        vec![
+            (Decision::Cancel, "Cancel".into()),
+            (Decision::Replace, "Replace file".into()),
+        ],
+        Decision::Cancel,
+    )
+    .unwrap()
 }
 fn path(value: &str, native: bool, base: &Path) -> Result<PathBuf, String> {
     let value = value.trim();
@@ -253,7 +162,7 @@ impl App {
         self.canvas.finish();
         if self.files.dirty(&self.canvas, &self.ink) {
             self.files.pending = Some(intent);
-            self.widgets.unsaved = Prompt::unsaved();
+            self.widgets.unsaved = unsaved_prompt();
             self.focus_pane(UNSAVED);
         } else {
             self.continue_with(intent);
@@ -485,7 +394,7 @@ impl App {
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                self.widgets.overwrite = Prompt::overwrite(&path);
+                self.widgets.overwrite = overwrite_prompt(&path);
                 self.files.replace = Some((id, path));
                 self.focus_pane(OVERWRITE);
             }
