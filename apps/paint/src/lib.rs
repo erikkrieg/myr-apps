@@ -1,3 +1,5 @@
+pub mod color;
+
 use std::collections::BTreeMap;
 
 pub type Rgb = [u8; 3];
@@ -28,19 +30,97 @@ impl Tool {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    #[default]
+    Square,
+    Circle,
+}
+impl Shape {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Square => "Square",
+            Self::Circle => "Circle",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Brush {
+    size: usize,
+    shape: Shape,
+}
+impl Default for Brush {
+    fn default() -> Self {
+        Self {
+            size: 1,
+            shape: Shape::Square,
+        }
+    }
+}
+impl Brush {
+    pub fn new(size: usize, shape: Shape) -> Result<Self, &'static str> {
+        if !(1..=64).contains(&size) {
+            return Err("Brush size must be 1–64 cells");
+        }
+        Ok(Self { size, shape })
+    }
+    pub fn size(self) -> usize {
+        self.size
+    }
+    pub fn shape(self) -> Shape {
+        self.shape
+    }
+    pub fn footprint(self, center: Point, width: usize, height: usize) -> Vec<Point> {
+        let mut points = Vec::new();
+        // Even sizes place the extra cell to the right/below the cursor anchor.
+        let offset = (self.size - 1) as isize / 2;
+        let radius = if self.size.is_multiple_of(2) {
+            self.size
+        } else {
+            (self.size - 1).max(1)
+        } as isize;
+        for row in 0..self.size {
+            for col in 0..self.size {
+                let dx = 2 * col as isize - (self.size - 1) as isize;
+                let dy = 2 * row as isize - (self.size - 1) as isize;
+                if self.shape == Shape::Circle && dx * dx + dy * dy > radius * radius {
+                    continue;
+                }
+                let x = center.0 as isize + col as isize - offset;
+                let y = center.1 as isize + row as isize - offset;
+                if x >= 0 && y >= 0 && x < (width as isize) && y < (height as isize) {
+                    points.push((x as usize, y as usize));
+                }
+            }
+        }
+        points
+    }
+}
+struct Image {
+    width: usize,
+    height: usize,
+    pixels: Vec<Pixel>,
+}
+enum Edit {
+    Stroke(Stroke),
+    Resize { before: Image, after: Image },
+}
+
 #[derive(Default)]
 struct Stroke {
     changes: BTreeMap<usize, (Pixel, Pixel)>,
     last: Option<Point>,
     paint: Pixel,
+    brush: Brush,
 }
 pub struct Canvas {
     width: usize,
     height: usize,
     pixels: Vec<Pixel>,
     stroke: Option<Stroke>,
-    undo: Vec<Stroke>,
-    redo: Vec<Stroke>,
+    undo: Vec<Edit>,
+    redo: Vec<Edit>,
 }
 impl Canvas {
     pub fn new(width: usize, height: usize) -> Self {
@@ -79,12 +159,16 @@ impl Canvas {
         x < self.width && y < self.height
     }
     pub fn begin(&mut self, point: Point, paint: Pixel) {
+        self.begin_brush(point, paint, Brush::default());
+    }
+    pub fn begin_brush(&mut self, point: Point, paint: Pixel, brush: Brush) {
         self.finish();
         if !self.contains(point) {
             return;
         }
         self.stroke = Some(Stroke {
             paint,
+            brush,
             ..Default::default()
         });
         self.extend(Some(point));
@@ -96,15 +180,17 @@ impl Canvas {
         };
         if let Some(end) = point {
             let start = stroke.last.unwrap_or(end);
-            for (x, y) in line(start, end) {
-                let index = y * self.width + x;
-                let before = self.pixels[index];
-                stroke
-                    .changes
-                    .entry(index)
-                    .or_insert((before, stroke.paint))
-                    .1 = stroke.paint;
-                self.pixels[index] = stroke.paint;
+            for center in line(start, end) {
+                for (x, y) in stroke.brush.footprint(center, self.width, self.height) {
+                    let index = y * self.width + x;
+                    let before = self.pixels[index];
+                    stroke
+                        .changes
+                        .entry(index)
+                        .or_insert((before, stroke.paint))
+                        .1 = stroke.paint;
+                    self.pixels[index] = stroke.paint;
+                }
             }
         }
         // Leaving the canvas breaks the segment, so re-entry cannot draw across it.
@@ -115,27 +201,74 @@ impl Canvas {
         if let Some(mut stroke) = self.stroke.take() {
             stroke.changes.retain(|_, (before, after)| before != after);
             if !stroke.changes.is_empty() {
-                self.undo.push(stroke);
+                self.undo.push(Edit::Stroke(stroke));
                 self.redo.clear();
             }
         }
     }
+    fn snapshot(&self) -> Image {
+        Image {
+            width: self.width,
+            height: self.height,
+            pixels: self.pixels.clone(),
+        }
+    }
+    fn restore(&mut self, image: &Image) {
+        self.width = image.width;
+        self.height = image.height;
+        self.pixels.clone_from(&image.pixels);
+    }
+    pub fn resize(&mut self, width: usize, height: usize) -> Result<(), &'static str> {
+        if !(1..=512).contains(&width) || !(1..=512).contains(&height) {
+            return Err("Canvas dimensions must each be 1–512 cells");
+        }
+        self.finish();
+        if (width, height) == (self.width, self.height) {
+            return Ok(());
+        }
+        let before = self.snapshot();
+        let mut pixels = vec![None; width * height];
+        for y in 0..height.min(self.height) {
+            let cols = width.min(self.width);
+            pixels[y * width..y * width + cols]
+                .copy_from_slice(&self.pixels[y * self.width..y * self.width + cols]);
+        }
+        self.width = width;
+        self.height = height;
+        self.pixels = pixels;
+        self.undo.push(Edit::Resize {
+            before,
+            after: self.snapshot(),
+        });
+        self.redo.clear();
+        Ok(())
+    }
     pub fn undo(&mut self) {
         self.finish();
-        if let Some(stroke) = self.undo.pop() {
-            for (&index, &(before, _)) in &stroke.changes {
-                self.pixels[index] = before;
+        if let Some(edit) = self.undo.pop() {
+            match &edit {
+                Edit::Stroke(stroke) => {
+                    for (&index, &(before, _)) in &stroke.changes {
+                        self.pixels[index] = before;
+                    }
+                }
+                Edit::Resize { before, .. } => self.restore(before),
             }
-            self.redo.push(stroke);
+            self.redo.push(edit);
         }
     }
     pub fn redo(&mut self) {
         self.finish();
-        if let Some(stroke) = self.redo.pop() {
-            for (&index, &(_, after)) in &stroke.changes {
-                self.pixels[index] = after;
+        if let Some(edit) = self.redo.pop() {
+            match &edit {
+                Edit::Stroke(stroke) => {
+                    for (&index, &(_, after)) in &stroke.changes {
+                        self.pixels[index] = after;
+                    }
+                }
+                Edit::Resize { after, .. } => self.restore(after),
             }
-            self.undo.push(stroke);
+            self.undo.push(edit);
         }
     }
     pub fn demo() -> Self {
@@ -266,5 +399,58 @@ mod tests {
         assert_eq!(c.undo_count(), 1);
         c.undo();
         assert_eq!(c.painted(), 0);
+    }
+}
+
+#[cfg(test)]
+mod expanded_tests {
+    use super::*;
+    #[test]
+    fn brush_shape_size_clipping_and_stroke_history() {
+        let circle = Brush::new(3, Shape::Circle).unwrap();
+        assert_eq!(
+            circle.footprint((2, 2), 5, 5),
+            vec![(2, 1), (1, 2), (2, 2), (3, 2), (2, 3)]
+        );
+        assert_eq!(
+            Brush::new(2, Shape::Square)
+                .unwrap()
+                .footprint((0, 0), 3, 3),
+            vec![(0, 0), (1, 0), (0, 1), (1, 1)]
+        );
+        assert_eq!(circle.footprint((0, 0), 5, 5), vec![(0, 0), (1, 0), (0, 1)]);
+        let mut canvas = Canvas::new(5, 5);
+        canvas.begin_brush((2, 2), Some([1, 2, 3]), circle);
+        canvas.finish();
+        assert_eq!(canvas.painted(), 5);
+        canvas.undo();
+        assert_eq!(canvas.painted(), 0);
+        canvas.redo();
+        assert_eq!(canvas.painted(), 5);
+        assert!(Brush::new(0, Shape::Circle).is_err());
+        assert!(Brush::new(65, Shape::Square).is_err());
+    }
+    #[test]
+    fn resize_crop_expand_and_interleaved_strokes_undo_exactly() {
+        let mut canvas = Canvas::new(3, 2);
+        canvas.begin((2, 1), Some([9, 8, 7]));
+        canvas.finish();
+        canvas.resize(2, 1).unwrap();
+        assert_eq!(canvas.pixels(), &[None, None]);
+        canvas.begin((1, 0), Some([1, 2, 3]));
+        canvas.finish();
+        canvas.resize(4, 3).unwrap();
+        assert_eq!(canvas.pixels()[1], Some([1, 2, 3]));
+        assert_eq!(canvas.painted(), 1);
+        canvas.undo();
+        assert_eq!((canvas.width(), canvas.height()), (2, 1));
+        canvas.undo();
+        canvas.undo();
+        assert_eq!((canvas.width(), canvas.height()), (3, 2));
+        assert_eq!(canvas.pixels()[5], Some([9, 8, 7]));
+        canvas.redo();
+        assert_eq!(canvas.painted(), 0);
+        assert!(canvas.resize(0, 1).is_err());
+        assert!(canvas.resize(513, 1).is_err());
     }
 }
