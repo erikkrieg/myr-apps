@@ -348,13 +348,29 @@ impl Application for App {
         ])
         .split(area);
         let theme = self.theme();
-        frame.render_widget(
-            Paragraph::new(theme.line(
-                format!("myrsweeper · {}", self.game.difficulty.label()),
-                Role::Strong,
-            )),
-            rows[0],
-        );
+        let mut heading = vec![theme.line(
+            format!("myrsweeper · {}", self.game.difficulty.label()),
+            Role::Strong,
+        )];
+        if !self
+            .screen
+            .layout()
+            .select(self.terminal_size)
+            .panes()
+            .any(|pane| pane.id == STATUS)
+        {
+            heading.push(theme.line(
+                format!(
+                    "{} · {:03} seconds · {} / {} flags",
+                    self.game.phase().label(),
+                    self.game.elapsed(self.clock.elapsed()).as_secs(),
+                    self.game.flags(),
+                    self.game.mines()
+                ),
+                Role::Muted,
+            ));
+        }
+        frame.render_widget(Paragraph::new(heading), rows[0]);
         self.update_utilities();
         match self.host.arrange(
             self.screen.layout(),
@@ -392,7 +408,7 @@ impl Application for App {
             Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
             Event::Paste(text) => WidgetEvent::Paste(text),
             Event::Mouse(mouse) => {
-                // A right/middle click is a board action, even when the status pane has focus.
+                // A right/middle click is a board action, even when another interactive pane has focus.
                 if matches!(
                     mouse.kind,
                     MouseEventKind::Down(MouseButton::Right | MouseButton::Middle)

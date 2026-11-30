@@ -33,6 +33,19 @@ fn keyboard_mouse_and_commands_act_on_the_same_board() {
     assert!(app.game.cells()[10].flagged);
     app.focus_pane(STATUS);
     draw(&mut app, 100, 30);
+    assert_eq!(app.active(), BOARD);
+    terminal::dispatch(
+        &mut app,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 80,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::BackTab);
+    assert_eq!(app.active(), BOARD);
     let area = app.widgets.board.area;
     terminal::dispatch(
         &mut app,
@@ -67,7 +80,7 @@ fn pane_mode_and_theme_picker_do_not_move_or_edit_cells() {
     key(&mut app, KeyCode::Char('f'));
     key(&mut app, KeyCode::Char('p'));
     key(&mut app, KeyCode::Char('l'));
-    assert_eq!(app.active(), STATUS);
+    assert_eq!(app.active(), BOARD);
     assert_eq!(app.widgets.board.cursor, 0);
     key(&mut app, KeyCode::Esc);
     app.focus_pane(BOARD);
@@ -111,7 +124,7 @@ fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
     assert_eq!(app.widgets.board.cursor, 479);
     assert!(app.widgets.board.left > 0 && app.widgets.board.top > 0);
     key(&mut app, KeyCode::Char('f'));
-    let doc=layout::parse("test.myr","screen game {floating:['newGame','help','commands']} [board status] cols < 120 [status] pane board {title:'minefield'}").unwrap();
+    let doc=layout::parse("test.myr","screen game {floating:['help','commands']} [board newGame status] cols < 120 [newGame status] pane board {title:'minefield'}").unwrap();
     app.apply_config(
         config::definition()
             .unwrap()
@@ -127,15 +140,16 @@ fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
     assert_eq!(app.widgets.board.cursor, 479);
     assert!(app.game.cells()[479].flagged);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), STATUS);
+    assert_eq!(app.active(), NEW_GAME);
 }
 #[test]
-fn narrow_status_and_fixed_difficulty_use_normal_pane_lifecycle() {
+fn passive_status_and_fixed_difficulty_use_normal_pane_lifecycle() {
     let mut app = app();
     draw(&mut app, 50, 20);
     key(&mut app, KeyCode::Char('t'));
     assert!(draw(&mut app, 50, 20).contains("seconds"));
-    assert_eq!(app.host.floating(), Some(STATUS));
+    assert!(app.host.floating().is_none());
+    assert_eq!(app.active(), BOARD);
     key(&mut app, KeyCode::Esc);
     let doc = layout::parse(
         "test.myr",
@@ -152,6 +166,7 @@ fn narrow_status_and_fixed_difficulty_use_normal_pane_lifecycle() {
     draw(&mut app, 100, 30);
     key(&mut app, KeyCode::Char('n'));
     assert!(app.host.floating().is_none());
+    assert_eq!(app.active(), NEW_GAME);
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.game.difficulty, Difficulty::Intermediate);
@@ -199,5 +214,30 @@ fn finished_games_render_the_result_and_ignore_further_play() {
         key(&mut app, KeyCode::Char('f'));
         key(&mut app, KeyCode::Char('c'));
         assert_eq!(app.game.cells(), cells);
+    }
+}
+
+#[test]
+fn status_focus_is_a_live_user_setting() {
+    let mut app = app();
+    draw(&mut app, 100, 30);
+    key(&mut app, KeyCode::Char('f'));
+    for enabled in [true, false, true, false] {
+        let document =
+            layout::parse("user.myr", &format!("pane status {{focusable:{enabled}}}")).unwrap();
+        app.apply_config(
+            config::definition()
+                .unwrap()
+                .resolve(&document.overrides)
+                .unwrap(),
+        )
+        .unwrap();
+        draw(&mut app, 100, 30);
+        if enabled {
+            key(&mut app, KeyCode::Tab);
+        }
+        assert_eq!(app.active(), if enabled { STATUS } else { BOARD });
+        assert!(app.game.cells()[0].flagged);
+        assert_eq!(app.widgets.board.cursor, 0);
     }
 }

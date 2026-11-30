@@ -57,17 +57,19 @@ new seeds. Games are kept in memory for the current session.
 | `f` / right-click | Flag or unflag a covered cell |
 | `c` / middle-click | Clear neighbors of a revealed number when adjacent flags match |
 | `n` / `:newGame` | Open the difficulty selector; `j/k` chooses, `Enter` starts, `Esc` cancels |
-| `b` / `t` | Focus board / status |
+| `b` | Focus board |
 | `p`, then `hjkl` | Move pane focus; `Esc` leaves Pane mode |
-| `Tab` / `Shift-Tab` | Cycle visible panes |
+| `Tab` / `Shift-Tab` | Cycle visible interactive panes |
 | `?` / `:` | Contextual help / commands |
 | `:theme` / `:panes` | Preview themes / choose a pane |
 | `q`, `:q!`, `Ctrl-c` | Quit |
 
 Incorrect flags can cause a mine to be revealed when clearing neighbors. After a
 loss, `*` shows a mine and `x` marks an incorrect flag. On small terminals, the
-board viewport follows the cursor; `t` opens the omitted status pane as a float.
-The visible brackets mark the cursor even without color.
+board viewport follows the cursor. The header keeps the timer and flag count visible
+when the status pane is omitted. Status is display-only: clicks leave keyboard
+focus unchanged, and pane navigation skips it. The visible brackets mark the cursor
+even without color.
 
 ## Configure
 
@@ -78,7 +80,7 @@ Myr reads optional overrides from `~/.config/myrsweeper/ui.myr` (or
 ```myr
 app { theme: 'dracula' }
 pane board { title: 'minefield' }
-pane status { border: false }
+pane status { border: false, focusable: false }
 
 screen game { floating: ['newGame', 'help', 'commands'] } [
   board board
@@ -93,8 +95,11 @@ configuration leaves the previous layout active and shows the error in the foote
 Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` to edit effective
 settings in `$EDITOR`. Accepting a theme saves it to the user configuration.
 
-`board`, `status`, `newGame`, `help`, and `commands` can be arranged in the grid or
-listed as floating panes. Myr's `themes` and `panes` widgets are also available.
+`board`, `newGame`, `help`, and `commands` can be arranged in the grid or
+listed as floating panes. Status defaults to `focusable: false`: it stays in the
+grid but is skipped by focus navigation and the pane chooser. Override it with
+`pane status { focusable: true }` to enable focus, scrolling and floating access.
+Myr's `themes` and `panes` widgets are also available.
 For example, move `newGame` into the grid and remove it from the `floating` list to
 keep difficulty choices visible. A selection starts a new game only when accepted.
 
@@ -109,8 +114,9 @@ keep difficulty choices visible. A selection starts a new game only when accepte
 
 The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
 borrows it for rendering and emits domain messages for reveals, flags and clearing.
-The app applies those messages. Text scrolling and the difficulty table use
-framework widgets.
+The app applies those messages. Status opts out of focus through its `.myr` pane
+settings; the user can override that choice. The difficulty table uses a framework
+widget.
 
 One integration accommodation remains: Myr automatically focuses on left-click,
 so the app explicitly focuses the board for right/middle-click actions too. This

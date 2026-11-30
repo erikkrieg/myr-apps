@@ -19,6 +19,9 @@ def check():
             ui.wait_for('Ready')
             row = next(i for i, line in enumerate(ui.screen.display) if '[■]' in line)
             column = ui.screen.display[row].index('[■]') + 1
+            mouse(ui, 0, 95, 10)
+            ui.send('\t\x1b[Z')
+            assert '[■]' in ui.text()
             mouse(ui, 2, column, row)
             ui.wait_for('1 / 10 flags')
             mouse(ui, 2, column, row)
@@ -27,6 +30,13 @@ def check():
             ui.wait_for('Playing')
             assert '[■]' not in ui.text()
             capture(ui.screen, Path('/tmp/myrsweeper-board.png'))
+            config.write_text("pane status {title:'status enabled',focusable:true}")
+            ui.wait_for('status enabled')
+            ui.send('\t')
+            assert '[·]' not in ui.text()
+            config.write_text("pane status {title:'status summary',focusable:false}")
+            ui.wait_for('status summary')
+            assert '[·]' in ui.text()
             ui.send('?')
             ui.wait_for('Reveal cell')
             ui.send('\x1b')
@@ -52,9 +62,9 @@ def check():
             ui.send('l' * 29 + 'j' * 15)
             ui.wait_for('row 16 · col 16')
             capture(ui.screen, Path('/tmp/myrsweeper-narrow.png'))
-            ui.send('t')
+            ui.send('t\t\x1b[Zpl\x1b')
             ui.wait_for('1 / 40 flags')
-            ui.send('\x1b')
+            assert '[■]' in ui.text()
             ui.send(':panes\r')
             ui.wait_for('In layout')
             ui.send('/board\r\r')
@@ -62,7 +72,7 @@ def check():
             ui.send(':q!\r')
         finally:
             ui.close()
-    print('PASS: mouse reveal/flag, help, new-game cancel/accept, theme isolation, live config, small viewport, omitted status, pane chooser, quit and terminal restoration')
+    print('PASS: mouse reveal/flag, help, new-game cancel/accept, theme isolation, live config, small viewport, live status focus setting, pane chooser, quit and terminal restoration')
 
 
 if __name__ == '__main__':

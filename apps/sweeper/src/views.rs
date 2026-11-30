@@ -28,7 +28,7 @@ pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
 pub const PANES: myr::pane_hotkeys::PaneSet<5> = myr::pane_set![
     (BOARD, "board", 'b'),
-    (STATUS, "status", 't'),
+    (STATUS, "status"),
     (NEW_GAME, "new game", 'n'),
     (HELP, "help"),
     (COMMANDS, "commands"),
