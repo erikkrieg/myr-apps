@@ -115,8 +115,8 @@ Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` for Myr's scoped ed
 | `PaneHost`, `.myr`, `ConfigSession` | Widget storage and interpreting app actions |
 | Help, commands, theme picker and editor handoff | Bookmarks and explicit editor requests |
 
-Two areas still require visible integration code: choosing the active widget and
-mapping its messages in [`content.rs`](src/content.rs), and configuring/publishing
+The app chooses its active widget with Myr’s borrowed `WidgetRef` adapter and
+maps domain messages in [`content.rs`](src/content.rs), then configures/publishes
 retained views in [`main.rs`](src/main.rs). The text preview uses Myr's scrolling
 bindings and supplies its content formatting.
 

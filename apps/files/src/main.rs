@@ -7,7 +7,7 @@ mod tests;
 mod views;
 mod worker;
 
-use content::{Content, Message};
+use content::Message;
 use myr::ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect, Size},
@@ -165,27 +165,30 @@ impl App {
     }
     fn context(&mut self) -> Context {
         let host = self.host.focus(&self.focus).context();
-        let context = Content::select(
+        let widget = content::select(
             host.pane,
             &mut self.router.current_mut().state,
             &mut self.bookmark_table,
             &mut self.help,
             &mut self.commands,
-        )
-        .context(host);
+        );
+        let context = InputDispatcher::context_for(host, &widget);
         self.configuration.context(context)
     }
     fn current_actions(&mut self) -> ActionCatalog {
         let host = self.host.focus(&self.focus).context();
-        let actions = Content::select(
+        let widget = content::select(
             host.pane,
             &mut self.router.current_mut().state,
             &mut self.bookmark_table,
             &mut self.help,
             &mut self.commands,
-        )
-        .active(&self.input, host)
-        .actions(&self.actions);
+        );
+        let actions = self
+            .input
+            .active_for(host, &widget)
+            .expect("Valid browser bindings")
+            .actions(&self.actions);
         self.configuration.actions(actions)
     }
     fn focus_pane(&mut self, id: PaneId) {
@@ -422,14 +425,22 @@ impl App {
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let id = self.active();
-        let result = Content::select(
-            id,
-            &mut self.router.current_mut().state,
-            &mut self.bookmark_table,
-            &mut self.help,
-            &mut self.commands,
-        )
-        .event(&mut self.input, &mut self.host, &mut self.focus, event);
+        let result = {
+            let mut widget = content::select(
+                id,
+                &mut self.router.current_mut().state,
+                &mut self.bookmark_table,
+                &mut self.help,
+                &mut self.commands,
+            );
+            self.input.event(
+                &mut self.host,
+                &mut self.focus,
+                &mut widget,
+                event,
+                Instant::now(),
+            )
+        };
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled) => (),

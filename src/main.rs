@@ -5,7 +5,6 @@ mod metrics;
 mod views;
 
 use config::Settings;
-use content::Content;
 use metrics::{Control, Model, Sampler};
 use myr::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use myr::ratatui::{
@@ -170,30 +169,32 @@ impl App {
     }
     fn context(&mut self) -> Context {
         let host = self.access.focus(&self.focus).context();
-        let context = Content::select(
+        let widget = content::select(
             host.pane,
             &mut self.help,
             &mut self.commands,
             &mut self.views,
             &self.model,
             self.settings.history_seconds as f64,
-        )
-        .context(host);
+        );
+        let context = InputDispatcher::context_for(host, &widget);
         self.configuration.context(context)
     }
     fn current_actions(&mut self) -> ActionCatalog {
         let host = self.access.focus(&self.focus).context();
-        let actions = Content::select(
+        let widget = content::select(
             host.pane,
             &mut self.help,
             &mut self.commands,
             &mut self.views,
             &self.model,
             self.settings.history_seconds as f64,
-        )
-        .active(&self.input, host)
-        .expect("Valid monitor bindings")
-        .actions(&self.actions);
+        );
+        let actions = self
+            .input
+            .active_for(host, &widget)
+            .expect("Valid monitor bindings")
+            .actions(&self.actions);
         self.configuration.actions(actions)
     }
     fn command_catalog(&mut self) -> Commands {
@@ -368,21 +369,18 @@ impl App {
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let now = Instant::now();
-        let result = Content::select(
-            self.active(),
-            &mut self.help,
-            &mut self.commands,
-            &mut self.views,
-            &self.model,
-            self.settings.history_seconds as f64,
-        )
-        .event(
-            &mut self.input,
-            &mut self.access,
-            &mut self.focus,
-            event,
-            now,
-        );
+        let result = {
+            let mut widget = content::select(
+                self.active(),
+                &mut self.help,
+                &mut self.commands,
+                &mut self.views,
+                &self.model,
+                self.settings.history_seconds as f64,
+            );
+            self.input
+                .event(&mut self.access, &mut self.focus, &mut widget, event, now)
+        };
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled | InputResult::Message(WidgetMessage::Selection)) => (),
