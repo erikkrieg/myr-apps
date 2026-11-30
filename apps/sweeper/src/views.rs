@@ -8,6 +8,7 @@ use myr::{
     ratatui::{
         Frame,
         layout::{Position, Rect},
+        style::Modifier,
         text::Line,
         widgets::{Paragraph, Wrap},
     },
@@ -240,8 +241,15 @@ impl Widget for Board<'_> {
                 } else {
                     format!(" {symbol} ")
                 };
-                let style = if selected {
+                let style = if cell.flagged {
+                    theme
+                        .base_style()
+                        .patch(theme.style(role))
+                        .add_modifier(Modifier::REVERSED)
+                } else if selected && theme.color {
                     theme.cursor()
+                } else if selected {
+                    theme.style(Role::Strong)
                 } else {
                     theme.style(role)
                 };
