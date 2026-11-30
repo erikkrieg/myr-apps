@@ -51,22 +51,30 @@ Use `Ctrl-s` to save your drawing as an editable `.myrpaint` document.
 | `q` / `Ctrl-c` / `:quit` | Offer **Save work**, **Discard changes** or **Cancel** when dirty |
 | `:q!` | Discard unsaved work and quit immediately |
 
-The Open pane starts in the current document's folder, or the working directory
-for an untitled drawing. It lists folders and `.myrpaint` files. Hover a file or
-move with `j`/`k` to preview it; `Enter` opens the selected file or folder. Previewing
-never changes your current drawing, custom colors or undo history.
+Paint stores new drawings in **Pictures/Myr Paint** under your user account
+(`~/Pictures/Myr Paint` on macOS). The folder is created when needed. Launching
+from the source checkout does not make it the save location. Use
+`--documents-dir PATH` to choose a different default folder.
+
+Open starts in that folder, or the current document's folder. Its file list sits
+beside the **canvas pane**. Hover a file or move with `j`/`k` to display that drawing
+on the canvas. Your working document and undo history stay intact until you press
+`Enter`. If it has unsaved changes, the same **Save work / Discard changes / Cancel**
+pane used for quitting appears before the selected document opens.
 
 Use `/` to filter names, `Backspace` to go up a folder, and `Ctrl-r` to refresh.
 `i` lets you enter another file or folder path. After leaving input mode, `Esc`
-returns from the path form to the list; another `Esc` closes the Open pane. The preview stacks below the list on
-narrow terminals.
+returns from the path form to the list; another `Esc` restores your working canvas.
+On narrow terminals the file list sits below the canvas.
 
-![Open documents with a file list and a live drawing preview.](../../docs/assets/paint-open.png)
+![A focused file displayed on the main canvas beside the document list.](../../docs/assets/paint-open.png)
 
 In a file pane, `i` edits the path; `Enter` leaves input mode. Click the submit
 button or press `s` to finish. `:w` saves without closing a save/export pane;
-`:wq` saves and closes that pane. Relative paths use the working directory and
-`~/` expands to your home directory. Saving without an extension adds `.myrpaint`.
+`:wq` saves and closes that pane. Relative paths in Save/Export use the current
+document folder or the default document folder; in Open they use the folder being
+browsed. `~/` expands to your home directory. Explicit command-line paths remain
+relative to your shell. Saving without an extension adds `.myrpaint`.
 Existing destinations require confirmation, except when saving the current document.
 
 Reopen a document directly:
