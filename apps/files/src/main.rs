@@ -124,29 +124,31 @@ impl App {
         self.host.focus(&self.focus).context().pane
     }
     fn context(&mut self) -> Context {
-        let host = self.host.focus(&self.focus).context();
-        let widget = content::select(
-            host.pane,
-            &mut self.router.current_mut().state,
-            &mut self.bookmark_table,
-            &mut self.utilities,
-        );
-        let context = InputDispatcher::context_for(host, &widget);
-        self.configuration.session().context(context)
+        self.configuration
+            .session_mut()
+            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .context(|id| {
+                content::select(
+                    id,
+                    &mut self.router.current_mut().state,
+                    &mut self.bookmark_table,
+                    &mut self.utilities,
+                )
+            })
     }
     fn current_actions(&mut self) -> ActionCatalog {
-        let host = self.host.focus(&self.focus).context();
-        let widget = content::select(
-            host.pane,
-            &mut self.router.current_mut().state,
-            &mut self.bookmark_table,
-            &mut self.utilities,
-        );
         let actions = self
             .configuration
             .session_mut()
-            .active_input(&self.input, host)
-            .unwrap_or_else(|| self.input.active_for(host, &widget))
+            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .active(|id| {
+                content::select(
+                    id,
+                    &mut self.router.current_mut().state,
+                    &mut self.bookmark_table,
+                    &mut self.utilities,
+                )
+            })
             .expect("Valid browser bindings")
             .actions(&self.actions);
         self.configuration.session().actions(actions)
@@ -366,31 +368,16 @@ impl App {
         }
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        let id = self.active();
         let result = self
             .configuration
             .session_mut()
-            .event(
-                &mut self.input,
-                &mut self.host,
-                &mut self.focus,
-                event.clone(),
-                Instant::now(),
-            )
-            .map(|result| result.map(|result| result.map_message(|never| match never {})))
-            .unwrap_or_else(|| {
-                let mut widget = content::select(
+            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .event(event, Instant::now(), |id| {
+                content::select(
                     id,
                     &mut self.router.current_mut().state,
                     &mut self.bookmark_table,
                     &mut self.utilities,
-                );
-                self.input.event(
-                    &mut self.host,
-                    &mut self.focus,
-                    &mut widget,
-                    event,
-                    Instant::now(),
                 )
             });
         match result {

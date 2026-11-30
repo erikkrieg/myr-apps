@@ -124,31 +124,33 @@ impl App {
         self.access.focus(&self.focus).context().pane
     }
     fn context(&mut self) -> Context {
-        let host = self.access.focus(&self.focus).context();
-        let widget = content::select(
-            host.pane,
-            &mut self.utilities,
-            &mut self.views,
-            &self.model,
-            self.settings.history_seconds as f64,
-        );
-        let context = InputDispatcher::context_for(host, &widget);
-        self.configuration.session().context(context)
+        self.configuration
+            .session_mut()
+            .input(&mut self.input, &mut self.access, &mut self.focus)
+            .context(|id| {
+                content::select(
+                    id,
+                    &mut self.utilities,
+                    &mut self.views,
+                    &self.model,
+                    self.settings.history_seconds as f64,
+                )
+            })
     }
     fn current_actions(&mut self) -> ActionCatalog {
-        let host = self.access.focus(&self.focus).context();
-        let widget = content::select(
-            host.pane,
-            &mut self.utilities,
-            &mut self.views,
-            &self.model,
-            self.settings.history_seconds as f64,
-        );
         let actions = self
             .configuration
             .session_mut()
-            .active_input(&self.input, host)
-            .unwrap_or_else(|| self.input.active_for(host, &widget))
+            .input(&mut self.input, &mut self.access, &mut self.focus)
+            .active(|id| {
+                content::select(
+                    id,
+                    &mut self.utilities,
+                    &mut self.views,
+                    &self.model,
+                    self.settings.history_seconds as f64,
+                )
+            })
             .expect("Valid monitor bindings")
             .actions(&self.actions);
         self.configuration.session().actions(actions)
@@ -289,28 +291,18 @@ impl App {
         .draw(frame, area, self.configuration.session().theme());
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        let now = Instant::now();
         let result = self
             .configuration
             .session_mut()
-            .event(
-                &mut self.input,
-                &mut self.access,
-                &mut self.focus,
-                event.clone(),
-                Instant::now(),
-            )
-            .map(|result| result.map(|result| result.map_message(|never| match never {})))
-            .unwrap_or_else(|| {
-                let mut widget = content::select(
-                    self.active(),
+            .input(&mut self.input, &mut self.access, &mut self.focus)
+            .event(event, Instant::now(), |id| {
+                content::select(
+                    id,
                     &mut self.utilities,
                     &mut self.views,
                     &self.model,
                     self.settings.history_seconds as f64,
-                );
-                self.input
-                    .event(&mut self.access, &mut self.focus, &mut widget, event, now)
+                )
             });
         match result {
             Ok(InputResult::Ignored) => return false,
