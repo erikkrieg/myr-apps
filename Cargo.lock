@@ -439,6 +439,13 @@ version = "0.1.0"
 source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#77d06e1d199b2bba0c238f4248bd8bef5b7e1df4"
 
 [[package]]
+name = "myr-paint"
+version = "0.1.0"
+dependencies = [
+ "myr",
+]
+
+[[package]]
 name = "myrsweeper"
 version = "0.1.0"
 dependencies = [
