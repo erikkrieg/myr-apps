@@ -66,9 +66,16 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
         .aliases(&["q!"]),
     ));
     actions.define(
-        ActionDefinition::new(Action::Save, "Save document")
-            .shortcut(Shortcut::new(vec![Key::ctrl('s')])),
+        ActionDefinition::from(
+            Command::new("w", "Save editable document", Action::Save).aliases(&["save"]),
+        )
+        .shortcut(Shortcut::new(vec![Key::ctrl('s')])),
     );
+    actions.define(ActionDefinition::from(Command::new(
+        "wq",
+        "Save editable document and quit",
+        Action::SaveClose,
+    )));
     actions.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
     actions.define(ActionDefinition::new(Action::Custom("new"), "New file").command("new"));
     for (id, name, label) in [

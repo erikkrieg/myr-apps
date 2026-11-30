@@ -266,25 +266,7 @@ impl App {
             .active(|id| self.widgets.select(id, &self.canvas, &self.ink))
             .expect("Valid paint bindings")
             .actions(&self.actions);
-        let mut actions = self.configuration.session().actions(actions);
-        if !actions
-            .entries
-            .iter()
-            .any(|entry| entry.action == Action::Save && entry.command.is_some())
-        {
-            actions.define(myr::actions::ActionDefinition::from(
-                myr::commands::Command::new("w", "Save editable document", Action::Save)
-                    .aliases(&["save"]),
-            ));
-            actions.define(myr::actions::ActionDefinition::from(
-                myr::commands::Command::new(
-                    "wq",
-                    "Save editable document and quit",
-                    Action::SaveClose,
-                ),
-            ));
-        }
-        actions
+        self.configuration.session().actions(actions)
     }
     fn update_utilities(&mut self) {
         let source = self.active();
