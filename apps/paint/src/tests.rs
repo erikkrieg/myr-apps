@@ -346,7 +346,12 @@ fn custom_colors_parse_deduplicate_and_survive_palette_and_ui_theme_changes() {
 #[test]
 fn picker_mouse_controls_and_buttons_do_not_paint_underneath() {
     let mut app = app();
-    let (_, _, area) = app.widgets.palette.buttons[0];
+    let area = app
+        .widgets
+        .palette
+        .table
+        .button_area(Action::FocusPane(COLOR_PICKER))
+        .unwrap();
     mouse(
         &mut app,
         MouseEventKind::Down(MouseButton::Left),
@@ -963,11 +968,9 @@ fn new_file_tool_and_help_share_the_guarded_command() {
     let area = app
         .widgets
         .tools
-        .buttons
-        .iter()
-        .find(|(label, _, _)| *label == "new file")
-        .unwrap()
-        .2;
+        .table
+        .button_area(Action::Custom("new"))
+        .unwrap();
     mouse(
         &mut app,
         MouseEventKind::Down(MouseButton::Left),
@@ -1078,4 +1081,16 @@ fn canvas_save_commands_remain_available_alongside_control_s() {
     }
     command(&mut app, "w");
     assert_eq!(app.active(), SAVE_FILE);
+}
+
+#[test]
+fn tools_buttons_can_be_reached_and_activated_by_keyboard() {
+    let mut app = app();
+    keys(&mut app, "3Lt");
+    draw(&mut app, 85, 28);
+    key(&mut app, KeyCode::Tab);
+    keys(&mut app, "jj");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), UNSAVED);
+    assert_eq!(app.canvas.painted(), 3);
 }

@@ -182,7 +182,7 @@ impl App {
         let files = FileState::new(&canvas, demo, std::path::absolute(documents)?);
         let ink = Ink::new();
         let mut palette = Choices::palette(&ink.colors);
-        palette.table.session.picker.rows.select(&ink.color);
+        palette.table.content.session.picker.rows.select(&ink.color);
         let mut app = Self {
             focus: Focus::new(targets, initial)?,
             screen,
@@ -426,13 +426,21 @@ impl App {
                 } else {
                     Tool::Eraser
                 };
-                self.widgets.tools.table.session.picker.rows.select(&index);
+                self.widgets
+                    .tools
+                    .table
+                    .content
+                    .session
+                    .picker
+                    .rows
+                    .select(&index);
             }
             Message::Color(index) => {
                 self.ink.color = index;
                 self.widgets
                     .palette
                     .table
+                    .content
                     .session
                     .picker
                     .rows
@@ -505,6 +513,7 @@ impl App {
         self.widgets
             .palette
             .table
+            .content
             .session
             .picker
             .rows

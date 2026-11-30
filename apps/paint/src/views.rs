@@ -1,6 +1,7 @@
 use crate::{Ink, Message};
 use myr::{
     Widget,
+    button::{ActionButton, ActionPanel, ActionPanelMessage},
     crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, PaneId},
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
@@ -361,9 +362,8 @@ impl Choice {
 }
 
 pub struct Choices {
-    pub table: SelectionTable<usize>,
+    pub table: ActionPanel<SelectionTable<usize>>,
     hint: &'static str,
-    pub buttons: Vec<(&'static str, Action, Rect)>,
 }
 impl Choices {
     pub fn new(lines: Vec<Line<'static>>, hint: &'static str) -> Self {
@@ -388,9 +388,11 @@ impl Choices {
             ..Default::default()
         });
         Self {
-            table: table.with_selection_events().with_click_activation(true),
+            table: ActionPanel::new(
+                table.with_selection_events().with_click_activation(true),
+                Vec::new(),
+            ),
             hint,
-            buttons: Vec::new(),
         }
     }
     pub fn tools() -> Self {
@@ -414,25 +416,31 @@ impl Choices {
                     ])
                 })
                 .collect(),
-            "n new color · :palette",
+            "",
         );
-        choices.buttons = vec![
-            (
-                "n new color",
-                Action::FocusPane(COLOR_PICKER),
-                Rect::default(),
-            ),
-            ("s palettes", Action::FocusPane(PRESETS), Rect::default()),
-        ];
+        choices = choices.with_buttons(&[
+            ("n new color", Action::FocusPane(COLOR_PICKER)),
+            ("s palettes", Action::FocusPane(PRESETS)),
+        ]);
         choices
     }
 }
 impl Choices {
     fn with_buttons(mut self, buttons: &[(&'static str, Action)]) -> Self {
-        self.buttons = buttons
-            .iter()
-            .map(|(label, action)| (*label, *action, Rect::default()))
-            .collect();
+        self.table = ActionPanel::new(
+            self.table.content,
+            buttons
+                .iter()
+                .map(|(label, action)| {
+                    let button = ActionButton::new(*label, *action);
+                    if *action == Action::FocusPane(PRESETS) {
+                        button.shortcut(Key::char('s'))
+                    } else {
+                        button
+                    }
+                })
+                .collect(),
+        );
         self
     }
 }
@@ -444,51 +452,18 @@ impl Widget for Choices {
         self.table.context(pane)
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        let mut bindings = self.table.bindings(pane);
-        if pane == PALETTE {
-            bindings.push(
-                Binding::new(
-                    vec![Key::char('s')],
-                    Action::FocusPane(PRESETS),
-                    "Choose drawing palette",
-                )
-                .command("palette")
-                .pane(pane),
-            );
-        }
-        bindings
+        self.table.bindings(pane)
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
-        let mut positions = Vec::new();
-        let (mut x, mut y) = (0u16, 0u16);
-        for (label, _, _) in &self.buttons {
-            let width = (label.len() as u16 + 4).min(view.area.width);
-            if x > 0 && x + width > view.area.width {
-                x = 0;
-                y += 1;
-            }
-            positions.push((x, y, width));
-            x += width + 1;
-        }
-        let reserved = if self.buttons.is_empty() { 2 } else { y + 2 };
-        let body = Rect::new(
-            view.area.x,
-            view.area.y,
-            view.area.width,
-            view.area.height.saturating_sub(reserved),
-        );
-        self.table.render(frame, View { area: body, ..view });
-        for ((label, _, rect), (x, y, width)) in self.buttons.iter_mut().zip(positions) {
-            *rect = Rect::default();
-            if view.area.height >= reserved {
-                *rect = Rect::new(view.area.x + x, body.bottom() + 1 + y, width, 1);
-                frame.render_widget(
-                    Paragraph::new(view.theme.line(format!("[ {label} ]"), Role::Keybind)),
-                    *rect,
-                );
-            }
-        }
-        if self.buttons.is_empty() && view.area.height >= 2 {
+        let area = Rect {
+            height: view
+                .area
+                .height
+                .saturating_sub(if self.hint.is_empty() { 0 } else { 2 }),
+            ..view.area
+        };
+        self.table.render(frame, View { area, ..view });
+        if !self.hint.is_empty() && view.area.height > 0 {
             frame.render_widget(
                 Paragraph::new(view.theme.line(self.hint, Role::Muted)),
                 Rect::new(view.area.x, view.area.bottom() - 1, view.area.width, 1),
@@ -496,20 +471,15 @@ impl Widget for Choices {
         }
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Choice> {
-        if let Event::Mouse(mouse) = &event
-            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && let Some((_, action, _)) = self
-                .buttons
-                .iter()
-                .find(|(_, _, rect)| rect.contains(Position::new(mouse.column, mouse.row)))
-        {
-            return Outcome::Message(Choice::Action(*action));
-        }
         match self.table.event(event, now) {
-            Outcome::Message(SelectionEvent::Changed(Some(id)) | SelectionEvent::Activated(id)) => {
-                Outcome::Message(Choice::Selected(id))
+            Outcome::Message(ActionPanelMessage::Action(action)) => {
+                Outcome::Message(Choice::Action(action))
             }
-            Outcome::Message(SelectionEvent::Changed(None)) | Outcome::Handled => Outcome::Handled,
+            Outcome::Message(ActionPanelMessage::Content(
+                SelectionEvent::Changed(Some(id)) | SelectionEvent::Activated(id),
+            )) => Outcome::Message(Choice::Selected(id)),
+            Outcome::Message(ActionPanelMessage::Content(SelectionEvent::Changed(None)))
+            | Outcome::Handled => Outcome::Handled,
             Outcome::Ignored => Outcome::Ignored,
         }
     }
