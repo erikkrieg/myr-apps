@@ -1,7 +1,7 @@
 use crate::{editors::Editor, files::file_editor, views::OPEN_FILE};
 use myr::{
     Widget,
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind},
+    crossterm::event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Context, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
     picker::{Item, Picker},
@@ -94,18 +94,12 @@ impl OpenBrowser {
         self.preview = None;
         self.preview_error = None;
     }
-    pub fn editing_path(&self) -> bool {
-        self.path_focused
-    }
     pub fn selected(&self) -> Option<PathBuf> {
         self.table.session.picker.rows.current().cloned()
     }
     fn edit_path(&mut self, now: Instant) {
         self.path_focused = true;
-        self.editor.event(
-            Event::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE)),
-            now,
-        );
+        self.editor.event(Event::Action(Action::Insert, 1), now);
     }
 }
 impl Widget for OpenBrowser {
@@ -117,6 +111,13 @@ impl Widget for OpenBrowser {
             self.editor.context(pane)
         } else {
             self.table.context(pane)
+        }
+    }
+    fn commands(&self) -> Vec<myr::commands::Command> {
+        if self.path_focused {
+            self.editor.commands()
+        } else {
+            Vec::new()
         }
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {

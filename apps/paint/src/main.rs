@@ -241,18 +241,11 @@ impl App {
             .expect("Valid paint bindings")
             .actions(&self.actions);
         let mut actions = self.configuration.session().actions(actions);
-        if matches!(
-            self.active(),
-            BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | EXPORT_FILE
-        ) || (self.active() == OPEN_FILE && self.widgets.open.editing_path())
+        if !actions
+            .entries
+            .iter()
+            .any(|entry| entry.action == Action::Save)
         {
-            for command in myr::form::commands() {
-                actions.define(
-                    myr::actions::ActionDefinition::from(command)
-                        .scope(myr::keys::CommandScope::Pane),
-                );
-            }
-        } else {
             actions.define(myr::actions::ActionDefinition::from(
                 myr::commands::Command::new("w", "Save editable document", Action::Save)
                     .aliases(&["save"]),

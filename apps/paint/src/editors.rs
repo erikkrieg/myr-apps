@@ -1,7 +1,7 @@
 use myr::{
     Widget,
     button::Button,
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind},
+    crossterm::event::{MouseButton, MouseEventKind},
     focus::{Context, Mode, PaneId},
     form::{Field, Form, FormSession, SelectInput, SelectOption},
     keys::{Action, Binding},
@@ -128,15 +128,10 @@ impl Widget for Editor {
         self.session.context(pane)
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        self.session
-            .bindings()
-            .into_iter()
-            .map(|b| {
-                let mut binding = b.clone();
-                binding.pane = Some(pane);
-                binding
-            })
-            .collect()
+        Widget::bindings(&self.session, pane)
+    }
+    fn commands(&self) -> Vec<myr::commands::Command> {
+        self.session.commands()
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
         let mut body = view.area;
@@ -158,37 +153,6 @@ impl Widget for Editor {
         );
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Action> {
-        // FormSession owns field focus; adapt dispatched actions back into its field keymap.
-        if let Event::Action(action, _) = event {
-            if matches!(
-                action,
-                Action::Save | Action::SaveClose | Action::Custom("submit")
-            ) {
-                return Outcome::Message(action);
-            }
-            let key = self
-                .session
-                .bindings()
-                .into_iter()
-                .find(|b| b.action == action && b.keys.len() == 1)
-                .map(|b| b.keys[0]);
-            if let Some(key) = key {
-                return self
-                    .session
-                    .event(Event::Key(KeyEvent::new(key.code, key.modifiers)), now);
-            }
-            if self.session.mode() == Mode::Insert {
-                let code = match action {
-                    Action::Accept => KeyCode::Enter,
-                    Action::Escape | Action::NormalMode => KeyCode::Esc,
-                    _ => return Outcome::Ignored,
-                };
-                return self
-                    .session
-                    .event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)), now);
-            }
-            return Outcome::Ignored;
-        }
         self.session.event(event, now)
     }
 }
@@ -248,6 +212,9 @@ impl Widget for ColorEditor {
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
         self.editor.bindings(pane)
+    }
+    fn commands(&self) -> Vec<myr::commands::Command> {
+        self.editor.commands()
     }
     fn captures_pointer(&self, button: MouseButton) -> bool {
         button == MouseButton::Left
