@@ -23,10 +23,7 @@ use myr::{
     help::{Help, HelpPane},
     interaction::{CommandDialog, CommandResult, InputDispatcher, InputResult},
     keys::Action,
-    layout::{
-        self, ApplicationDefinition, ConfigEditor, ConfigSession, ConfigView, ConfigWatcher,
-        Configuration, EditScope, Overrides, ResolvedScreen, WatchOptions,
-    },
+    layout::{self, ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
     loading::LoadStatus,
     pane::{self, Pane, PaneHost, Placement, Presentation},
     screen::{Router, ScreenCatalog},
@@ -40,8 +37,7 @@ use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
 
 struct App {
-    definition: ApplicationDefinition,
-    configuration: ConfigSession,
+    configuration: ConfigRuntime,
     screen: ResolvedScreen,
     focus: Focus,
     host: PaneHost<()>,
@@ -58,10 +54,6 @@ struct App {
     command_origin: PaneId,
     chooser: Option<ChoiceDialog<PaneId>>,
     terminal_size: Size,
-    config_path: Option<PathBuf>,
-    watcher: Option<ConfigWatcher>,
-    pending: Option<Configuration>,
-    config_editor: ConfigEditor,
     file_editor: Option<myr::editor::Request>,
     editing_file: bool,
     error: Option<String>,
@@ -74,16 +66,17 @@ impl App {
         config_path: Option<PathBuf>,
         bookmark_path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
-        let definition = config::definition()?;
-        let mut configuration = definition.resolve(&Overrides::default())?;
-        let mut error = None;
-        if let Some(path) = &config_path {
-            match layout::read(path).and_then(|doc| definition.resolve(&doc.overrides)) {
-                Ok(value) => configuration = value,
-                Err(e) if path.exists() => error = Some(e.to_string()),
-                Err(_) => (),
-            }
-        }
+        let mut runtime = ConfigRuntime::load(
+            config::definition()?,
+            config_path.clone(),
+            Some(WatchOptions {
+                allow_initial_missing: true,
+                ..Default::default()
+            }),
+            std::env::var_os("NO_COLOR").is_none(),
+        )?;
+        let mut error = runtime.take_error().map(|e| e.to_string());
+        let configuration = runtime.configuration();
         let screen = configuration
             .start_screen()
             .ok_or("Missing browser screen")?
@@ -102,19 +95,6 @@ impl App {
                 fs::Bookmarks::default()
             }
         };
-        let watcher = config_path
-            .as_ref()
-            .map(|path| {
-                ConfigWatcher::spawn(
-                    path,
-                    definition.clone(),
-                    WatchOptions {
-                        allow_initial_missing: true,
-                        ..Default::default()
-                    },
-                )
-            })
-            .transpose()?;
         let targets = screen.layout().panes();
         let initial = targets
             .iter()
@@ -123,14 +103,8 @@ impl App {
             .ok_or("Browser layout has no panes")?
             .id;
         let mut app = Self {
-            configuration: ConfigSession::new(
-                definition.clone(),
-                configuration,
-                config_path.clone(),
-                theme.color,
-            ),
+            configuration: runtime,
             focus: Focus::new(targets, initial)?,
-            definition,
             screen,
             host: PaneHost::default(),
             input,
@@ -146,10 +120,6 @@ impl App {
             command_origin: FILES,
             chooser: None,
             terminal_size: Size::default(),
-            config_path,
-            watcher,
-            pending: None,
-            config_editor: ConfigEditor::default(),
             file_editor: None,
             editing_file: false,
             error,
@@ -173,7 +143,7 @@ impl App {
             &mut self.commands,
         );
         let context = InputDispatcher::context_for(host, &widget);
-        self.configuration.context(context)
+        self.configuration.session().context(context)
     }
     fn current_actions(&mut self) -> ActionCatalog {
         let host = self.host.focus(&self.focus).context();
@@ -189,14 +159,14 @@ impl App {
             .active_for(host, &widget)
             .expect("Valid browser bindings")
             .actions(&self.actions);
-        self.configuration.actions(actions)
+        self.configuration.session().actions(actions)
     }
     fn focus_pane(&mut self, id: PaneId) {
         if id == COMMANDS && self.active() != COMMANDS {
             self.command_origin = self.active();
             let commands = self.current_actions().commands().expect("Unique commands");
             self.commands
-                .update_actions(commands, self.configuration.theme());
+                .update_actions(commands, self.configuration.session().theme());
         }
         if id == HELP {
             let help = self
@@ -230,7 +200,7 @@ impl App {
             .clone();
         let mut focus = self.focus.clone();
         focus.replace_targets(screen.layout().panes())?;
-        let actions = config::actions(self.config_path.is_some(), &screen);
+        let actions = config::actions(self.configuration.path().is_some(), &screen);
         let keymap = config::keymap(&actions)?;
         self.focus = focus;
         self.screen = screen;
@@ -356,7 +326,9 @@ impl App {
         self.bookmarks = next;
     }
     fn action(&mut self, action: Action) {
-        if self.configuration.action(action) || self.host.navigate(&mut self.focus, action) {
+        if self.configuration.session_mut().action(action)
+            || self.host.navigate(&mut self.focus, action)
+        {
             return;
         }
         match action {
@@ -393,32 +365,18 @@ impl App {
                 self.chooser = Some(pane::pane_chooser(
                     &self.screen,
                     self.terminal_size,
-                    self.configuration.theme(),
+                    self.configuration.session().theme(),
                 ))
             }
-            Action::Custom("discardConfig") => {
-                self.error = self.config_editor.discard().err().map(|e| e.to_string())
-            }
-            Action::Custom(command) if command.starts_with("edit") => {
-                if let (Some(path), Some(scope)) = (
-                    &self.config_path,
-                    EditScope::from_command(command, self.screen.name(), self.active().0),
-                ) {
-                    let result = myr::editor::environment()
-                        .map_err(|e| e.to_string())
-                        .and_then(|editor| {
-                            self.config_editor
-                                .open(
-                                    &self.definition,
-                                    path,
-                                    scope,
-                                    Some(self.screen.name()),
-                                    &editor,
-                                )
-                                .map_err(|e| e.to_string())
-                        });
-                    self.error = result.err();
-                }
+            Action::Custom(command)
+                if command == "discardConfig" || command.starts_with("edit") =>
+            {
+                let pane = self.active();
+                self.error = self
+                    .configuration
+                    .edit_command(command, self.screen.name(), pane.0)
+                    .err()
+                    .map(|e| e.to_string());
             }
             _ => (),
         }
@@ -478,7 +436,7 @@ impl App {
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
-        let theme = self.configuration.theme();
+        let theme = self.configuration.session().theme();
         let focused = self.active() == id && self.chooser.is_none();
         let presentation = Presentation {
             area,
@@ -489,6 +447,7 @@ impl App {
         };
         if self
             .configuration
+            .session_mut()
             .draw_pane(frame, id, settings, presentation)
         {
             return;
@@ -579,7 +538,7 @@ impl App {
 impl Application for App {
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
         Some(ConfigView {
-            session: &mut self.configuration,
+            session: self.configuration.session_mut(),
             screen: &self.screen,
             host: &mut self.host,
             focus: &mut self.focus,
@@ -587,7 +546,7 @@ impl Application for App {
         })
     }
     fn theme(&self) -> Theme {
-        self.configuration.theme()
+        self.configuration.session().theme()
     }
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
@@ -658,7 +617,7 @@ impl Application for App {
                     height: 20,
                 },
             );
-            chooser.render(frame, rect, self.configuration.theme());
+            chooser.render(frame, rect, self.configuration.session().theme());
         }
     }
     fn event(&mut self, event: Event) -> bool {
@@ -710,37 +669,12 @@ impl Application for App {
             }
         }
         self.sync_preview();
-        if let Some(result) = self.config_editor.poll(&self.definition) {
-            changed = true;
-            match result {
-                Ok(true) => {
-                    if let Some(w) = &self.watcher {
-                        w.request_reload();
-                    }
-                }
-                Err(e) => self.error = Some(e.to_string()),
-                _ => (),
-            }
-        }
-        if let Some(result) = self.watcher.as_mut().and_then(ConfigWatcher::take_update) {
-            changed = true;
-            match result {
-                Ok(reload) => self.pending = Some(reload.configuration),
-                Err(e) => {
-                    self.pending = None;
-                    self.error = Some(e.to_string());
-                }
-            }
-        }
-        if let Some(config) = self.configuration.take_update() {
-            self.pending = Some(config);
-        }
-        if !self.configuration.active()
-            && !self.context().mode.is_text()
-            && self.chooser.is_none()
-            && let Some(config) = self.pending.take()
-        {
-            self.error = self.apply_config(config).err();
+        let ready = !self.context().mode.is_text() && self.chooser.is_none();
+        if let Some(result) = self.configuration.poll(ready) {
+            self.error = result
+                .map_err(|e| e.to_string())
+                .and_then(|config| self.apply_config(config))
+                .err();
             changed = true;
         }
         changed
@@ -754,11 +688,9 @@ impl Application for App {
         true
     }
     fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
-        self.file_editor.take().or_else(|| {
-            self.config_editor
-                .take_command()
-                .map(myr::editor::Request::from_environment)
-        })
+        self.file_editor
+            .take()
+            .or_else(|| self.configuration.take_editor_request())
     }
     fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
         if self.editing_file {
@@ -771,13 +703,10 @@ impl Application for App {
             self.refresh();
         } else {
             self.error = self
-                .config_editor
-                .finish(&self.definition, result)
+                .configuration
+                .editor_finished(result)
                 .err()
                 .map(|e| e.to_string());
-            if let Some(w) = &self.watcher {
-                w.request_reload();
-            }
         }
     }
     fn editor_notice(&mut self, message: &str) {

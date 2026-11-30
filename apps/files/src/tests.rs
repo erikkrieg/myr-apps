@@ -182,8 +182,13 @@ fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_control
         "pane files {sorting:false,filtering:false} pane preview {wrap:false} app {theme:'paper'}",
     )
     .unwrap();
-    app.apply_config(app.definition.resolve(&changed.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&changed.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     assert!(!app.router.current().state.files.options().sorting);
     assert!(!app.router.current().state.files.options().filtering);
     assert!(draw(&mut app, 120).contains("preview"));

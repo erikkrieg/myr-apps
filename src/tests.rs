@@ -122,7 +122,10 @@ fn config_changes_validate_and_preserve_selection_and_history() {
         .rows
         .select(&"en1".to_owned());
     let doc = layout::parse("test.myr", "app { intervalMs: 1500, historySeconds: 30 } pane cpu { title: 'processor', showHistory: false }").unwrap();
-    let configuration = app.definition.resolve(&doc.overrides).unwrap();
+    let configuration = config::definition()
+        .unwrap()
+        .resolve(&doc.overrides)
+        .unwrap();
     app.apply_config(configuration).unwrap();
     let output = render(&mut app, 120, 40);
     assert!(output.contains("processor"));
@@ -139,7 +142,12 @@ fn config_changes_validate_and_preserve_selection_and_history() {
         Some("en1")
     );
     let invalid = layout::parse("bad.myr", "app { intervalMs: 1 }").unwrap();
-    assert!(app.definition.resolve(&invalid.overrides).is_err());
+    assert!(
+        config::definition()
+            .unwrap()
+            .resolve(&invalid.overrides)
+            .is_err()
+    );
     assert_eq!(app.settings.interval_ms, 1500);
 }
 #[test]
@@ -222,8 +230,13 @@ fn mouse_focus_and_core_scroll_work_in_the_display_widget() {
 fn an_empty_configured_title_can_render_without_panicking() {
     let mut app = App::new(true, None, false).unwrap();
     let document = layout::parse("test.myr", "pane cpu { title: '' }").unwrap();
-    app.apply_config(app.definition.resolve(&document.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&document.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     assert!(render(&mut app, 120, 40).contains("logical cores"));
 }
 
@@ -288,8 +301,13 @@ fn disabled_table_settings_remove_controls_and_contextual_actions() {
         "pane network { filtering: false, sorting: false }",
     )
     .unwrap();
-    app.apply_config(app.definition.resolve(&doc.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(app.views.network.session.picker.query.value(), "");
     assert_eq!(app.context().mode, Mode::Normal);
     key(&mut app, KeyCode::Char('/'));
@@ -304,7 +322,12 @@ fn disabled_table_settings_remove_controls_and_contextual_actions() {
     key(&mut app, KeyCode::Char('s'));
     assert!(app.views.disks.sort_is_open());
     let cpu = layout::parse("test.myr", "pane cpu { sorting: false }").unwrap();
-    assert!(app.definition.resolve(&cpu.overrides).is_err());
+    assert!(
+        config::definition()
+            .unwrap()
+            .resolve(&cpu.overrides)
+            .is_err()
+    );
 }
 
 #[test]
@@ -370,8 +393,13 @@ fn shortcuts_commands_and_help_share_available_actions() {
         "pane network { filtering: false, sorting: false }",
     )
     .unwrap();
-    app.apply_config(app.definition.resolve(&doc.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     assert!(
         !app.command_catalog()
             .entries()
@@ -400,8 +428,13 @@ fn shortcuts_commands_and_help_share_available_actions() {
 fn configured_command_pane_preserves_draft_and_dispatches_to_its_origin() {
     let mut app = App::new(true, None, false).unwrap();
     let config = layout::parse("test.myr", "pane commands { title: 'actions', border: false } screen monitor { floating: ['help'] } [network commands]").unwrap();
-    app.apply_config(app.definition.resolve(&config.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&config.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     render(&mut app, 120, 40);
     app.focus_pane(NETWORK);
     key(&mut app, KeyCode::Char(':'));
@@ -425,8 +458,13 @@ fn pane_shortcuts_keep_working_with_renamed_or_empty_titles() {
         "pane cpu { title: 'processor' } pane memory { title: '' }",
     )
     .unwrap();
-    app.apply_config(app.definition.resolve(&config.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&config.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     assert!(render(&mut app, 120, 40).contains("processor"));
     key(&mut app, KeyCode::Char('m'));
     assert_eq!(app.active(), MEMORY);
@@ -450,8 +488,13 @@ fn shared_dispatch_does_not_run_a_command_when_clicking_another_pane() {
         "screen monitor { floating: ['help'] } [network commands]",
     )
     .unwrap();
-    app.apply_config(app.definition.resolve(&config.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&config.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     render(&mut app, 120, 40);
     app.focus_pane(NETWORK);
     key(&mut app, KeyCode::Char(':'));
@@ -495,8 +538,13 @@ fn widget_configuration_preserves_filters_sort_and_hidden_view_state() {
         "pane cpu { showHistory: false } pane network { showHistory: false }",
     )
     .unwrap();
-    app.apply_config(app.definition.resolve(&doc.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     assert!(!app.views.show_history(CPU));
     assert!(!app.views.show_history(NETWORK));
     assert!(app.views.show_history(MEMORY));
@@ -514,8 +562,13 @@ fn widget_configuration_preserves_filters_sort_and_hidden_view_state() {
     );
     assert_eq!(app.views.core_offset, 3);
     assert_eq!(app.model.cpu_history.len(), 60);
-    app.apply_config(app.definition.resolve(&Overrides::default()).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&layout::Overrides::default())
+            .unwrap(),
+    )
+    .unwrap();
     assert!(app.views.show_history(CPU));
     assert!(app.views.show_history(NETWORK));
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
@@ -592,7 +645,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     use myr::theme::BuiltinTheme;
     let mut app = App::new(true, None, false).unwrap();
     assert_eq!(
-        app.configuration.theme().palette(),
+        app.configuration.session().theme().palette(),
         BuiltinTheme::Lavender.palette()
     );
     render(&mut app, 120, 40);
@@ -612,7 +665,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("theme".into()));
     key(&mut app, KeyCode::Enter);
-    assert!(app.configuration.active());
+    assert!(app.configuration.session().active());
     assert_eq!(app.access.floating(), Some(myr::theme::THEMES));
     key(&mut app, KeyCode::Char('/'));
     assert_eq!(app.context().mode, Mode::Filter);
@@ -620,17 +673,17 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('j'));
     assert_eq!(
-        app.configuration.theme().palette(),
+        app.configuration.session().theme().palette(),
         BuiltinTheme::Slate.palette()
     );
     key(&mut app, KeyCode::Char('j'));
     assert_eq!(
-        app.configuration.theme().palette(),
+        app.configuration.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
     key(&mut app, KeyCode::Esc);
     assert_eq!(
-        app.configuration.theme().palette(),
+        app.configuration.session().theme().palette(),
         BuiltinTheme::Lavender.palette()
     );
     assert!(app.overlay.is_none());
@@ -640,13 +693,13 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Enter);
     assert_eq!(
-        app.configuration.theme().palette(),
+        app.configuration.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
     assert!(app.overlay.is_none());
     app.action(Action::Custom("theme"));
     assert_eq!(
-        app.configuration.theme().palette(),
+        app.configuration.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
     key(&mut app, KeyCode::Esc);
@@ -681,15 +734,16 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
 fn configured_theme_recolors_charts_gauges_and_cached_tables() {
     use myr::ratatui::style::Color;
     let mut app = App::new(true, None, false).unwrap();
-    app.configuration = ConfigSession::new(
-        app.definition.clone(),
-        app.configuration.configuration().clone(),
-        None,
-        true,
-    );
+    app.configuration =
+        ConfigRuntime::load(config::definition().unwrap(), None, None, true).unwrap();
     let document = layout::parse("colors.myr", "app {theme:'custom',themes:{custom:{base:'paper',colors:{accent:'#123456',accent2:'#234567',positive:'#345678'}}}}").unwrap();
-    app.apply_config(app.definition.resolve(&document.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&document.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         app.configuration.configuration().app().theme_name.value,
         "custom"
@@ -721,8 +775,13 @@ fn configured_theme_recolors_charts_gauges_and_cached_tables() {
             .any(|cell| cell.bg == Color::Rgb(18, 20, 30)),
         "Hardcoded gauge or background color survived"
     );
-    app.apply_config(app.definition.resolve(&Overrides::default()).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&layout::Overrides::default())
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         app.configuration.configuration().app().theme_name.value,
         "lavender"
@@ -737,8 +796,13 @@ fn framework_theme_pane_can_be_placed_in_monitor_layout() {
         "pane themes {title:'appearance',border:false} screen monitor [cpu themes themes]",
     )
     .unwrap();
-    app.apply_config(app.definition.resolve(&document.overrides).unwrap())
-        .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&document.overrides)
+            .unwrap(),
+    )
+    .unwrap();
     let before = app.model.cpu_history.clone();
     assert!(render(&mut app, 120, 40).contains("appearance"));
     app.action(Action::Custom("theme"));
@@ -748,12 +812,12 @@ fn framework_theme_pane_can_be_placed_in_monitor_layout() {
     assert_eq!(app.access.floating(), None);
     assert_eq!(app.active(), myr::theme::THEMES);
     assert_eq!(
-        app.configuration.theme().palette(),
+        app.configuration.session().theme().palette(),
         myr::theme::BuiltinTheme::Paper.palette()
     );
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), CPU);
-    assert!(!app.configuration.active());
+    assert!(!app.configuration.session().active());
     assert_eq!(app.model.cpu_history, before);
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("theme".into()));

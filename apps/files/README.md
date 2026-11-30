@@ -112,7 +112,7 @@ Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` for Myr's scoped ed
 | `TableWidget`: filtering, sorting, selection, mouse interaction | Directory entries, metadata and table columns |
 | `Router`: typed destinations and retained visits | Directory identities and parent relationships |
 | `Resource`: request relevance and loading/error state | Filesystem workers, bounded reads and refresh policy |
-| `PaneHost`, `.myr`, `ConfigSession` | Widget storage and interpreting app actions |
+| `PaneHost`, `.myr`, `ConfigRuntime` | Widget storage and interpreting app actions |
 | Help, commands, theme picker and editor handoff | Bookmarks and explicit editor requests |
 
 The app chooses its active widget with Myr’s borrowed `WidgetRef` adapter and
@@ -123,3 +123,7 @@ bindings and supplies its content formatting.
 Myr's existing `FileBrowser` is a file-selection dialog. This app uses its generic
 `TableWidget` to support sortable metadata columns and independent preview/details
 panes without implementing another filtering or sorting interaction.
+
+`ConfigRuntime` coordinates user-file reloads and scoped editing. The app applies
+validated settings to retained views when input is idle; directory and preview
+workers remain application-owned.

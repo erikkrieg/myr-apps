@@ -22,10 +22,7 @@ use myr::{
     help::{Help, HelpPane},
     interaction::{CommandDialog, CommandResult, InputDispatcher, InputResult},
     keys::Action,
-    layout::{
-        self, ApplicationDefinition, ConfigEditor, ConfigSession, ConfigView, ConfigWatcher,
-        Configuration, EditScope, Overrides, ResolvedScreen, WatchOptions,
-    },
+    layout::{self, ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
     pane::{self, Pane, PaneHost, Placement, Presentation},
     terminal::{self, Application},
     theme::{Role, Theme},
@@ -48,8 +45,7 @@ enum WidgetMessage {
     Selection,
 }
 struct App {
-    definition: ApplicationDefinition,
-    configuration: ConfigSession,
+    configuration: ConfigRuntime,
     screen: ResolvedScreen,
     settings: Settings,
     focus: Focus,
@@ -66,25 +62,22 @@ struct App {
     demo: bool,
     overlay: Option<Overlay>,
     terminal_size: Size,
-    config_path: Option<PathBuf>,
-    watcher: Option<ConfigWatcher>,
-    pending: Option<Configuration>,
-    editor: ConfigEditor,
     error: Option<String>,
     quit: bool,
 }
 impl App {
     fn new(demo: bool, path: Option<PathBuf>, live: bool) -> Result<Self, Box<dyn Error>> {
-        let definition = config::definition()?;
-        let mut configuration = definition.resolve(&Overrides::default())?;
-        let mut initial_error = None;
-        if let Some(path) = &path {
-            match layout::read(path).and_then(|doc| definition.resolve(&doc.overrides)) {
-                Ok(value) => configuration = value,
-                Err(error) if path.exists() => initial_error = Some(error.to_string()),
-                Err(_) => (),
-            }
-        }
+        let mut runtime = ConfigRuntime::load(
+            config::definition()?,
+            path.clone(),
+            live.then_some(WatchOptions {
+                allow_initial_missing: true,
+                ..Default::default()
+            }),
+            std::env::var_os("NO_COLOR").is_none(),
+        )?;
+        let initial_error = runtime.take_error().map(|e| e.to_string());
+        let configuration = runtime.configuration();
         let screen = configuration
             .start_screen()
             .ok_or("Missing start screen")?
@@ -105,22 +98,6 @@ impl App {
         let actions = actions::catalog(path.is_some(), &screen);
         let keymap = actions::keymap(&actions)?;
         let help = HelpPane::new(Help::new(&[]));
-        let watcher = if live {
-            path.as_ref()
-                .map(|path| {
-                    ConfigWatcher::spawn(
-                        path,
-                        definition.clone(),
-                        WatchOptions {
-                            allow_initial_missing: true,
-                            ..Default::default()
-                        },
-                    )
-                })
-                .transpose()?
-        } else {
-            None
-        };
         let sampler = if live {
             Some(Sampler::spawn(
                 demo,
@@ -130,13 +107,7 @@ impl App {
             None
         };
         let mut app = Self {
-            configuration: ConfigSession::new(
-                definition.clone(),
-                configuration,
-                path.clone(),
-                theme.color,
-            ),
-            definition,
+            configuration: runtime,
             screen,
             settings,
             focus,
@@ -153,10 +124,6 @@ impl App {
             demo,
             overlay: None,
             terminal_size: Size::default(),
-            config_path: path,
-            watcher,
-            pending: None,
-            editor: ConfigEditor::default(),
             error: initial_error,
             quit: false,
         };
@@ -178,7 +145,7 @@ impl App {
             self.settings.history_seconds as f64,
         );
         let context = InputDispatcher::context_for(host, &widget);
-        self.configuration.context(context)
+        self.configuration.session().context(context)
     }
     fn current_actions(&mut self) -> ActionCatalog {
         let host = self.access.focus(&self.focus).context();
@@ -195,7 +162,7 @@ impl App {
             .active_for(host, &widget)
             .expect("Valid monitor bindings")
             .actions(&self.actions);
-        self.configuration.actions(actions)
+        self.configuration.session().actions(actions)
     }
     fn command_catalog(&mut self) -> Commands {
         self.current_actions()
@@ -213,7 +180,7 @@ impl App {
             self.command_origin = self.active();
             let commands = self.command_catalog();
             self.commands
-                .update_actions(commands, self.configuration.theme());
+                .update_actions(commands, self.configuration.session().theme());
         }
         if id == HELP {
             self.update_help();
@@ -252,7 +219,7 @@ impl App {
         let mut focus = self.focus.clone();
         focus.replace_targets(screen.layout().panes())?;
         self.focus = focus;
-        self.actions = actions::catalog(self.config_path.is_some(), &screen);
+        self.actions = actions::catalog(self.configuration.path().is_some(), &screen);
         self.input.set_keymap(actions::keymap(&self.actions)?);
         self.screen = screen;
         self.settings = settings;
@@ -267,7 +234,9 @@ impl App {
         Ok(())
     }
     fn action(&mut self, action: Action) {
-        if self.configuration.action(action) || self.access.navigate(&mut self.focus, action) {
+        if self.configuration.session_mut().action(action)
+            || self.access.navigate(&mut self.focus, action)
+        {
             return;
         }
         match action {
@@ -285,40 +254,22 @@ impl App {
                 self.overlay = Some(Overlay::Panes(Box::new(pane::pane_chooser(
                     &self.screen,
                     self.terminal_size,
-                    self.configuration.theme(),
+                    self.configuration.session().theme(),
                 ))))
             }
             Action::Custom("errors") => self.overlay = Some(Overlay::Error),
             Action::Custom("reloadConfig") => {
-                if let Some(watcher) = &self.watcher {
-                    watcher.request_reload();
-                }
+                self.configuration.request_reload();
             }
-            Action::Custom("discardConfig") => {
-                self.error = self.editor.discard().err().map(|e| e.to_string());
-            }
-            Action::Custom(command) if command.starts_with("edit") => {
-                if let (Some(path), Some(scope)) = (
-                    &self.config_path,
-                    EditScope::from_command(command, self.screen.name(), self.active().0),
-                ) {
-                    match myr::editor::environment() {
-                        Ok(editor) => {
-                            self.error = self
-                                .editor
-                                .open(
-                                    &self.definition,
-                                    path,
-                                    scope,
-                                    Some(self.screen.name()),
-                                    &editor,
-                                )
-                                .err()
-                                .map(|e| e.to_string())
-                        }
-                        Err(error) => self.error = Some(error.to_string()),
-                    }
-                }
+            Action::Custom(command)
+                if command == "discardConfig" || command.starts_with("edit") =>
+            {
+                let pane = self.active();
+                self.error = self
+                    .configuration
+                    .edit_command(command, self.screen.name(), pane.0)
+                    .err()
+                    .map(|e| e.to_string());
             }
             _ => (),
         }
@@ -333,10 +284,11 @@ impl App {
             screen: frame.area(),
             focused,
             active: focused,
-            theme: self.configuration.theme(),
+            theme: self.configuration.session().theme(),
         };
         if self
             .configuration
+            .session_mut()
             .draw_pane(frame, id, settings, presentation)
         {
             return;
@@ -365,7 +317,7 @@ impl App {
             views: &mut self.views,
             history_seconds: self.settings.history_seconds as f64,
         })
-        .draw(frame, area, self.configuration.theme());
+        .draw(frame, area, self.configuration.session().theme());
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let now = Instant::now();
@@ -437,7 +389,7 @@ impl App {
 impl Application for App {
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
         Some(ConfigView {
-            session: &mut self.configuration,
+            session: self.configuration.session_mut(),
             screen: &self.screen,
             host: &mut self.access,
             focus: &mut self.focus,
@@ -445,7 +397,7 @@ impl Application for App {
         })
     }
     fn theme(&self) -> Theme {
-        self.configuration.theme()
+        self.configuration.session().theme()
     }
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
@@ -471,19 +423,29 @@ impl Application for App {
         let header =
             Layout::horizontal([Constraint::Min(0), Constraint::Length(20)]).split(rows[0]);
         frame.render_widget(
-            Paragraph::new(self.configuration.theme().line(title, Role::Strong)),
+            Paragraph::new(
+                self.configuration
+                    .session()
+                    .theme()
+                    .line(title, Role::Strong),
+            ),
             header[0],
         );
         frame.render_widget(
-            Paragraph::new(self.configuration.theme().line(uptime, Role::Muted))
-                .alignment(myr::ratatui::layout::Alignment::Right),
+            Paragraph::new(
+                self.configuration
+                    .session()
+                    .theme()
+                    .line(uptime, Role::Muted),
+            )
+            .alignment(myr::ratatui::layout::Alignment::Right),
             header[1],
         );
         if self.active() != COMMANDS {
             self.command_origin = self.active();
             let commands = self.command_catalog();
             self.commands
-                .update_actions(commands, self.configuration.theme());
+                .update_actions(commands, self.configuration.session().theme());
         }
         match self.access.arrange(
             self.screen.layout(),
@@ -512,9 +474,10 @@ impl Application for App {
         }
         let mut status = vec![
             self.configuration
+                .session()
                 .theme()
                 .span(format!("{}  ", self.context().mode.label()), Role::Muted),
-            self.configuration.theme().span(
+            self.configuration.session().theme().span(
                 if self.paused { "PAUSED" } else { "LIVE" },
                 if self.paused {
                     Role::Warning
@@ -522,7 +485,7 @@ impl Application for App {
                     Role::Positive
                 },
             ),
-            self.configuration.theme().span(
+            self.configuration.session().theme().span(
                 format!(
                     " · {:.1}s · {}s history",
                     self.settings.interval_ms as f64 / 1000.0,
@@ -534,6 +497,7 @@ impl Application for App {
         if let Some(error) = &self.error {
             status.push(
                 self.configuration
+                    .session()
                     .theme()
                     .span(format!(" · {error}"), Role::Negative),
             );
@@ -549,12 +513,14 @@ impl Application for App {
                 },
             );
             match overlay {
-                Overlay::Panes(dialog) => dialog.render(frame, rect, self.configuration.theme()),
+                Overlay::Panes(dialog) => {
+                    dialog.render(frame, rect, self.configuration.session().theme())
+                }
                 Overlay::Error => {
                     let inner = Pane::new("errors").focused(true).render(
                         frame,
                         rect,
-                        self.configuration.theme(),
+                        self.configuration.session().theme(),
                     );
                     frame.render_widget(
                         Paragraph::new(self.error.as_deref().unwrap_or("No errors"))
@@ -595,40 +561,12 @@ impl Application for App {
                 _ => (),
             }
         }
-        if let Some(result) = self.editor.poll(&self.definition) {
-            changed = true;
-            match result {
-                Ok(true) => {
-                    if let Some(w) = &self.watcher {
-                        w.request_reload();
-                    }
-                }
-                Err(error) => self.error = Some(error.to_string()),
-                _ => (),
-            }
-        }
-        if let Some(result) = self.watcher.as_mut().and_then(ConfigWatcher::take_update) {
-            changed = true;
-            match result {
-                Ok(reload) => self.pending = Some(reload.configuration),
-                Err(error) => {
-                    self.pending = None;
-                    self.error = Some(error.to_string());
-                }
-            }
-        }
-        if let Some(config) = self.configuration.take_update() {
-            self.pending = Some(config);
-            if let Some(watcher) = &self.watcher {
-                watcher.request_reload();
-            }
-        }
-        if !self.configuration.active()
-            && !self.context().mode.is_text()
-            && self.overlay.is_none()
-            && let Some(config) = self.pending.take()
-        {
-            self.error = self.apply_config(config).err();
+        let ready = !self.context().mode.is_text() && self.overlay.is_none();
+        if let Some(result) = self.configuration.poll(ready) {
+            self.error = result
+                .map_err(|e| e.to_string())
+                .and_then(|config| self.apply_config(config))
+                .err();
             changed = true;
         }
         changed
@@ -640,19 +578,14 @@ impl Application for App {
         true
     }
     fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
-        self.editor
-            .take_command()
-            .map(myr::editor::Request::from_environment)
+        self.configuration.take_editor_request()
     }
     fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
         self.error = self
-            .editor
-            .finish(&self.definition, result)
+            .configuration
+            .editor_finished(result)
             .err()
             .map(|e| e.to_string());
-        if let Some(watcher) = &self.watcher {
-            watcher.request_reload();
-        }
     }
     fn editor_notice(&mut self, message: &str) {
         self.error = Some(message.into());
