@@ -1,12 +1,12 @@
 # Myr Paint
 
-Draw pixel art with a mouse or keyboard. Myr Paint is a small, session-only canvas
-app that uses Myr for modal input, configurable panes, themes and pointer capture.
+Draw pixel art with a mouse or keyboard. Myr Paint is a small canvas app that uses Myr for modal input, configurable panes, themes and pointer capture.
 
 <details>
 <summary>Table of contents</summary>
 
 - [Draw](#draw)
+- [Save, open and export](#save-open-and-export)
 - [Brushes, canvas and colors](#brushes-canvas-and-colors)
 - [Controls](#controls)
 - [Configure](#configure)
@@ -37,8 +37,64 @@ cargo run --locked -p myr-paint -- --demo --no-config
 ```
 
 With Rust 1.90+ installed, the Cargo commands also work without Nix.
-**Drawings last only for this session.** Saving, loading and export are outside
-this first version; quitting discards the drawing.
+Use `Ctrl-s` to save your drawing as an editable `.myrpaint` document.
+
+## Save, open and export
+
+| Input | Action |
+| --- | --- |
+| `Ctrl-s` / `:w` / `:save` | Save the editable document; ask for a path the first time |
+| `:saveAs` or **save** in tools | Save to another `.myrpaint` file |
+| `o` / `:openFile` or **open** in tools | Load a saved document |
+| `:export` or **export** in tools | Write PNG, JPEG or SVG, selected by filename extension |
+| `:wq` from the canvas | Save the document, then quit |
+| `q` / `Ctrl-c` / `:quit` | Offer **Save work**, **Discard changes** or **Cancel** when dirty |
+| `:q!` | Discard unsaved work and quit immediately |
+
+In a file pane, `i` edits the path; `Enter` leaves input mode. Click the submit
+button or press `s` to finish. `:w` saves without closing a save/export pane;
+`:wq` saves and closes that pane. Relative paths use the working directory and
+`~/` expands to your home directory. Saving without an extension adds `.myrpaint`.
+Existing destinations require confirmation, except when saving the current document.
+
+Reopen a document directly:
+
+```sh
+cargo run --locked -p myr-paint -- painting.myrpaint
+```
+
+A `*` beside the filename means unsaved changes. Opening another document offers
+the same save/discard/cancel choice. Failed saves keep the drawing open; invalid
+documents leave the current drawing intact. Undoing back to the saved content clears
+the `*`. Brush size and cursor position are editing tools, not document changes.
+
+| Format | What it keeps |
+| --- | --- |
+| `.myrpaint` | Editable canvas dimensions, exact RGB pixels, empty cells and custom colors |
+| `.png` | Lossless RGB pixels with transparency for empty cells |
+| `.jpg` / `.jpeg` | Lossy RGB image; empty cells become white |
+| `.svg` | Crisp pixel rectangles with transparent empty cells |
+
+Exports use one image pixel per canvas cell. **Exporting does not save the editable
+document or clear its unsaved state.** Reopening currently supports `.myrpaint`;
+image import is not implemented. Undo history, tool selection and cursor position
+start fresh on load.
+
+<details>
+<summary>Editable document format</summary>
+
+`.myrpaint` is versioned JSON. Pixels are row-major RGB triples or `null` for an
+empty cell. For example, a two-cell canvas with one red pixel:
+
+```json
+{"version":1,"width":2,"height":1,"pixels":[[255,0,0],null],"custom_colors":[[255,0,0]]}
+```
+
+Loading validates the version, dimensions, RGB channels and pixel count. Files are
+limited to 16 MiB and 4096 custom colors. Saving writes a temporary sibling file
+before replacing the destination, so a failed write does not truncate existing work.
+
+</details>
 
 ## Brushes, canvas and colors
 
@@ -68,7 +124,7 @@ pixels**, in the same history as strokes.
 Enter `#8b5cf6`, `#08f`, `rgb(139, 92, 246)` or `139,92,246`, or click and drag the
 hue strip and saturation/brightness field. Text and picker stay synchronized.
 Saved custom colors join the drawing palette and remain available across preset
-changes for the session. Drawing colors are stored as RGB: switching the UI theme
+changes. Native documents preserve them between sessions. Drawing colors are stored as RGB: switching the UI theme
 with `:theme` never recolors the artwork. On narrow terminals the picker stacks
 above the input; very short panes keep the text input available.
 
@@ -101,7 +157,8 @@ selection and `Enter` accepts it. The header always shows the current tool and c
 | `:theme` | Preview and choose a UI theme |
 | `:panes` | Open a pane omitted by the current layout |
 | `Esc` in a floating tool or palette pane | Return to the underlying pane |
-| `q`, `:q!`, `Ctrl-c` | Quit |
+| `q` / `Ctrl-c` | Quit with an unsaved-work prompt |
+| `:q!` | Force quit without saving |
 
 A drag remains one stroke even when it leaves the pane. Leaving the canvas pauses
 painting; re-entry starts a new segment of that stroke. Release anywhere to finish.
@@ -122,7 +179,7 @@ Optional UI overrides live in `~/.config/myr-paint/ui.myr`, or
 app { theme: 'catppuccin-latte' }
 pane canvas { title: 'drawing' }
 
-screen paint { floating: ['brush', 'resize', 'newColor', 'palettes', 'help', 'commands'] } [
+screen paint { floating: ['saveFile', 'openFile', 'exportFile', 'unsaved', 'overwrite', 'brush', 'resize', 'newColor', 'palettes', 'help', 'commands'] } [
   tools canvas canvas canvas palette
 ] cols < 100 [
   canvas
@@ -140,7 +197,7 @@ in `$EDITOR`. Accepting a theme saves the UI theme to your user configuration.
 
 | App owns | Myr provides |
 | --- | --- |
-| Pixels, brush footprints, line interpolation and undo/redo | Terminal lifecycle, drag reporting and pointer capture |
+| Documents, image export, dirty tracking, pixels and undo/redo | Terminal lifecycle, drag reporting and pointer capture |
 | Canvas hit-testing, cursor and viewport | Focus, modal input and configurable fixed/floating panes |
 | Immediate tool/color selection | Table navigation, contextual help and commands |
 | RGB/HSV color selection, drawing palettes and resize validation | Forms, UI themes, theme picker and live configuration reload |
@@ -167,7 +224,8 @@ cargo build --locked -p myr-paint
 python3 -B tools/paint_terminal_check.py
 ```
 
-Tests cover brush footprints, crop/resize history, color parsing, form routing,
+Tests cover document round trips, guarded quit/open, atomic writes, export decoding,
+brush footprints, crop/resize history, color parsing, form routing,
 focus/capture, cancellation, small viewports and configuration retention. Terminal
 checks exercise the binary with a disposable configuration and restore terminal modes on exit. PNG capture requires
 Menlo on macOS, like the other sample capture scripts.

@@ -18,7 +18,7 @@ Each app owns its data and uses Myr for modal interaction, configurable panes, t
 
 | App | Try it for… | Guide |
 | --- | --- | --- |
-| **Paint** | Mouse dragging, brush/resize forms, custom colors and undo/redo | [Draw with Myr Paint](apps/paint/README.md) |
+| **Paint** | Mouse dragging, forms, document saving, image export and undo/redo | [Draw with Myr Paint](apps/paint/README.md) |
 | **myrsweeper** | A custom game grid, mouse actions, keyboard movement and retained board state | [Play myrsweeper](apps/sweeper/README.md) |
 | **Files** | Browsing directories, previewing text, bookmarking locations, opening files in your editor | [File browser](apps/files/README.md) |
 | **Monitor** | CPU cores and history, memory, disk usage and network traffic | [System monitor](docs/monitor.md) |
