@@ -59,7 +59,7 @@ class Screen(pyte.Screen):
 
 
 class Session:
-    def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None):
+    def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None, binary=None):
         self.master, self.slave = pty.openpty()
         self.original = termios.tcgetattr(self.slave)
         self.screen = Screen(width, height)
@@ -70,7 +70,7 @@ class Session:
         env = dict(os.environ, TERM="xterm-256color")
         env.pop("NO_COLOR", None)
         env.update(env_overrides or {})
-        self.process = subprocess.Popen([str(ROOT / "target/debug/myr-monitor"), *args], stdin=self.slave, stdout=self.slave, stderr=self.slave, env=env, start_new_session=True)
+        self.process = subprocess.Popen([str(binary or ROOT / "target/debug/myr-monitor"), *args], stdin=self.slave, stdout=self.slave, stderr=self.slave, env=env, start_new_session=True)
         self.wait_for("NORMAL")
 
     def resize(self, width, height):

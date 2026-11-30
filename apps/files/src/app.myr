@@ -1,0 +1,17 @@
+app { startScreen: 'browser', theme: 'lavender' }
+pane files { title: 'files', filtering: true, sorting: true }
+pane preview { title: 'preview', wrap: true }
+pane details { title: 'details', wrap: true }
+pane bookmarks { title: 'bookmarks', floating: {width: 90, height: 22} }
+pane help { title: 'help', floating: {width: 92, height: 28} }
+pane commands { title: 'commands', input: 'reserved', floating: {width: 90, height: 24} }
+screen browser { floating: ['bookmarks', 'help', 'commands'] } [
+  files files preview preview preview
+  files files preview preview preview
+  files files details details details
+] cols < 65 || rows < 20 [
+  files
+] cols < 100 [
+  files preview
+  files details
+]

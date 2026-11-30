@@ -1,3 +1,7 @@
+[workspace]
+members = ["apps/files"]
+resolver = "2"
+
 [package]
 name = "myr-monitor"
 version = "0.1.0"

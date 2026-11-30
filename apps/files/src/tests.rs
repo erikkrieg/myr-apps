@@ -1,0 +1,248 @@
+use super::*;
+use myr::keys::Action;
+use myr::ratatui::{Terminal, backend::TestBackend};
+use std::{
+    fs as stdfs,
+    time::{Duration, Instant},
+};
+
+fn settle(app: &mut App) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while app.router.current().state.listing.loading()
+        || app.router.current().state.preview.loading()
+    {
+        app.tick(Instant::now());
+        assert!(Instant::now() < deadline, "Filesystem work did not finish");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+fn draw(app: &mut App, width: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, 32)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect()
+}
+#[test]
+fn bounded_preview_handles_binary_unicode_controls_links_and_special_files() {
+    let demo = fs::demo().unwrap();
+    assert!(
+        fs::preview(&demo.path().join("image.bin"))
+            .unwrap()
+            .starts_with("Binary file")
+    );
+    let path = demo.path().join("text");
+    stdfs::write(&path, "Hello\tworld\n\x1b[31mred\nLiteral \\t stays").unwrap();
+    assert_eq!(
+        fs::preview(&path).unwrap(),
+        "Hello    world\n\\u{1b}[31mred\nLiteral \\t stays"
+    );
+    let long = "é".repeat(fs::PREVIEW_BYTES);
+    stdfs::write(&path, long).unwrap();
+    let preview = fs::preview(&path).unwrap();
+    assert!(preview.ends_with("Open in $EDITOR to read more."));
+    assert!(preview.len() < fs::PREVIEW_BYTES + 100);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("text", demo.path().join("link")).unwrap();
+        assert!(
+            fs::preview(&demo.path().join("link"))
+                .unwrap()
+                .contains("Links are not followed")
+        );
+        let fifo = demo.path().join("pipe");
+        let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(fs::preview(&fifo).unwrap().contains("Special file"));
+    }
+}
+#[test]
+fn listings_sort_by_values_and_preserve_non_utf8_identities() {
+    let demo = fs::demo().unwrap();
+    stdfs::write(demo.path().join("large"), vec![b'x'; 1000]).unwrap();
+    stdfs::write(demo.path().join("small"), [b'x'; 2]).unwrap();
+    let mut entries = fs::list(demo.path()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let template = entries.iter().find(|e| e.name == "small").unwrap().clone();
+        for name in [vec![0xff], vec![0xfe]] {
+            let path = demo.path().join(std::ffi::OsString::from_vec(name));
+            entries.push(fs::Entry {
+                name: fs::display(path.file_name().unwrap().to_string_lossy()),
+                path,
+                ..template.clone()
+            });
+        }
+    }
+    let mut table = views::table_widget(views::file_table(&entries), views::items(&entries));
+    table
+        .session
+        .set_sort(myr::table::Sort {
+            column: 2,
+            direction: myr::table::Direction::Descending,
+        })
+        .unwrap();
+    assert_eq!(
+        table.session.picker.rows.ids()[0].file_name().unwrap(),
+        "large"
+    );
+}
+#[test]
+fn directory_history_retains_filters_and_stale_previews_are_ignored() {
+    let demo = fs::demo().unwrap();
+    let root = demo.path().to_owned();
+    let mut app = App::new(root.clone(), None, None).unwrap();
+    settle(&mut app);
+    draw(&mut app, 120);
+    app.widget_event(WidgetEvent::Key(KeyCode::Char('/').into()));
+    app.widget_event(WidgetEvent::Paste("notes".into()));
+    app.widget_event(WidgetEvent::Key(KeyCode::Enter.into()));
+    let stale = app.router.current_mut().state.preview.begin();
+    app.router.current_mut().state.preview.begin();
+    assert!(
+        !app.router
+            .current_mut()
+            .state
+            .preview
+            .complete(stale, Ok("obsolete".into()))
+    );
+    app.open(root.join("notes"));
+    settle(&mut app);
+    assert_eq!(app.router.current().route().0, root.join("notes"));
+    app.action(Action::Back);
+    settle(&mut app);
+    assert_eq!(app.router.current().route().0, root);
+    assert_eq!(
+        app.router
+            .current()
+            .state
+            .files
+            .session
+            .picker
+            .query
+            .value(),
+        "notes"
+    );
+    assert_eq!(app.router.current().state.selected().unwrap().name, "notes");
+}
+#[test]
+fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_controls() {
+    let demo = fs::demo().unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let path = saved.path().join("bookmarks.json");
+    let mut app = App::new(demo.path().to_owned(), None, Some(path.clone())).unwrap();
+    settle(&mut app);
+    let before = app
+        .router
+        .current()
+        .state
+        .files
+        .session
+        .picker
+        .items()
+        .len();
+    app.action(Action::Custom("hidden"));
+    assert_eq!(
+        app.router
+            .current()
+            .state
+            .files
+            .session
+            .picker
+            .items()
+            .len(),
+        before + 1
+    );
+    app.action(Action::Custom("bookmark"));
+    assert_eq!(fs::Bookmarks::read(&path).unwrap().paths, vec![demo.path()]);
+    app.action(Action::Custom("bookmark"));
+    assert!(fs::Bookmarks::read(&path).unwrap().paths.is_empty());
+    for width in [40, 80, 120] {
+        assert!(draw(&mut app, width).contains("files"));
+    }
+    draw(&mut app, 40);
+    app.focus_pane(PREVIEW);
+    draw(&mut app, 40);
+    assert_eq!(app.active(), PREVIEW);
+    assert!(
+        app.current_actions()
+            .entries
+            .iter()
+            .any(|a| a.action == Action::Down)
+    );
+    let changed = layout::parse(
+        "custom.myr",
+        "pane files {sorting:false,filtering:false} pane preview {wrap:false} app {theme:'paper'}",
+    )
+    .unwrap();
+    app.apply_config(app.definition.resolve(&changed.overrides).unwrap())
+        .unwrap();
+    assert!(!app.router.current().state.files.options().sorting);
+    assert!(!app.router.current().state.files.options().filtering);
+    assert!(draw(&mut app, 120).contains("preview"));
+}
+#[test]
+fn missing_directory_errors_stay_in_the_pane_and_leave_navigation_available() {
+    let demo = fs::demo().unwrap();
+    let mut app = App::new(demo.path().join("missing"), None, None).unwrap();
+    settle(&mut app);
+    assert!(app.router.current().state.listing.error().is_some());
+    assert!(draw(&mut app, 120).contains("Failed"));
+    app.action(Action::Parent);
+    settle(&mut app);
+    assert!(app.router.current().state.listing.error().is_none());
+    assert_eq!(app.router.current().route().0, demo.path());
+}
+
+#[test]
+fn malformed_bookmarks_are_not_overwritten() {
+    let demo = fs::demo().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join("bookmarks.json");
+    stdfs::write(&path, "broken document").unwrap();
+    let mut app = App::new(demo.path().to_owned(), None, Some(path.clone())).unwrap();
+    app.toggle_bookmark();
+    assert_eq!(stdfs::read_to_string(path).unwrap(), "broken document");
+    assert!(
+        app.error
+            .as_deref()
+            .unwrap()
+            .contains("Cannot read bookmarks")
+    );
+}
+
+#[test]
+fn relative_navigation_has_clean_directory_identities() {
+    let current = Directory(PathBuf::from("/workspace/notes"));
+    let parent = Catalog.resolve("..", &current).unwrap();
+    assert_eq!(parent.0, PathBuf::from("/workspace"));
+    assert_eq!(Catalog.parent(&parent).unwrap().0, PathBuf::from("/"));
+    assert_eq!(
+        Catalog
+            .resolve("./drafts/../work in progress", &current)
+            .unwrap()
+            .0,
+        PathBuf::from("/workspace/notes/work in progress")
+    );
+    assert_eq!(
+        Catalog.resolve("/../../", &current).unwrap().0,
+        PathBuf::from("/")
+    );
+}
+
+#[test]
+fn custom_layout_can_start_without_the_file_list() {
+    let demo = fs::demo().unwrap();
+    let config = demo.path().join("ui.myr");
+    stdfs::write(&config, "screen browser [ preview ]").unwrap();
+    let mut app = App::new(demo.path().to_owned(), Some(config), None).unwrap();
+    settle(&mut app);
+    assert!(draw(&mut app, 100).contains("preview"));
+    assert_eq!(app.active(), PREVIEW);
+}

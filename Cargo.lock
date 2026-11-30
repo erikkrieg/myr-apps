@@ -393,6 +393,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "myr-files"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "myr",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "myr-language"
 version = "0.1.0"
 source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#d43190a6f16bfb1031e1b973f46363dd1bba788c"
