@@ -6,7 +6,7 @@ mod views;
 
 use config::Settings;
 use metrics::{Control, Model, Sampler};
-use myr::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use myr::crossterm::event::{Event, KeyCode, KeyEventKind};
 use myr::ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect, Size},
@@ -148,8 +148,10 @@ impl App {
             self.settings.history_seconds as f64,
         );
         let actions = self
-            .input
-            .active_for(host, &widget)
+            .configuration
+            .session_mut()
+            .active_input(&self.input, host)
+            .unwrap_or_else(|| self.input.active_for(host, &widget))
             .expect("Valid monitor bindings")
             .actions(&self.actions);
         self.configuration.session().actions(actions)
@@ -298,17 +300,28 @@ impl App {
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let now = Instant::now();
-        let result = {
-            let mut widget = content::select(
-                self.active(),
-                &mut self.utilities,
-                &mut self.views,
-                &self.model,
-                self.settings.history_seconds as f64,
-            );
-            self.input
-                .event(&mut self.access, &mut self.focus, &mut widget, event, now)
-        };
+        let result = self
+            .configuration
+            .session_mut()
+            .event(
+                &mut self.input,
+                &mut self.access,
+                &mut self.focus,
+                event.clone(),
+                Instant::now(),
+            )
+            .map(|result| result.map(|result| result.map_message(|never| match never {})))
+            .unwrap_or_else(|| {
+                let mut widget = content::select(
+                    self.active(),
+                    &mut self.utilities,
+                    &mut self.views,
+                    &self.model,
+                    self.settings.history_seconds as f64,
+                );
+                self.input
+                    .event(&mut self.access, &mut self.focus, &mut widget, event, now)
+            });
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled | InputResult::Message(WidgetMessage::Selection)) => (),
@@ -374,7 +387,12 @@ impl Application for App {
             host: &mut self.access,
             focus: &mut self.focus,
             terminal: self.terminal_size,
+            input: &mut self.input,
         })
+    }
+    fn action(&mut self, action: Action, _: usize) -> bool {
+        App::action(self, action);
+        true
     }
     fn theme(&self) -> Theme {
         self.configuration.session().theme()
@@ -507,14 +525,16 @@ impl Application for App {
         }
     }
     fn event(&mut self, event: Event) -> bool {
+        if self.overlay.is_some()
+            && matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release
+            && key.code == myr::crossterm::event::KeyCode::Char('c')
+            && key.modifiers.contains(myr::crossterm::event::KeyModifiers::CONTROL))
+        {
+            self.quit = true;
+            return true;
+        }
         let event = match event {
-            Event::Key(key) if key.kind != KeyEventKind::Release => {
-                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    self.quit = true;
-                    return true;
-                }
-                WidgetEvent::Key(key)
-            }
+            Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
             Event::Paste(text) => WidgetEvent::Paste(text),
             Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
             Event::Resize(_, _) => return true,

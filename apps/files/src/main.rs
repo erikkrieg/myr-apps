@@ -17,7 +17,7 @@ use myr::{
     Widget,
     actions::ActionCatalog,
     choice::{ChoiceDialog, ChoiceResult},
-    crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers},
+    crossterm::event::{Event, KeyEventKind},
     focus::{Context, Focus, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
@@ -147,8 +147,10 @@ impl App {
             &mut self.utilities,
         );
         let actions = self
-            .input
-            .active_for(host, &widget)
+            .configuration
+            .session_mut()
+            .active_input(&self.input, host)
+            .unwrap_or_else(|| self.input.active_for(host, &widget))
             .expect("Valid browser bindings")
             .actions(&self.actions);
         self.configuration.session().actions(actions)
@@ -376,21 +378,32 @@ impl App {
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let id = self.active();
-        let result = {
-            let mut widget = content::select(
-                id,
-                &mut self.router.current_mut().state,
-                &mut self.bookmark_table,
-                &mut self.utilities,
-            );
-            self.input.event(
+        let result = self
+            .configuration
+            .session_mut()
+            .event(
+                &mut self.input,
                 &mut self.host,
                 &mut self.focus,
-                &mut widget,
-                event,
+                event.clone(),
                 Instant::now(),
             )
-        };
+            .map(|result| result.map(|result| result.map_message(|never| match never {})))
+            .unwrap_or_else(|| {
+                let mut widget = content::select(
+                    id,
+                    &mut self.router.current_mut().state,
+                    &mut self.bookmark_table,
+                    &mut self.utilities,
+                );
+                self.input.event(
+                    &mut self.host,
+                    &mut self.focus,
+                    &mut widget,
+                    event,
+                    Instant::now(),
+                )
+            });
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled) => (),
@@ -535,7 +548,12 @@ impl Application for App {
             host: &mut self.host,
             focus: &mut self.focus,
             terminal: self.terminal_size,
+            input: &mut self.input,
         })
+    }
+    fn action(&mut self, action: Action, _: usize) -> bool {
+        App::action(self, action);
+        true
     }
     fn theme(&self) -> Theme {
         self.configuration.session().theme()
@@ -609,14 +627,16 @@ impl Application for App {
         }
     }
     fn event(&mut self, event: Event) -> bool {
+        if self.chooser.is_some()
+            && matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release
+            && key.code == myr::crossterm::event::KeyCode::Char('c')
+            && key.modifiers.contains(myr::crossterm::event::KeyModifiers::CONTROL))
+        {
+            self.quit = true;
+            return true;
+        }
         let event = match event {
-            Event::Key(key) if key.kind != KeyEventKind::Release => {
-                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    self.quit = true;
-                    return true;
-                }
-                WidgetEvent::Key(key)
-            }
+            Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
             Event::Paste(text) => WidgetEvent::Paste(text),
             Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
             Event::Resize(_, _) => return true,

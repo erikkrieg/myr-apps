@@ -48,5 +48,15 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
 pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
     let mut bindings = Keymap::defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation]);
     bindings.extend(actions.bindings());
+    bindings.push(
+        myr::keys::Binding::new(vec![Key::ctrl('c')], Action::Custom("quit"), "Quit").modes(&[
+            myr::focus::Mode::Normal,
+            myr::focus::Mode::Visual,
+            myr::focus::Mode::Filter,
+            myr::focus::Mode::Insert,
+            myr::focus::Mode::Command,
+            myr::focus::Mode::Pane,
+        ]),
+    );
     Keymap::new(bindings)
 }

@@ -1,4 +1,5 @@
 use super::*;
+use myr::crossterm::event::KeyCode;
 use myr::keys::Action;
 use myr::ratatui::{Terminal, backend::TestBackend};
 use std::{
@@ -288,4 +289,61 @@ fn utility_only_startup_still_offers_application_commands() {
     app.widget_event(WidgetEvent::Paste("q!".into()));
     app.widget_event(WidgetEvent::Key(KeyCode::Enter.into()));
     assert!(app.quit);
+}
+
+#[test]
+fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
+    use myr::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let demo = fs::demo().unwrap();
+    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    settle(&mut app);
+    app.terminal_size = Size::new(120, 32);
+    let selected = app
+        .router
+        .current()
+        .state
+        .files
+        .session
+        .picker
+        .rows
+        .current()
+        .cloned();
+    app.action(Action::Custom("theme"));
+    terminal::dispatch(&mut app, Event::Key(KeyCode::Char('j').into()));
+    let catalog = app.current_actions();
+    assert!(
+        catalog
+            .entries
+            .iter()
+            .any(|a| a.action == Action::Custom("themePaletteDown"))
+    );
+    assert!(!catalog.entries.iter().any(|a| a.action == Action::Sort));
+    terminal::dispatch(&mut app, Event::Key(KeyCode::Char('?').into()));
+    assert_eq!(app.active(), HELP);
+    terminal::dispatch(&mut app, Event::Key(KeyCode::Esc.into()));
+    assert_eq!(app.active(), myr::theme::THEMES);
+    terminal::dispatch(&mut app, Event::Key(KeyCode::Char(':').into()));
+    assert_eq!(app.active(), COMMANDS);
+    terminal::dispatch(&mut app, Event::Key(KeyCode::Esc.into()));
+    assert_eq!(app.active(), myr::theme::THEMES);
+    app.widget_event(WidgetEvent::Action(Action::Filter, 1));
+    terminal::dispatch(&mut app, Event::Paste("slate".into()));
+    assert_eq!(app.context().mode, myr::focus::Mode::Filter);
+    terminal::dispatch(
+        &mut app,
+        Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+    );
+    assert!(app.quit);
+    assert_eq!(
+        app.router
+            .current()
+            .state
+            .files
+            .session
+            .picker
+            .rows
+            .current()
+            .cloned(),
+        selected
+    );
 }
