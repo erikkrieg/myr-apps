@@ -439,6 +439,14 @@ version = "0.1.0"
 source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#2ca33d98ac53ede3bcd00f363ed58c187f408afc"
 
 [[package]]
+name = "myrsweeper"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "myr",
+]
+
+[[package]]
 name = "ntapi"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
