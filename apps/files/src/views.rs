@@ -171,7 +171,6 @@ impl DirectoryView {
         self.listing.value()?.iter().find(|e| &e.path == path)
     }
     pub fn project(&mut self) {
-        let first_load = self.files.session.picker.rows.current().is_none();
         let entries = self
             .listing
             .value()
@@ -183,13 +182,6 @@ impl DirectoryView {
         self.files
             .replace_items(file_table(&entries), items(&entries))
             .unwrap();
-        if first_load {
-            self.files
-                .session
-                .picker
-                .rows
-                .move_cursor(myr::selection::Motion::First);
-        }
     }
     pub fn details(&self) -> String {
         let Some(e) = self.selected() else {

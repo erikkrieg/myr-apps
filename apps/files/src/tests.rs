@@ -138,6 +138,7 @@ fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_control
     let path = saved.path().join("bookmarks.json");
     let mut app = App::new(demo.path().to_owned(), None, Some(path.clone())).unwrap();
     settle(&mut app);
+    assert_eq!(app.router.current().state.selected().unwrap().name, "notes");
     let before = app
         .router
         .current()
