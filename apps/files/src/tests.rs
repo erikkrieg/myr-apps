@@ -252,3 +252,40 @@ fn custom_layout_can_start_without_the_file_list() {
     assert!(draw(&mut app, 100).contains("preview"));
     assert_eq!(app.active(), PREVIEW);
 }
+
+#[test]
+fn utility_commands_keep_arguments_and_help_does_not_add_directory_history() {
+    let demo = fs::demo().unwrap();
+    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    settle(&mut app);
+    draw(&mut app, 120);
+    let visit = app.router.current_id();
+    app.focus_pane(PREVIEW);
+    app.focus_pane(HELP);
+    app.widget_event(WidgetEvent::Key(KeyCode::Esc.into()));
+    assert_eq!(app.active(), PREVIEW);
+    assert_eq!(app.router.current_id(), visit);
+    app.focus_pane(COMMANDS);
+    app.widget_event(WidgetEvent::Paste("cd notes".into()));
+    app.widget_event(WidgetEvent::Key(KeyCode::Enter.into()));
+    settle(&mut app);
+    assert_eq!(app.router.current().route().0, demo.path().join("notes"));
+    app.action(Action::Back);
+    settle(&mut app);
+    assert_eq!(app.router.current_id(), visit);
+}
+
+#[test]
+fn utility_only_startup_still_offers_application_commands() {
+    let demo = fs::demo().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let path = config.path().join("ui.myr");
+    stdfs::write(&path, "screen browser {floating: []} [help commands]").unwrap();
+    let mut app = App::new(demo.path().to_owned(), Some(path), None).unwrap();
+    settle(&mut app);
+    assert!(draw(&mut app, 120).contains("Quit"));
+    app.focus_pane(COMMANDS);
+    app.widget_event(WidgetEvent::Paste("q!".into()));
+    app.widget_event(WidgetEvent::Key(KeyCode::Enter.into()));
+    assert!(app.quit);
+}

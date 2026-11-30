@@ -250,7 +250,7 @@ fn command_adapter_handles_paste_navigation_and_escape() {
         Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)),
     );
     assert_eq!(app.active(), COMMANDS);
-    assert_eq!(app.commands.selected(), Some(1));
+    assert_eq!(app.utilities.commands.selected(), Some(1));
     terminal::dispatch(&mut app, Event::Paste("pause".into()));
     key(&mut app, KeyCode::Enter);
     assert!(app.paused);
@@ -371,14 +371,18 @@ fn shortcuts_commands_and_help_share_available_actions() {
         assert_eq!(entry.as_command().unwrap().description, entry.label);
     }
     assert!(
-        !app.command_catalog()
+        !app.current_actions()
+            .commands()
+            .unwrap()
             .entries()
             .iter()
             .any(|c| c.name.starts_with("edit"))
     );
     key(&mut app, KeyCode::Char('n'));
     assert!(
-        app.command_catalog()
+        app.current_actions()
+            .commands()
+            .unwrap()
             .entries()
             .iter()
             .any(|c| c.action == Action::Sort)
@@ -401,7 +405,9 @@ fn shortcuts_commands_and_help_share_available_actions() {
     )
     .unwrap();
     assert!(
-        !app.command_catalog()
+        !app.current_actions()
+            .commands()
+            .unwrap()
             .entries()
             .iter()
             .any(|c| matches!(c.action, Action::Sort | Action::Filter))
@@ -723,7 +729,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     assert!(app.paused);
     assert_eq!(app.active(), NETWORK);
     assert_eq!(app.access.floating(), Some(NETWORK));
-    app.update_help();
+    app.update_utilities();
     app.focus_pane(HELP);
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("theme".into()));
@@ -824,4 +830,35 @@ fn framework_theme_pane_can_be_placed_in_monitor_layout() {
     assert!(render(&mut app, 120, 40).contains("Preview and choose a theme"));
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), CPU);
+}
+
+#[test]
+fn utility_help_keeps_its_origin_through_commands_and_returns_from_fixed_placement() {
+    let mut app = App::new(true, None, false).unwrap();
+    let doc = layout::parse(
+        "test.myr",
+        "screen monitor {floating: []} [network help commands]",
+    )
+    .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    render(&mut app, 120, 40);
+    app.focus_pane(NETWORK);
+    app.focus_pane(HELP);
+    assert!(render(&mut app, 120, 40).contains("Sort by column"));
+    app.focus_pane(COMMANDS);
+    terminal::dispatch(&mut app, Event::Paste("sort".into()));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), NETWORK);
+    assert!(app.views.network.sort_is_open());
+    key(&mut app, KeyCode::Esc);
+    app.focus_pane(HELP);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), NETWORK);
+    assert!(app.access.floating().is_none());
 }

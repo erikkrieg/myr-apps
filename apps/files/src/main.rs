@@ -17,11 +17,9 @@ use myr::{
     Widget,
     actions::ActionCatalog,
     choice::{ChoiceDialog, ChoiceResult},
-    commands::Commands,
     crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers},
     focus::{Context, Focus, PaneId},
-    help::{Help, HelpPane},
-    interaction::{CommandDialog, CommandResult, InputDispatcher, InputResult},
+    interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
     layout::{self, ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
     loading::LoadStatus,
@@ -49,9 +47,7 @@ struct App {
     bookmarks: fs::Bookmarks,
     bookmark_table: TableWidget<PathBuf>,
     bookmark_path: Option<PathBuf>,
-    help: HelpPane,
-    commands: CommandDialog,
-    command_origin: PaneId,
+    utilities: UtilityPanes,
     chooser: Option<ChoiceDialog<PaneId>>,
     terminal_size: Size,
     file_editor: Option<myr::editor::Request>,
@@ -115,9 +111,7 @@ impl App {
             bookmark_table: views::bookmarks(&bookmarks.paths),
             bookmarks,
             bookmark_path,
-            help: HelpPane::new(Help::new(&[])),
-            commands: CommandDialog::from_commands(Commands::new(vec![])?, theme),
-            command_origin: FILES,
+            utilities: UtilityPanes::new(HELP, COMMANDS, FILES, theme)?,
             chooser: None,
             terminal_size: Size::default(),
             file_editor: None,
@@ -139,8 +133,7 @@ impl App {
             host.pane,
             &mut self.router.current_mut().state,
             &mut self.bookmark_table,
-            &mut self.help,
-            &mut self.commands,
+            &mut self.utilities,
         );
         let context = InputDispatcher::context_for(host, &widget);
         self.configuration.session().context(context)
@@ -151,8 +144,7 @@ impl App {
             host.pane,
             &mut self.router.current_mut().state,
             &mut self.bookmark_table,
-            &mut self.help,
-            &mut self.commands,
+            &mut self.utilities,
         );
         let actions = self
             .input
@@ -161,19 +153,20 @@ impl App {
             .actions(&self.actions);
         self.configuration.session().actions(actions)
     }
+    fn update_utilities(&mut self) {
+        let source = self.active();
+        let actions = self.current_actions();
+        if let Err(error) = self.utilities.refresh(
+            source,
+            &actions,
+            ["Focused pane", "Directory", "Application"],
+            self.configuration.session().theme(),
+        ) {
+            self.error = Some(error);
+        }
+    }
     fn focus_pane(&mut self, id: PaneId) {
-        if id == COMMANDS && self.active() != COMMANDS {
-            self.command_origin = self.active();
-            let commands = self.current_actions().commands().expect("Unique commands");
-            self.commands
-                .update_actions(commands, self.configuration.session().theme());
-        }
-        if id == HELP {
-            let help = self
-                .current_actions()
-                .help("Focused pane", "Directory", "Application");
-            self.help.update(help);
-        }
+        self.update_utilities();
         self.host.open(
             id,
             self.screen.layout(),
@@ -388,8 +381,7 @@ impl App {
                 id,
                 &mut self.router.current_mut().state,
                 &mut self.bookmark_table,
-                &mut self.help,
-                &mut self.commands,
+                &mut self.utilities,
             );
             self.input.event(
                 &mut self.host,
@@ -402,27 +394,9 @@ impl App {
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled) => (),
-            Ok(InputResult::Action(action, _) | InputResult::Message(Message::Action(action))) => {
-                self.action(action)
-            }
+            Ok(InputResult::Action(action, _)) => self.action(action),
             Ok(InputResult::Message(Message::Open(path))) => self.open(path),
-            Ok(InputResult::Message(Message::Command(result))) => {
-                self.focus_pane(self.command_origin);
-                match result {
-                    CommandResult::Invocation(Action::Custom("cd"), path) => {
-                        self.commands.reset_input();
-                        match Catalog.resolve(&path, self.router.current().route()) {
-                            Ok(route) => self.navigate(route),
-                            Err(error) => self.error = Some(error),
-                        }
-                    }
-                    CommandResult::Action(action) | CommandResult::Invocation(action, _) => {
-                        self.commands.reset_input();
-                        self.widget_event(WidgetEvent::Action(action, 1));
-                    }
-                    _ => (),
-                }
-            }
+            Ok(InputResult::Message(Message::Utility(result))) => self.utility_result(result),
             Ok(InputResult::Focus(id, mouse)) => {
                 self.focus_pane(id);
                 self.widget_event(WidgetEvent::Mouse(mouse));
@@ -431,6 +405,30 @@ impl App {
         }
         self.sync_preview();
         true
+    }
+    fn utility_result(&mut self, message: UtilityMessage) {
+        let Some(result) = self.utilities.complete(message) else {
+            return;
+        };
+        let intent = result.restore(
+            &mut self.host,
+            &mut self.focus,
+            self.screen.layout(),
+            self.terminal_size,
+        );
+        self.input.reset();
+        match intent {
+            Some(UtilityIntent::Invocation(Action::Custom("cd"), path)) => {
+                match Catalog.resolve(&path, self.router.current().route()) {
+                    Ok(route) => self.navigate(route),
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) => {
+                self.widget_event(WidgetEvent::Action(action, 1));
+            }
+            None => (),
+        }
     }
     fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
         let Some(settings) = self.screen.pane(id) else {
@@ -452,15 +450,9 @@ impl App {
         {
             return;
         }
-        if id == HELP {
-            if let Err(e) = self.help.draw(frame, settings, presentation) {
-                self.error = Some(e.to_string());
-            }
-            return;
-        }
-        if id == COMMANDS {
-            if let Err(e) = self.commands.draw(frame, settings, presentation) {
-                self.error = Some(e.to_string());
+        if let Some(result) = self.utilities.draw(frame, id, settings, presentation) {
+            if let Err(error) = result {
+                self.error = Some(error.to_string());
             }
             return;
         }
@@ -569,11 +561,7 @@ impl Application for App {
             Paragraph::new(self.theme().line(title, Role::Strong)),
             rows[0],
         );
-        if self.active() != COMMANDS {
-            self.command_origin = self.active();
-            let commands = self.current_actions().commands().expect("Unique commands");
-            self.commands.update_actions(commands, self.theme());
-        }
+        self.update_utilities();
         match self.host.arrange(
             self.screen.layout(),
             self.terminal_size,

@@ -1,27 +1,25 @@
 use crate::views::*;
 use myr::{
     focus::PaneId,
-    help::HelpPane,
-    interaction::{CommandDialog, CommandResult},
+    interaction::{UtilityMessage, UtilityPanes},
     table::TableWidget,
     widget::WidgetRef,
 };
 use std::path::PathBuf;
 pub enum Message {
     Open(PathBuf),
-    Action(myr::keys::Action),
-    Command(CommandResult<()>),
+    Utility(UtilityMessage),
 }
 pub fn select<'a>(
     id: PaneId,
     directory: &'a mut DirectoryView,
     bookmarks: &'a mut TableWidget<PathBuf>,
-    help: &'a mut HelpPane,
-    commands: &'a mut CommandDialog,
+    utilities: &'a mut UtilityPanes,
 ) -> WidgetRef<'a, Message> {
+    if let Some(widget) = utilities.widget(id) {
+        return WidgetRef::new(widget, Message::Utility);
+    }
     match id {
-        HELP => WidgetRef::new(help, Message::Action),
-        COMMANDS => WidgetRef::new(commands, Message::Command),
         BOOKMARKS => WidgetRef::new(bookmarks, Message::Open),
         FILES => WidgetRef::new(&mut directory.files, Message::Open),
         id => WidgetRef::new(

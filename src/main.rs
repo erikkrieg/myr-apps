@@ -17,10 +17,8 @@ use myr::{
     Widget,
     actions::ActionCatalog,
     choice::{ChoiceDialog, ChoiceResult},
-    commands::Commands,
     focus::{Context, Focus, PaneId},
-    help::{Help, HelpPane},
-    interaction::{CommandDialog, CommandResult, InputDispatcher, InputResult},
+    interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
     layout::{self, ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
     pane::{self, Pane, PaneHost, Placement, Presentation},
@@ -40,8 +38,7 @@ enum Overlay {
     Error,
 }
 enum WidgetMessage {
-    Command(CommandResult<()>),
-    Action(Action),
+    Utility(UtilityMessage),
     Selection,
 }
 struct App {
@@ -54,9 +51,7 @@ struct App {
     actions: ActionCatalog,
     model: Model,
     views: Views,
-    help: HelpPane,
-    commands: CommandDialog,
-    command_origin: PaneId,
+    utilities: UtilityPanes,
     sampler: Option<Sampler>,
     paused: bool,
     demo: bool,
@@ -97,7 +92,6 @@ impl App {
         let views = Views::new(&model.sample);
         let actions = actions::catalog(path.is_some(), &screen);
         let keymap = actions::keymap(&actions)?;
-        let help = HelpPane::new(Help::new(&[]));
         let sampler = if live {
             Some(Sampler::spawn(
                 demo,
@@ -116,9 +110,7 @@ impl App {
             actions,
             model,
             views,
-            help,
-            commands: CommandDialog::from_commands(Commands::new(vec![]).unwrap(), theme),
-            command_origin: CPU,
+            utilities: UtilityPanes::new(HELP, COMMANDS, CPU, theme)?,
             sampler,
             paused: false,
             demo,
@@ -128,7 +120,7 @@ impl App {
             quit: false,
         };
         app.configure_widgets()?;
-        app.update_help();
+        app.update_utilities();
         Ok(app)
     }
     fn active(&self) -> PaneId {
@@ -138,8 +130,7 @@ impl App {
         let host = self.access.focus(&self.focus).context();
         let widget = content::select(
             host.pane,
-            &mut self.help,
-            &mut self.commands,
+            &mut self.utilities,
             &mut self.views,
             &self.model,
             self.settings.history_seconds as f64,
@@ -151,8 +142,7 @@ impl App {
         let host = self.access.focus(&self.focus).context();
         let widget = content::select(
             host.pane,
-            &mut self.help,
-            &mut self.commands,
+            &mut self.utilities,
             &mut self.views,
             &self.model,
             self.settings.history_seconds as f64,
@@ -164,27 +154,20 @@ impl App {
             .actions(&self.actions);
         self.configuration.session().actions(actions)
     }
-    fn command_catalog(&mut self) -> Commands {
-        self.current_actions()
-            .commands()
-            .expect("Unique action commands")
-    }
-    fn update_help(&mut self) {
-        let help = self
-            .current_actions()
-            .help("Focused pane", "Screen", "Application");
-        self.help.update(help);
+    fn update_utilities(&mut self) {
+        let source = self.active();
+        let actions = self.current_actions();
+        if let Err(error) = self.utilities.refresh(
+            source,
+            &actions,
+            ["Focused pane", "Screen", "Application"],
+            self.configuration.session().theme(),
+        ) {
+            self.error = Some(error);
+        }
     }
     fn focus_pane(&mut self, id: PaneId) {
-        if id == COMMANDS && self.active() != COMMANDS {
-            self.command_origin = self.active();
-            let commands = self.command_catalog();
-            self.commands
-                .update_actions(commands, self.configuration.session().theme());
-        }
-        if id == HELP {
-            self.update_help();
-        }
+        self.update_utilities();
         self.access.open(
             id,
             self.screen.layout(),
@@ -293,14 +276,8 @@ impl App {
         {
             return;
         }
-        if id == HELP {
-            if let Err(error) = self.help.draw(frame, settings, presentation) {
-                self.error = Some(error.to_string());
-            }
-            return;
-        }
-        if id == COMMANDS {
-            if let Err(error) = self.commands.draw(frame, settings, presentation) {
+        if let Some(result) = self.utilities.draw(frame, id, settings, presentation) {
+            if let Err(error) = result {
                 self.error = Some(error.to_string());
             }
             return;
@@ -324,8 +301,7 @@ impl App {
         let result = {
             let mut widget = content::select(
                 self.active(),
-                &mut self.help,
-                &mut self.commands,
+                &mut self.utilities,
                 &mut self.views,
                 &self.model,
                 self.settings.history_seconds as f64,
@@ -336,11 +312,8 @@ impl App {
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled | InputResult::Message(WidgetMessage::Selection)) => (),
-            Ok(InputResult::Message(WidgetMessage::Command(result))) => self.command_result(result),
-            Ok(
-                InputResult::Action(action, _)
-                | InputResult::Message(WidgetMessage::Action(action)),
-            ) => self.action(action),
+            Ok(InputResult::Message(WidgetMessage::Utility(result))) => self.utility_result(result),
+            Ok(InputResult::Action(action, _)) => self.action(action),
             Ok(InputResult::Focus(id, mouse)) => {
                 if self.context().mode.is_text() && self.active() != COMMANDS {
                     self.widget_event(WidgetEvent::Action(Action::Accept, 1));
@@ -352,15 +325,22 @@ impl App {
         }
         true
     }
-    fn command_result(&mut self, result: CommandResult<()>) {
-        match result {
-            CommandResult::Close => self.focus_pane(self.command_origin),
-            CommandResult::Action(action) | CommandResult::Invocation(action, _) => {
-                self.focus_pane(self.command_origin);
-                self.commands.reset_input();
+    fn utility_result(&mut self, message: UtilityMessage) {
+        let Some(result) = self.utilities.complete(message) else {
+            return;
+        };
+        let intent = result.restore(
+            &mut self.access,
+            &mut self.focus,
+            self.screen.layout(),
+            self.terminal_size,
+        );
+        self.input.reset();
+        match intent {
+            Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) => {
                 self.widget_event(WidgetEvent::Action(action, 1));
             }
-            _ => (),
+            None => (),
         }
     }
     fn overlay_event(&mut self, event: WidgetEvent) -> bool {
@@ -441,12 +421,7 @@ impl Application for App {
             .alignment(myr::ratatui::layout::Alignment::Right),
             header[1],
         );
-        if self.active() != COMMANDS {
-            self.command_origin = self.active();
-            let commands = self.command_catalog();
-            self.commands
-                .update_actions(commands, self.configuration.session().theme());
-        }
+        self.update_utilities();
         match self.access.arrange(
             self.screen.layout(),
             self.terminal_size,

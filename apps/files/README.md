@@ -113,7 +113,7 @@ Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` for Myr's scoped ed
 | `Router`: typed destinations and retained visits | Directory identities and parent relationships |
 | `Resource`: request relevance and loading/error state | Filesystem workers, bounded reads and refresh policy |
 | `PaneHost`, `.myr`, `ConfigRuntime` | Widget storage and interpreting app actions |
-| Help, commands, theme picker and editor handoff | Bookmarks and explicit editor requests |
+| `UtilityPanes`: help, commands and return focus; theme picker and editor handoff | Bookmarks and explicit editor requests |
 
 The app chooses its active widget with Myr’s borrowed `WidgetRef` adapter and
 maps domain messages in [`content.rs`](src/content.rs), then configures/publishes

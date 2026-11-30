@@ -25,9 +25,10 @@ This is an independent consumer exercise: one screen with CPU, memory, disk, and
 | Hard-coded command overlay and duplicated pane keys | Commands use `spec`/`draw` and `.myr` placement. `PaneSet` supplies keys and title mnemonics; help labels follow configured titles. |
 | Key decoding and active-binding merging in the event loop | `InputDispatcher` applies the same binding precedence for dispatch and discovery, using `PaneHost` for navigation. |
 | Rebuilding help/commands from effective shortcuts | `ActiveInput::actions` attaches app metadata while preserving resolved shortcuts and command-only actions. |
-| Repeating host/widget mode precedence | `context_for` and `active_for` share the dispatch rule. A local borrowed `Content` adapter selects the concrete widget and maps its messages. |
+| Repeating host/widget mode precedence | `context_for` and `active_for` share the dispatch rule. `WidgetRef` borrows the selected widget and maps its messages without repeating context, binding and event matches. |
 | Downcasting settings during rendering and configuring tables separately | Display/table schemas decode to the metric widget's settings contract; `ResolvedSettings::configure` applies presentation changes to retained views. |
-| Reconstructing the palette after successful commands | `CommandDialog::reset_input` clears the draft while retaining commands and presentation. |
+| Tracking help/command origins and resetting accepted drafts | `UtilityPanes` retains the source context, restores fixed/floating focus and clears accepted command input. Cancellation keeps the draft. |
+| Startup loading, watcher/editor polling and pending configuration | `ConfigRuntime` stages complete candidates; the app chooses when to validate and publish them. |
 | Filtering the complete default keymap with a list of unsupported actions | `Keymap::defaults` selects common controls and pane navigation; widgets contribute their own interaction. |
 
 The monitor retains `TableWidget<String>` for disks and network. Myr owns filter
@@ -62,8 +63,8 @@ changes placement and appearance without replacing the retained command widget.
 - Collect metrics, calculate rates and retain time series.
 - Project domain records into tables and draw CPU/memory charts.
 - Choose the retained widget for the focused pane and interpret its messages.
-- Handle pause, quit, editor requests and configuration publication.
-- Decide whether changing focus accepts a filter or preserves a command draft.
+- Handle pause, quit, domain editor requests and configuration publication.
+- Decide when focus changes should accept a filter and when config reload is safe.
 
 `InputDispatcher` returns unhandled actions and mouse focus requests. This leaves
 app effects and widget storage explicit while sharing key sequences, counts, text

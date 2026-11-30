@@ -1,25 +1,23 @@
 use crate::{WidgetMessage, metrics::Model, views::*};
-use myr::{focus::PaneId, help::HelpPane, interaction::CommandDialog, widget::WidgetRef};
+use myr::{focus::PaneId, interaction::UtilityPanes, widget::WidgetRef};
 
 pub fn select<'a>(
     pane: PaneId,
-    help: &'a mut HelpPane,
-    commands: &'a mut CommandDialog,
+    utilities: &'a mut UtilityPanes,
     views: &'a mut Views,
     model: &'a Model,
     history_seconds: f64,
 ) -> WidgetRef<'a, WidgetMessage> {
-    match pane {
-        HELP => WidgetRef::new(help, WidgetMessage::Action),
-        COMMANDS => WidgetRef::new(commands, WidgetMessage::Command),
-        id => WidgetRef::new(
-            MetricWidget {
-                id,
-                model,
-                views,
-                history_seconds,
-            },
-            |_| WidgetMessage::Selection,
-        ),
+    if let Some(widget) = utilities.widget(pane) {
+        return WidgetRef::new(widget, WidgetMessage::Utility);
     }
+    WidgetRef::new(
+        MetricWidget {
+            id: pane,
+            model,
+            views,
+            history_seconds,
+        },
+        |_| WidgetMessage::Selection,
+    )
 }
