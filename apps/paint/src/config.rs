@@ -21,7 +21,7 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
         (RESIZE, Kind::Input, Size::new(24, 12)),
         (COLOR_PICKER, Kind::Input, Size::new(24, 14)),
         (SAVE_FILE, Kind::Input, Size::new(24, 10)),
-        (OPEN_FILE, Kind::Rows, Size::new(24, 14)),
+        (OPEN_FILE, Kind::Rows, Size::new(24, 6)),
         (EXPORT_FILE, Kind::Input, Size::new(24, 10)),
         (UNSAVED, Kind::Rows, Size::new(24, 8)),
         (OVERWRITE, Kind::Rows, Size::new(24, 8)),

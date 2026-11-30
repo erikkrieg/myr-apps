@@ -38,10 +38,29 @@ fn point(app: &App, x: u16, y: u16) -> (u16, u16) {
     let a = app.widgets.canvas.area;
     (a.x + x * 2, a.y + y)
 }
-fn app() -> App {
-    let mut app = App::new(false, None).unwrap();
+struct TestApp {
+    app: App,
+    _folder: tempfile::TempDir,
+}
+impl std::ops::Deref for TestApp {
+    type Target = App;
+    fn deref(&self) -> &App {
+        &self.app
+    }
+}
+impl std::ops::DerefMut for TestApp {
+    fn deref_mut(&mut self) -> &mut App {
+        &mut self.app
+    }
+}
+fn app() -> TestApp {
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = App::new(false, None, folder.path().join("Pictures/Myr Paint")).unwrap();
     draw(&mut app, 140, 36);
-    app
+    TestApp {
+        app,
+        _folder: folder,
+    }
 }
 fn begin(app: &mut App, x: u16, y: u16) {
     let (x, y) = point(app, x, y);
@@ -68,7 +87,7 @@ fn drag_focuses_canvas_interpolates_and_releases_over_palette() {
     keys(&mut app, "u");
     assert_eq!(app.canvas.painted(), 0);
     terminal::dispatch(
-        &mut app,
+        &mut *app,
         Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
     );
     assert_eq!(app.canvas.painted(), 6);
@@ -82,7 +101,7 @@ fn cancelled_drag_closes_one_edit_and_floating_help_isolates_canvas() {
     ] {
         let mut app = app();
         begin(&mut app, 0, 0);
-        terminal::dispatch(&mut app, interruption);
+        terminal::dispatch(&mut *app, interruption);
         assert!(!app.canvas.drawing());
         assert_eq!(app.canvas.undo_count(), 1);
         draw(&mut app, 100, 30);
@@ -364,7 +383,7 @@ fn picker_mouse_controls_and_buttons_do_not_paint_underneath() {
         field.bottom() - 1,
     );
     assert_eq!(app.widgets.color.value().unwrap(), [0, 0, 0]);
-    terminal::dispatch(&mut app, Event::Resize(48, 24));
+    terminal::dispatch(&mut *app, Event::Resize(48, 24));
     draw(&mut app, 48, 24);
     mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 0, 0);
     assert_eq!(app.widgets.color.value().unwrap(), [0, 0, 0]);
@@ -393,7 +412,7 @@ fn form_drafts_survive_help_and_theme_focus_and_allow_global_quit() {
     assert_eq!(app.widgets.color.value().unwrap(), [18, 58, 188]);
     keys(&mut app, "i");
     terminal::dispatch(
-        &mut app,
+        &mut *app,
         Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
     );
     assert!(app.quit);
@@ -573,7 +592,7 @@ fn write_in_save_form_keeps_it_open_and_control_s_resaves_known_document() {
     key(&mut app, KeyCode::Esc);
     keys(&mut app, "L");
     terminal::dispatch(
-        &mut app,
+        &mut *app,
         Event::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
     );
     assert!(!app.files.dirty(&app.canvas, &app.ink));
@@ -746,6 +765,7 @@ fn document_browser_previews_keyboard_and_hover_selection_without_replacing_work
     assert_eq!(app.active(), UNSAVED);
     key(&mut app, KeyCode::Esc);
     assert!(current.matches(&app.canvas, &app.ink.custom));
+    assert_eq!(app.screen.name(), "paint");
 }
 #[test]
 fn document_browser_filters_navigates_and_handles_invalid_previews() {
@@ -779,7 +799,7 @@ fn document_browser_filters_navigates_and_handles_invalid_previews() {
     let bad = dir.path().join("broken.myrpaint");
     std::fs::write(&bad, b"invalid").unwrap();
     terminal::dispatch(
-        &mut app,
+        &mut *app,
         Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
     );
     assert!(app.widgets.open.preview_error.is_some());
@@ -791,4 +811,97 @@ fn document_browser_filters_navigates_and_handles_invalid_previews() {
     assert!(app.widgets.open.preview.is_none());
     assert!(app.widgets.open.preview_error.is_none());
     assert!(draw(&mut app, 48, 24).contains("No matching documents"));
+}
+
+#[test]
+fn document_defaults_and_relative_names_use_the_document_folder() {
+    let mut app = app();
+    let directory = app.files.directory.clone();
+    assert!(!directory.exists());
+    keys(&mut app, "L");
+    command(&mut app, "saveAs");
+    assert_eq!(
+        app.widgets.save.value(files::PATH),
+        directory.join("untitled.myrpaint").to_string_lossy()
+    );
+    submit_path(&mut app, std::path::Path::new("drawing"));
+    assert_eq!(app.files.path, Some(directory.join("drawing.myrpaint")));
+    assert!(directory.join("drawing.myrpaint").exists());
+    command(&mut app, "export");
+    submit_path(&mut app, std::path::Path::new("drawing.png"));
+    assert!(directory.join("drawing.png").exists());
+    let mut reopened = App::new(false, None, directory.clone()).unwrap();
+    draw(&mut reopened, 140, 36);
+    keys(&mut reopened, "o");
+    assert_eq!(
+        reopened.widgets.open.directory,
+        std::fs::canonicalize(&directory).unwrap()
+    );
+    assert!(draw(&mut reopened, 140, 36).contains("drawing.myrpaint"));
+    assert_eq!(reopened.widgets.open.preview.as_ref().unwrap().painted(), 1);
+    assert_eq!(reopened.canvas.painted(), 0);
+    key(&mut reopened, KeyCode::Esc);
+    assert_eq!(reopened.screen.name(), "paint");
+    assert_eq!(reopened.canvas.painted(), 0);
+}
+#[test]
+fn canvas_preview_preserves_isolated_pixels_when_shrunk() {
+    let mut browser = OpenBrowser::new();
+    let path = PathBuf::from("sparse.myrpaint");
+    browser.show_directory(
+        PathBuf::from("."),
+        vec![(path, "sparse.myrpaint".into())],
+        None,
+    );
+    let mut canvas = Canvas::new(48, 24);
+    canvas.begin((1, 3), Some([255, 0, 0]));
+    canvas.finish();
+    browser.preview = Some(canvas);
+    let mut terminal = Terminal::new(TestBackend::new(20, 8)).unwrap();
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            open::CanvasPreview(&browser).render(
+                frame,
+                myr::widget::View {
+                    area,
+                    outer: area,
+                    focused: false,
+                    bordered: false,
+                    theme: Theme::new(true),
+                },
+            );
+        })
+        .unwrap();
+    assert!(
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .any(|cell| cell.bg == myr::ratatui::style::Color::Rgb(255, 0, 0))
+    );
+}
+
+#[test]
+fn document_browsing_respects_screen_overrides_without_required_pane_ids() {
+    let mut app = app();
+    let doc = layout::parse(
+        "test.myr",
+        "screen paint [tools] screen documents [openFile]",
+    )
+    .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    keys(&mut app, "o");
+    assert_eq!(app.screen.name(), "documents");
+    assert_eq!(app.active(), OPEN_FILE);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.screen.name(), "paint");
+    assert_eq!(app.active(), TOOLS);
 }

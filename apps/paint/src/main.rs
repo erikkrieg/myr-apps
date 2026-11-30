@@ -142,7 +142,7 @@ struct App {
     quit: bool,
 }
 impl App {
-    fn new(demo: bool, path: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
+    fn new(demo: bool, path: Option<PathBuf>, documents: PathBuf) -> Result<Self, Box<dyn Error>> {
         let mut runtime = ConfigRuntime::load(
             config::definition()?,
             path.clone(),
@@ -161,9 +161,14 @@ impl App {
         let actions = config::actions(path.is_some(), &screen);
         let input = InputDispatcher::new(config::keymap(&actions)?);
         let targets = screen.layout().panes();
+        let initial_pane = if screen.name() == "documents" {
+            OPEN_FILE
+        } else {
+            CANVAS
+        };
         let initial = targets
             .iter()
-            .find(|p| p.id == CANVAS)
+            .find(|p| p.id == initial_pane)
             .or(targets.first())
             .ok_or("No panes in paint screen")?
             .id;
@@ -174,11 +179,11 @@ impl App {
         } else {
             Canvas::new(48, 24)
         };
-        let files = FileState::new(&canvas, demo);
+        let files = FileState::new(&canvas, demo, std::path::absolute(documents)?);
         let ink = Ink::new();
         let mut palette = Choices::palette(&ink.colors);
         palette.table.session.picker.rows.select(&ink.color);
-        Ok(Self {
+        let mut app = Self {
             focus: Focus::new(targets, initial)?,
             screen,
             configuration: runtime,
@@ -193,9 +198,15 @@ impl App {
                 brush: Editor::brush(Brush::default()),
                 resize: Editor::resize(48, 24),
                 color: ColorEditor::new(COLORS[2].1),
-                save: files::file_editor(SAVE_FILE, "untitled.myrpaint"),
+                save: files::file_editor(
+                    SAVE_FILE,
+                    &files.directory.join("untitled.myrpaint").to_string_lossy(),
+                ),
                 open: OpenBrowser::new(),
-                export: files::file_editor(EXPORT_FILE, "untitled.png"),
+                export: files::file_editor(
+                    EXPORT_FILE,
+                    &files.directory.join("untitled.png").to_string_lossy(),
+                ),
                 unsaved: Prompt::unsaved(),
                 overwrite: Prompt::overwrite(std::path::Path::new("")),
                 utilities: UtilityPanes::new(HELP, COMMANDS, CANVAS, theme)?,
@@ -206,7 +217,11 @@ impl App {
             terminal_size: Size::default(),
             error,
             quit: false,
-        })
+        };
+        if app.screen.name() == "documents" {
+            app.prepare_file_pane(OPEN_FILE);
+        }
+        Ok(app)
     }
     fn active(&self) -> PaneId {
         self.host.focus(&self.focus).context().pane
@@ -264,7 +279,44 @@ impl App {
             self.error = Some(error);
         }
     }
+    fn switch_screen(&mut self, name: &str, initial: PaneId) -> Result<(), String> {
+        let screen = self
+            .configuration
+            .configuration()
+            .screen(name)
+            .ok_or("Missing Paint screen")?
+            .clone();
+        let actions = config::actions(self.configuration.path().is_some(), &screen);
+        let keymap = config::keymap(&actions)?;
+        let targets = screen.layout().panes();
+        let active = targets
+            .iter()
+            .find(|target| target.id == initial)
+            .or(targets.first())
+            .ok_or("No panes in Paint screen")?
+            .id;
+        let mut focus = Focus::new(targets, active)?;
+        let mut host = PaneHost::default();
+        host.open(initial, screen.layout(), self.terminal_size, &mut focus);
+        self.host = host;
+        self.focus = focus;
+        self.screen = screen;
+        self.actions = actions;
+        self.input.set_keymap(keymap);
+        Ok(())
+    }
     fn focus_pane(&mut self, id: PaneId) {
+        if id == OPEN_FILE && self.screen.name() != "documents" {
+            match self.switch_screen("documents", OPEN_FILE) {
+                Ok(()) => self.prepare_file_pane(OPEN_FILE),
+                Err(error) => self.error = Some(error),
+            }
+            return;
+        }
+        if id == CANVAS && self.screen.name() == "documents" {
+            self.error = self.switch_screen("paint", CANVAS).err();
+            return;
+        }
         if self.active() != id {
             match id {
                 BRUSH => self.widgets.brush = Editor::brush(self.ink.brush),
@@ -287,8 +339,8 @@ impl App {
     }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
         let screen = configuration
-            .screen("paint")
-            .ok_or("Missing paint screen")?
+            .screen(self.screen.name())
+            .ok_or("Missing active Paint screen")?
             .clone();
         let mut focus = self.focus.clone();
         focus.replace_targets(screen.layout().panes())?;
@@ -317,6 +369,13 @@ impl App {
             && matches!(self.active(), SAVE_FILE | OPEN_FILE | EXPORT_FILE)
         {
             self.files.cancel();
+        }
+        if matches!(action, Action::Escape | Action::Parent)
+            && self.active() == OPEN_FILE
+            && self.screen.name() == "documents"
+        {
+            self.focus_pane(CANVAS);
+            return;
         }
         if self.configuration.session_mut().action(action)
             || self.host.navigate(&mut self.focus, action)
@@ -574,8 +633,13 @@ impl App {
         if !settings.border.value {
             pane = pane.borderless();
         }
-        pane.with_widget(self.widgets.select(id, &self.canvas, &self.ink))
-            .draw(frame, area, theme);
+        if id == CANVAS && self.screen.name() == "documents" && self.active() == OPEN_FILE {
+            pane.with_widget(open::CanvasPreview(&self.widgets.open))
+                .draw(frame, area, theme);
+        } else {
+            pane.with_widget(self.widgets.select(id, &self.canvas, &self.ink))
+                .draw(frame, area, theme);
+        }
     }
 }
 impl Application for App {
@@ -671,6 +735,10 @@ impl Application for App {
                 format!("{mode} · {}", self.files.notice.as_deref().unwrap()),
                 Role::Muted,
             ),
+            None if self.screen.name() == "documents" && self.active() == OPEN_FILE => theme.line(
+                format!("{mode} · j/k browse · Enter open · Esc cancel"),
+                Role::Muted,
+            ),
             None => theme.line(
                 if area.width < 70 {
                     format!("{mode} · HJKL paint · u undo · ? help")
@@ -740,6 +808,7 @@ impl Application for App {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut demo = false;
     let mut document = None;
+    let mut documents = None;
     let mut config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
@@ -747,12 +816,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--documents-dir" => {
+                documents = Some(PathBuf::from(
+                    args.next().ok_or("--documents-dir requires a path")?,
+                ))
+            }
             "--demo" => demo = true,
             "--no-config" => config = None,
             "--config" => config = Some(args.next().ok_or("--config requires a path")?.into()),
             "--help" | "-h" => {
                 println!(
-                    "myr-paint [DOCUMENT.myrpaint] [--demo] [--config PATH | --no-config]\n\nDrag to draw; hjkl moves; HJKL paints while moving; d pencil; e eraser; u undo; Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\nCtrl-s / :w saves an editable .myrpaint document; :openFile loads one; :export writes PNG/JPEG/SVG.\nq asks about unsaved work; :q! discards and exits."
+                    "myr-paint [DOCUMENT.myrpaint] [--demo] [--documents-dir PATH] [--config PATH | --no-config]\n\nDrag to draw; hjkl moves; HJKL paints while moving; d pencil; e eraser; u undo; Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\nCtrl-s / :w saves an editable .myrpaint document; :openFile loads one; :export writes PNG/JPEG/SVG.\nDefault documents: Pictures/Myr Paint in your user folders. Relative file-pane paths use that folder or the current document folder.\nq asks about unsaved work; :q! discards and exits."
                 );
                 return Ok(());
             }
@@ -763,7 +837,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     if demo && document.is_some() {
         return Err("Choose either --demo or a document path".into());
     }
-    let mut app = App::new(demo, config)?;
+    let mut app = App::new(
+        demo,
+        config,
+        documents.map(Ok).unwrap_or_else(files::default_directory)?,
+    )?;
     if let Some(path) = document {
         app.load_document(path)?;
     }

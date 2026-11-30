@@ -9,7 +9,7 @@ use myr::{
         Frame,
         layout::{Position, Rect},
         style::{Color, Style},
-        widgets::{Block, Padding, Paragraph, Wrap},
+        widgets::{Paragraph, Wrap},
     },
     table::{Column, Table, TableOptions, TableSession, TableWidget},
     theme::Role,
@@ -263,24 +263,7 @@ impl Widget for OpenBrowser {
             view.area.width,
             view.area.height - header_height,
         );
-        let (list, preview) = if body.width >= 68 {
-            let width = body.width / 2;
-            (
-                Rect::new(body.x, body.y, width, body.height),
-                Rect::new(
-                    body.x + width + 1,
-                    body.y,
-                    body.width - width - 1,
-                    body.height,
-                ),
-            )
-        } else {
-            let height = body.height / 2;
-            (
-                Rect::new(body.x, body.y, body.width, height),
-                Rect::new(body.x, body.y + height, body.width, body.height - height),
-            )
-        };
+        let list = body;
         self.list_area = list;
         self.table.render(
             frame,
@@ -298,51 +281,95 @@ impl Widget for OpenBrowser {
                 Rect::new(list.x, list.y + 1, list.width, list.height - 1),
             );
         }
-        let block = Block::bordered()
-            .title(" preview ")
-            .border_style(view.theme.style(Role::Muted))
-            .padding(Padding::uniform(1));
-        let area = block.inner(preview);
-        frame.render_widget(block, preview);
-        if let Some(error) = &self.preview_error {
+    }
+}
+
+pub struct CanvasPreview<'a>(pub &'a OpenBrowser);
+impl Widget for CanvasPreview<'_> {
+    type Settings = ();
+    type Message = crate::Message;
+    fn configure(&mut self, _: &()) {}
+    fn render(&mut self, frame: &mut Frame, view: View) {
+        if let Some(error) = &self.0.preview_error {
             frame.render_widget(
                 Paragraph::new(view.theme.line(error, Role::Negative)).wrap(Wrap { trim: false }),
-                area,
+                view.area,
             );
-        } else if let Some(canvas) = &self.preview {
-            thumbnail(frame, area, canvas, view);
+        } else if let Some(canvas) = &self.0.preview {
+            let name = self
+                .0
+                .selected()
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .unwrap_or_default();
+            let label = format!(
+                "{name} · {} × {} · {} painted",
+                canvas.width(),
+                canvas.height(),
+                canvas.painted()
+            );
+            frame.render_widget(
+                Paragraph::new(view.theme.line(label, Role::Accent)),
+                Rect::new(
+                    view.area.x,
+                    view.area.y,
+                    view.area.width,
+                    view.area.height.min(1),
+                ),
+            );
+            let area = Rect::new(
+                view.area.x,
+                view.area.y + view.area.height.min(2),
+                view.area.width,
+                view.area.height.saturating_sub(2),
+            );
+            render_image(frame, area, canvas, view);
         } else {
             frame.render_widget(
                 Paragraph::new(
                     view.theme
-                        .line("Select a .myrpaint file to preview", Role::Muted),
-                )
-                .wrap(Wrap { trim: false }),
-                area,
+                        .line("Focus a saved document to view it here", Role::Muted),
+                ),
+                view.area,
             );
         }
     }
 }
-fn thumbnail(frame: &mut Frame, area: Rect, canvas: &Canvas, view: View) {
-    if area.width < 2 || area.height < 2 {
+fn render_image(frame: &mut Frame, area: Rect, canvas: &Canvas, view: View) {
+    if area.width < 2 || area.height == 0 {
         return;
     }
     let scale = (f64::from(area.width / 2) / canvas.width() as f64)
-        .min(f64::from(area.height - 1) / canvas.height() as f64)
+        .min(f64::from(area.height) / canvas.height() as f64)
         .min(1.0);
     let width = (canvas.width() as f64 * scale).floor().max(1.0) as u16;
     let height = (canvas.height() as f64 * scale).floor().max(1.0) as u16;
     let x = area.x + (area.width - width * 2) / 2;
     for row in 0..height {
         for col in 0..width {
-            let source_x = usize::from(col) * canvas.width() / usize::from(width);
-            let source_y = usize::from(row) * canvas.height() / usize::from(height);
-            let pixel = canvas.pixels()[source_y * canvas.width() + source_x];
-            let rgb = pixel.unwrap_or(if (row + col).is_multiple_of(2) {
+            let left = usize::from(col) * canvas.width() / usize::from(width);
+            let right = usize::from(col + 1) * canvas.width() / usize::from(width);
+            let top = usize::from(row) * canvas.height() / usize::from(height);
+            let bottom = usize::from(row + 1) * canvas.height() / usize::from(height);
+            let mut channels = [0u64; 3];
+            let mut count = 0;
+            // Include every source pixel so isolated marks survive a smaller viewport.
+            for y in top..bottom {
+                for x in left..right {
+                    if let Some(rgb) = canvas.pixels()[y * canvas.width() + x] {
+                        for (sum, value) in channels.iter_mut().zip(rgb) {
+                            *sum += u64::from(value);
+                        }
+                        count += 1;
+                    }
+                }
+            }
+            let rgb = if count > 0 {
+                channels.map(|c| (c / count) as u8)
+            } else if (row + col).is_multiple_of(2) {
                 [235, 239, 244]
             } else {
                 [215, 222, 231]
-            });
+            };
             let (text, style) = if view.theme.color {
                 (
                     "  ",
@@ -350,7 +377,7 @@ fn thumbnail(frame: &mut Frame, area: Rect, canvas: &Canvas, view: View) {
                 )
             } else {
                 (
-                    if pixel.is_some() { "##" } else { "··" },
+                    if count > 0 { "##" } else { "··" },
                     view.theme.style(Role::Text),
                 )
             };
@@ -360,16 +387,4 @@ fn thumbnail(frame: &mut Frame, area: Rect, canvas: &Canvas, view: View) {
             );
         }
     }
-    frame.render_widget(
-        Paragraph::new(view.theme.line(
-            format!(
-                "{} × {} · {} painted",
-                canvas.width(),
-                canvas.height(),
-                canvas.painted()
-            ),
-            Role::Muted,
-        )),
-        Rect::new(area.x, area.bottom() - 1, area.width, 1),
-    );
 }

@@ -1,9 +1,26 @@
 """Exercise Paint through a real PTY with a disposable configuration and drawing."""
 from pathlib import Path
 import tempfile
-from terminal_check import ROOT, Session, capture
+from terminal_check import ROOT, Session as TerminalSession, capture
 
 BINARY = ROOT / 'target/debug/myr-paint'
+
+
+class Session(TerminalSession):
+    def __init__(self, *args, **kwargs):
+        self.documents = tempfile.TemporaryDirectory(prefix='myr-paint-documents-')
+        arguments = kwargs.pop('args', ('--demo', '--no-config'))
+        try:
+            super().__init__(*args, args=(*arguments, '--documents-dir', self.documents.name), **kwargs)
+        except BaseException:
+            self.documents.cleanup()
+            raise
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            self.documents.cleanup()
 
 
 def mouse(ui, code, x, y, release=False):
@@ -263,12 +280,13 @@ def browser_check():
             ui.send('Lo')
             ui.wait_for('mountains.myrpaint')
             assert 'ignored.png' not in ui.text()
-            row = next(y for y, line in enumerate(ui.screen.display) if 'mountains.myrpaint' in line)
+            row = next(y for y, line in enumerate(ui.screen.display) if 'mountains.myrpaint' in line and y > 6)
             column = ui.screen.display[row].index('mountains.myrpaint')
             mouse(ui, 35, column, row)
             ui.wait_for('48 × 24 · 1152 painted')
             assert '1 painted · undo 1' in ui.screen.display[1]
             assert 'current.myrpaint *' in ui.screen.display[0]
+            assert ' preview ' not in ui.text()
             capture(ui.screen, Path('/tmp/myr-paint-open-wide.png'))
             ui.resize(48, 30)
             ui.wait_for('48 × 24 · 1152 painted')
@@ -290,7 +308,7 @@ def browser_check():
             ui.process.wait(timeout=4)
         finally:
             close(ui)
-    print('PASS: saved-folder listing, real hover reporting, isolated previews, name filtering, narrow layout, corrupt files and guarded open')
+    print('PASS: saved-folder listing, main-canvas hover preview, name filtering, narrow layout, corrupt files and guarded open')
 
 
 if __name__ == '__main__':

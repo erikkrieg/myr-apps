@@ -38,7 +38,18 @@ pub enum Decision {
     Replace,
 }
 
+pub fn default_directory() -> Result<PathBuf, String> {
+    let user = directories::UserDirs::new()
+        .ok_or("Cannot find your home folder; use --documents-dir PATH")?;
+    Ok(user
+        .picture_dir()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| user.home_dir().join("Pictures"))
+        .join("Myr Paint"))
+}
+
 pub struct FileState {
+    pub directory: PathBuf,
     pub path: Option<PathBuf>,
     pub saved: Option<Document>,
     pending: Option<Intent>,
@@ -47,8 +58,9 @@ pub struct FileState {
     close_after_write: bool,
 }
 impl FileState {
-    pub fn new(canvas: &Canvas, demo: bool) -> Self {
+    pub fn new(canvas: &Canvas, demo: bool, directory: PathBuf) -> Self {
         Self {
+            directory,
             path: None,
             saved: (!demo).then(|| Document::capture(canvas, &[])),
             pending: None,
@@ -185,7 +197,7 @@ impl Widget for Prompt {
         self.table.event(event, now)
     }
 }
-fn path(value: &str, native: bool) -> Result<PathBuf, String> {
+fn path(value: &str, native: bool, base: &Path) -> Result<PathBuf, String> {
     let value = value.trim();
     if value.is_empty() {
         return Err("Enter a file path".into());
@@ -195,6 +207,9 @@ fn path(value: &str, native: bool) -> Result<PathBuf, String> {
     } else {
         PathBuf::from(value)
     };
+    if path.is_relative() {
+        path = base.join(path);
+    }
     if native && !path.is_dir() && path.extension().is_none() {
         path.set_extension("myrpaint");
     }
@@ -202,6 +217,7 @@ fn path(value: &str, native: bool) -> Result<PathBuf, String> {
 }
 impl App {
     pub fn load_document(&mut self, path: PathBuf) -> Result<(), String> {
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         let document =
             Document::load(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         let (canvas, custom) = document.restore();
@@ -252,7 +268,13 @@ impl App {
             .path
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "untitled.myrpaint".into());
+            .unwrap_or_else(|| {
+                self.files
+                    .directory
+                    .join("untitled.myrpaint")
+                    .to_string_lossy()
+                    .into_owned()
+            });
         match id {
             SAVE_FILE => self.widgets.save = file_editor(id, &current),
             OPEN_FILE => {
@@ -263,8 +285,15 @@ impl App {
                     .as_ref()
                     .and_then(|p| p.parent())
                     .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(Path::new("."))
+                    .unwrap_or(&self.files.directory)
                     .to_path_buf();
+                if directory == self.files.directory
+                    && let Err(error) = std::fs::create_dir_all(&directory)
+                {
+                    self.widgets.open.editor.error =
+                        Some(format!("Cannot create documents folder: {error}"));
+                    return;
+                }
                 self.browse_documents(directory);
             }
             EXPORT_FILE => {
@@ -286,7 +315,16 @@ impl App {
             OPEN_FILE => self.widgets.open.editor.value(PATH),
             _ => self.widgets.export.value(PATH),
         };
-        let path = match path(value, id != EXPORT_FILE) {
+        let base = if id == OPEN_FILE {
+            self.widgets.open.directory.as_path()
+        } else {
+            self.files
+                .path
+                .as_deref()
+                .and_then(Path::parent)
+                .unwrap_or(&self.files.directory)
+        };
+        let path = match path(value, id != EXPORT_FILE, base) {
             Ok(path) => path,
             Err(e) => {
                 self.file_error(id, e);
@@ -398,11 +436,16 @@ impl App {
     }
     fn write_file(&mut self, id: PaneId, path: PathBuf, replace: bool) {
         let document = Document::capture(&self.canvas, &self.ink.custom);
-        let result = if id == SAVE_FILE {
-            document.save(&path, replace)
-        } else {
-            document::export(&self.canvas, &path, replace)
-        };
+        let result = (|| {
+            if path.parent() == Some(self.files.directory.as_path()) {
+                std::fs::create_dir_all(&self.files.directory)?;
+            }
+            if id == SAVE_FILE {
+                document.save(&path, replace)
+            } else {
+                document::export(&self.canvas, &path, replace)
+            }
+        })();
         match result {
             Ok(()) => {
                 self.files.replace = None;
