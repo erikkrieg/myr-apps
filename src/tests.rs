@@ -1,5 +1,6 @@
 use super::*;
 use myr::crossterm::event::{KeyCode, KeyModifiers};
+use myr::layout;
 use myr::{
     crossterm::event::{KeyEvent, MouseButton, MouseEventKind},
     focus::Mode,
@@ -940,4 +941,37 @@ fn documented_monitor_layout_is_a_valid_configuration() {
     let mut app = App::new(true, None, false).unwrap();
     app.apply_config(configuration).unwrap();
     assert!(render(&mut app, 120, 40).contains("logs"));
+}
+
+#[test]
+fn mismatched_widget_binding_preserves_the_active_monitor_configuration() {
+    let mut app = App::new(true, None, false).unwrap();
+    app.views.core_offset = 3;
+    let interval = app.settings.interval_ms;
+    let original_theme = app
+        .configuration
+        .configuration()
+        .app()
+        .theme_name
+        .value
+        .clone();
+    let mut definition = config::definition().unwrap();
+    let mut panes = definition.panes.iter().cloned().collect::<Vec<_>>();
+    panes.iter_mut().find(|p| p.id == NETWORK).unwrap().widget =
+        layout::WidgetSettings::new(layout::Options::default(), |_| Ok(()));
+    definition.panes = layout::PaneCatalog::new(panes).unwrap();
+    let document = layout::parse("test.myr", "app {theme:'paper',intervalMs:1500} pane cpu {showHistory:false} screen monitor {title:'Rejected'}").unwrap();
+    let error = app
+        .apply_config(definition.resolve(&document.overrides).unwrap())
+        .unwrap_err();
+    assert!(error.contains("different Rust type"));
+    assert!(app.views.show_history(CPU));
+    assert_eq!(app.views.core_offset, 3);
+    assert_eq!(app.model.cpu_history.len(), 60);
+    assert_eq!(app.settings.interval_ms, interval);
+    assert_ne!(app.screen.title().value, "Rejected");
+    assert_eq!(
+        app.configuration.configuration().app().theme_name.value,
+        original_theme
+    );
 }

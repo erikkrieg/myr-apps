@@ -1,5 +1,11 @@
 use crate::{WidgetMessage, metrics::Model, views::*};
-use myr::{focus::PaneId, interaction::UtilityPanes, logs::LogPane, widget::WidgetRef};
+use myr::{
+    focus::PaneId,
+    interaction::UtilityPanes,
+    layout::{ConfigSession, Error, ResolvedScreen},
+    logs::LogPane,
+    widget::WidgetRef,
+};
 
 pub fn select<'a>(
     pane: PaneId,
@@ -24,4 +30,33 @@ pub fn select<'a>(
         },
         |_| WidgetMessage::Selection,
     )
+}
+
+pub fn configure(
+    screen: &ResolvedScreen,
+    utilities: &mut UtilityPanes,
+    logs: &mut LogPane,
+    views: &mut Views,
+    model: &Model,
+    history_seconds: f64,
+) -> Result<(), Error> {
+    for (id, pane) in screen.panes() {
+        if !ConfigSession::owns_pane(id) {
+            pane.widget
+                .validate(&select(id, utilities, logs, views, model, history_seconds))?;
+        }
+    }
+    for (id, pane) in screen.panes() {
+        if !ConfigSession::owns_pane(id) {
+            pane.widget.configure(&mut select(
+                id,
+                utilities,
+                logs,
+                views,
+                model,
+                history_seconds,
+            ))?;
+        }
+    }
+    Ok(())
 }

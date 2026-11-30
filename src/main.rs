@@ -20,7 +20,7 @@ use myr::{
     focus::{Context, Focus, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
-    layout::{self, ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
+    layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
     pane::{Pane, PaneHost, Presentation},
     terminal::{self, Application},
     theme::{Role, Theme},
@@ -116,7 +116,14 @@ impl App {
             terminal_size: Size::default(),
             quit: false,
         };
-        app.configure_widgets()?;
+        content::configure(
+            &app.screen,
+            &mut app.utilities,
+            &mut app.diagnostics.pane,
+            &mut app.views,
+            &app.model,
+            app.settings.history_seconds as f64,
+        )?;
         app.update_utilities();
         Ok(app)
     }
@@ -179,22 +186,6 @@ impl App {
         );
         self.input.reset();
     }
-    fn configure_widgets(&mut self) -> Result<(), layout::Error> {
-        for id in [CPU, MEMORY, DISKS, NETWORK] {
-            if let Some(settings) = self.screen.pane(id) {
-                settings.widget.configure(&mut MetricWidget {
-                    id,
-                    model: &self.model,
-                    views: &mut self.views,
-                    history_seconds: self.settings.history_seconds as f64,
-                })?;
-            }
-        }
-        if let Some(settings) = self.screen.pane(LOGS) {
-            settings.widget.configure(&mut self.diagnostics.pane)?;
-        }
-        Ok(())
-    }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
         let screen = configuration
             .screen(self.screen.name())
@@ -207,12 +198,22 @@ impl App {
             .ok_or("Missing monitor settings")?;
         let mut focus = self.focus.clone();
         focus.replace_targets(screen.layout().panes())?;
+        let actions = actions::catalog(self.configuration.path().is_some(), &screen);
+        let keymap = actions::keymap(&actions)?;
+        content::configure(
+            &screen,
+            &mut self.utilities,
+            &mut self.diagnostics.pane,
+            &mut self.views,
+            &self.model,
+            settings.history_seconds as f64,
+        )
+        .map_err(|e| e.to_string())?;
         self.focus = focus;
-        self.actions = actions::catalog(self.configuration.path().is_some(), &screen);
-        self.input.set_keymap(actions::keymap(&self.actions)?);
+        self.actions = actions;
+        self.input.set_keymap(keymap);
         self.screen = screen;
         self.settings = settings;
-        self.configure_widgets().map_err(|e| e.to_string())?;
         if let Some(sampler) = &self.sampler {
             sampler.send(Control::Interval(Duration::from_millis(
                 settings.interval_ms,
