@@ -274,6 +274,9 @@ def check_themes():
             session.wait_for("Palette")
             session.wait_for("#75c8e7")
             session.wait_for("codeLiteral")
+            palette_row = next(y for y, line in enumerate(session.screen.display) if "Palette" in line)
+            theme_row = next(y for y, line in enumerate(session.screen.display) if "lavender" in line and "Dark" in line)
+            assert palette_row < theme_row, "Wide monitor picker should put the palette beside the list"
             session.send("/paper")
             wait_background(session, "f5f1e9")
             session.wait_for("#6e43a3")
