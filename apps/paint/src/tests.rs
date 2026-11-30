@@ -1158,3 +1158,102 @@ fn user_form_editor_settings_override_defaults_without_discarding_form_values() 
     assert_eq!(settings.open, myr::form::FormOpen::Editor);
     assert_eq!(settings.mode, myr::editor::OpenMode::Suspend);
 }
+
+#[test]
+fn configuration_reaches_omitted_forms_through_the_input_widget_selector() {
+    let mut app = app();
+    keys(&mut app, "3L");
+    app.widgets.brush.set(editors::SIZE, "7");
+    app.widgets.resize.set(editors::WIDTH, "32");
+    app.widgets.save.set(files::PATH, "unfinished.myrpaint");
+    app.widgets.open.event(
+        WidgetEvent::Action(Action::Custom("editPath"), 1),
+        Instant::now(),
+    );
+    assert!(app.widgets.open.commands().iter().any(|c| c.name == "edit"));
+    let ids = [
+        BRUSH,
+        RESIZE,
+        COLOR_PICKER,
+        SAVE_FILE,
+        OPEN_FILE,
+        EXPORT_FILE,
+    ];
+    let panes = ids
+        .iter()
+        .map(|id| format!("pane {} {{editor:{{enabled:false}}}}", id.0))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let doc = layout::parse(
+        "test.myr",
+        &format!("{panes}\nscreen paint {{floating:[]}} [canvas]"),
+    )
+    .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    for id in ids {
+        assert!(!app.screen.layout().panes().iter().any(|p| p.id == id));
+        let TestApp { app, .. } = &mut app;
+        let selected = app.widgets.select(id, &app.canvas, &app.ink);
+        assert!(
+            !selected
+                .commands()
+                .iter()
+                .any(|command| command.name == "edit"),
+            "{}",
+            id.0
+        );
+    }
+    assert_eq!(app.widgets.brush.value(editors::SIZE), "7");
+    assert_eq!(app.widgets.resize.value(editors::WIDTH), "32");
+    assert_eq!(app.widgets.save.value(files::PATH), "unfinished.myrpaint");
+    assert_eq!(app.canvas.painted(), 3);
+    assert_eq!(app.canvas.undo_count(), 1);
+}
+
+#[test]
+fn mismatched_widget_contract_rejects_reload_before_changing_any_widget() {
+    let mut app = app();
+    app.focus_pane(BRUSH);
+    app.widgets.brush.set(editors::SIZE, "7");
+    let original_theme = app
+        .configuration
+        .configuration()
+        .app()
+        .theme_name
+        .value
+        .clone();
+    let mut definition = config::definition().unwrap();
+    let mut panes = definition.panes.iter().cloned().collect::<Vec<_>>();
+    panes.iter_mut().find(|p| p.id == RESIZE).unwrap().widget =
+        layout::WidgetSettings::new(layout::Options::default(), |_| Ok(42usize));
+    definition.panes = layout::PaneCatalog::new(panes).unwrap();
+    let doc = layout::parse(
+        "test.myr",
+        "app {theme:'paper'} pane brush {editor:{enabled:false}} screen paint {title:'Rejected'}",
+    )
+    .unwrap();
+    let error = app
+        .apply_config(definition.resolve(&doc.overrides).unwrap())
+        .unwrap_err();
+    assert!(error.contains("different Rust type"));
+    assert!(
+        app.widgets
+            .brush
+            .commands()
+            .iter()
+            .any(|c| c.name == "edit")
+    );
+    assert_eq!(app.widgets.brush.value(editors::SIZE), "7");
+    assert_eq!(app.active(), BRUSH);
+    assert_ne!(app.screen.title().value, "Rejected");
+    assert_eq!(
+        app.configuration.configuration().app().theme_name.value,
+        original_theme
+    );
+}

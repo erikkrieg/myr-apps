@@ -15,7 +15,9 @@ use myr::{
     focus::{Context, Focus, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
-    layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
+    layout::{
+        ConfigRuntime, ConfigSession, ConfigView, Configuration, ResolvedScreen, WatchOptions,
+    },
     pane::{Pane, PaneHost, Presentation},
     ratatui::{
         Frame,
@@ -104,19 +106,27 @@ impl Widgets {
             _ => return None,
         })
     }
-    fn configure_forms(&mut self, screen: &ResolvedScreen) {
-        for id in [BRUSH, RESIZE, COLOR_PICKER, SAVE_FILE, EXPORT_FILE] {
-            if let (Some(pane), Some(form)) = (screen.pane(id), self.form(id)) {
+    fn configure(
+        &mut self,
+        screen: &ResolvedScreen,
+        canvas: &Canvas,
+        ink: &Ink,
+    ) -> Result<(), String> {
+        for (id, pane) in screen.panes() {
+            if !ConfigSession::owns_pane(id) {
                 pane.widget
-                    .configure(form)
-                    .expect("Registered form settings");
+                    .validate(&self.select(id, canvas, ink))
+                    .map_err(|e| e.to_string())?;
             }
         }
-        if let Some(pane) = screen.pane(OPEN_FILE) {
-            pane.widget
-                .configure(&mut self.open)
-                .expect("Registered open settings");
+        for (id, pane) in screen.panes() {
+            if !ConfigSession::owns_pane(id) {
+                pane.widget
+                    .configure(&mut self.select(id, canvas, ink))
+                    .map_err(|e| e.to_string())?;
+            }
         }
+        Ok(())
     }
 
     fn select<'a>(
@@ -246,7 +256,7 @@ impl App {
         if app.screen.name() == "documents" {
             app.prepare_file_pane(OPEN_FILE);
         }
-        app.widgets.configure_forms(&app.screen);
+        app.widgets.configure(&app.screen, &app.canvas, &app.ink)?;
         Ok(app)
     }
     fn active(&self) -> PaneId {
@@ -299,10 +309,10 @@ impl App {
         let mut focus = Focus::new(targets, active)?;
         let mut host = PaneHost::default();
         host.open(initial, screen.layout(), self.terminal_size, &mut focus);
+        self.widgets.configure(&screen, &self.canvas, &self.ink)?;
         self.host = host;
         self.focus = focus;
         self.screen = screen;
-        self.widgets.configure_forms(&self.screen);
         self.actions = actions;
         self.input.set_keymap(keymap);
         Ok(())
@@ -331,7 +341,15 @@ impl App {
                 _ => (),
             }
         }
-        self.widgets.configure_forms(&self.screen);
+        if !ConfigSession::owns_pane(id)
+            && let Some(pane) = self.screen.pane(id)
+            && let Err(error) =
+                pane.widget
+                    .configure(&mut self.widgets.select(id, &self.canvas, &self.ink))
+        {
+            self.error = Some(error.to_string());
+            return;
+        }
         if preparing && let Some(form) = self.widgets.form(id) {
             form.open();
         }
@@ -353,6 +371,7 @@ impl App {
         focus.replace_targets(screen.layout().panes())?;
         let actions = config::actions(self.configuration.path().is_some(), &screen);
         let keymap = config::keymap(&actions)?;
+        self.widgets.configure(&screen, &self.canvas, &self.ink)?;
         if let Some(outcome) = self
             .configuration
             .session_mut()
@@ -366,7 +385,6 @@ impl App {
         }
         self.focus = focus;
         self.screen = screen;
-        self.widgets.configure_forms(&self.screen);
         self.actions = actions;
         self.input.set_keymap(keymap);
         self.configuration.publish(configuration);
