@@ -3,7 +3,7 @@ use myr::ratatui::{Frame, text::Line};
 use myr::{
     Widget,
     focus::{Context, Kind as PaneKind, Mode, PaneId},
-    keys::{Action, Binding, DefaultBindings, Keymap},
+    keys::Binding,
     picker::{Item, Picker},
     request::Resource,
     scroll::ScrollState,
@@ -246,21 +246,7 @@ impl Widget for TextContent<'_> {
         TextView::new(&[], self.scroll).event(event, now)
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        Keymap::defaults([DefaultBindings::Rows])
-            .into_iter()
-            .filter(|b| {
-                matches!(
-                    b.action,
-                    Action::Up
-                        | Action::Down
-                        | Action::First
-                        | Action::Last
-                        | Action::HalfUp
-                        | Action::HalfDown
-                )
-            })
-            .map(|b| b.pane(pane).kind(PaneKind::Display).modes(&[Mode::Normal]))
-            .collect()
+        myr::text::bindings(pane)
     }
     fn context(&self, pane: PaneId) -> Option<Context> {
         Some(Context {

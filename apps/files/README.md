@@ -117,10 +117,8 @@ Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` for Myr's scoped ed
 
 Two areas still require visible integration code: choosing the active widget and
 mapping its messages in [`content.rs`](src/content.rs), and configuring/publishing
-retained views in [`main.rs`](src/main.rs). The text preview supplies navigation
-bindings around `TextView`; that component provides scrolling behavior but does
-not contribute its own key bindings. These are observations from this app, not
-proposals to expand the framework automatically.
+retained views in [`main.rs`](src/main.rs). The text preview uses Myr's scrolling
+bindings and supplies its content formatting.
 
 Myr's existing `FileBrowser` is a file-selection dialog. This app uses its generic
 `TableWidget` to support sortable metadata columns and independent preview/details
