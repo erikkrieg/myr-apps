@@ -292,30 +292,29 @@ impl Widget for CanvasWidget<'_> {
                     } else {
                         Color::White
                     };
-                let selected = view.focused && footprint.contains(&point);
                 let (text, style) = if view.theme.color {
                     (
-                        if selected { "[]" } else { "  " },
+                        "  ",
                         Style::default()
                             .bg(Color::Rgb(rgb[0], rgb[1], rgb[2]))
                             .fg(fg),
                     )
                 } else {
                     (
-                        if selected {
-                            "[]"
-                        } else if pixel.is_some() {
-                            "##"
-                        } else {
-                            "··"
-                        },
+                        if pixel.is_some() { "##" } else { "··" },
                         view.theme.style(Role::Text),
                     )
                 };
-                frame.render_widget(
-                    Paragraph::new(text).style(style),
-                    Rect::new(grid.x + col as u16 * 2, grid.y + row as u16, 2, 1),
-                );
+                let cell = Rect::new(grid.x + col as u16 * 2, grid.y + row as u16, 2, 1);
+                frame.render_widget(Paragraph::new(text).style(style), cell);
+                if view.focused && footprint.contains(&point) {
+                    if point.0 == 0 || !footprint.contains(&(point.0 - 1, point.1)) {
+                        frame.buffer_mut()[(cell.x, cell.y)].set_symbol("[");
+                    }
+                    if !footprint.contains(&(point.0 + 1, point.1)) {
+                        frame.buffer_mut()[(cell.x + 1, cell.y)].set_symbol("]");
+                    }
+                }
             }
         }
         frame.render_widget(

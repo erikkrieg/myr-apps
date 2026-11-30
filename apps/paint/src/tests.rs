@@ -582,3 +582,106 @@ fn write_in_save_form_keeps_it_open_and_control_s_resaves_known_document() {
         .restore();
     assert_eq!(canvas.painted(), 2);
 }
+
+#[test]
+fn brush_cursor_outlines_rows_without_obscuring_pixels() {
+    use myr_paint::Shape;
+    for (size, shape, cursor, expected) in [
+        (
+            2,
+            Shape::Square,
+            (2, 2),
+            [
+                "          ",
+                "          ",
+                "    [  ]  ",
+                "    [  ]  ",
+                "          ",
+            ],
+        ),
+        (
+            5,
+            Shape::Circle,
+            (2, 2),
+            [
+                "    []    ",
+                "  [    ]  ",
+                "[        ]",
+                "  [    ]  ",
+                "    []    ",
+            ],
+        ),
+        (
+            3,
+            Shape::Square,
+            (0, 0),
+            [
+                "[  ]      ",
+                "[  ]      ",
+                "          ",
+                "          ",
+                "          ",
+            ],
+        ),
+        (
+            1,
+            Shape::Square,
+            (2, 2),
+            [
+                "          ",
+                "          ",
+                "    []    ",
+                "          ",
+                "          ",
+            ],
+        ),
+    ] {
+        let mut canvas = Canvas::new(5, 5);
+        canvas.begin((2, 2), Some([238, 100, 100]));
+        canvas.finish();
+        let mut ink = Ink::new();
+        ink.brush = Brush::new(size, shape).unwrap();
+        let mut state = CanvasView {
+            cursor,
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(20, 8)).unwrap();
+        let mut render = |focused| {
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    CanvasWidget {
+                        canvas: &canvas,
+                        state: &mut state,
+                        ink: &ink,
+                    }
+                    .render(
+                        f,
+                        myr::widget::View {
+                            area,
+                            outer: area,
+                            focused,
+                            bordered: false,
+                            theme: Theme::new(true),
+                        },
+                    );
+                })
+                .unwrap();
+            (state.area, terminal.backend().buffer().clone())
+        };
+        let (grid, buffer) = render(true);
+        for (row, expected) in expected.iter().enumerate() {
+            let actual: String = (0..10)
+                .map(|col| buffer[(grid.x + col, grid.y + row as u16)].symbol())
+                .collect();
+            assert_eq!(&actual, expected, "{size} {shape:?} row {row}");
+        }
+        assert_eq!(
+            buffer[(grid.x + 4, grid.y + 2)].bg,
+            myr::ratatui::style::Color::Rgb(238, 100, 100)
+        );
+        let (_, buffer) = render(false);
+        assert_eq!(buffer[(grid.x + 4, grid.y + 2)].symbol(), " ");
+        assert_eq!(canvas.painted(), 1);
+    }
+}
