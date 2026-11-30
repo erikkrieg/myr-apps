@@ -1,4 +1,5 @@
 pub mod color;
+pub mod document;
 
 use std::collections::BTreeMap;
 
