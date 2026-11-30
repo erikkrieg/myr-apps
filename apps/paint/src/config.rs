@@ -20,6 +20,11 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
         (BRUSH, Kind::Input, Size::new(24, 12)),
         (RESIZE, Kind::Input, Size::new(24, 12)),
         (COLOR_PICKER, Kind::Input, Size::new(24, 14)),
+        (SAVE_FILE, Kind::Input, Size::new(24, 10)),
+        (OPEN_FILE, Kind::Input, Size::new(24, 10)),
+        (EXPORT_FILE, Kind::Input, Size::new(24, 10)),
+        (UNSAVED, Kind::Rows, Size::new(24, 8)),
+        (OVERWRITE, Kind::Rows, Size::new(24, 8)),
     ] {
         panes.push(PaneSpec {
             name: id.0.to_owned().into(),
@@ -41,12 +46,27 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     let mut actions = ActionCatalog::default();
     actions.define(
         ActionDefinition::from(
-            Command::new("quit", "Quit Myr Paint", Action::Custom("quit")).aliases(&["q", "q!"]),
+            Command::new("quit", "Quit Myr Paint", Action::Custom("quit")).aliases(&["q"]),
         )
         .shortcut(Shortcut::new(vec![Key::char('q')])),
     );
+    actions.define(ActionDefinition::from(
+        Command::new(
+            "forceQuit",
+            "Discard unsaved work and quit",
+            Action::Custom("forceQuit"),
+        )
+        .aliases(&["q!"]),
+    ));
+    actions.define(
+        ActionDefinition::new(Action::Save, "Save document")
+            .shortcut(Shortcut::new(vec![Key::ctrl('s')])),
+    );
     actions.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
     for (id, name, label) in [
+        (SAVE_FILE, "saveAs", "Save editable document as"),
+        (OPEN_FILE, "openFile", "Open editable document"),
+        (EXPORT_FILE, "export", "Export PNG, JPEG or SVG"),
         (BRUSH, "brush", "Set brush size and shape"),
         (RESIZE, "resize", "Resize canvas"),
         (COLOR_PICKER, "newColor", "Add a custom drawing color"),

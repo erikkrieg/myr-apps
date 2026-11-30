@@ -1,10 +1,12 @@
 mod config;
 mod editors;
+mod files;
 #[cfg(test)]
 mod tests;
 mod views;
 
 use editors::{ColorEditor, Editor};
+use files::{Decision, FileState, Prompt};
 use myr::{
     Widget,
     actions::ActionCatalog,
@@ -38,6 +40,7 @@ pub enum Message {
     Color(usize),
     Palette(usize),
     Editor(PaneId, Action),
+    Decide(PaneId, Decision),
     BrushSize(bool),
     Undo,
     Redo,
@@ -80,6 +83,11 @@ struct Widgets {
     brush: Editor,
     resize: Editor,
     color: ColorEditor,
+    save: Editor,
+    open: Editor,
+    export: Editor,
+    unsaved: Prompt,
+    overwrite: Prompt,
     utilities: UtilityPanes,
 }
 impl Widgets {
@@ -96,6 +104,11 @@ impl Widgets {
             TOOLS => WidgetRef::new(&mut self.tools, |c| c.message(Message::Tool)),
             PALETTE => WidgetRef::new(&mut self.palette, |c| c.message(Message::Color)),
             PRESETS => WidgetRef::new(&mut self.presets, |c| c.message(Message::Palette)),
+            SAVE_FILE => WidgetRef::new(&mut self.save, |a| Message::Editor(SAVE_FILE, a)),
+            OPEN_FILE => WidgetRef::new(&mut self.open, |a| Message::Editor(OPEN_FILE, a)),
+            EXPORT_FILE => WidgetRef::new(&mut self.export, |a| Message::Editor(EXPORT_FILE, a)),
+            UNSAVED => WidgetRef::new(&mut self.unsaved, |d| Message::Decide(UNSAVED, d)),
+            OVERWRITE => WidgetRef::new(&mut self.overwrite, |d| Message::Decide(OVERWRITE, d)),
             BRUSH => WidgetRef::new(&mut self.brush, |a| Message::Editor(BRUSH, a)),
             RESIZE => WidgetRef::new(&mut self.resize, |a| Message::Editor(RESIZE, a)),
             COLOR_PICKER => WidgetRef::new(&mut self.color, |a| Message::Editor(COLOR_PICKER, a)),
@@ -120,6 +133,7 @@ struct App {
     widgets: Widgets,
     canvas: Canvas,
     ink: Ink,
+    files: FileState,
     terminal_size: Size,
     error: Option<String>,
     quit: bool,
@@ -152,6 +166,12 @@ impl App {
             .id;
         let theme = runtime.session().theme();
 
+        let canvas = if demo {
+            Canvas::demo()
+        } else {
+            Canvas::new(48, 24)
+        };
+        let files = FileState::new(&canvas, demo);
         let ink = Ink::new();
         let mut palette = Choices::palette(&ink.colors);
         palette.table.session.picker.rows.select(&ink.color);
@@ -170,13 +190,15 @@ impl App {
                 brush: Editor::brush(Brush::default()),
                 resize: Editor::resize(48, 24),
                 color: ColorEditor::new(COLORS[2].1),
+                save: files::file_editor(SAVE_FILE, "untitled.myrpaint"),
+                open: files::file_editor(OPEN_FILE, ""),
+                export: files::file_editor(EXPORT_FILE, "untitled.png"),
+                unsaved: Prompt::unsaved(),
+                overwrite: Prompt::overwrite(std::path::Path::new("")),
                 utilities: UtilityPanes::new(HELP, COMMANDS, CANVAS, theme)?,
             },
-            canvas: if demo {
-                Canvas::demo()
-            } else {
-                Canvas::new(48, 24)
-            },
+            canvas,
+            files,
             ink,
             terminal_size: Size::default(),
             error,
@@ -201,13 +223,28 @@ impl App {
             .expect("Valid paint bindings")
             .actions(&self.actions);
         let mut actions = self.configuration.session().actions(actions);
-        if matches!(self.active(), BRUSH | RESIZE | COLOR_PICKER) {
+        if matches!(
+            self.active(),
+            BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | OPEN_FILE | EXPORT_FILE
+        ) {
             for command in myr::form::commands() {
                 actions.define(
                     myr::actions::ActionDefinition::from(command)
                         .scope(myr::keys::CommandScope::Pane),
                 );
             }
+        } else {
+            actions.define(myr::actions::ActionDefinition::from(
+                myr::commands::Command::new("w", "Save editable document", Action::Save)
+                    .aliases(&["save"]),
+            ));
+            actions.define(myr::actions::ActionDefinition::from(
+                myr::commands::Command::new(
+                    "wq",
+                    "Save editable document and quit",
+                    Action::SaveClose,
+                ),
+            ));
         }
         actions
     }
@@ -231,6 +268,7 @@ impl App {
                     self.widgets.resize = Editor::resize(self.canvas.width(), self.canvas.height())
                 }
                 COLOR_PICKER => self.widgets.color = ColorEditor::new(self.ink.rgb()),
+                SAVE_FILE | OPEN_FILE | EXPORT_FILE => self.prepare_file_pane(id),
                 _ => (),
             }
         }
@@ -271,14 +309,25 @@ impl App {
         Ok(())
     }
     fn action(&mut self, action: Action) {
+        if matches!(action, Action::Escape | Action::Parent)
+            && matches!(self.active(), SAVE_FILE | OPEN_FILE | EXPORT_FILE)
+        {
+            self.files.cancel();
+        }
         if self.configuration.session_mut().action(action)
             || self.host.navigate(&mut self.focus, action)
         {
             return;
         }
         match action {
-            Action::Custom("quit") => self.quit = true,
-            Action::FocusPane(id) => self.focus_pane(id),
+            Action::Custom("quit") => self.request_quit(),
+            Action::Custom("forceQuit") => self.quit = true,
+            Action::Save => self.start_save(false),
+            Action::SaveClose => self.start_save(true),
+            Action::FocusPane(id) => {
+                self.files.cancel();
+                self.focus_pane(id);
+            }
             Action::Help => self.focus_pane(HELP),
             Action::Commands => self.focus_pane(COMMANDS),
             Action::Custom(command)
@@ -299,7 +348,10 @@ impl App {
     }
     fn message(&mut self, message: Message) {
         match message {
-            Message::Open(id) => self.focus_pane(id),
+            Message::Open(id) => {
+                self.files.cancel();
+                self.focus_pane(id);
+            }
             Message::Begin(point) => self.canvas.begin_brush(point, self.paint(), self.ink.brush),
             Message::Extend(point) => self.canvas.extend(point),
             Message::End(point) => {
@@ -364,6 +416,7 @@ impl App {
                 self.refresh_palette();
             }
             Message::Editor(id, action) => self.editor_action(id, action),
+            Message::Decide(id, decision) => self.decide(id, decision),
             Message::Utility(message) => {
                 let Some(result) = self.widgets.utilities.complete(message) else {
                     return;
@@ -404,6 +457,10 @@ impl App {
             Action::Save | Action::SaveClose | Action::Custom("submit")
         ) {
             self.action(action);
+            return;
+        }
+        if matches!(id, SAVE_FILE | OPEN_FILE | EXPORT_FILE) {
+            self.submit_file(id, action);
             return;
         }
         let result: Result<(), String> = match id {
@@ -542,7 +599,26 @@ impl Application for App {
         let theme = self.theme();
         frame.render_widget(
             Paragraph::new(vec![
-                theme.line("myr paint · session only", Role::Strong),
+                theme.line(
+                    format!(
+                        "myr paint · {}{}",
+                        self.files
+                            .path
+                            .as_ref()
+                            .map(|p| p
+                                .file_name()
+                                .unwrap_or(p.as_os_str())
+                                .to_string_lossy()
+                                .into_owned())
+                            .unwrap_or_else(|| "untitled".into()),
+                        if self.files.dirty(&self.canvas, &self.ink) {
+                            " *"
+                        } else {
+                            ""
+                        }
+                    ),
+                    Role::Strong,
+                ),
                 theme.line(
                     format!(
                         "{} · {} · {} painted · undo {} · redo {}",
@@ -582,6 +658,10 @@ impl Application for App {
         let mode = self.context().mode.label();
         let footer = match &self.error {
             Some(error) => theme.line(format!("{mode} · {error}"), Role::Negative),
+            None if self.files.notice.is_some() => theme.line(
+                format!("{mode} · {}", self.files.notice.as_deref().unwrap()),
+                Role::Muted,
+            ),
             None => theme.line(
                 if area.width < 70 {
                     format!("{mode} · HJKL paint · u undo · ? help")
@@ -650,6 +730,7 @@ impl Application for App {
 }
 fn main() -> Result<(), Box<dyn Error>> {
     let mut demo = false;
+    let mut document = None;
     let mut config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
@@ -662,13 +743,21 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--config" => config = Some(args.next().ok_or("--config requires a path")?.into()),
             "--help" | "-h" => {
                 println!(
-                    "myr-paint [--demo] [--config PATH | --no-config]\n\nDrag to draw; hjkl moves; HJKL paints while moving; d pencil; e eraser; u undo; Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\nDrawings are session-only; saving and export are not available yet."
+                    "myr-paint [DOCUMENT.myrpaint] [--demo] [--config PATH | --no-config]\n\nDrag to draw; hjkl moves; HJKL paints while moving; d pencil; e eraser; u undo; Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\nCtrl-s / :w saves an editable .myrpaint document; :openFile loads one; :export writes PNG/JPEG/SVG.\nq asks about unsaved work; :q! discards and exits."
                 );
                 return Ok(());
             }
+            _ if !arg.starts_with('-') && document.is_none() => document = Some(PathBuf::from(arg)),
             _ => return Err(format!("Unknown argument {arg}").into()),
         }
     }
-    terminal::run(&mut App::new(demo, config)?)?;
+    if demo && document.is_some() {
+        return Err("Choose either --demo or a document path".into());
+    }
+    let mut app = App::new(demo, config)?;
+    if let Some(path) = document {
+        app.load_document(path)?;
+    }
+    terminal::run(&mut app)?;
     Ok(())
 }

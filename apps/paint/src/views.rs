@@ -26,9 +26,14 @@ pub const BRUSH: PaneId = PaneId("brush");
 pub const RESIZE: PaneId = PaneId("resize");
 pub const COLOR_PICKER: PaneId = PaneId("newColor");
 pub const PRESETS: PaneId = PaneId("palettes");
+pub const SAVE_FILE: PaneId = PaneId("saveFile");
+pub const OPEN_FILE: PaneId = PaneId("openFile");
+pub const EXPORT_FILE: PaneId = PaneId("exportFile");
+pub const UNSAVED: PaneId = PaneId("unsaved");
+pub const OVERWRITE: PaneId = PaneId("overwrite");
 pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
-pub const PANES: myr::pane_hotkeys::PaneSet<9> = myr::pane_set![
+pub const PANES: myr::pane_hotkeys::PaneSet<14> = myr::pane_set![
     (CANVAS, "canvas", 'c'),
     (TOOLS, "tools", 't'),
     (PALETTE, "palette", 'a'),
@@ -36,6 +41,11 @@ pub const PANES: myr::pane_hotkeys::PaneSet<9> = myr::pane_set![
     (RESIZE, "resize canvas", 'r'),
     (COLOR_PICKER, "new color", 'n'),
     (PRESETS, "palettes"),
+    (SAVE_FILE, "save document"),
+    (OPEN_FILE, "open document", 'o'),
+    (EXPORT_FILE, "export image"),
+    (UNSAVED, "unsaved work"),
+    (OVERWRITE, "replace file"),
     (HELP, "help"),
     (COMMANDS, "commands"),
 ];
@@ -379,8 +389,13 @@ impl Choices {
         }
     }
     pub fn tools() -> Self {
-        Self::new(vec!["Pencil  d".into(), "Eraser  e".into()], "")
-            .with_buttons(&[("b brush", BRUSH), ("r resize", RESIZE)])
+        Self::new(vec!["Pencil  d".into(), "Eraser  e".into()], "").with_buttons(&[
+            ("b brush", BRUSH),
+            ("r resize", RESIZE),
+            ("o open", OPEN_FILE),
+            ("save", SAVE_FILE),
+            ("export", EXPORT_FILE),
+        ])
     }
     pub fn palette(colors: &[(String, Rgb)]) -> Self {
         let mut choices = Self::new(
@@ -434,11 +449,18 @@ impl Widget for Choices {
         bindings
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
-        let reserved = if self.buttons.is_empty() {
-            2
-        } else {
-            self.buttons.len() as u16 + 1
-        };
+        let mut positions = Vec::new();
+        let (mut x, mut y) = (0u16, 0u16);
+        for (label, _, _) in &self.buttons {
+            let width = (label.len() as u16 + 4).min(view.area.width);
+            if x > 0 && x + width > view.area.width {
+                x = 0;
+                y += 1;
+            }
+            positions.push((x, y, width));
+            x += width + 1;
+        }
+        let reserved = if self.buttons.is_empty() { 2 } else { y + 2 };
         let body = Rect::new(
             view.area.x,
             view.area.y,
@@ -446,17 +468,14 @@ impl Widget for Choices {
             view.area.height.saturating_sub(reserved),
         );
         self.table.render(frame, View { area: body, ..view });
-        for (i, (label, _, rect)) in self.buttons.iter_mut().enumerate() {
+        for ((label, _, rect), (x, y, width)) in self.buttons.iter_mut().zip(positions) {
             *rect = Rect::default();
             if view.area.height >= reserved {
-                let text = format!("[ {label} ]");
-                *rect = Rect::new(
-                    view.area.x,
-                    body.bottom() + 1 + i as u16,
-                    (text.len() as u16).min(view.area.width),
-                    1,
+                *rect = Rect::new(view.area.x + x, body.bottom() + 1 + y, width, 1);
+                frame.render_widget(
+                    Paragraph::new(view.theme.line(format!("[ {label} ]"), Role::Keybind)),
+                    *rect,
                 );
-                frame.render_widget(Paragraph::new(view.theme.line(text, Role::Keybind)), *rect);
             }
         }
         if self.buttons.is_empty() && view.area.height >= 2 {

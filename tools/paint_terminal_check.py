@@ -15,6 +15,12 @@ def cursor(ui):
     return ui.screen.display[row].index('[]'), row
 
 
+def close(ui):
+    if ui.process.poll() is None:
+        ui.send('\x1b\x1b:q!\r')
+    ui.close()
+
+
 def check():
     with tempfile.TemporaryDirectory(prefix='myr-paint-check-') as folder:
         config = Path(folder) / 'ui.myr'
@@ -90,13 +96,13 @@ def check():
             assert ui.screen.display[1] == before
             ui.send(':q!\r')
         finally:
-            ui.close()
+            close(ui)
     demo = Session(width=140, height=36, binary=BINARY)
     try:
         demo.wait_for('1152 painted')
         capture(demo.screen, Path('/tmp/myr-paint-demo.png'))
     finally:
-        demo.close()
+        close(demo)
     print('PASS: captured strokes, outside release, undo/redo, keyboard painting, tools/colors, interruption, help, themes, live config, narrow viewports and terminal restoration')
 
 
@@ -159,10 +165,82 @@ def expanded_check():
         ui.send('\x1b')
         ui.send(':q!\r')
     finally:
-        ui.close()
+        close(ui)
     print('PASS: brush form, circular footprint, canvas resize/undo, RGB/hex colors, mouse picker, palettes, wide/narrow editor layouts')
+
+
+def persistence_check():
+    import json
+    import xml.etree.ElementTree as ET
+    from PIL import Image
+    with tempfile.TemporaryDirectory(prefix='myr-paint-files-') as folder:
+        folder = Path(folder)
+        document = folder / 'painting.myrpaint'
+        ui = Session(width=120, height=32, binary=BINARY, args=('--no-config',))
+        try:
+            ui.send('ni\x15#123abc\rs3Lq')
+            ui.wait_for('Save work')
+            ui.wait_for('Discard changes')
+            capture(ui.screen, Path('/tmp/myr-paint-unsaved.png'))
+            ui.send('\x1b')
+            for suffix in ['png', 'jpg', 'svg']:
+                output = folder / ('painting.' + suffix)
+                ui.send(':export\r')
+                ui.wait_for('file path')
+                ui.send('i\x15' + str(output) + '\rs')
+                ui.wait_for('Exported ')
+                assert output.exists()
+            with Image.open(folder / 'painting.png') as png:
+                assert png.size == (48, 24)
+                assert png.getpixel((1, 0)) == (18, 58, 188, 255)
+                assert png.getpixel((0, 0)) == (0, 0, 0, 0)
+            with Image.open(folder / 'painting.jpg') as jpg:
+                assert jpg.size == (48, 24)
+                assert min(jpg.getpixel((40, 20))) >= 254
+            svg = ET.parse(folder / 'painting.svg').getroot()
+            assert svg.attrib['viewBox'] == '0 0 48 24'
+            assert len(svg) == 3
+            assert all(rect.attrib['fill'] == '#123abc' for rect in svg)
+            # Exporting is not a native save; quitting still offers to save the document.
+            ui.send('q')
+            ui.wait_for('Save work')
+            ui.send('\r')
+            ui.wait_for('save document')
+            ui.send('i\x15' + str(document) + '\rs')
+            ui.process.wait(timeout=4)
+        finally:
+            close(ui)
+        saved = json.loads(document.read_text())
+        assert saved['version'] == 1
+        assert saved['custom_colors'] == [[18, 58, 188]]
+        assert saved['pixels'][1:4] == [[18, 58, 188]] * 3
+        other = folder / 'other.myrpaint'
+        other.write_text(json.dumps(dict(version=1, width=3, height=2, pixels=[None]*6)))
+        ui = Session(width=120, height=32, binary=BINARY, args=('--no-config', str(document)))
+        try:
+            ui.wait_for('3 painted · undo 0')
+            ui.send('3lL')
+            ui.wait_for('4 painted')
+            for cancel in [True, False]:
+                ui.send('o')
+                ui.wait_for('open document')
+                ui.send('i\x15' + str(other) + '\rs')
+                ui.wait_for('Save work')
+                if cancel:
+                    ui.send('\x1b')
+                    ui.wait_for('4 painted')
+                else:
+                    ui.send('j\r')
+                    ui.wait_for('3 × 2')
+                    ui.wait_for('0 painted · undo 0')
+            ui.send('q')
+            ui.process.wait(timeout=4)
+        finally:
+            close(ui)
+    print('PASS: save/discard/cancel, save-and-quit, CLI and in-app loading, independent PNG/JPEG/SVG decoding, transparency, custom colors and clean quit')
 
 
 if __name__ == '__main__':
     check()
     expanded_check()
+    persistence_check()

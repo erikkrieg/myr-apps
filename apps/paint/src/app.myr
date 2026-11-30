@@ -10,7 +10,13 @@ pane resize { title: 'resize canvas', floating: { width: 48, height: 16 } }
 pane newColor { title: 'new color', floating: { width: 84, height: 24 } }
 pane palettes { title: 'drawing palettes', floating: { width: 42, height: 12 } }
 
-screen paint { floating: ['brush', 'resize', 'newColor', 'palettes', 'help', 'commands'] } [
+pane saveFile { title: 'save document', floating: { width: 78, height: 12 } }
+pane openFile { title: 'open document', floating: { width: 78, height: 12 } }
+pane exportFile { title: 'export image', floating: { width: 78, height: 12 } }
+pane unsaved { title: 'unsaved work', floating: { width: 62, height: 10 } }
+pane overwrite { title: 'replace file', floating: { width: 78, height: 10 } }
+
+screen paint { floating: ['saveFile', 'openFile', 'exportFile', 'unsaved', 'overwrite', 'brush', 'resize', 'newColor', 'palettes', 'help', 'commands'] } [
   canvas canvas canvas tools
   canvas canvas canvas palette
   canvas canvas canvas palette

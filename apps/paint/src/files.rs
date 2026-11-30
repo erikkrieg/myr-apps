@@ -1,0 +1,421 @@
+use crate::{App, Editor, Ink, views::*};
+use myr::{
+    Widget,
+    crossterm::event::{MouseButton, MouseEventKind},
+    focus::{Context, PaneId},
+    form::Field,
+    keys::{Action, Binding},
+    picker::{Item, Picker},
+    ratatui::{
+        Frame,
+        layout::{Position, Rect},
+        widgets::{Paragraph, Wrap},
+    },
+    table::{Column, Table, TableOptions, TableSession, TableWidget},
+    theme::Role,
+    widget::{Event, Outcome, View},
+};
+use myr_paint::{
+    Canvas, color,
+    document::{self, Document},
+};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+pub const PATH: PaneId = PaneId("path");
+#[derive(Clone)]
+pub enum Intent {
+    Quit,
+    Open(PathBuf),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Decision {
+    Save,
+    Discard,
+    Cancel,
+    Replace,
+}
+
+pub struct FileState {
+    pub path: Option<PathBuf>,
+    pub saved: Option<Document>,
+    pending: Option<Intent>,
+    replace: Option<(PaneId, PathBuf)>,
+    pub notice: Option<String>,
+    close_after_write: bool,
+}
+impl FileState {
+    pub fn new(canvas: &Canvas, demo: bool) -> Self {
+        Self {
+            path: None,
+            saved: (!demo).then(|| Document::capture(canvas, &[])),
+            pending: None,
+            replace: None,
+            notice: None,
+            close_after_write: true,
+        }
+    }
+    pub fn dirty(&self, canvas: &Canvas, ink: &Ink) -> bool {
+        self.saved
+            .as_ref()
+            .is_none_or(|doc| !doc.matches(canvas, &ink.custom))
+    }
+    pub fn cancel(&mut self) {
+        self.pending = None;
+        self.replace = None;
+    }
+}
+
+pub fn file_editor(pane: PaneId, path: &str) -> Editor {
+    let (button, hint) = match pane {
+        OPEN_FILE => (
+            "select document",
+            "Open a .myrpaint document. Unsaved work is protected.",
+        ),
+        EXPORT_FILE => (
+            "save export",
+            ".png / .jpg / .jpeg / .svg · JPEG uses white for empty cells.",
+        ),
+        _ => (
+            "save document",
+            ".myrpaint keeps pixels, transparency and custom colors.",
+        ),
+    };
+    Editor::new(vec![Field::new(PATH, "file path", path)], button, hint)
+}
+
+pub struct Prompt {
+    table: TableWidget<Decision>,
+    text: String,
+}
+impl Prompt {
+    pub fn unsaved() -> Self {
+        Self::new(
+            "Save your work before continuing?",
+            &[
+                (Decision::Save, "Save work"),
+                (Decision::Discard, "Discard changes"),
+                (Decision::Cancel, "Cancel"),
+            ],
+        )
+    }
+    pub fn overwrite(path: &Path) -> Self {
+        Self::new(
+            &format!("Replace {}?", path.display()),
+            &[
+                (Decision::Cancel, "Cancel"),
+                (Decision::Replace, "Replace file"),
+            ],
+        )
+    }
+    fn new(text: &str, choices: &[(Decision, &str)]) -> Self {
+        let table = Table::new(
+            vec![Column::text("", |s: &String| s.clone().into()).unsortable()],
+            choices.iter().map(|(id, s)| (*id, s.to_string())).collect(),
+            None,
+        )
+        .unwrap()
+        .without_header();
+        let picker = Picker::new(
+            choices
+                .iter()
+                .map(|(id, s)| Item::new(*id, *s, ""))
+                .collect(),
+        )
+        .unwrap();
+        let mut table = TableWidget::new(TableSession::new(table, picker).unwrap());
+        table.configure(&TableOptions {
+            filtering: false,
+            sorting: false,
+            activate: true,
+            ..Default::default()
+        });
+        Self {
+            table,
+            text: text.into(),
+        }
+    }
+}
+impl Widget for Prompt {
+    type Settings = ();
+    type Message = Decision;
+    fn configure(&mut self, _: &()) {}
+    fn context(&self, pane: PaneId) -> Option<Context> {
+        self.table.context(pane)
+    }
+    fn bindings(&self, pane: PaneId) -> Vec<Binding> {
+        self.table.bindings(pane)
+    }
+    fn render(&mut self, frame: &mut Frame, view: View) {
+        let heading = Rect::new(
+            view.area.x,
+            view.area.y,
+            view.area.width,
+            view.area.height.min(3),
+        );
+        frame.render_widget(
+            Paragraph::new(view.theme.line(&self.text, Role::Warning)).wrap(Wrap { trim: false }),
+            heading,
+        );
+        let area = Rect::new(
+            view.area.x,
+            heading.bottom(),
+            view.area.width,
+            view.area.height - heading.height,
+        );
+        self.table.render(frame, View { area, ..view });
+    }
+    fn event(&mut self, event: Event, now: Instant) -> Outcome<Decision> {
+        if matches!(event, Event::Action(Action::Escape | Action::Parent, _)) {
+            return Outcome::Message(Decision::Cancel);
+        }
+        if let Event::Mouse(mouse) = &event
+            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some(id) = self
+                .table
+                .session
+                .picker
+                .rows
+                .row_at(Position::new(mouse.column, mouse.row))
+        {
+            return Outcome::Message(*id);
+        }
+        self.table.event(event, now)
+    }
+}
+fn path(value: &str, native: bool) -> Result<PathBuf, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err("Enter a file path".into());
+    }
+    let mut path = if let Some(rest) = value.strip_prefix("~/") {
+        PathBuf::from(std::env::var_os("HOME").ok_or("Cannot expand ~ without HOME")?).join(rest)
+    } else {
+        PathBuf::from(value)
+    };
+    if native && path.extension().is_none() {
+        path.set_extension("myrpaint");
+    }
+    Ok(path)
+}
+impl App {
+    pub fn load_document(&mut self, path: PathBuf) -> Result<(), String> {
+        let document =
+            Document::load(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+        let (canvas, custom) = document.restore();
+        self.canvas = canvas;
+        self.ink = Ink::new();
+        self.ink.custom = custom;
+        for rgb in &self.ink.custom {
+            if !self.ink.colors.iter().any(|(_, c)| c == rgb) {
+                self.ink.colors.push((color::hex(*rgb), *rgb));
+            }
+        }
+        self.files.path = Some(path);
+        self.files.saved = Some(document);
+        self.files.notice = None;
+        self.widgets.canvas = Default::default();
+        self.widgets.tools = Choices::tools();
+        self.widgets.presets = Choices::presets();
+        self.refresh_palette();
+        self.files.cancel();
+        Ok(())
+    }
+    pub fn request_quit(&mut self) {
+        self.canvas.finish();
+        if self.files.dirty(&self.canvas, &self.ink) {
+            self.files.pending = Some(Intent::Quit);
+            self.widgets.unsaved = Prompt::unsaved();
+            self.focus_pane(UNSAVED);
+        } else {
+            self.quit = true;
+        }
+    }
+    pub fn start_save(&mut self, quit: bool) {
+        self.files.pending = quit.then_some(Intent::Quit);
+        self.save_current();
+    }
+    fn save_current(&mut self) {
+        self.files.close_after_write = true;
+        self.canvas.finish();
+        if let Some(path) = self.files.path.clone() {
+            self.write_file(SAVE_FILE, path, true);
+        } else {
+            self.focus_pane(SAVE_FILE);
+        }
+    }
+    pub fn prepare_file_pane(&mut self, id: PaneId) {
+        let current = self
+            .files
+            .path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "untitled.myrpaint".into());
+        match id {
+            SAVE_FILE => self.widgets.save = file_editor(id, &current),
+            OPEN_FILE => {
+                self.files.cancel();
+                self.widgets.open = file_editor(id, "");
+            }
+            EXPORT_FILE => {
+                self.files.cancel();
+                self.widgets.export = file_editor(
+                    id,
+                    &PathBuf::from(current)
+                        .with_extension("png")
+                        .to_string_lossy(),
+                );
+            }
+            _ => (),
+        }
+    }
+    pub fn submit_file(&mut self, id: PaneId, action: Action) {
+        self.files.close_after_write = action != Action::Save;
+        let value = match id {
+            SAVE_FILE => self.widgets.save.value(PATH),
+            OPEN_FILE => self.widgets.open.value(PATH),
+            _ => self.widgets.export.value(PATH),
+        };
+        let path = match path(value, id != EXPORT_FILE) {
+            Ok(path) => path,
+            Err(e) => {
+                self.file_error(id, e);
+                return;
+            }
+        };
+        if id == OPEN_FILE {
+            if let Err(e) = Document::load(&path) {
+                self.file_error(id, format!("Cannot open {}: {e}", path.display()));
+                return;
+            }
+            if self.files.dirty(&self.canvas, &self.ink) {
+                self.files.pending = Some(Intent::Open(path));
+                self.widgets.unsaved = Prompt::unsaved();
+                self.focus_pane(UNSAVED);
+            } else {
+                self.continue_with(Intent::Open(path));
+            }
+        } else {
+            let replace = id == SAVE_FILE && self.files.path.as_ref() == Some(&path);
+            self.write_file(id, path, replace);
+        }
+    }
+    fn file_error(&mut self, id: PaneId, error: String) {
+        match id {
+            SAVE_FILE => self.widgets.save.error = Some(error),
+            OPEN_FILE => self.widgets.open.error = Some(error),
+            _ => self.widgets.export.error = Some(error),
+        }
+    }
+    fn write_file(&mut self, id: PaneId, path: PathBuf, replace: bool) {
+        let document = Document::capture(&self.canvas, &self.ink.custom);
+        let result = if id == SAVE_FILE {
+            document.save(&path, replace)
+        } else {
+            document::export(&self.canvas, &path, replace)
+        };
+        match result {
+            Ok(()) => {
+                self.files.replace = None;
+                if id == SAVE_FILE {
+                    self.files.path = Some(path.clone());
+                    self.files.saved = Some(document);
+                    self.widgets.save.session.form.mark_saved();
+                } else {
+                    self.widgets.export.session.form.mark_saved();
+                }
+                self.files.notice = Some(format!(
+                    "{} {}",
+                    if id == SAVE_FILE { "Saved" } else { "Exported" },
+                    path.display()
+                ));
+                if self.files.close_after_write || self.files.pending.is_some() {
+                    self.focus_pane(CANVAS);
+                } else {
+                    self.focus_pane(id);
+                    let editor = if id == SAVE_FILE {
+                        &mut self.widgets.save
+                    } else {
+                        &mut self.widgets.export
+                    };
+                    editor.set(PATH, path.to_string_lossy().into_owned());
+                    editor.error = None;
+                    editor.session.form.mark_saved();
+                }
+                if id == SAVE_FILE
+                    && let Some(intent) = self.files.pending.take()
+                {
+                    self.continue_with(intent);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                self.widgets.overwrite = Prompt::overwrite(&path);
+                self.files.replace = Some((id, path));
+                self.focus_pane(OVERWRITE);
+            }
+            Err(e) => {
+                let pending = self.files.pending.take();
+                self.focus_pane(id);
+                self.files.pending = pending;
+                let editor = if id == SAVE_FILE {
+                    &mut self.widgets.save
+                } else {
+                    &mut self.widgets.export
+                };
+                editor.set(PATH, path.to_string_lossy().into_owned());
+                editor.error = Some(format!("Cannot write {}: {e}", path.display()));
+            }
+        }
+    }
+    pub fn decide(&mut self, id: PaneId, decision: Decision) {
+        if id == OVERWRITE {
+            if let Some((pane, path)) = self.files.replace.take() {
+                if decision == Decision::Replace {
+                    self.write_file(pane, path, true);
+                } else {
+                    let pending = self.files.pending.take();
+                    self.focus_pane(pane);
+                    self.files.pending = pending;
+                    let editor = if pane == SAVE_FILE {
+                        &mut self.widgets.save
+                    } else {
+                        &mut self.widgets.export
+                    };
+                    editor.set(PATH, path.to_string_lossy().into_owned());
+                }
+            }
+            return;
+        }
+        match decision {
+            Decision::Save => self.save_current(),
+            Decision::Discard => {
+                if let Some(intent) = self.files.pending.take() {
+                    self.continue_with(intent);
+                } else {
+                    self.focus_pane(CANVAS);
+                }
+            }
+            _ => {
+                self.files.cancel();
+                self.focus_pane(CANVAS);
+            }
+        }
+    }
+    fn continue_with(&mut self, intent: Intent) {
+        match intent {
+            Intent::Quit => self.quit = true,
+            Intent::Open(path) => match self.load_document(path.clone()) {
+                Ok(()) => self.focus_pane(CANVAS),
+                Err(error) => {
+                    self.focus_pane(OPEN_FILE);
+                    self.widgets
+                        .open
+                        .set(PATH, path.to_string_lossy().into_owned());
+                    self.widgets.open.error = Some(error);
+                }
+            },
+        }
+    }
+}

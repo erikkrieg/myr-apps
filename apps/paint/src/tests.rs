@@ -238,6 +238,7 @@ fn edit_text(app: &mut App, text: &str) {
 fn command(app: &mut App, text: &str) {
     keys(app, ":");
     draw(app, 140, 36);
+    assert!(app.error.is_none(), "Command catalog: {:?}", app.error);
     keys(app, text);
     key(app, KeyCode::Enter);
 }
@@ -397,4 +398,187 @@ fn form_drafts_survive_help_and_theme_focus_and_allow_global_quit() {
     );
     assert!(app.quit);
     assert_eq!(app.canvas.painted(), 0);
+}
+
+fn submit_path(app: &mut App, path: &std::path::Path) {
+    draw(app, 140, 36);
+    edit_text(app, &path.to_string_lossy());
+    keys(app, "s");
+}
+#[test]
+fn quit_offers_save_discard_cancel_and_force_quit_always_exits() {
+    let mut app = app();
+    keys(&mut app, "Lq");
+    assert!(!app.quit);
+    assert_eq!(app.active(), UNSAVED);
+    assert!(draw(&mut app, 140, 36).contains("Save work"));
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.quit);
+    assert_eq!(app.canvas.painted(), 1);
+    keys(&mut app, "q");
+    draw(&mut app, 140, 36);
+    keys(&mut app, "j");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.quit);
+    app.quit = false;
+    keys(&mut app, "q");
+    draw(&mut app, 140, 36);
+    command(&mut app, "q!");
+    assert!(app.quit);
+}
+#[test]
+fn save_before_quitting_waits_for_success_and_can_recover_from_io_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    keys(&mut app, "Lq");
+    draw(&mut app, 140, 36);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), SAVE_FILE);
+    submit_path(&mut app, &dir.path().join("missing/work.myrpaint"));
+    assert!(!app.quit);
+    assert_eq!(app.active(), SAVE_FILE);
+    assert!(
+        app.widgets
+            .save
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("Cannot write")
+    );
+    let path = dir.path().join("work.myrpaint");
+    submit_path(&mut app, &path);
+    assert!(app.quit);
+    assert!(
+        myr_paint::document::Document::load(&path)
+            .unwrap()
+            .matches(&app.canvas, &[])
+    );
+    assert!(!app.files.dirty(&app.canvas, &app.ink));
+}
+#[test]
+fn open_guards_unsaved_work_and_invalid_documents_never_replace_the_canvas() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("saved.myrpaint");
+    myr_paint::document::Document::capture(&Canvas::new(2, 3), &[[1, 2, 3]])
+        .save(&target, false)
+        .unwrap();
+    let mut app = app();
+    keys(&mut app, "L");
+    command(&mut app, "openFile");
+    submit_path(&mut app, &target);
+    assert_eq!(app.active(), UNSAVED);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.canvas.painted(), 1);
+    command(&mut app, "openFile");
+    submit_path(&mut app, &target);
+    draw(&mut app, 140, 36);
+    keys(&mut app, "j");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!((app.canvas.width(), app.canvas.height()), (2, 3));
+    assert_eq!(app.ink.custom, [[1, 2, 3]]);
+    assert!(!app.files.dirty(&app.canvas, &app.ink));
+    assert_eq!(app.canvas.undo_count(), 0);
+    let bad = dir.path().join("bad.myrpaint");
+    std::fs::write(&bad, b"broken").unwrap();
+    command(&mut app, "openFile");
+    submit_path(&mut app, &bad);
+    assert_eq!(app.active(), OPEN_FILE);
+    assert!(app.widgets.open.error.is_some());
+    assert_eq!((app.canvas.width(), app.canvas.height()), (2, 3));
+    assert_eq!(app.files.path, Some(target));
+}
+#[test]
+fn saving_before_open_reopens_requested_work_after_saving_current_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("other.myrpaint");
+    myr_paint::document::Document::capture(&Canvas::new(2, 3), &[])
+        .save(&target, false)
+        .unwrap();
+    let mut app = app();
+    keys(&mut app, "L");
+    command(&mut app, "openFile");
+    submit_path(&mut app, &target);
+    draw(&mut app, 140, 36);
+    key(&mut app, KeyCode::Enter);
+    let current = dir.path().join("current.myrpaint");
+    submit_path(&mut app, &current);
+    assert_eq!(app.files.path, Some(target));
+    assert_eq!((app.canvas.width(), app.canvas.height()), (2, 3));
+    let (previous, _) = myr_paint::document::Document::load(&current)
+        .unwrap()
+        .restore();
+    assert_eq!(previous.painted(), 1);
+    assert!(!app.quit);
+}
+#[test]
+fn save_as_and_export_confirm_overwrites_and_export_does_not_clear_dirty_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("work.myrpaint");
+    std::fs::write(&target, b"previous").unwrap();
+    let mut app = app();
+    keys(&mut app, "L");
+    command(&mut app, "saveAs");
+    submit_path(&mut app, &target);
+    assert_eq!(app.active(), OVERWRITE);
+    draw(&mut app, 140, 36);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(std::fs::read(&target).unwrap(), b"previous");
+    assert_eq!(app.active(), SAVE_FILE);
+    keys(&mut app, "s");
+    draw(&mut app, 140, 36);
+    keys(&mut app, "j");
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.files.dirty(&app.canvas, &app.ink));
+    keys(&mut app, "L");
+    let output = dir.path().join("image.png");
+    command(&mut app, "export");
+    submit_path(&mut app, &output);
+    assert!(image::open(&output).is_ok());
+    assert!(app.files.dirty(&app.canvas, &app.ink));
+    assert_eq!(app.files.path, Some(target));
+    keys(&mut app, "u");
+    assert!(!app.files.dirty(&app.canvas, &app.ink));
+    keys(&mut app, "q");
+    assert!(app.quit);
+}
+#[test]
+fn cancelling_or_leaving_save_clears_quit_intent() {
+    for leave in [KeyCode::Esc, KeyCode::Char('c')] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app();
+        keys(&mut app, "Lq");
+        draw(&mut app, 140, 36);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.active(), SAVE_FILE);
+        key(&mut app, leave);
+        command(&mut app, "saveAs");
+        submit_path(&mut app, &dir.path().join("work.myrpaint"));
+        assert!(!app.quit);
+        assert_eq!(app.active(), CANVAS);
+    }
+}
+
+#[test]
+fn write_in_save_form_keeps_it_open_and_control_s_resaves_known_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("work.myrpaint");
+    let mut app = app();
+    keys(&mut app, "L");
+    command(&mut app, "saveAs");
+    draw(&mut app, 140, 36);
+    edit_text(&mut app, &path.to_string_lossy());
+    command(&mut app, "w");
+    assert_eq!(app.active(), SAVE_FILE);
+    assert!(!app.files.dirty(&app.canvas, &app.ink));
+    key(&mut app, KeyCode::Esc);
+    keys(&mut app, "L");
+    terminal::dispatch(
+        &mut app,
+        Event::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
+    );
+    assert!(!app.files.dirty(&app.canvas, &app.ink));
+    let (canvas, _) = myr_paint::document::Document::load(&path)
+        .unwrap()
+        .restore();
+    assert_eq!(canvas.painted(), 2);
 }
