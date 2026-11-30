@@ -1,8 +1,10 @@
 mod config;
+mod editors;
 #[cfg(test)]
 mod tests;
 mod views;
 
+use editors::{ColorEditor, Editor};
 use myr::{
     Widget,
     actions::ActionCatalog,
@@ -21,11 +23,12 @@ use myr::{
     theme::{Role, Theme},
     widget::{Event as WidgetEvent, WidgetRef},
 };
-use myr_paint::{COLORS, Canvas, Point, Tool};
+use myr_paint::{Brush, COLORS, Canvas, Point, Rgb, Tool, color};
 use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
 
 pub enum Message {
+    Open(PaneId),
     Begin(Point),
     Extend(Option<Point>),
     End(Option<Point>),
@@ -33,14 +36,50 @@ pub enum Message {
     Stroke(Point, Point),
     Tool(usize),
     Color(usize),
+    Palette(usize),
+    Editor(PaneId, Action),
+    BrushSize(bool),
     Undo,
     Redo,
     Utility(UtilityMessage),
+}
+struct Ink {
+    tool: Tool,
+    brush: Brush,
+    colors: Vec<(String, Rgb)>,
+    custom: Vec<Rgb>,
+    color: usize,
+    preset: usize,
+}
+impl Ink {
+    fn new() -> Self {
+        Self {
+            tool: Tool::Pencil,
+            brush: Brush::default(),
+            colors: COLORS
+                .iter()
+                .map(|(n, rgb)| (n.to_string(), *rgb))
+                .collect(),
+            custom: Vec::new(),
+            color: 2,
+            preset: 0,
+        }
+    }
+    fn rgb(&self) -> Rgb {
+        self.colors[self.color].1
+    }
+    fn name(&self) -> &str {
+        &self.colors[self.color].0
+    }
 }
 struct Widgets {
     canvas: CanvasView,
     tools: Choices,
     palette: Choices,
+    presets: Choices,
+    brush: Editor,
+    resize: Editor,
+    color: ColorEditor,
     utilities: UtilityPanes,
 }
 impl Widgets {
@@ -48,21 +87,23 @@ impl Widgets {
         &'a mut self,
         id: PaneId,
         canvas: &'a Canvas,
-        tool: Tool,
-        color: usize,
+        ink: &'a Ink,
     ) -> WidgetRef<'a, Message> {
         if let Some(widget) = self.utilities.widget(id) {
             return WidgetRef::new(widget, Message::Utility);
         }
         match id {
-            TOOLS => WidgetRef::new(&mut self.tools, Message::Tool),
-            PALETTE => WidgetRef::new(&mut self.palette, Message::Color),
+            TOOLS => WidgetRef::new(&mut self.tools, |c| c.message(Message::Tool)),
+            PALETTE => WidgetRef::new(&mut self.palette, |c| c.message(Message::Color)),
+            PRESETS => WidgetRef::new(&mut self.presets, |c| c.message(Message::Palette)),
+            BRUSH => WidgetRef::new(&mut self.brush, |a| Message::Editor(BRUSH, a)),
+            RESIZE => WidgetRef::new(&mut self.resize, |a| Message::Editor(RESIZE, a)),
+            COLOR_PICKER => WidgetRef::new(&mut self.color, |a| Message::Editor(COLOR_PICKER, a)),
             _ => WidgetRef::new(
                 CanvasWidget {
                     canvas,
                     state: &mut self.canvas,
-                    tool,
-                    color,
+                    ink,
                 },
                 |m| m,
             ),
@@ -78,8 +119,7 @@ struct App {
     actions: ActionCatalog,
     widgets: Widgets,
     canvas: Canvas,
-    tool: Tool,
-    color: usize,
+    ink: Ink,
     terminal_size: Size,
     error: Option<String>,
     quit: bool,
@@ -112,6 +152,9 @@ impl App {
             .id;
         let theme = runtime.session().theme();
 
+        let ink = Ink::new();
+        let mut palette = Choices::palette(&ink.colors);
+        palette.table.session.picker.rows.select(&ink.color);
         Ok(Self {
             focus: Focus::new(targets, initial)?,
             screen,
@@ -122,7 +165,11 @@ impl App {
             widgets: Widgets {
                 canvas: CanvasView::default(),
                 tools: Choices::tools(),
-                palette: Choices::palette(),
+                palette,
+                presets: Choices::presets(),
+                brush: Editor::brush(Brush::default()),
+                resize: Editor::resize(48, 24),
+                color: ColorEditor::new(COLORS[2].1),
                 utilities: UtilityPanes::new(HELP, COMMANDS, CANVAS, theme)?,
             },
             canvas: if demo {
@@ -130,8 +177,7 @@ impl App {
             } else {
                 Canvas::new(48, 24)
             },
-            tool: Tool::Pencil,
-            color: 2,
+            ink,
             terminal_size: Size::default(),
             error,
             quit: false,
@@ -144,17 +190,26 @@ impl App {
         self.configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
-            .context(|id| self.widgets.select(id, &self.canvas, self.tool, self.color))
+            .context(|id| self.widgets.select(id, &self.canvas, &self.ink))
     }
     fn current_actions(&mut self) -> ActionCatalog {
         let actions = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
-            .active(|id| self.widgets.select(id, &self.canvas, self.tool, self.color))
+            .active(|id| self.widgets.select(id, &self.canvas, &self.ink))
             .expect("Valid paint bindings")
             .actions(&self.actions);
-        self.configuration.session().actions(actions)
+        let mut actions = self.configuration.session().actions(actions);
+        if matches!(self.active(), BRUSH | RESIZE | COLOR_PICKER) {
+            for command in myr::form::commands() {
+                actions.define(
+                    myr::actions::ActionDefinition::from(command)
+                        .scope(myr::keys::CommandScope::Pane),
+                );
+            }
+        }
+        actions
     }
     fn update_utilities(&mut self) {
         let source = self.active();
@@ -169,6 +224,16 @@ impl App {
         }
     }
     fn focus_pane(&mut self, id: PaneId) {
+        if self.active() != id {
+            match id {
+                BRUSH => self.widgets.brush = Editor::brush(self.ink.brush),
+                RESIZE => {
+                    self.widgets.resize = Editor::resize(self.canvas.width(), self.canvas.height())
+                }
+                COLOR_PICKER => self.widgets.color = ColorEditor::new(self.ink.rgb()),
+                _ => (),
+            }
+        }
         self.update_utilities();
         self.host.open(
             id,
@@ -192,7 +257,7 @@ impl App {
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
             .cancel_pointer(Instant::now(), |id| {
-                self.widgets.select(id, &self.canvas, self.tool, self.color)
+                self.widgets.select(id, &self.canvas, &self.ink)
             })
             && let Some(message) = outcome.message()
         {
@@ -230,11 +295,12 @@ impl App {
         }
     }
     fn paint(&self) -> myr_paint::Pixel {
-        (self.tool == Tool::Pencil).then_some(COLORS[self.color].1)
+        (self.ink.tool == Tool::Pencil).then_some(self.ink.rgb())
     }
     fn message(&mut self, message: Message) {
         match message {
-            Message::Begin(point) => self.canvas.begin(point, self.paint()),
+            Message::Open(id) => self.focus_pane(id),
+            Message::Begin(point) => self.canvas.begin_brush(point, self.paint(), self.ink.brush),
             Message::Extend(point) => self.canvas.extend(point),
             Message::End(point) => {
                 if point.is_some() {
@@ -244,12 +310,12 @@ impl App {
             }
             Message::Cancel => self.canvas.finish(),
             Message::Stroke(start, end) => {
-                self.canvas.begin(start, self.paint());
+                self.canvas.begin_brush(start, self.paint(), self.ink.brush);
                 self.canvas.extend(Some(end));
                 self.canvas.finish();
             }
             Message::Tool(index) => {
-                self.tool = if index == 0 {
+                self.ink.tool = if index == 0 {
                     Tool::Pencil
                 } else {
                     Tool::Eraser
@@ -257,7 +323,7 @@ impl App {
                 self.widgets.tools.table.session.picker.rows.select(&index);
             }
             Message::Color(index) => {
-                self.color = index;
+                self.ink.color = index;
                 self.widgets
                     .palette
                     .table
@@ -266,8 +332,38 @@ impl App {
                     .rows
                     .select(&index);
             }
-            Message::Undo => self.canvas.undo(),
-            Message::Redo => self.canvas.redo(),
+            Message::Undo => {
+                self.canvas.undo();
+                self.clamp_cursor();
+            }
+            Message::Redo => {
+                self.canvas.redo();
+                self.clamp_cursor();
+            }
+            Message::BrushSize(larger) => {
+                let size = self.ink.brush.size();
+                self.ink.brush = Brush::new(
+                    if larger {
+                        (size + 1).min(64)
+                    } else {
+                        size.saturating_sub(1).max(1)
+                    },
+                    self.ink.brush.shape(),
+                )
+                .unwrap();
+            }
+            Message::Palette(index) => {
+                self.ink.preset = index;
+                self.ink.colors = palette_colors(index);
+                for rgb in &self.ink.custom {
+                    if !self.ink.colors.iter().any(|(_, c)| c == rgb) {
+                        self.ink.colors.push((color::hex(*rgb), *rgb));
+                    }
+                }
+                self.ink.color = 0;
+                self.refresh_palette();
+            }
+            Message::Editor(id, action) => self.editor_action(id, action),
             Message::Utility(message) => {
                 let Some(result) = self.widgets.utilities.complete(message) else {
                     return;
@@ -287,13 +383,81 @@ impl App {
             }
         }
     }
+    fn clamp_cursor(&mut self) {
+        self.widgets.canvas.cursor.0 = self.widgets.canvas.cursor.0.min(self.canvas.width() - 1);
+        self.widgets.canvas.cursor.1 = self.widgets.canvas.cursor.1.min(self.canvas.height() - 1);
+        self.widgets.canvas.follow = true;
+    }
+    fn refresh_palette(&mut self) {
+        self.widgets.palette = Choices::palette(&self.ink.colors);
+        self.widgets
+            .palette
+            .table
+            .session
+            .picker
+            .rows
+            .select(&self.ink.color);
+    }
+    fn editor_action(&mut self, id: PaneId, action: Action) {
+        if !matches!(
+            action,
+            Action::Save | Action::SaveClose | Action::Custom("submit")
+        ) {
+            self.action(action);
+            return;
+        }
+        let result: Result<(), String> = match id {
+            BRUSH => self
+                .widgets
+                .brush
+                .brush_value()
+                .map(|brush| self.ink.brush = brush),
+            RESIZE => self
+                .widgets
+                .resize
+                .number(editors::WIDTH)
+                .and_then(|w| self.widgets.resize.number(editors::HEIGHT).map(|h| (w, h)))
+                .and_then(|(w, h)| self.canvas.resize(w, h).map_err(str::to_string)),
+            COLOR_PICKER => self.widgets.color.value().map(|rgb| {
+                let index = self
+                    .ink
+                    .colors
+                    .iter()
+                    .position(|(_, c)| *c == rgb)
+                    .unwrap_or_else(|| {
+                        self.ink.custom.push(rgb);
+                        self.ink.colors.push((color::hex(rgb), rgb));
+                        self.ink.colors.len() - 1
+                    });
+                self.ink.color = index;
+                self.refresh_palette();
+            }),
+            _ => return,
+        };
+        let editor = match id {
+            BRUSH => &mut self.widgets.brush,
+            RESIZE => &mut self.widgets.resize,
+            _ => &mut self.widgets.color.editor,
+        };
+        match result {
+            Err(error) => editor.error = Some(error),
+            Ok(()) => {
+                editor.error = None;
+                editor.session.form.mark_saved();
+                self.clamp_cursor();
+                if matches!(action, Action::SaveClose | Action::Custom("submit")) {
+                    self.focus_pane(CANVAS);
+                }
+            }
+        }
+    }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let result = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
             .event(event, Instant::now(), |id| {
-                self.widgets.select(id, &self.canvas, self.tool, self.color)
+                self.widgets.select(id, &self.canvas, &self.ink)
             });
         match result {
             Ok(InputResult::Ignored) => return false,
@@ -344,7 +508,7 @@ impl App {
         if !settings.border.value {
             pane = pane.borderless();
         }
-        pane.with_widget(self.widgets.select(id, &self.canvas, self.tool, self.color))
+        pane.with_widget(self.widgets.select(id, &self.canvas, &self.ink))
             .draw(frame, area, theme);
     }
 }
@@ -382,8 +546,8 @@ impl Application for App {
                 theme.line(
                     format!(
                         "{} · {} · {} painted · undo {} · redo {}",
-                        self.tool.label(),
-                        COLORS[self.color].0,
+                        self.ink.tool.label(),
+                        self.ink.name(),
                         self.canvas.painted(),
                         self.canvas.undo_count(),
                         self.canvas.redo_count()
@@ -463,7 +627,7 @@ impl Application for App {
     fn pointer_cancelled(&mut self, pane: PaneId, button: MouseButton) -> bool {
         let result = self
             .widgets
-            .select(pane, &self.canvas, self.tool, self.color)
+            .select(pane, &self.canvas, &self.ink)
             .event(WidgetEvent::PointerCancelled(button), Instant::now());
         if let Some(message) = result.message() {
             self.message(message);
@@ -498,7 +662,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--config" => config = Some(args.next().ok_or("--config requires a path")?.into()),
             "--help" | "-h" => {
                 println!(
-                    "myr-paint [--demo] [--config PATH | --no-config]\n\nDrag to draw; hjkl moves; HJKL paints while moving; d pencil; e eraser; u undo; Ctrl-r redo.\nc canvas; t tools; a palette; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\nDrawings are session-only; saving and export are not available yet."
+                    "myr-paint [--demo] [--config PATH | --no-config]\n\nDrag to draw; hjkl moves; HJKL paints while moving; d pencil; e eraser; u undo; Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\nDrawings are session-only; saving and export are not available yet."
                 );
                 return Ok(());
             }

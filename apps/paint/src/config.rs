@@ -16,6 +16,10 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
         (CANVAS, Kind::Display, Size::new(16, 8)),
         (TOOLS, Kind::Rows, Size::new(16, 5)),
         (PALETTE, Kind::Rows, Size::new(16, 10)),
+        (PRESETS, Kind::Rows, Size::new(22, 7)),
+        (BRUSH, Kind::Input, Size::new(24, 12)),
+        (RESIZE, Kind::Input, Size::new(24, 12)),
+        (COLOR_PICKER, Kind::Input, Size::new(24, 14)),
     ] {
         panes.push(PaneSpec {
             name: id.0.to_owned().into(),
@@ -42,6 +46,14 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
         .shortcut(Shortcut::new(vec![Key::char('q')])),
     );
     actions.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
+    for (id, name, label) in [
+        (BRUSH, "brush", "Set brush size and shape"),
+        (RESIZE, "resize", "Resize canvas"),
+        (COLOR_PICKER, "newColor", "Add a custom drawing color"),
+        (PRESETS, "palette", "Choose a drawing palette"),
+    ] {
+        actions.define(ActionDefinition::new(Action::FocusPane(id), label).command(name));
+    }
     for mut binding in PANES.bindings() {
         if let Action::FocusPane(id) = binding.action {
             binding.label = format!(

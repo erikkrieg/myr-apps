@@ -112,11 +112,11 @@ fn keyboard_painting_tools_and_palette_use_the_same_document() {
     assert_eq!(app.canvas.painted(), 3);
     keys(&mut app, "d");
     keys(&mut app, "aj");
-    assert_eq!(app.color, 3);
+    assert_eq!(app.ink.color, 3);
     keys(&mut app, "cJ");
     assert_eq!(app.canvas.pixels()[48 + 2], Some([244, 196, 73]));
     keys(&mut app, "tj");
-    assert_eq!(app.tool, Tool::Eraser);
+    assert_eq!(app.ink.tool, Tool::Eraser);
     keys(&mut app, "c ");
     assert_eq!(app.canvas.pixels()[48 + 2], None);
 }
@@ -145,7 +145,7 @@ fn wheel_pans_without_edits_and_cursor_movement_follows_small_viewport() {
     keys(&mut app, "j");
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), CANVAS);
-    assert_eq!(app.color, 3);
+    assert_eq!(app.ink.color, 3);
 }
 #[test]
 fn theme_preview_and_configuration_preserve_pixels_and_history() {
@@ -224,4 +224,177 @@ fn layout_reload_ends_stroke_before_hit_testing_geometry_changes() {
     mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), x, y);
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left), x, y);
     assert_eq!(app.canvas.painted(), 1);
+}
+
+fn edit_text(app: &mut App, text: &str) {
+    keys(app, "i");
+    terminal::dispatch(
+        app,
+        Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+    );
+    keys(app, text);
+    key(app, KeyCode::Enter);
+}
+fn command(app: &mut App, text: &str) {
+    keys(app, ":");
+    draw(app, 140, 36);
+    keys(app, text);
+    key(app, KeyCode::Enter);
+}
+#[test]
+fn brush_form_validation_shape_and_save_commands_route_to_active_editor() {
+    let mut app = app();
+    keys(&mut app, "b");
+    draw(&mut app, 140, 36);
+    assert_eq!(app.active(), BRUSH);
+    edit_text(&mut app, "0");
+    keys(&mut app, "s");
+    assert_eq!(app.active(), BRUSH);
+    assert!(app.widgets.brush.error.is_some());
+    assert_eq!(app.ink.brush.size(), 1);
+    edit_text(&mut app, "3");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Enter);
+    keys(&mut app, "j");
+    key(&mut app, KeyCode::Enter);
+    command(&mut app, "w");
+    assert_eq!(app.active(), BRUSH);
+    assert_eq!(
+        app.ink.brush,
+        Brush::new(3, myr_paint::Shape::Circle).unwrap()
+    );
+    command(&mut app, "wq");
+    assert_eq!(app.active(), CANVAS);
+    keys(&mut app, "2l2j ");
+    assert_eq!(app.canvas.painted(), 5);
+    keys(&mut app, "]");
+    assert_eq!(app.ink.brush.size(), 4);
+    keys(&mut app, "[");
+    assert_eq!(app.ink.brush.size(), 3);
+}
+#[test]
+fn resize_form_keeps_pixels_and_crop_is_undoable_with_cursor_clamping() {
+    let mut app = app();
+    keys(&mut app, "8L");
+    let original = app.canvas.pixels().to_vec();
+    keys(&mut app, "r");
+    draw(&mut app, 140, 36);
+    edit_text(&mut app, "4");
+    key(&mut app, KeyCode::Tab);
+    edit_text(&mut app, "2");
+    keys(&mut app, "s");
+    assert_eq!(app.active(), CANVAS);
+    assert_eq!((app.canvas.width(), app.canvas.height()), (4, 2));
+    assert_eq!(app.widgets.canvas.cursor, (3, 0));
+    assert_eq!(app.canvas.painted(), 3);
+    keys(&mut app, "u");
+    assert_eq!((app.canvas.width(), app.canvas.height()), (48, 24));
+    assert_eq!(app.canvas.pixels(), original);
+}
+#[test]
+fn custom_colors_parse_deduplicate_and_survive_palette_and_ui_theme_changes() {
+    let mut app = app();
+    for value in ["rgb(17, 34, 51)", "#112233"] {
+        keys(&mut app, "n");
+        draw(&mut app, 140, 36);
+        edit_text(&mut app, value);
+        keys(&mut app, "s");
+        assert_eq!(app.active(), CANVAS);
+        assert_eq!(app.ink.rgb(), [17, 34, 51]);
+    }
+    assert_eq!(app.ink.custom, vec![[17, 34, 51]]);
+    keys(&mut app, " ");
+    command(&mut app, "palette");
+    draw(&mut app, 140, 36);
+    keys(&mut app, "j");
+    assert_eq!(app.ink.preset, 1);
+    assert_eq!(app.ink.colors.last().unwrap().1, [17, 34, 51]);
+    assert_eq!(app.canvas.pixels()[0], Some([17, 34, 51]));
+    key(&mut app, KeyCode::Esc);
+    app.action(Action::Custom("theme"));
+    draw(&mut app, 140, 36);
+    keys(&mut app, "j");
+    assert_eq!(app.canvas.pixels()[0], Some([17, 34, 51]));
+    key(&mut app, KeyCode::Esc);
+    keys(&mut app, "n");
+    draw(&mut app, 140, 36);
+    edit_text(&mut app, "rgb(256, 0, 0)");
+    keys(&mut app, "s");
+    assert_eq!(app.active(), COLOR_PICKER);
+    assert!(app.widgets.color.editor.error.is_some());
+}
+#[test]
+fn picker_mouse_controls_and_buttons_do_not_paint_underneath() {
+    let mut app = app();
+    let (_, _, area) = app.widgets.palette.buttons[0];
+    mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        area.x,
+        area.y,
+    );
+    draw(&mut app, 140, 36);
+    assert_eq!(app.active(), COLOR_PICKER);
+    let hue = app.widgets.color.hue_area;
+    let field = app.widgets.color.field_area;
+    mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        hue.x,
+        hue.y,
+    );
+    mouse(
+        &mut app,
+        MouseEventKind::Up(MouseButton::Left),
+        hue.x,
+        hue.y,
+    );
+    mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        field.right() - 1,
+        field.y,
+    );
+    assert_eq!(app.widgets.color.value().unwrap(), [255, 0, 0]);
+    mouse(
+        &mut app,
+        MouseEventKind::Drag(MouseButton::Left),
+        field.right() - 1,
+        field.bottom() - 1,
+    );
+    assert_eq!(app.widgets.color.value().unwrap(), [0, 0, 0]);
+    terminal::dispatch(&mut app, Event::Resize(48, 24));
+    draw(&mut app, 48, 24);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 0, 0);
+    assert_eq!(app.widgets.color.value().unwrap(), [0, 0, 0]);
+    assert_eq!(app.canvas.painted(), 0);
+    keys(&mut app, "s");
+    assert_eq!(app.ink.rgb(), [0, 0, 0]);
+    assert_eq!(app.active(), CANVAS);
+}
+
+#[test]
+fn form_drafts_survive_help_and_theme_focus_and_allow_global_quit() {
+    let mut app = app();
+    keys(&mut app, "n");
+    draw(&mut app, 140, 36);
+    edit_text(&mut app, "#123abc");
+    keys(&mut app, "?");
+    draw(&mut app, 140, 36);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), COLOR_PICKER);
+    assert_eq!(app.widgets.color.value().unwrap(), [18, 58, 188]);
+    command(&mut app, "theme");
+    draw(&mut app, 140, 36);
+    keys(&mut app, "j");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), COLOR_PICKER);
+    assert_eq!(app.widgets.color.value().unwrap(), [18, 58, 188]);
+    keys(&mut app, "i");
+    terminal::dispatch(
+        &mut app,
+        Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+    );
+    assert!(app.quit);
+    assert_eq!(app.canvas.painted(), 0);
 }

@@ -1,4 +1,4 @@
-use crate::Message;
+use crate::{Ink, Message};
 use myr::{
     Widget,
     crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
@@ -16,18 +16,26 @@ use myr::{
     theme::Role,
     widget::{Event, Outcome, View},
 };
-use myr_paint::{COLORS, Canvas, Point, Tool};
+use myr_paint::{Canvas, Point, Rgb};
 use std::time::Instant;
 
 pub const CANVAS: PaneId = PaneId("canvas");
 pub const TOOLS: PaneId = PaneId("tools");
 pub const PALETTE: PaneId = PaneId("palette");
+pub const BRUSH: PaneId = PaneId("brush");
+pub const RESIZE: PaneId = PaneId("resize");
+pub const COLOR_PICKER: PaneId = PaneId("newColor");
+pub const PRESETS: PaneId = PaneId("palettes");
 pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
-pub const PANES: myr::pane_hotkeys::PaneSet<5> = myr::pane_set![
+pub const PANES: myr::pane_hotkeys::PaneSet<9> = myr::pane_set![
     (CANVAS, "canvas", 'c'),
     (TOOLS, "tools", 't'),
     (PALETTE, "palette", 'a'),
+    (BRUSH, "brush", 'b'),
+    (RESIZE, "resize canvas", 'r'),
+    (COLOR_PICKER, "new color", 'n'),
+    (PRESETS, "palettes"),
     (HELP, "help"),
     (COMMANDS, "commands"),
 ];
@@ -63,8 +71,7 @@ impl CanvasView {
 pub struct CanvasWidget<'a> {
     pub canvas: &'a Canvas,
     pub state: &'a mut CanvasView,
-    pub tool: Tool,
-    pub color: usize,
+    pub ink: &'a Ink,
 }
 impl Widget for CanvasWidget<'_> {
     type Settings = ();
@@ -96,6 +103,8 @@ impl Widget for CanvasWidget<'_> {
             (Key::char('e'), "eraser", "Select eraser"),
             (Key::char('u'), "undo", "Undo stroke"),
             (Key::ctrl('r'), "redo", "Redo stroke"),
+            (Key::char('['), "smallerBrush", "Smaller brush"),
+            (Key::char(']'), "largerBrush", "Larger brush"),
         ] {
             bindings.push(binding(pane, key, name, label));
         }
@@ -169,6 +178,8 @@ impl Widget for CanvasWidget<'_> {
             }
             Event::Action(Action::Custom(action), count) => {
                 match action {
+                    "smallerBrush" => return Outcome::Message(Message::BrushSize(false)),
+                    "largerBrush" => return Outcome::Message(Message::BrushSize(true)),
                     "pencil" => return Outcome::Message(Message::Tool(0)),
                     "eraser" => return Outcome::Message(Message::Tool(1)),
                     "undo" => return Outcome::Message(Message::Undo),
@@ -236,16 +247,24 @@ impl Widget for CanvasWidget<'_> {
         frame.render_widget(
             Paragraph::new(view.theme.line(
                 format!(
-                    "{} × {} · {} · {}",
+                    "{} × {} · {} · {} · {} {}",
                     self.canvas.width(),
                     self.canvas.height(),
-                    self.tool.label(),
-                    COLORS[self.color].0
+                    self.ink.tool.label(),
+                    self.ink.name(),
+                    self.ink.brush.shape().label(),
+                    self.ink.brush.size()
                 ),
                 Role::Accent,
             )),
             Rect::new(area.x, area.y, area.width, 1),
         );
+        let footprint: std::collections::BTreeSet<_> = self
+            .ink
+            .brush
+            .footprint(self.state.cursor, self.canvas.width(), self.canvas.height())
+            .into_iter()
+            .collect();
         for row in 0..rows {
             for col in 0..cols {
                 let point = (self.state.left + col, self.state.top + row);
@@ -263,7 +282,7 @@ impl Widget for CanvasWidget<'_> {
                     } else {
                         Color::White
                     };
-                let selected = view.focused && point == self.state.cursor;
+                let selected = view.focused && footprint.contains(&point);
                 let (text, style) = if view.theme.color {
                     (
                         if selected { "[]" } else { "  " },
@@ -313,12 +332,26 @@ fn binding(pane: PaneId, key: Key, name: &'static str, label: &'static str) -> B
         .group(BindingGroup::Editing)
 }
 
+pub enum Choice {
+    Selected(usize),
+    Open(PaneId),
+}
+impl Choice {
+    pub fn message(self, selected: fn(usize) -> Message) -> Message {
+        match self {
+            Self::Selected(index) => selected(index),
+            Self::Open(id) => Message::Open(id),
+        }
+    }
+}
+
 pub struct Choices {
     pub table: TableWidget<usize>,
     hint: &'static str,
+    pub buttons: Vec<(&'static str, PaneId, Rect)>,
 }
 impl Choices {
-    fn new(lines: Vec<Line<'static>>, hint: &'static str) -> Self {
+    pub fn new(lines: Vec<Line<'static>>, hint: &'static str) -> Self {
         let items = lines
             .iter()
             .enumerate()
@@ -339,17 +372,19 @@ impl Choices {
             activate: true,
             ..Default::default()
         });
-        Self { table, hint }
+        Self {
+            table,
+            hint,
+            buttons: Vec::new(),
+        }
     }
     pub fn tools() -> Self {
-        Self::new(
-            vec!["Pencil  d".into(), "Eraser  e".into()],
-            "Click or j/k to choose",
-        )
+        Self::new(vec!["Pencil  d".into(), "Eraser  e".into()], "")
+            .with_buttons(&[("b brush", BRUSH), ("r resize", RESIZE)])
     }
-    pub fn palette() -> Self {
+    pub fn palette(colors: &[(String, Rgb)]) -> Self {
         let mut choices = Self::new(
-            COLORS
+            colors
                 .iter()
                 .map(|(name, [r, g, b])| {
                     Line::from(vec![
@@ -358,38 +393,89 @@ impl Choices {
                     ])
                 })
                 .collect(),
-            "Colors stay with the drawing",
+            "n new color · :palette",
         );
-        choices.table.session.picker.rows.select(&2);
+        choices.buttons = vec![
+            ("n new color", COLOR_PICKER, Rect::default()),
+            ("s palettes", PRESETS, Rect::default()),
+        ];
         choices
+    }
+}
+impl Choices {
+    fn with_buttons(mut self, buttons: &[(&'static str, PaneId)]) -> Self {
+        self.buttons = buttons
+            .iter()
+            .map(|(label, id)| (*label, *id, Rect::default()))
+            .collect();
+        self
     }
 }
 impl Widget for Choices {
     type Settings = ();
-    type Message = usize;
+    type Message = Choice;
     fn configure(&mut self, _: &()) {}
     fn context(&self, pane: PaneId) -> Option<Context> {
         self.table.context(pane)
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        self.table.bindings(pane)
+        let mut bindings = self.table.bindings(pane);
+        if pane == PALETTE {
+            bindings.push(
+                Binding::new(
+                    vec![Key::char('s')],
+                    Action::FocusPane(PRESETS),
+                    "Choose drawing palette",
+                )
+                .command("palette")
+                .pane(pane),
+            );
+        }
+        bindings
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
+        let reserved = if self.buttons.is_empty() {
+            2
+        } else {
+            self.buttons.len() as u16 + 1
+        };
         let body = Rect::new(
             view.area.x,
             view.area.y,
             view.area.width,
-            view.area.height.saturating_sub(2),
+            view.area.height.saturating_sub(reserved),
         );
         self.table.render(frame, View { area: body, ..view });
-        if view.area.height >= 2 {
+        for (i, (label, _, rect)) in self.buttons.iter_mut().enumerate() {
+            *rect = Rect::default();
+            if view.area.height >= reserved {
+                let text = format!("[ {label} ]");
+                *rect = Rect::new(
+                    view.area.x,
+                    body.bottom() + 1 + i as u16,
+                    (text.len() as u16).min(view.area.width),
+                    1,
+                );
+                frame.render_widget(Paragraph::new(view.theme.line(text, Role::Keybind)), *rect);
+            }
+        }
+        if self.buttons.is_empty() && view.area.height >= 2 {
             frame.render_widget(
                 Paragraph::new(view.theme.line(self.hint, Role::Muted)),
                 Rect::new(view.area.x, view.area.bottom() - 1, view.area.width, 1),
             );
         }
     }
-    fn event(&mut self, event: Event, now: Instant) -> Outcome<usize> {
+    fn event(&mut self, event: Event, now: Instant) -> Outcome<Choice> {
+        if let Event::Mouse(mouse) = &event
+            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some((_, id, _)) = self
+                .buttons
+                .iter()
+                .find(|(_, _, rect)| rect.contains(Position::new(mouse.column, mouse.row)))
+        {
+            return Outcome::Message(Choice::Open(*id));
+        }
         let before = self.table.session.picker.rows.current().copied();
         let clicked = matches!(&event,Event::Mouse(m) if m.kind==MouseEventKind::Down(MouseButton::Left) && self.table.session.picker.rows.row_at(Position::new(m.column,m.row)).is_some());
         let result = self.table.event(event, now);
@@ -397,9 +483,57 @@ impl Widget for Choices {
         if (clicked || before != after)
             && let Some(id) = after
         {
-            Outcome::Message(id)
+            Outcome::Message(Choice::Selected(id))
         } else {
-            result
+            match result {
+                Outcome::Message(id) => Outcome::Message(Choice::Selected(id)),
+                Outcome::Handled => Outcome::Handled,
+                Outcome::Ignored => Outcome::Ignored,
+            }
         }
+    }
+}
+
+pub const PALETTES: [&str; 4] = ["Classic", "Catppuccin Mocha", "Catppuccin Latte", "Dracula"];
+pub fn palette_colors(index: usize) -> Vec<(String, Rgb)> {
+    use myr::theme::{BuiltinTheme, ThemeColor};
+    if index == 0 {
+        return myr_paint::COLORS
+            .iter()
+            .map(|(n, rgb)| (n.to_string(), *rgb))
+            .collect();
+    }
+    let palette = match index {
+        1 => BuiltinTheme::CatppuccinMocha,
+        2 => BuiltinTheme::CatppuccinLatte,
+        _ => BuiltinTheme::Dracula,
+    }
+    .palette();
+    [
+        ("Accent", palette.accent),
+        ("Accent 2", palette.accent2),
+        ("Accent 3", palette.accent3),
+        ("Accent 4", palette.accent4),
+        ("Text", palette.text),
+        ("Background", palette.background),
+        ("Positive", palette.positive),
+        ("Negative", palette.negative),
+        ("Warning", palette.warning),
+    ]
+    .into_iter()
+    .filter_map(|(name, color)| {
+        let ThemeColor::Rgb(r, g, b) = color else {
+            return None;
+        };
+        Some((name.to_string(), [r, g, b]))
+    })
+    .collect()
+}
+impl Choices {
+    pub fn presets() -> Self {
+        Self::new(
+            PALETTES.into_iter().map(Line::from).collect(),
+            "Click or j/k to choose",
+        )
     }
 }
