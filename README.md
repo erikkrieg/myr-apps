@@ -18,6 +18,7 @@ Each app owns its data and uses Myr for modal interaction, configurable panes, t
 
 | App | Try it for… | Guide |
 | --- | --- | --- |
+| **Paint** | Mouse dragging, a custom canvas, stroke undo/redo and keyboard drawing | [Draw with Myr Paint](apps/paint/README.md) |
 | **myrsweeper** | A custom game grid, mouse actions, keyboard movement and retained board state | [Play myrsweeper](apps/sweeper/README.md) |
 | **Files** | Browsing directories, previewing text, bookmarking locations, opening files in your editor | [File browser](apps/files/README.md) |
 | **Monitor** | CPU cores and history, memory, disk usage and network traffic | [System monitor](docs/monitor.md) |
@@ -57,6 +58,12 @@ Play Minesweeper:
 cargo run --locked -p myrsweeper
 ```
 
+Draw with a mouse or keyboard:
+
+```sh
+cargo run --locked -p myr-paint
+```
+
 With Rust 1.90+ already installed, the Cargo commands work without Nix; SSH access
 to Myr is still required. The apps have been exercised on Apple Silicon macOS.
 
@@ -71,6 +78,7 @@ The apps share Myr controls alongside their own interactions:
 | `?` or `:` | Actions for the focused widget, plus app commands |
 | `:panes`, especially after narrowing the terminal | Retained panes that move between the grid and floating placement |
 | `:theme`, then `j` / `k` | Live theme preview, palette swatches, and cancel/accept |
+| Drag or `HJKL` in Paint | App-owned canvas editing with Myr pointer capture |
 | Click or `hjkl` in myrsweeper | A custom grid widget with app-owned game rules |
 | `:logs` in Monitor; `/` to filter | Myr's live logs widget, with app-owned diagnostic entries |
 
@@ -81,11 +89,12 @@ settings.
 
 ## Configuration
 
-All three apps provide `?` help, `:` commands, `:theme`, configurable `.myr` layouts,
+All four apps provide `?` help, `:` commands, `:theme`, configurable `.myr` layouts,
 and live configuration reload. Each has its own optional settings directory:
 
 | App | Default user configuration |
 | --- | --- |
+| Paint | `~/.config/myr-paint/ui.myr` |
 | myrsweeper | `~/.config/myrsweeper/ui.myr` |
 | Files | `~/.config/myr-files/ui.myr` |
 | Monitor | `~/.config/myr-monitor/ui.myr` |
@@ -108,6 +117,7 @@ python3 -B tools/files_terminal_check.py
 python3 -B tools/terminal_check.py
 python3 -B tools/framework_panes_check.py
 python3 -B tools/sweeper_terminal_check.py
+python3 -B tools/paint_terminal_check.py
 ```
 
 The browser checks use disposable files and a test editor. The monitor check uses

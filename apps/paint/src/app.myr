@@ -1,0 +1,14 @@
+app { startScreen: 'paint', theme: 'catppuccin-mocha' }
+pane canvas { title: 'canvas', floating: { width: 110, height: 32 } }
+pane tools { title: 'tools', floating: { width: 32, height: 10 } }
+pane palette { title: 'palette', floating: { width: 32, height: 16 } }
+pane help { title: 'help', floating: { width: 92, height: 28 } }
+pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
+
+screen paint { floating: ['help', 'commands'] } [
+  canvas canvas canvas tools
+  canvas canvas canvas palette
+  canvas canvas canvas palette
+] cols < 85 || rows < 24 [
+  canvas
+]
