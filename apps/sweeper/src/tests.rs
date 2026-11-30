@@ -1,6 +1,6 @@
 use super::*;
 use myr::{
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent},
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     focus::Mode,
     layout,
     ratatui::{Terminal, backend::TestBackend},
@@ -239,5 +239,42 @@ fn status_focus_is_a_live_user_setting() {
         assert_eq!(app.active(), if enabled { STATUS } else { BOARD });
         assert!(app.game.cells()[0].flagged);
         assert_eq!(app.widgets.board.cursor, 0);
+    }
+}
+
+#[test]
+fn right_and_middle_clicks_use_framework_focus_and_respect_floating_panes() {
+    for button in [MouseButton::Right, MouseButton::Middle] {
+        let mut app = app();
+        let document = layout::parse("user.myr", "pane status {focusable:true}").unwrap();
+        app.apply_config(
+            config::definition()
+                .unwrap()
+                .resolve(&document.overrides)
+                .unwrap(),
+        )
+        .unwrap();
+        draw(&mut app, 100, 30);
+        app.focus_pane(STATUS);
+        draw(&mut app, 100, 30);
+        assert_eq!(app.active(), STATUS);
+        app.widgets.board.cursor = 10;
+        let area = app.widgets.board.area;
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(button),
+            column: area.x + 1,
+            row: area.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        terminal::dispatch(&mut app, Event::Mouse(click));
+        assert_eq!(app.active(), BOARD);
+        assert_eq!(app.widgets.board.cursor, 0);
+        assert_eq!(app.game.cells()[0].flagged, button == MouseButton::Right);
+        app.focus_pane(NEW_GAME);
+        draw(&mut app, 100, 30);
+        let cells = app.game.cells().to_vec();
+        terminal::dispatch(&mut app, Event::Mouse(click));
+        assert_eq!(app.active(), NEW_GAME);
+        assert_eq!(app.game.cells(), cells);
     }
 }

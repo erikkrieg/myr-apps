@@ -118,9 +118,8 @@ The app applies those messages. Status opts out of focus through its `.myr` pane
 settings; the user can override that choice. The difficulty table uses a framework
 widget.
 
-One integration accommodation remains: Myr automatically focuses on left-click,
-so the app explicitly focuses the board for right/middle-click actions too. This
-is an observation from this sample, not a new framework requirement.
+Myr routes left, right and middle mouse presses through pane focus before the
+board interprets them. The app supplies cell hit-testing and game actions.
 
 ## Checks
 

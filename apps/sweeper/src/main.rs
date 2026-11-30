@@ -5,7 +5,7 @@ mod views;
 
 use myr::{
     actions::ActionCatalog,
-    crossterm::event::{Event, KeyEventKind, MouseButton, MouseEventKind},
+    crossterm::event::{Event, KeyEventKind},
     focus::{Context, Focus, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
@@ -13,7 +13,7 @@ use myr::{
     pane::{Pane, PaneHost, Presentation},
     ratatui::{
         Frame,
-        layout::{Constraint, Layout, Position, Rect, Size},
+        layout::{Constraint, Layout, Rect, Size},
         widgets::{Clear, Paragraph},
     },
     scroll::ScrollState,
@@ -407,19 +407,7 @@ impl Application for App {
         let event = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
             Event::Paste(text) => WidgetEvent::Paste(text),
-            Event::Mouse(mouse) => {
-                // A right/middle click is a board action, even when another interactive pane has focus.
-                if matches!(
-                    mouse.kind,
-                    MouseEventKind::Down(MouseButton::Right | MouseButton::Middle)
-                ) && self.host.floating().is_none()
-                    && self.active() != BOARD
-                    && self.focus.target_at(Position::new(mouse.column, mouse.row)) == Some(BOARD)
-                {
-                    self.focus_pane(BOARD);
-                }
-                WidgetEvent::Mouse(mouse)
-            }
+            Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
             Event::Resize(_, _) => return true,
             _ => return false,
         };
