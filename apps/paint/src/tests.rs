@@ -1094,3 +1094,67 @@ fn tools_buttons_can_be_reached_and_activated_by_keyboard() {
     assert_eq!(app.active(), UNSAVED);
     assert_eq!(app.canvas.painted(), 3);
 }
+
+#[cfg(unix)]
+#[test]
+fn form_editor_result_returns_to_origin_and_requires_explicit_apply() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut app = app();
+    app.focus_pane(BRUSH);
+    assert!(
+        app.current_actions()
+            .entries
+            .iter()
+            .any(|a| a.command.as_ref().is_some_and(|c| c.name == "edit"))
+    );
+    app.widgets.brush.session.edit_with("unused-editor");
+    let request = app.take_editor_request().unwrap();
+    let path = std::path::PathBuf::from(request.command.get_args().last().unwrap());
+    std::fs::write(&path, r#"{"size":"5","shape":"circle"}"#).unwrap();
+    app.focus_pane(CANVAS);
+    app.focus_pane(BRUSH);
+    app.editor_finished(Ok(std::process::ExitStatus::from_raw(0)));
+    assert_eq!(app.widgets.brush.value(editors::SIZE), "5");
+    assert_eq!(app.ink.brush.size(), 1);
+    app.widget_event(WidgetEvent::Action(Action::Save, 1));
+    assert_eq!(app.ink.brush.size(), 5);
+    assert_eq!(app.ink.brush.shape(), myr_paint::Shape::Circle);
+    assert_eq!(app.active(), BRUSH);
+    assert_eq!(app.canvas.undo_count(), 0);
+}
+
+#[test]
+fn user_form_editor_settings_override_defaults_without_discarding_form_values() {
+    let mut app = app();
+    app.focus_pane(BRUSH);
+    app.widgets.brush.set(editors::SIZE, "7");
+    let doc = layout::parse(
+        "test.myr",
+        "pane brush {editor:{enabled:false,open:'editor',mode:'suspend'}}",
+    )
+    .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(app.widgets.brush.value(editors::SIZE), "7");
+    assert!(app.take_editor_request().is_none());
+    assert!(
+        !app.current_actions()
+            .entries
+            .iter()
+            .any(|a| a.command.as_ref().is_some_and(|c| c.name == "edit"))
+    );
+    let settings = app
+        .screen
+        .pane(BRUSH)
+        .unwrap()
+        .widget
+        .get::<myr::form::FormSettings>()
+        .unwrap();
+    assert_eq!(settings.open, myr::form::FormOpen::Editor);
+    assert_eq!(settings.mode, myr::editor::OpenMode::Suspend);
+}

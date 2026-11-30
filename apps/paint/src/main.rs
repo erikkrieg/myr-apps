@@ -94,6 +94,31 @@ struct Widgets {
     utilities: UtilityPanes,
 }
 impl Widgets {
+    fn form(&mut self, id: PaneId) -> Option<&mut myr::form::FormSession> {
+        Some(match id {
+            BRUSH => &mut self.brush.session,
+            RESIZE => &mut self.resize.session,
+            COLOR_PICKER => &mut self.color.editor.session,
+            SAVE_FILE => &mut self.save.session,
+            EXPORT_FILE => &mut self.export.session,
+            _ => return None,
+        })
+    }
+    fn configure_forms(&mut self, screen: &ResolvedScreen) {
+        for id in [BRUSH, RESIZE, COLOR_PICKER, SAVE_FILE, EXPORT_FILE] {
+            if let (Some(pane), Some(form)) = (screen.pane(id), self.form(id)) {
+                pane.widget
+                    .configure(form)
+                    .expect("Registered form settings");
+            }
+        }
+        if let Some(pane) = screen.pane(OPEN_FILE) {
+            pane.widget
+                .configure(&mut self.open)
+                .expect("Registered open settings");
+        }
+    }
+
     fn select<'a>(
         &'a mut self,
         id: PaneId,
@@ -221,6 +246,7 @@ impl App {
         if app.screen.name() == "documents" {
             app.prepare_file_pane(OPEN_FILE);
         }
+        app.widgets.configure_forms(&app.screen);
         Ok(app)
     }
     fn active(&self) -> PaneId {
@@ -294,6 +320,7 @@ impl App {
         self.host = host;
         self.focus = focus;
         self.screen = screen;
+        self.widgets.configure_forms(&self.screen);
         self.actions = actions;
         self.input.set_keymap(keymap);
         Ok(())
@@ -310,7 +337,8 @@ impl App {
             self.error = self.switch_screen("paint", CANVAS).err();
             return;
         }
-        if self.active() != id {
+        let preparing = self.active() != id && self.input.editor_owner() != Some(id);
+        if preparing {
             match id {
                 BRUSH => self.widgets.brush = Editor::brush(self.ink.brush),
                 RESIZE => {
@@ -320,6 +348,10 @@ impl App {
                 SAVE_FILE | OPEN_FILE | EXPORT_FILE => self.prepare_file_pane(id),
                 _ => (),
             }
+        }
+        self.widgets.configure_forms(&self.screen);
+        if preparing && let Some(form) = self.widgets.form(id) {
+            form.open();
         }
         self.update_utilities();
         self.host.open(
@@ -352,6 +384,7 @@ impl App {
         }
         self.focus = focus;
         self.screen = screen;
+        self.widgets.configure_forms(&self.screen);
         self.actions = actions;
         self.input.set_keymap(keymap);
         self.configuration.publish(configuration);
@@ -792,9 +825,23 @@ impl Application for App {
         true
     }
     fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
-        self.configuration.take_editor_request()
+        self.configuration.take_editor_request().or_else(|| {
+            self.configuration
+                .session_mut()
+                .input(&mut self.input, &mut self.host, &mut self.focus)
+                .take_editor_request(|id| self.widgets.select(id, &self.canvas, &self.ink))
+        })
     }
     fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
+        if self.input.editor_owner().is_some() {
+            let outcome = self.input.editor_finished(result, |id| {
+                self.widgets.select(id, &self.canvas, &self.ink)
+            });
+            if let Some(message) = outcome.and_then(|o| o.message()) {
+                self.message(message);
+            }
+            return;
+        }
         self.error = self
             .configuration
             .editor_finished(result)

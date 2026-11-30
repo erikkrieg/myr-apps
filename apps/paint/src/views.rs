@@ -433,6 +433,14 @@ impl Choices {
                 .iter()
                 .map(|(label, action)| {
                     let button = ActionButton::new(*label, *action);
+                    let button = if matches!(
+                        *action,
+                        Action::FocusPane(BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | EXPORT_FILE)
+                    ) {
+                        button.editable()
+                    } else {
+                        button
+                    };
                     if *action == Action::FocusPane(PRESETS) {
                         button.shortcut(Key::char('s'))
                     } else {
@@ -453,6 +461,9 @@ impl Widget for Choices {
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
         self.table.bindings(pane)
+    }
+    fn commands(&self) -> Vec<myr::commands::Command> {
+        self.table.commands()
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
         let area = Rect {

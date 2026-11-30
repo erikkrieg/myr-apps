@@ -366,9 +366,70 @@ def new_file_check():
     print('PASS: New file save/cancel/discard, tools button, help discovery and distinct wide/narrow/monochrome cursor outlines')
 
 
+def form_editor_check():
+    import json
+    import shlex
+    import sys
+    with tempfile.TemporaryDirectory(prefix='myr-paint-editor-') as folder:
+        folder = Path(folder)
+        config, payload, record, script = [folder / name for name in ('ui.myr', 'payload', 'record', 'editor.py')]
+        script.write_text("from pathlib import Path\nimport sys\npayload, record, draft = map(Path, sys.argv[1:])\nwith record.open('a') as log: log.write(repr(draft.read_text()) + '\\n')\ndraft.write_text(payload.read_text())\n")
+        editor = ' '.join(shlex.quote(str(p)) for p in (sys.executable, script, payload, record))
+        config.write_text("pane brush {editor:{mode:'suspend'}}")
+        payload.write_text(json.dumps({'size': '5', 'shape': 'circle'}))
+        ui = Session(width=110, height=32, binary=BINARY, args=('--config', str(config)), env_overrides={'EDITOR': editor})
+        def wait_edits(count):
+            for _ in range(30):
+                ui.read()
+                if record.exists() and len(record.read_text().splitlines()) == count:
+                    ui.wait_for('set brush')
+                    return
+            raise AssertionError(ui.text())
+        try:
+            ui.send('b')
+            ui.wait_for('size (1–64 cells)')
+            ui.send('e')
+            wait_edits(1)
+            assert '\\n  "shape"' in record.read_text(), 'Editor receives pretty JSON'
+            assert 'Circle 5' not in ui.text(), 'Editor must not apply brush changes'
+            ui.send(':wq\r')
+            ui.wait_for('Circle 5')
+            payload.write_text('not JSON')
+            ui.send('b')
+            ui.send(':edit\r')
+            ui.wait_for(':discardEdit to discard.')
+            capture(ui.screen, Path('/tmp/myr-paint-editor-error.png'))
+            payload.write_text(json.dumps({'size': '7', 'shape': 'circle'}))
+            ui.send(':edit\r')
+            wait_edits(3)
+            ui.send(':wq\r')
+            ui.wait_for('Circle 7')
+            config.write_text("pane brush {title:'editor disabled',editor:{enabled:false,mode:'suspend'}}")
+            ui.send('b')
+            ui.wait_for('editor disabled')
+            ui.send('e')
+            ui.read(0.3)
+            assert len(record.read_text().splitlines()) == 3
+        finally:
+            close(ui)
+        config.write_text("pane brush {editor:{open:'editor',mode:'suspend'}}")
+        payload.write_text(json.dumps({'size': '9', 'shape': 'circle'}))
+        ui = Session(width=110, height=32, binary=BINARY, args=('--config', str(config)), env_overrides={'EDITOR': editor})
+        try:
+            ui.send('t\t:edit\r')
+            wait_edits(4)
+            capture(ui.screen, Path('/tmp/myr-paint-editor-return.png'))
+            ui.send(':wq\r')
+            ui.wait_for('Circle 9')
+        finally:
+            close(ui)
+    print('PASS: form e/:edit, pretty JSON, invalid-draft recovery, explicit apply, user disable and direct editor entry')
+
+
 if __name__ == '__main__':
     check()
     expanded_check()
     persistence_check()
     browser_check()
     new_file_check()
+    form_editor_check()

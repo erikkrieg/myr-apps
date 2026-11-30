@@ -31,7 +31,14 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
             id,
             kind,
             minimum,
-            widget: Default::default(),
+            widget: if matches!(
+                id,
+                BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | OPEN_FILE | EXPORT_FILE
+            ) {
+                myr::form::FormSettings::layout_settings()
+            } else {
+                Default::default()
+            },
             defaults: Default::default(),
         });
     }

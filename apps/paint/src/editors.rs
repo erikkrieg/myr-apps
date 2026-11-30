@@ -3,7 +3,7 @@ use myr::{
     button::Button,
     crossterm::event::{MouseButton, MouseEventKind},
     focus::{Context, Mode, PaneId},
-    form::{Field, Form, FormSession, SelectInput, SelectOption},
+    form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption},
     keys::{Action, Binding},
     ratatui::{
         Frame,
@@ -121,9 +121,20 @@ impl Editor {
     }
 }
 impl Widget for Editor {
-    type Settings = ();
+    type Settings = FormSettings;
     type Message = Action;
-    fn configure(&mut self, _: &()) {}
+    fn configure(&mut self, settings: &FormSettings) {
+        self.session.configure(settings);
+    }
+    fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
+        self.session.take_editor_request()
+    }
+    fn editor_finished(
+        &mut self,
+        result: std::io::Result<std::process::ExitStatus>,
+    ) -> Outcome<Action> {
+        self.session.editor_finished(result)
+    }
     fn context(&self, pane: PaneId) -> Option<Context> {
         self.session.context(pane)
     }
@@ -204,9 +215,28 @@ impl ColorEditor {
     }
 }
 impl Widget for ColorEditor {
-    type Settings = ();
+    type Settings = FormSettings;
     type Message = Action;
-    fn configure(&mut self, _: &()) {}
+    fn configure(&mut self, settings: &FormSettings) {
+        self.editor.configure(settings);
+    }
+    fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
+        self.editor.take_editor_request()
+    }
+    fn editor_finished(
+        &mut self,
+        result: std::io::Result<std::process::ExitStatus>,
+    ) -> Outcome<Action> {
+        let outcome = self.editor.editor_finished(result);
+        match self.value() {
+            Ok(rgb) => {
+                self.hsv = Hsv::from_rgb(rgb);
+                self.editor.error = None;
+            }
+            Err(error) => self.editor.error = Some(error),
+        }
+        outcome
+    }
     fn context(&self, pane: PaneId) -> Option<Context> {
         self.editor.context(pane)
     }

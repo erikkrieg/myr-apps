@@ -133,6 +133,22 @@ press `s` in normal mode to apply and return to the canvas. `:w` applies while
 keeping the pane open; `:wq` applies and closes it. `Esc` leaves input mode first,
 then closes the pane without applying pending edits.
 
+Set `$EDITOR` to your terminal editor, then press `e` or run `:edit` in a form
+to edit its fields as JSON. Returning updates the draft; Apply, `:w`, or `:wq`
+still validates and applies it. Invalid JSON stays recoverable with `:edit`;
+`:discardEdit` discards the editor draft.
+
+User configuration can open a form directly in the editor:
+
+```myr
+pane brush { editor: { enabled: true, open: 'editor', mode: 'auto' } }
+```
+
+Use `open: 'form'` to keep the form first, or `enabled: false` to disable editor
+integration. `mode: 'auto'` uses an available floating multiplexer pane with a
+suspend fallback; `mode: 'suspend'` always suspends Paint. Tab to a form-opening
+button in tools or palette and use `e` / `:edit` to invoke the same entry behavior.
+
 The cursor previews the brush footprint, clipped at the canvas edges. `[` and `]`
 shrink or grow it while drawing. The eraser uses the same footprint. Even brush
 sizes extend one extra cell to the right and below the cursor anchor.

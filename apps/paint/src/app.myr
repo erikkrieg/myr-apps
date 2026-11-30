@@ -5,14 +5,14 @@ pane palette { title: 'palette', floating: { width: 32, height: 16 } }
 pane help { title: 'help', floating: { width: 92, height: 28 } }
 pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
 
-pane brush { title: 'brush', floating: { width: 48, height: 18 } }
-pane resize { title: 'resize canvas', floating: { width: 48, height: 16 } }
-pane newColor { title: 'new color', floating: { width: 84, height: 24 } }
+pane brush { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'brush', floating: { width: 48, height: 18 } }
+pane resize { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'resize canvas', floating: { width: 48, height: 16 } }
+pane newColor { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'new color', floating: { width: 84, height: 24 } }
 pane palettes { title: 'drawing palettes', floating: { width: 42, height: 12 } }
 
-pane saveFile { title: 'save document', floating: { width: 78, height: 12 } }
-pane openFile { title: 'open document', floating: { width: 60, height: 22 } }
-pane exportFile { title: 'export image', floating: { width: 78, height: 12 } }
+pane saveFile { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'save document', floating: { width: 78, height: 12 } }
+pane openFile { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'open document', floating: { width: 60, height: 22 } }
+pane exportFile { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'export image', floating: { width: 78, height: 12 } }
 pane unsaved { title: 'unsaved work', floating: { width: 62, height: 10 } }
 pane overwrite { title: 'replace file', floating: { width: 78, height: 10 } }
 

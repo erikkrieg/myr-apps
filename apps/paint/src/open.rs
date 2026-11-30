@@ -35,6 +35,7 @@ pub struct OpenBrowser {
     pub table: SelectionTable<PathBuf>,
     pub preview: Option<Canvas>,
     pub preview_error: Option<String>,
+    settings: myr::form::FormSettings,
     path_focused: bool,
     path_area: Rect,
     list_area: Rect,
@@ -47,6 +48,7 @@ impl OpenBrowser {
             table: Self::table(Vec::new()),
             preview: None,
             preview_error: None,
+            settings: Default::default(),
             path_focused: false,
             path_area: Rect::default(),
             list_area: Rect::default(),
@@ -83,6 +85,7 @@ impl OpenBrowser {
         selected: Option<&Path>,
     ) {
         self.editor = file_editor(OPEN_FILE, &directory.to_string_lossy());
+        self.editor.configure(&self.settings);
         self.directory = directory;
         self.table = Self::table(entries);
         if let Some(selected) = selected {
@@ -101,13 +104,33 @@ impl OpenBrowser {
     }
     fn edit_path(&mut self, now: Instant) {
         self.path_focused = true;
-        self.editor.event(Event::Action(Action::Insert, 1), now);
+        if self.settings.open == myr::form::FormOpen::Editor && self.settings.editor_enabled {
+            self.editor.session.open();
+        } else {
+            self.editor.event(Event::Action(Action::Insert, 1), now);
+        }
     }
 }
 impl Widget for OpenBrowser {
-    type Settings = ();
+    type Settings = myr::form::FormSettings;
     type Message = OpenMessage;
-    fn configure(&mut self, _: &()) {}
+    fn configure(&mut self, settings: &Self::Settings) {
+        self.settings = *settings;
+        self.editor.configure(settings);
+    }
+    fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
+        self.editor.take_editor_request()
+    }
+    fn editor_finished(
+        &mut self,
+        result: std::io::Result<std::process::ExitStatus>,
+    ) -> Outcome<OpenMessage> {
+        match self.editor.editor_finished(result) {
+            Outcome::Message(action) => Outcome::Message(OpenMessage::Action(action)),
+            Outcome::Handled => Outcome::Handled,
+            Outcome::Ignored => Outcome::Ignored,
+        }
+    }
     fn context(&self, pane: PaneId) -> Option<Context> {
         if self.path_focused {
             self.editor.context(pane)
