@@ -63,6 +63,7 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
             .shortcut(Shortcut::new(vec![Key::ctrl('s')])),
     );
     actions.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
+    actions.define(ActionDefinition::new(Action::Custom("new"), "New file").command("new"));
     for (id, name, label) in [
         (SAVE_FILE, "saveAs", "Save editable document as"),
         (OPEN_FILE, "openFile", "Open editable document"),

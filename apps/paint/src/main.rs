@@ -32,7 +32,7 @@ use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
 
 pub enum Message {
-    Open(PaneId),
+    Action(Action),
     Begin(Point),
     Extend(Option<Point>),
     End(Option<Point>),
@@ -384,6 +384,7 @@ impl App {
         }
         match action {
             Action::Custom("quit") => self.request_quit(),
+            Action::Custom("new") => self.request_new(),
             Action::Custom("forceQuit") => self.quit = true,
             Action::Save => self.start_save(false),
             Action::SaveClose => self.start_save(true),
@@ -411,10 +412,7 @@ impl App {
     }
     fn message(&mut self, message: Message) {
         match message {
-            Message::Open(id) => {
-                self.files.cancel();
-                self.focus_pane(id);
-            }
+            Message::Action(action) => self.action(action),
             Message::Begin(point) => self.canvas.begin_brush(point, self.paint(), self.ink.brush),
             Message::Extend(point) => self.canvas.extend(point),
             Message::End(point) => {
@@ -826,7 +824,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--config" => config = Some(args.next().ok_or("--config requires a path")?.into()),
             "--help" | "-h" => {
                 println!(
-                    "myr-paint [DOCUMENT.myrpaint] [--demo] [--documents-dir PATH] [--config PATH | --no-config]\n\nDrag to draw; hjkl moves; HJKL paints while moving; d pencil; e eraser; u undo; Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\nCtrl-s / :w saves an editable .myrpaint document; :openFile loads one; :export writes PNG/JPEG/SVG.\nDefault documents: Pictures/Myr Paint in your user folders. Relative file-pane paths use that folder or the current document folder.\nq asks about unsaved work; :q! discards and exits."
+                    "myr-paint [DOCUMENT.myrpaint] [--demo] [--documents-dir PATH] [--config PATH | --no-config]\n\nDrag to draw; hjkl moves; HJKL paints while moving; d pencil; e eraser; u undo; Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\n:new starts a blank drawing; Ctrl-s / :w saves an editable .myrpaint document; :openFile loads one; :export writes PNG/JPEG/SVG.\nDefault documents: Pictures/Myr Paint in your user folders. Relative file-pane paths use that folder or the current document folder.\nq asks about unsaved work; :q! discards and exits."
                 );
                 return Ok(());
             }

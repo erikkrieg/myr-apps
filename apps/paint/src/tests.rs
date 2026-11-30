@@ -655,53 +655,61 @@ fn brush_cursor_outlines_rows_without_obscuring_pixels() {
             ],
         ),
     ] {
-        let mut canvas = Canvas::new(5, 5);
-        canvas.begin((2, 2), Some([238, 100, 100]));
-        canvas.finish();
-        let mut ink = Ink::new();
-        ink.brush = Brush::new(size, shape).unwrap();
-        let mut state = CanvasView {
-            cursor,
-            ..Default::default()
-        };
-        let mut terminal = Terminal::new(TestBackend::new(20, 8)).unwrap();
-        let mut render = |focused| {
-            terminal
-                .draw(|f| {
-                    let area = f.area();
-                    CanvasWidget {
-                        canvas: &canvas,
-                        state: &mut state,
-                        ink: &ink,
-                    }
-                    .render(
-                        f,
-                        myr::widget::View {
-                            area,
-                            outer: area,
-                            focused,
-                            bordered: false,
-                            theme: Theme::new(true),
-                        },
-                    );
-                })
-                .unwrap();
-            (state.area, terminal.backend().buffer().clone())
-        };
-        let (grid, buffer) = render(true);
-        for (row, expected) in expected.iter().enumerate() {
-            let actual: String = (0..10)
-                .map(|col| buffer[(grid.x + col, grid.y + row as u16)].symbol())
-                .collect();
-            assert_eq!(&actual, expected, "{size} {shape:?} row {row}");
+        for tool in [Tool::Pencil, Tool::Eraser] {
+            let mut canvas = Canvas::new(5, 5);
+            canvas.begin((2, 2), Some([238, 100, 100]));
+            canvas.finish();
+            let mut ink = Ink::new();
+            ink.brush = Brush::new(size, shape).unwrap();
+            ink.tool = tool;
+            let mut state = CanvasView {
+                cursor,
+                ..Default::default()
+            };
+            let mut terminal = Terminal::new(TestBackend::new(20, 8)).unwrap();
+            let mut render = |focused| {
+                terminal
+                    .draw(|f| {
+                        let area = f.area();
+                        CanvasWidget {
+                            canvas: &canvas,
+                            state: &mut state,
+                            ink: &ink,
+                        }
+                        .render(
+                            f,
+                            myr::widget::View {
+                                area,
+                                outer: area,
+                                focused,
+                                bordered: false,
+                                theme: Theme::new(true),
+                            },
+                        );
+                    })
+                    .unwrap();
+                (state.area, terminal.backend().buffer().clone())
+            };
+            let (grid, buffer) = render(true);
+            for (row, expected) in expected.iter().enumerate() {
+                let actual: String = (0..10)
+                    .map(|col| buffer[(grid.x + col, grid.y + row as u16)].symbol())
+                    .collect();
+                let expected = if tool == Tool::Eraser {
+                    expected.replace('[', "{").replace(']', "}")
+                } else {
+                    expected.to_string()
+                };
+                assert_eq!(actual, expected, "{tool:?} {size} {shape:?} row {row}");
+            }
+            assert_eq!(
+                buffer[(grid.x + 4, grid.y + 2)].bg,
+                myr::ratatui::style::Color::Rgb(238, 100, 100)
+            );
+            let (_, buffer) = render(false);
+            assert_eq!(buffer[(grid.x + 4, grid.y + 2)].symbol(), " ");
+            assert_eq!(canvas.painted(), 1);
         }
-        assert_eq!(
-            buffer[(grid.x + 4, grid.y + 2)].bg,
-            myr::ratatui::style::Color::Rgb(238, 100, 100)
-        );
-        let (_, buffer) = render(false);
-        assert_eq!(buffer[(grid.x + 4, grid.y + 2)].symbol(), " ");
-        assert_eq!(canvas.painted(), 1);
     }
 }
 
@@ -904,4 +912,148 @@ fn document_browsing_respects_screen_overrides_without_required_pane_ids() {
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.screen.name(), "paint");
     assert_eq!(app.active(), TOOLS);
+}
+
+#[test]
+fn new_file_resets_a_clean_document_without_touching_the_saved_file() {
+    let mut app = app();
+    let path = app._folder.path().join("existing.myrpaint");
+    let original = myr_paint::document::Document::capture(&Canvas::new(2, 3), &[[1, 2, 3]]);
+    original.save(&path, false).unwrap();
+    app.load_document(path.clone()).unwrap();
+    app.ink.tool = Tool::Eraser;
+    command(&mut app, "new");
+    assert_eq!(app.active(), CANVAS);
+    assert_eq!((app.canvas.width(), app.canvas.height()), (48, 24));
+    assert_eq!(app.canvas.painted(), 0);
+    assert_eq!(app.canvas.undo_count(), 0);
+    assert_eq!(app.canvas.redo_count(), 0);
+    assert_eq!(app.widgets.canvas.cursor, (0, 0));
+    assert_eq!(app.ink.tool, Tool::Pencil);
+    assert!(app.ink.custom.is_empty());
+    assert!(app.files.path.is_none());
+    assert!(!app.files.dirty(&app.canvas, &app.ink));
+    let (saved, colors) = myr_paint::document::Document::load(&path)
+        .unwrap()
+        .restore();
+    assert!(original.matches(&saved, &colors));
+    command(&mut app, "saveAs");
+    assert_eq!(
+        app.widgets.save.value(files::PATH),
+        app.files
+            .directory
+            .join("untitled.myrpaint")
+            .to_string_lossy()
+    );
+    assert!(!app.quit);
+}
+
+#[test]
+fn new_file_tool_and_help_share_the_guarded_command() {
+    let mut app = app();
+    keys(&mut app, "3L");
+    let original = myr_paint::document::Document::capture(&app.canvas, &app.ink.custom);
+    keys(&mut app, "?");
+    keys(&mut app, "/new");
+    key(&mut app, KeyCode::Enter);
+    assert!(draw(&mut app, 140, 36).contains("New file"));
+    key(&mut app, KeyCode::Esc);
+    keys(&mut app, "t");
+    draw(&mut app, 140, 36);
+    let area = app
+        .widgets
+        .tools
+        .buttons
+        .iter()
+        .find(|(label, _, _)| *label == "new file")
+        .unwrap()
+        .2;
+    mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        area.x + 2,
+        area.y,
+    );
+    mouse(
+        &mut app,
+        MouseEventKind::Up(MouseButton::Left),
+        area.x + 2,
+        area.y,
+    );
+    assert_eq!(app.active(), UNSAVED);
+    key(&mut app, KeyCode::Esc);
+    assert!(original.matches(&app.canvas, &app.ink.custom));
+    assert_eq!(app.canvas.undo_count(), 1);
+    command(&mut app, "new");
+    draw(&mut app, 140, 36);
+    keys(&mut app, "jj");
+    key(&mut app, KeyCode::Enter);
+    assert!(original.matches(&app.canvas, &app.ink.custom));
+    command(&mut app, "new");
+    draw(&mut app, 140, 36);
+    keys(&mut app, "j");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), CANVAS);
+    assert_eq!(app.canvas.painted(), 0);
+    assert_eq!(app.canvas.undo_count(), 0);
+    assert!(!app.files.dirty(&app.canvas, &app.ink));
+    assert!(!app.quit);
+}
+
+#[test]
+fn new_file_waits_for_save_success_and_keeps_saved_content() {
+    let mut app = app();
+    keys(&mut app, "3L");
+    let original = myr_paint::document::Document::capture(&app.canvas, &app.ink.custom);
+    command(&mut app, "new");
+    draw(&mut app, 140, 36);
+    key(&mut app, KeyCode::Enter);
+    let bad = app._folder.path().join("missing/drawing.myrpaint");
+    submit_path(&mut app, &bad);
+    assert_eq!(app.active(), SAVE_FILE);
+    assert!(app.widgets.save.error.is_some());
+    assert!(original.matches(&app.canvas, &app.ink.custom));
+    let path = app._folder.path().join("drawing.myrpaint");
+    submit_path(&mut app, &path);
+    assert_eq!(app.active(), CANVAS);
+    assert_eq!(app.canvas.painted(), 0);
+    assert!(app.files.path.is_none());
+    let (saved, custom) = myr_paint::document::Document::load(&path)
+        .unwrap()
+        .restore();
+    assert!(original.matches(&saved, &custom));
+    app.load_document(path.clone()).unwrap();
+    keys(&mut app, "5L");
+    command(&mut app, "new");
+    draw(&mut app, 140, 36);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), CANVAS);
+    assert_eq!(app.canvas.painted(), 0);
+    assert_eq!(
+        myr_paint::document::Document::load(&path)
+            .unwrap()
+            .restore()
+            .0
+            .painted(),
+        5
+    );
+    assert!(!app.quit);
+}
+
+#[test]
+fn cancelling_save_for_new_file_does_not_leave_a_pending_reset() {
+    let mut app = app();
+    keys(&mut app, "L");
+    command(&mut app, "new");
+    draw(&mut app, 140, 36);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), SAVE_FILE);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.canvas.painted(), 1);
+    command(&mut app, "saveAs");
+    let path = app._folder.path().join("kept.myrpaint");
+    submit_path(&mut app, &path);
+    assert_eq!(app.files.path, Some(path));
+    assert_eq!(app.canvas.painted(), 1);
+    assert!(!app.files.dirty(&app.canvas, &app.ink));
 }

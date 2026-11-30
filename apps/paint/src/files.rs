@@ -28,6 +28,7 @@ pub const PATH: PaneId = PaneId("path");
 #[derive(Clone)]
 pub enum Intent {
     Quit,
+    New,
     Open(PathBuf),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -220,6 +221,10 @@ impl App {
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         let document =
             Document::load(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+        self.replace_document(document, Some(path));
+        Ok(())
+    }
+    fn replace_document(&mut self, document: Document, path: Option<PathBuf>) {
         let (canvas, custom) = document.restore();
         self.canvas = canvas;
         self.ink = Ink::new();
@@ -229,7 +234,7 @@ impl App {
                 self.ink.colors.push((color::hex(*rgb), *rgb));
             }
         }
-        self.files.path = Some(path);
+        self.files.path = path;
         self.files.saved = Some(document);
         self.files.notice = None;
         self.widgets.canvas = Default::default();
@@ -237,16 +242,21 @@ impl App {
         self.widgets.presets = Choices::presets();
         self.refresh_palette();
         self.files.cancel();
-        Ok(())
     }
     pub fn request_quit(&mut self) {
+        self.request_transition(Intent::Quit);
+    }
+    pub fn request_new(&mut self) {
+        self.request_transition(Intent::New);
+    }
+    fn request_transition(&mut self, intent: Intent) {
         self.canvas.finish();
         if self.files.dirty(&self.canvas, &self.ink) {
-            self.files.pending = Some(Intent::Quit);
+            self.files.pending = Some(intent);
             self.widgets.unsaved = Prompt::unsaved();
             self.focus_pane(UNSAVED);
         } else {
-            self.quit = true;
+            self.continue_with(intent);
         }
     }
     pub fn start_save(&mut self, quit: bool) {
@@ -419,13 +429,7 @@ impl App {
             self.file_error(OPEN_FILE, format!("Cannot open {}: {e}", path.display()));
             return;
         }
-        if self.files.dirty(&self.canvas, &self.ink) {
-            self.files.pending = Some(Intent::Open(path));
-            self.widgets.unsaved = Prompt::unsaved();
-            self.focus_pane(UNSAVED);
-        } else {
-            self.continue_with(Intent::Open(path));
-        }
+        self.request_transition(Intent::Open(path));
     }
     fn file_error(&mut self, id: PaneId, error: String) {
         match id {
@@ -536,6 +540,11 @@ impl App {
     fn continue_with(&mut self, intent: Intent) {
         match intent {
             Intent::Quit => self.quit = true,
+            Intent::New => {
+                let document = Document::capture(&Canvas::new(48, 24), &[]);
+                self.replace_document(document, None);
+                self.focus_pane(CANVAS);
+            }
             Intent::Open(path) => match self.load_document(path.clone()) {
                 Ok(()) => self.focus_pane(CANVAS),
                 Err(error) => {

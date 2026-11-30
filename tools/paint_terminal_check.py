@@ -28,7 +28,7 @@ def mouse(ui, code, x, y, release=False):
 
 
 def cursor(ui):
-    row = next(y for y, line in enumerate(ui.screen.display) if '[]' in line)
+    row = next(y for y, line in enumerate(ui.screen.display) if '[]' in line and 'Pencil' not in line)
     return ui.screen.display[row].index('[]'), row
 
 
@@ -311,8 +311,64 @@ def browser_check():
     print('PASS: saved-folder listing, main-canvas hover preview, name filtering, narrow layout, corrupt files and guarded open')
 
 
+def new_file_check():
+    import json
+    ui = Session(width=140, height=36, binary=BINARY, args=('--no-config',))
+    try:
+        ui.send(']]4l3j ')
+        ui.wait_for('9 painted · undo 1')
+        ui.wait_for('[    ]')
+        capture(ui.screen, Path('/tmp/myr-paint-pencil-cursor.png'))
+        ui.send('e')
+        ui.wait_for('{    }')
+        capture(ui.screen, Path('/tmp/myr-paint-eraser-cursor.png'))
+        ui.resize(48, 24)
+        ui.wait_for('{    }')
+        capture(ui.screen, Path('/tmp/myr-paint-eraser-narrow.png'))
+        ui.send(':new\r')
+        ui.wait_for('Save work')
+        ui.send('\x1b')
+        ui.wait_for('9 painted · undo 1')
+        ui.resize(140, 36)
+        ui.send(':new\r\r')
+        ui.wait_for('save document')
+        ui.send('i\x15before-new\rs')
+        ui.wait_for('myr paint · untitled')
+        ui.wait_for('0 painted · undo 0')
+        saved = json.loads((Path(ui.documents.name) / 'before-new.myrpaint').read_text())
+        assert sum(pixel is not None for pixel in saved['pixels']) == 9
+        ui.send('Lt')
+        ui.wait_for('new file')
+        row = next(y for y, line in enumerate(ui.screen.display) if '[ new file ]' in line)
+        column = ui.screen.display[row].index('[ new file ]') + 2
+        mouse(ui, 0, column, row)
+        mouse(ui, 0, column, row, release=True)
+        ui.wait_for('Save work')
+        ui.send('j\r')
+        ui.wait_for('0 painted · undo 0')
+        ui.send('?/new\r')
+        ui.wait_for('New file')
+        capture(ui.screen, Path('/tmp/myr-paint-new-help.png'))
+        ui.send('\x1b')
+        ui.send('q')
+        ui.process.wait(timeout=4)
+    finally:
+        close(ui)
+    mono = Session(width=100, height=30, binary=BINARY, args=('--no-config',), env_overrides={'NO_COLOR': '1'})
+    try:
+        mono.send(']]4l3j')
+        mono.wait_for('[····]')
+        mono.send('e')
+        mono.wait_for('{····}')
+        capture(mono.screen, Path('/tmp/myr-paint-eraser-monochrome.png'))
+    finally:
+        close(mono)
+    print('PASS: New file save/cancel/discard, tools button, help discovery and distinct wide/narrow/monochrome cursor outlines')
+
+
 if __name__ == '__main__':
     check()
     expanded_check()
     persistence_check()
     browser_check()
+    new_file_check()

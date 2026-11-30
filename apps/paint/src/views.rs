@@ -16,7 +16,7 @@ use myr::{
     theme::Role,
     widget::{Event, Outcome, View},
 };
-use myr_paint::{Canvas, Point, Rgb};
+use myr_paint::{Canvas, Point, Rgb, Tool};
 use std::time::Instant;
 
 pub const CANVAS: PaneId = PaneId("canvas");
@@ -275,6 +275,10 @@ impl Widget for CanvasWidget<'_> {
             .footprint(self.state.cursor, self.canvas.width(), self.canvas.height())
             .into_iter()
             .collect();
+        let (left_edge, right_edge) = match self.ink.tool {
+            Tool::Pencil => ("[", "]"),
+            Tool::Eraser => ("{", "}"),
+        };
         for row in 0..rows {
             for col in 0..cols {
                 let point = (self.state.left + col, self.state.top + row);
@@ -309,10 +313,10 @@ impl Widget for CanvasWidget<'_> {
                 frame.render_widget(Paragraph::new(text).style(style), cell);
                 if view.focused && footprint.contains(&point) {
                     if point.0 == 0 || !footprint.contains(&(point.0 - 1, point.1)) {
-                        frame.buffer_mut()[(cell.x, cell.y)].set_symbol("[");
+                        frame.buffer_mut()[(cell.x, cell.y)].set_symbol(left_edge);
                     }
                     if !footprint.contains(&(point.0 + 1, point.1)) {
-                        frame.buffer_mut()[(cell.x + 1, cell.y)].set_symbol("]");
+                        frame.buffer_mut()[(cell.x + 1, cell.y)].set_symbol(right_edge);
                     }
                 }
             }
@@ -343,13 +347,13 @@ fn binding(pane: PaneId, key: Key, name: &'static str, label: &'static str) -> B
 
 pub enum Choice {
     Selected(usize),
-    Open(PaneId),
+    Action(Action),
 }
 impl Choice {
     pub fn message(self, selected: fn(usize) -> Message) -> Message {
         match self {
             Self::Selected(index) => selected(index),
-            Self::Open(id) => Message::Open(id),
+            Self::Action(action) => Message::Action(action),
         }
     }
 }
@@ -357,7 +361,7 @@ impl Choice {
 pub struct Choices {
     pub table: TableWidget<usize>,
     hint: &'static str,
-    pub buttons: Vec<(&'static str, PaneId, Rect)>,
+    pub buttons: Vec<(&'static str, Action, Rect)>,
 }
 impl Choices {
     pub fn new(lines: Vec<Line<'static>>, hint: &'static str) -> Self {
@@ -388,12 +392,13 @@ impl Choices {
         }
     }
     pub fn tools() -> Self {
-        Self::new(vec!["Pencil  d".into(), "Eraser  e".into()], "").with_buttons(&[
-            ("b brush", BRUSH),
-            ("r resize", RESIZE),
-            ("o open", OPEN_FILE),
-            ("save", SAVE_FILE),
-            ("export", EXPORT_FILE),
+        Self::new(vec!["Pencil []  d".into(), "Eraser {}  e".into()], "").with_buttons(&[
+            ("b brush", Action::FocusPane(BRUSH)),
+            ("r resize", Action::FocusPane(RESIZE)),
+            ("new file", Action::Custom("new")),
+            ("o open", Action::FocusPane(OPEN_FILE)),
+            ("save", Action::FocusPane(SAVE_FILE)),
+            ("export", Action::FocusPane(EXPORT_FILE)),
         ])
     }
     pub fn palette(colors: &[(String, Rgb)]) -> Self {
@@ -410,17 +415,21 @@ impl Choices {
             "n new color · :palette",
         );
         choices.buttons = vec![
-            ("n new color", COLOR_PICKER, Rect::default()),
-            ("s palettes", PRESETS, Rect::default()),
+            (
+                "n new color",
+                Action::FocusPane(COLOR_PICKER),
+                Rect::default(),
+            ),
+            ("s palettes", Action::FocusPane(PRESETS), Rect::default()),
         ];
         choices
     }
 }
 impl Choices {
-    fn with_buttons(mut self, buttons: &[(&'static str, PaneId)]) -> Self {
+    fn with_buttons(mut self, buttons: &[(&'static str, Action)]) -> Self {
         self.buttons = buttons
             .iter()
-            .map(|(label, id)| (*label, *id, Rect::default()))
+            .map(|(label, action)| (*label, *action, Rect::default()))
             .collect();
         self
     }
@@ -487,12 +496,12 @@ impl Widget for Choices {
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Choice> {
         if let Event::Mouse(mouse) = &event
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && let Some((_, id, _)) = self
+            && let Some((_, action, _)) = self
                 .buttons
                 .iter()
                 .find(|(_, _, rect)| rect.contains(Position::new(mouse.column, mouse.row)))
         {
-            return Outcome::Message(Choice::Open(*id));
+            return Outcome::Message(Choice::Action(*action));
         }
         let before = self.table.session.picker.rows.current().copied();
         let clicked = matches!(&event,Event::Mouse(m) if m.kind==MouseEventKind::Down(MouseButton::Left) && self.table.session.picker.rows.row_at(Position::new(m.column,m.row)).is_some());
