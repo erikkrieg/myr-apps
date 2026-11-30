@@ -11,7 +11,9 @@ use myr::{
         style::{Color, Style},
         widgets::{Paragraph, Wrap},
     },
-    table::{Column, Table, TableOptions, TableSession, TableWidget},
+    table::{
+        Column, SelectionEvent, SelectionTable, Table, TableOptions, TableSession, TableWidget,
+    },
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -30,7 +32,7 @@ pub enum OpenMessage {
 pub struct OpenBrowser {
     pub editor: Editor,
     pub directory: PathBuf,
-    pub table: TableWidget<PathBuf>,
+    pub table: SelectionTable<PathBuf>,
     pub preview: Option<Canvas>,
     pub preview_error: Option<String>,
     path_focused: bool,
@@ -50,7 +52,7 @@ impl OpenBrowser {
             list_area: Rect::default(),
         }
     }
-    fn table(entries: Vec<(PathBuf, String)>) -> TableWidget<PathBuf> {
+    fn table(entries: Vec<(PathBuf, String)>) -> SelectionTable<PathBuf> {
         let picker = Picker::new(
             entries
                 .iter()
@@ -72,7 +74,7 @@ impl OpenBrowser {
             activate: true,
             ..Default::default()
         });
-        table
+        table.with_selection_events().with_hover_selection(true)
     }
     pub fn show_directory(
         &mut self,
@@ -190,24 +192,6 @@ impl Widget for OpenBrowser {
                     self.path_focused = false;
                 }
             }
-            if !self.path_focused
-                && self.table.session.mode() == Mode::Normal
-                && matches!(
-                    mouse.kind,
-                    MouseEventKind::Moved | MouseEventKind::Down(MouseButton::Left)
-                )
-                && let Some(path) = self.table.session.picker.rows.row_at(position).cloned()
-            {
-                if self.selected().as_ref() != Some(&path) {
-                    self.table.session.picker.rows.select(&path);
-                    return Outcome::Message(OpenMessage::Preview(Some(path)));
-                }
-                return if mouse.kind == MouseEventKind::Moved {
-                    Outcome::Ignored
-                } else {
-                    Outcome::Handled
-                };
-            }
         }
         if self.path_focused {
             return match self.editor.event(event, now) {
@@ -216,15 +200,15 @@ impl Widget for OpenBrowser {
                 Outcome::Ignored => Outcome::Ignored,
             };
         }
-        let before = self.selected();
-        let outcome = self.table.event(event, now);
-        match outcome {
-            Outcome::Message(path) => Outcome::Message(OpenMessage::Visit(path)),
-            _ if before != self.selected() => {
-                Outcome::Message(OpenMessage::Preview(self.selected()))
+        match self.table.event(event, now) {
+            Outcome::Message(SelectionEvent::Activated(path)) => {
+                Outcome::Message(OpenMessage::Visit(path))
+            }
+            Outcome::Message(SelectionEvent::Changed(path)) => {
+                Outcome::Message(OpenMessage::Preview(path))
             }
             Outcome::Handled => Outcome::Handled,
-            _ => Outcome::Ignored,
+            Outcome::Ignored => Outcome::Ignored,
         }
     }
     fn render(&mut self, frame: &mut Frame, view: View) {

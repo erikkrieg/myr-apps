@@ -12,7 +12,9 @@ use myr::{
         text::{Line, Span},
         widgets::Paragraph,
     },
-    table::{Column, Table, TableOptions, TableSession, TableWidget},
+    table::{
+        Column, SelectionEvent, SelectionTable, Table, TableOptions, TableSession, TableWidget,
+    },
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -359,7 +361,7 @@ impl Choice {
 }
 
 pub struct Choices {
-    pub table: TableWidget<usize>,
+    pub table: SelectionTable<usize>,
     hint: &'static str,
     pub buttons: Vec<(&'static str, Action, Rect)>,
 }
@@ -386,7 +388,7 @@ impl Choices {
             ..Default::default()
         });
         Self {
-            table,
+            table: table.with_selection_events().with_click_activation(true),
             hint,
             buttons: Vec::new(),
         }
@@ -503,20 +505,12 @@ impl Widget for Choices {
         {
             return Outcome::Message(Choice::Action(*action));
         }
-        let before = self.table.session.picker.rows.current().copied();
-        let clicked = matches!(&event,Event::Mouse(m) if m.kind==MouseEventKind::Down(MouseButton::Left) && self.table.session.picker.rows.row_at(Position::new(m.column,m.row)).is_some());
-        let result = self.table.event(event, now);
-        let after = self.table.session.picker.rows.current().copied();
-        if (clicked || before != after)
-            && let Some(id) = after
-        {
-            Outcome::Message(Choice::Selected(id))
-        } else {
-            match result {
-                Outcome::Message(id) => Outcome::Message(Choice::Selected(id)),
-                Outcome::Handled => Outcome::Handled,
-                Outcome::Ignored => Outcome::Ignored,
+        match self.table.event(event, now) {
+            Outcome::Message(SelectionEvent::Changed(Some(id)) | SelectionEvent::Activated(id)) => {
+                Outcome::Message(Choice::Selected(id))
             }
+            Outcome::Message(SelectionEvent::Changed(None)) | Outcome::Handled => Outcome::Handled,
+            Outcome::Ignored => Outcome::Ignored,
         }
     }
 }
