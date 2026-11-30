@@ -347,3 +347,59 @@ fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
         selected
     );
 }
+
+#[test]
+fn configured_pane_chooser_changes_focus_without_creating_a_directory_visit() {
+    let demo = fs::demo().unwrap();
+    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    settle(&mut app);
+    let doc = layout::parse(
+        "test.myr",
+        "pane panes {title:'switch pane'} screen browser [files panes]",
+    )
+    .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    app.terminal_size = Size::new(100, 32);
+    let visit = app.router.current_id();
+    let selected = app
+        .router
+        .current()
+        .state
+        .files
+        .session
+        .picker
+        .rows
+        .current()
+        .cloned();
+    app.action(Action::Custom("panes"));
+    terminal::dispatch(&mut app, Event::Key(KeyCode::Char('/').into()));
+    terminal::dispatch(&mut app, Event::Paste("bookmarks".into()));
+    assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
+    assert!(app.host.floating().is_none());
+    terminal::dispatch(&mut app, Event::Key(KeyCode::Enter.into()));
+    terminal::dispatch(&mut app, Event::Key(KeyCode::Enter.into()));
+    assert_eq!(app.active(), BOOKMARKS);
+    assert_eq!(app.host.floating(), Some(BOOKMARKS));
+    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(
+        app.router
+            .current()
+            .state
+            .files
+            .session
+            .picker
+            .rows
+            .current()
+            .cloned(),
+        selected
+    );
+    app.action(Action::Custom("panes"));
+    terminal::dispatch(&mut app, Event::Key(KeyCode::Esc.into()));
+    assert_eq!(app.active(), BOOKMARKS);
+}

@@ -345,7 +345,7 @@ fn pane_chooser_uses_widget_filter_and_selection() {
     app.action(Action::Custom("panes"));
     key(&mut app, KeyCode::Char('/'));
     key(&mut app, KeyCode::Esc);
-    assert!(matches!(app.overlay, Some(Overlay::Panes(_))));
+    assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
     key(&mut app, KeyCode::Esc);
     assert!(app.overlay.is_none());
 }
@@ -862,4 +862,23 @@ fn utility_help_keeps_its_origin_through_commands_and_returns_from_fixed_placeme
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), NETWORK);
     assert!(app.access.floating().is_none());
+}
+
+#[test]
+fn app_error_overlay_keeps_input_precedence_over_a_framework_pane() {
+    let mut app = App::new(true, None, false).unwrap();
+    render(&mut app, 120, 40);
+    app.action(Action::Custom("panes"));
+    key(&mut app, KeyCode::Char('/'));
+    app.action(Action::Custom("errors"));
+    key(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+    assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
+    assert_eq!(app.context().mode, Mode::Filter);
+    app.action(Action::Custom("errors"));
+    terminal::dispatch(
+        &mut app,
+        Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+    );
+    assert!(app.quit);
 }

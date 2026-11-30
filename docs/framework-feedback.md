@@ -19,7 +19,8 @@ This is an independent consumer exercise: one screen with CPU, memory, disk, and
 
 | Earlier app wiring | Shared interface now used |
 | --- | --- |
-| Keyboard, paste and mouse adapters for the pane chooser | `ChoiceDialog` implements `Widget`; the app handles the selected pane ID. |
+| Chooser overlay, input adapters, placement and accepted focus | `ConfigSession` owns the registered `panes` pane; the app uses its ordinary pane draw/input path. |
+| Framework-picker bindings missing from contextual help | `ConfigSession::active_input` composes the actual framework widget with the host dispatcher; `Application::action` receives unconsumed app intent. |
 | Dummy route and empty screen catalog for commands | `CommandDialog::from_commands` provides a command-only widget. Routed apps can still supply destination completion. |
 | Separate shortcut, command and help definitions | `ActionCatalog` combines app actions with the active widget bindings. Config editing retains its pane/screen/application scopes. |
 | Hard-coded command overlay and duplicated pane keys | Commands use `spec`/`draw` and `.myr` placement. `PaneSet` supplies keys and title mnemonics; help labels follow configured titles. |

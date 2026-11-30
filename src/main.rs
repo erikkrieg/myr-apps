@@ -14,9 +14,7 @@ use myr::ratatui::{
     widgets::{Paragraph, Wrap},
 };
 use myr::{
-    Widget,
     actions::ActionCatalog,
-    choice::{ChoiceDialog, ChoiceResult},
     focus::{Context, Focus, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
@@ -34,7 +32,6 @@ use std::{
 use views::*;
 
 enum Overlay {
-    Panes(Box<ChoiceDialog<PaneId>>),
     Error,
 }
 enum WidgetMessage {
@@ -235,13 +232,6 @@ impl App {
             Action::FocusPane(id) => self.focus_pane(id),
             Action::Help => self.focus_pane(HELP),
             Action::Commands => self.focus_pane(COMMANDS),
-            Action::Custom("panes") => {
-                self.overlay = Some(Overlay::Panes(Box::new(pane::pane_chooser(
-                    &self.screen,
-                    self.terminal_size,
-                    self.configuration.session().theme(),
-                ))))
-            }
             Action::Custom("errors") => self.overlay = Some(Overlay::Error),
             Action::Custom("reloadConfig") => {
                 self.configuration.request_reload();
@@ -366,14 +356,6 @@ impl App {
                     self.overlay = None;
                 }
             }
-            Overlay::Panes(dialog) => match dialog.event(event, Instant::now()).message() {
-                Some(ChoiceResult::Accept(id)) => {
-                    self.overlay = None;
-                    self.focus_pane(id);
-                }
-                Some(ChoiceResult::Close) => self.overlay = None,
-                _ => (),
-            },
         }
         true
     }
@@ -381,6 +363,9 @@ impl App {
 
 impl Application for App {
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
+        if self.overlay.is_some() {
+            return None;
+        }
         Some(ConfigView {
             session: self.configuration.session_mut(),
             screen: &self.screen,
@@ -506,9 +491,6 @@ impl Application for App {
                 },
             );
             match overlay {
-                Overlay::Panes(dialog) => {
-                    dialog.render(frame, rect, self.configuration.session().theme())
-                }
                 Overlay::Error => {
                     let inner = Pane::new("errors").focused(true).render(
                         frame,

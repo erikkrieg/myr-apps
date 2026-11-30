@@ -14,16 +14,14 @@ use myr::ratatui::{
     widgets::Paragraph,
 };
 use myr::{
-    Widget,
     actions::ActionCatalog,
-    choice::{ChoiceDialog, ChoiceResult},
     crossterm::event::{Event, KeyEventKind},
     focus::{Context, Focus, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
     layout::{self, ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
     loading::LoadStatus,
-    pane::{self, Pane, PaneHost, Placement, Presentation},
+    pane::{self, Pane, PaneHost, Presentation},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
     terminal::{self, Application},
@@ -48,7 +46,6 @@ struct App {
     bookmark_table: TableWidget<PathBuf>,
     bookmark_path: Option<PathBuf>,
     utilities: UtilityPanes,
-    chooser: Option<ChoiceDialog<PaneId>>,
     terminal_size: Size,
     file_editor: Option<myr::editor::Request>,
     editing_file: bool,
@@ -112,7 +109,6 @@ impl App {
             bookmarks,
             bookmark_path,
             utilities: UtilityPanes::new(HELP, COMMANDS, FILES, theme)?,
-            chooser: None,
             terminal_size: Size::default(),
             file_editor: None,
             editing_file: false,
@@ -356,13 +352,6 @@ impl App {
             }
             Action::Custom("bookmark") => self.toggle_bookmark(),
             Action::Custom("editFile") => self.edit_file(),
-            Action::Custom("panes") => {
-                self.chooser = Some(pane::pane_chooser(
-                    &self.screen,
-                    self.terminal_size,
-                    self.configuration.session().theme(),
-                ))
-            }
             Action::Custom(command)
                 if command == "discardConfig" || command.starts_with("edit") =>
             {
@@ -448,7 +437,7 @@ impl App {
             return;
         };
         let theme = self.configuration.session().theme();
-        let focused = self.active() == id && self.chooser.is_none();
+        let focused = self.active() == id;
         let presentation = Presentation {
             area,
             screen: frame.area(),
@@ -614,27 +603,8 @@ impl Application for App {
             self.theme().line(format!("{mode}{flags}"), Role::Muted)
         };
         frame.render_widget(Paragraph::new(status), rows[2]);
-        if let Some(chooser) = &mut self.chooser {
-            let rect = pane::clear_overlay(
-                frame,
-                area,
-                Placement::Center {
-                    width: 70,
-                    height: 20,
-                },
-            );
-            chooser.render(frame, rect, self.configuration.session().theme());
-        }
     }
     fn event(&mut self, event: Event) -> bool {
-        if self.chooser.is_some()
-            && matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release
-            && key.code == myr::crossterm::event::KeyCode::Char('c')
-            && key.modifiers.contains(myr::crossterm::event::KeyModifiers::CONTROL))
-        {
-            self.quit = true;
-            return true;
-        }
         let event = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
             Event::Paste(text) => WidgetEvent::Paste(text),
@@ -642,17 +612,6 @@ impl Application for App {
             Event::Resize(_, _) => return true,
             _ => return false,
         };
-        if let Some(chooser) = &mut self.chooser {
-            match chooser.event(event, Instant::now()).message() {
-                Some(ChoiceResult::Accept(id)) => {
-                    self.chooser = None;
-                    self.focus_pane(id);
-                }
-                Some(ChoiceResult::Close) => self.chooser = None,
-                _ => (),
-            }
-            return true;
-        }
         self.widget_event(event)
     }
     fn tick(&mut self, _: Instant) -> bool {
@@ -677,7 +636,7 @@ impl Application for App {
             }
         }
         self.sync_preview();
-        let ready = !self.context().mode.is_text() && self.chooser.is_none();
+        let ready = !self.context().mode.is_text();
         if let Some(result) = self.configuration.poll(ready) {
             self.error = result
                 .map_err(|e| e.to_string())

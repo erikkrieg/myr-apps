@@ -110,7 +110,6 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
         Command::new("cd", "Open directory path", Action::Custom("cd")).with_arguments(),
     ));
     result.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
-    result.define(myr::pane::panes_action());
     for mut binding in PANES.bindings() {
         if let Action::FocusPane(id) = binding.action {
             binding.label = format!(

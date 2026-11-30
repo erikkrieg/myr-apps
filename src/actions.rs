@@ -3,7 +3,7 @@ use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
     keys::{Action, DefaultBindings, Key, Keymap},
-    layout, pane,
+    layout,
 };
 
 pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
@@ -19,7 +19,6 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
             .command("pause")
             .shortcut(Shortcut::new(vec![Key::char(' ')])),
     );
-    catalog.define(pane::panes_action());
     catalog.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
     catalog.define(
         ActionDefinition::new(Action::Custom("errors"), "Inspect the last error").command("errors"),
