@@ -1,0 +1,203 @@
+use super::*;
+use myr::{
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent},
+    focus::Mode,
+    layout,
+    ratatui::{Terminal, backend::TestBackend},
+};
+fn draw(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| terminal::draw(app, frame)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect()
+}
+fn key(app: &mut App, code: KeyCode) {
+    terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+}
+fn app() -> App {
+    App::new(Difficulty::Beginner, 42, None).unwrap()
+}
+#[test]
+fn keyboard_mouse_and_commands_act_on_the_same_board() {
+    let mut app = app();
+    draw(&mut app, 100, 30);
+    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.widgets.board.cursor, 10);
+    key(&mut app, KeyCode::Char('f'));
+    assert!(app.game.cells()[10].flagged);
+    app.focus_pane(STATUS);
+    draw(&mut app, 100, 30);
+    let area = app.widgets.board.area;
+    terminal::dispatch(
+        &mut app,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: area.x + 4,
+            row: area.y + 1,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(app.active(), BOARD);
+    assert!(!app.game.cells()[10].flagged);
+    key(&mut app, KeyCode::Enter);
+    assert!(app.game.cells()[10].revealed);
+    assert_eq!(app.game.cells()[10].adjacent, 0);
+    let cells = app.game.cells().to_vec();
+    key(&mut app, KeyCode::Char('?'));
+    assert!(draw(&mut app, 100, 30).contains("Reveal cell"));
+    key(&mut app, KeyCode::Char('f'));
+    assert_eq!(app.game.cells(), cells);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), BOARD);
+    key(&mut app, KeyCode::Char(':'));
+    terminal::dispatch(&mut app, Event::Paste("right".into()));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.widgets.board.cursor, 11);
+}
+#[test]
+fn pane_mode_and_theme_picker_do_not_move_or_edit_cells() {
+    let mut app = app();
+    draw(&mut app, 100, 30);
+    key(&mut app, KeyCode::Char('f'));
+    key(&mut app, KeyCode::Char('p'));
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.active(), STATUS);
+    assert_eq!(app.widgets.board.cursor, 0);
+    key(&mut app, KeyCode::Esc);
+    app.focus_pane(BOARD);
+    app.action(Action::Custom("theme"));
+    draw(&mut app, 100, 30);
+    let cells = app.game.cells().to_vec();
+    let palette = app.theme().palette();
+    key(&mut app, KeyCode::Char('j'));
+    assert_ne!(app.theme().palette(), palette);
+    assert_eq!(app.widgets.board.cursor, 0);
+    assert_eq!(app.game.cells(), cells);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.theme().palette(), palette);
+    assert_eq!(app.active(), BOARD);
+}
+#[test]
+fn difficulty_selection_resets_only_on_acceptance() {
+    let mut app = app();
+    draw(&mut app, 100, 30);
+    key(&mut app, KeyCode::Char('f'));
+    key(&mut app, KeyCode::Char('n'));
+    draw(&mut app, 100, 30);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.game.flags(), 1);
+    key(&mut app, KeyCode::Char('n'));
+    draw(&mut app, 100, 30);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.game.difficulty, Difficulty::Intermediate);
+    assert_eq!(app.game.flags(), 0);
+    assert_eq!(app.game.phase(), Phase::Ready);
+    assert_eq!(app.active(), BOARD);
+}
+#[test]
+fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
+    let mut app = App::new(Difficulty::Expert, 42, None).unwrap();
+    draw(&mut app, 45, 18);
+    app.widget_event(WidgetEvent::Action(Action::Custom("right"), usize::MAX));
+    app.widget_event(WidgetEvent::Action(Action::Custom("down"), usize::MAX));
+    draw(&mut app, 45, 18);
+    assert_eq!(app.widgets.board.cursor, 479);
+    assert!(app.widgets.board.left > 0 && app.widgets.board.top > 0);
+    key(&mut app, KeyCode::Char('f'));
+    let doc=layout::parse("test.myr","screen game {floating:['newGame','help','commands']} [board status] cols < 120 [status] pane board {title:'minefield'}").unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    draw(&mut app, 100, 35);
+    app.focus_pane(BOARD);
+    let output = draw(&mut app, 100, 35);
+    assert!(output.contains("minefield"), "{output}");
+    assert_eq!(app.host.floating(), Some(BOARD));
+    assert_eq!(app.widgets.board.cursor, 479);
+    assert!(app.game.cells()[479].flagged);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), STATUS);
+}
+#[test]
+fn narrow_status_and_fixed_difficulty_use_normal_pane_lifecycle() {
+    let mut app = app();
+    draw(&mut app, 50, 20);
+    key(&mut app, KeyCode::Char('t'));
+    assert!(draw(&mut app, 50, 20).contains("seconds"));
+    assert_eq!(app.host.floating(), Some(STATUS));
+    key(&mut app, KeyCode::Esc);
+    let doc = layout::parse(
+        "test.myr",
+        "screen game {floating:['help','commands']} [board newGame]",
+    )
+    .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    draw(&mut app, 100, 30);
+    key(&mut app, KeyCode::Char('n'));
+    assert!(app.host.floating().is_none());
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.game.difficulty, Difficulty::Intermediate);
+    assert_eq!(app.active(), BOARD);
+    key(&mut app, KeyCode::Char(':'));
+    assert_eq!(app.context().mode, Mode::Command);
+    terminal::dispatch(
+        &mut app,
+        Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+    );
+    assert!(app.quit);
+}
+
+#[test]
+fn finished_games_render_the_result_and_ignore_further_play() {
+    for win in [false, true] {
+        let mut app = app();
+        draw(&mut app, 100, 30);
+        key(&mut app, KeyCode::Enter);
+        let targets: Vec<_> = app
+            .game
+            .cells()
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| cell.mine != win)
+            .map(|(i, _)| i)
+            .collect();
+        for index in targets {
+            app.widgets.board.cursor = index;
+            key(&mut app, KeyCode::Enter);
+            if app.game.phase() == Phase::Lost {
+                break;
+            }
+        }
+        let expected = if win { Phase::Won } else { Phase::Lost };
+        assert_eq!(app.game.phase(), expected);
+        let output = draw(&mut app, 100, 30);
+        assert!(output.contains(expected.label()));
+        assert!(output.contains(if win {
+            "Every safe cell"
+        } else {
+            "incorrect flag"
+        }));
+        let cells = app.game.cells().to_vec();
+        key(&mut app, KeyCode::Char('f'));
+        key(&mut app, KeyCode::Char('c'));
+        assert_eq!(app.game.cells(), cells);
+    }
+}
