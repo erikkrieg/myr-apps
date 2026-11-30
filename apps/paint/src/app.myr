@@ -11,7 +11,7 @@ pane newColor { title: 'new color', floating: { width: 84, height: 24 } }
 pane palettes { title: 'drawing palettes', floating: { width: 42, height: 12 } }
 
 pane saveFile { title: 'save document', floating: { width: 78, height: 12 } }
-pane openFile { title: 'open document', floating: { width: 78, height: 12 } }
+pane openFile { title: 'open document', floating: { width: 100, height: 28 } }
 pane exportFile { title: 'export image', floating: { width: 78, height: 12 } }
 pane unsaved { title: 'unsaved work', floating: { width: 62, height: 10 } }
 pane overwrite { title: 'replace file', floating: { width: 78, height: 10 } }

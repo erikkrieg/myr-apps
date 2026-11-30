@@ -195,7 +195,7 @@ fn path(value: &str, native: bool) -> Result<PathBuf, String> {
     } else {
         PathBuf::from(value)
     };
-    if native && path.extension().is_none() {
+    if native && !path.is_dir() && path.extension().is_none() {
         path.set_extension("myrpaint");
     }
     Ok(path)
@@ -257,7 +257,15 @@ impl App {
             SAVE_FILE => self.widgets.save = file_editor(id, &current),
             OPEN_FILE => {
                 self.files.cancel();
-                self.widgets.open = file_editor(id, "");
+                let directory = self
+                    .files
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."))
+                    .to_path_buf();
+                self.browse_documents(directory);
             }
             EXPORT_FILE => {
                 self.files.cancel();
@@ -275,7 +283,7 @@ impl App {
         self.files.close_after_write = action != Action::Save;
         let value = match id {
             SAVE_FILE => self.widgets.save.value(PATH),
-            OPEN_FILE => self.widgets.open.value(PATH),
+            OPEN_FILE => self.widgets.open.editor.value(PATH),
             _ => self.widgets.export.value(PATH),
         };
         let path = match path(value, id != EXPORT_FILE) {
@@ -286,26 +294,105 @@ impl App {
             }
         };
         if id == OPEN_FILE {
-            if let Err(e) = Document::load(&path) {
-                self.file_error(id, format!("Cannot open {}: {e}", path.display()));
-                return;
-            }
-            if self.files.dirty(&self.canvas, &self.ink) {
-                self.files.pending = Some(Intent::Open(path));
-                self.widgets.unsaved = Prompt::unsaved();
-                self.focus_pane(UNSAVED);
-            } else {
-                self.continue_with(Intent::Open(path));
-            }
+            self.visit_document(path);
         } else {
             let replace = id == SAVE_FILE && self.files.path.as_ref() == Some(&path);
             self.write_file(id, path, replace);
         }
     }
+    pub fn browse_documents(&mut self, directory: PathBuf) {
+        let listing = (|| -> std::io::Result<_> {
+            let directory = std::fs::canonicalize(directory)?;
+            let mut entries = Vec::new();
+            for entry in std::fs::read_dir(&directory)? {
+                let entry = entry?;
+                let path = entry.path();
+                let metadata = match std::fs::metadata(&path) {
+                    Ok(metadata) => metadata,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error),
+                };
+                let folder = metadata.is_dir();
+                if folder
+                    || (metadata.is_file()
+                        && path
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("myrpaint")))
+                {
+                    let name = format!(
+                        "{}{}",
+                        entry.file_name().to_string_lossy(),
+                        if folder { "/" } else { "" }
+                    );
+                    entries.push((path, name, folder));
+                }
+            }
+            entries.sort_by(|a, b| {
+                b.2.cmp(&a.2)
+                    .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+                    .then_with(|| a.1.cmp(&b.1))
+            });
+            let selected = self
+                .files
+                .path
+                .as_ref()
+                .and_then(|p| std::fs::canonicalize(p).ok())
+                .filter(|p| p.parent() == Some(directory.as_path()))
+                .or_else(|| entries.iter().find(|e| !e.2).map(|e| e.0.clone()));
+            let mut entries: Vec<_> = entries
+                .into_iter()
+                .map(|(path, name, _)| (path, name))
+                .collect();
+            if let Some(parent) = directory.parent() {
+                entries.insert(0, (parent.to_path_buf(), "../".into()));
+            }
+            Ok((directory, entries, selected))
+        })();
+        match listing {
+            Ok((directory, entries, selected)) => {
+                self.widgets
+                    .open
+                    .show_directory(directory, entries, selected.as_deref());
+                self.preview_document(self.widgets.open.selected());
+            }
+            Err(error) => {
+                self.widgets.open.editor.error = Some(format!("Cannot browse folder: {error}"))
+            }
+        }
+    }
+    pub fn preview_document(&mut self, path: Option<PathBuf>) {
+        self.widgets.open.preview = None;
+        self.widgets.open.preview_error = None;
+        if let Some(path) = path.filter(|p| p.is_file()) {
+            match Document::load(&path) {
+                Ok(document) => self.widgets.open.preview = Some(document.restore().0),
+                Err(error) => {
+                    self.widgets.open.preview_error = Some(format!("Cannot preview: {error}"))
+                }
+            }
+        }
+    }
+    pub fn visit_document(&mut self, path: PathBuf) {
+        if path.is_dir() {
+            self.browse_documents(path);
+            return;
+        }
+        if let Err(e) = Document::load(&path) {
+            self.file_error(OPEN_FILE, format!("Cannot open {}: {e}", path.display()));
+            return;
+        }
+        if self.files.dirty(&self.canvas, &self.ink) {
+            self.files.pending = Some(Intent::Open(path));
+            self.widgets.unsaved = Prompt::unsaved();
+            self.focus_pane(UNSAVED);
+        } else {
+            self.continue_with(Intent::Open(path));
+        }
+    }
     fn file_error(&mut self, id: PaneId, error: String) {
         match id {
             SAVE_FILE => self.widgets.save.error = Some(error),
-            OPEN_FILE => self.widgets.open.error = Some(error),
+            OPEN_FILE => self.widgets.open.editor.error = Some(error),
             _ => self.widgets.export.error = Some(error),
         }
     }
@@ -412,8 +499,9 @@ impl App {
                     self.focus_pane(OPEN_FILE);
                     self.widgets
                         .open
+                        .editor
                         .set(PATH, path.to_string_lossy().into_owned());
-                    self.widgets.open.error = Some(error);
+                    self.widgets.open.editor.error = Some(error);
                 }
             },
         }

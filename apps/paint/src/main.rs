@@ -1,6 +1,7 @@
 mod config;
 mod editors;
 mod files;
+mod open;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -26,6 +27,7 @@ use myr::{
     widget::{Event as WidgetEvent, WidgetRef},
 };
 use myr_paint::{Brush, COLORS, Canvas, Point, Rgb, Tool, color};
+use open::{OpenBrowser, OpenMessage};
 use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
 
@@ -41,6 +43,7 @@ pub enum Message {
     Palette(usize),
     Editor(PaneId, Action),
     Decide(PaneId, Decision),
+    OpenDocument(OpenMessage),
     BrushSize(bool),
     Undo,
     Redo,
@@ -84,7 +87,7 @@ struct Widgets {
     resize: Editor,
     color: ColorEditor,
     save: Editor,
-    open: Editor,
+    open: OpenBrowser,
     export: Editor,
     unsaved: Prompt,
     overwrite: Prompt,
@@ -105,7 +108,7 @@ impl Widgets {
             PALETTE => WidgetRef::new(&mut self.palette, |c| c.message(Message::Color)),
             PRESETS => WidgetRef::new(&mut self.presets, |c| c.message(Message::Palette)),
             SAVE_FILE => WidgetRef::new(&mut self.save, |a| Message::Editor(SAVE_FILE, a)),
-            OPEN_FILE => WidgetRef::new(&mut self.open, |a| Message::Editor(OPEN_FILE, a)),
+            OPEN_FILE => WidgetRef::new(&mut self.open, Message::OpenDocument),
             EXPORT_FILE => WidgetRef::new(&mut self.export, |a| Message::Editor(EXPORT_FILE, a)),
             UNSAVED => WidgetRef::new(&mut self.unsaved, |d| Message::Decide(UNSAVED, d)),
             OVERWRITE => WidgetRef::new(&mut self.overwrite, |d| Message::Decide(OVERWRITE, d)),
@@ -191,7 +194,7 @@ impl App {
                 resize: Editor::resize(48, 24),
                 color: ColorEditor::new(COLORS[2].1),
                 save: files::file_editor(SAVE_FILE, "untitled.myrpaint"),
-                open: files::file_editor(OPEN_FILE, ""),
+                open: OpenBrowser::new(),
                 export: files::file_editor(EXPORT_FILE, "untitled.png"),
                 unsaved: Prompt::unsaved(),
                 overwrite: Prompt::overwrite(std::path::Path::new("")),
@@ -225,8 +228,9 @@ impl App {
         let mut actions = self.configuration.session().actions(actions);
         if matches!(
             self.active(),
-            BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | OPEN_FILE | EXPORT_FILE
-        ) {
+            BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | EXPORT_FILE
+        ) || (self.active() == OPEN_FILE && self.widgets.open.editing_path())
+        {
             for command in myr::form::commands() {
                 actions.define(
                     myr::actions::ActionDefinition::from(command)
@@ -417,6 +421,11 @@ impl App {
             }
             Message::Editor(id, action) => self.editor_action(id, action),
             Message::Decide(id, decision) => self.decide(id, decision),
+            Message::OpenDocument(message) => match message {
+                OpenMessage::Action(action) => self.editor_action(OPEN_FILE, action),
+                OpenMessage::Visit(path) => self.visit_document(path),
+                OpenMessage::Preview(path) => self.preview_document(path),
+            },
             Message::Utility(message) => {
                 let Some(result) = self.widgets.utilities.complete(message) else {
                     return;
@@ -702,7 +711,7 @@ impl Application for App {
         self.quit
     }
     fn mouse_tracking(&self) -> terminal::MouseTracking {
-        terminal::MouseTracking::Drag
+        terminal::MouseTracking::Motion
     }
     fn pointer_cancelled(&mut self, pane: PaneId, button: MouseButton) -> bool {
         let result = self

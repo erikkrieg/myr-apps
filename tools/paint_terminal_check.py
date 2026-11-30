@@ -240,7 +240,61 @@ def persistence_check():
     print('PASS: save/discard/cancel, save-and-quit, CLI and in-app loading, independent PNG/JPEG/SVG decoding, transparency, custom colors and clean quit')
 
 
+def browser_check():
+    import json
+    with tempfile.TemporaryDirectory(prefix='myr-paint-browser-') as folder:
+        folder = Path(folder)
+        first = folder / 'current.myrpaint'
+        first.write_text(json.dumps(dict(version=1, width=4, height=3, pixels=[None]*12)))
+        landscape = folder / 'mountains.myrpaint'
+        pixels = []
+        for y in range(24):
+            for x in range(48):
+                pixels.append([83, 195, 153] if y >= 19 else
+                              [154, 124, 221] if y >= 5 + abs(x-17) else
+                              [244, 196, 73] if (x-38)**2 + (y-5)**2 < 12 else
+                              [86, 169, 224])
+        landscape.write_text(json.dumps(dict(version=1, width=48, height=24, pixels=pixels)))
+        (folder / 'ignored.png').write_bytes(b'not a native document')
+        (folder / 'broken.myrpaint').write_text('invalid')
+        ui = Session(width=120, height=36, binary=BINARY, args=('--no-config', str(first)))
+        try:
+            assert 1003 << 5 in ui.screen.mode, 'Hover reporting was not enabled'
+            ui.send('Lo')
+            ui.wait_for('mountains.myrpaint')
+            assert 'ignored.png' not in ui.text()
+            row = next(y for y, line in enumerate(ui.screen.display) if 'mountains.myrpaint' in line)
+            column = ui.screen.display[row].index('mountains.myrpaint')
+            mouse(ui, 35, column, row)
+            ui.wait_for('48 × 24 · 1152 painted')
+            assert '1 painted · undo 1' in ui.screen.display[1]
+            assert 'current.myrpaint *' in ui.screen.display[0]
+            capture(ui.screen, Path('/tmp/myr-paint-open-wide.png'))
+            ui.resize(48, 30)
+            ui.wait_for('48 × 24 · 1152 painted')
+            capture(ui.screen, Path('/tmp/myr-paint-open-narrow.png'))
+            ui.send('/broken\r')
+            ui.wait_for('Cannot preview:')
+            assert '1 painted · undo 1' in ui.screen.display[1]
+            ui.send('\x1b')
+            ui.wait_for('canvas')
+            ui.send('o/mountains\r\r')
+            ui.wait_for('Save work')
+            ui.send('\x1b')
+            ui.wait_for('1 painted · undo 1')
+            ui.send('o/mountains\r\r')
+            ui.wait_for('Save work')
+            ui.send('j\r')
+            ui.wait_for('1152 painted · undo 0')
+            ui.send('q')
+            ui.process.wait(timeout=4)
+        finally:
+            close(ui)
+    print('PASS: saved-folder listing, real hover reporting, isolated previews, name filtering, narrow layout, corrupt files and guarded open')
+
+
 if __name__ == '__main__':
     check()
     expanded_check()
     persistence_check()
+    browser_check()

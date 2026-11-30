@@ -483,7 +483,7 @@ fn open_guards_unsaved_work_and_invalid_documents_never_replace_the_canvas() {
     command(&mut app, "openFile");
     submit_path(&mut app, &bad);
     assert_eq!(app.active(), OPEN_FILE);
-    assert!(app.widgets.open.error.is_some());
+    assert!(app.widgets.open.editor.error.is_some());
     assert_eq!((app.canvas.width(), app.canvas.height()), (2, 3));
     assert_eq!(app.files.path, Some(target));
 }
@@ -684,4 +684,111 @@ fn brush_cursor_outlines_rows_without_obscuring_pixels() {
         assert_eq!(buffer[(grid.x + 4, grid.y + 2)].symbol(), " ");
         assert_eq!(canvas.painted(), 1);
     }
+}
+
+#[test]
+fn document_browser_previews_keyboard_and_hover_selection_without_replacing_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("alpha.myrpaint");
+    let second = dir.path().join("beta.myrpaint");
+    myr_paint::document::Document::capture(&Canvas::new(3, 2), &[[1, 2, 3]])
+        .save(&first, false)
+        .unwrap();
+    let mut blue = Canvas::new(4, 3);
+    blue.begin((1, 1), Some([0, 0, 255]));
+    blue.finish();
+    myr_paint::document::Document::capture(&blue, &[])
+        .save(&second, false)
+        .unwrap();
+    std::fs::write(dir.path().join("ignore.png"), b"not a document").unwrap();
+    let mut app = app();
+    app.load_document(first.clone()).unwrap();
+    keys(&mut app, "L");
+    let current = myr_paint::document::Document::capture(&app.canvas, &app.ink.custom);
+    keys(&mut app, "o");
+    assert_eq!(
+        app.widgets.open.directory,
+        std::fs::canonicalize(dir.path()).unwrap()
+    );
+    assert_eq!(app.widgets.open.preview.as_ref().unwrap().width(), 3);
+    let rendered = draw(&mut app, 140, 36);
+    assert!(rendered.contains("alpha.myrpaint"));
+    assert!(rendered.contains("beta.myrpaint"));
+    assert!(!rendered.contains("ignore.png"));
+    keys(&mut app, "j");
+    assert_eq!(
+        app.widgets.open.preview.as_ref().unwrap().pixels(),
+        blue.pixels()
+    );
+    keys(&mut app, "k");
+    let rendered = draw(&mut app, 140, 36);
+    let index = rendered[..rendered.find("beta.myrpaint").unwrap()]
+        .chars()
+        .count();
+    mouse(
+        &mut app,
+        MouseEventKind::Moved,
+        (index % 140) as u16,
+        (index / 140) as u16,
+    );
+    assert_eq!(
+        app.widgets.open.preview.as_ref().unwrap().pixels(),
+        blue.pixels()
+    );
+    assert!(current.matches(&app.canvas, &app.ink.custom));
+    assert_eq!(app.files.path, Some(first));
+    assert_eq!(app.canvas.undo_count(), 1);
+    assert!(app.files.dirty(&app.canvas, &app.ink));
+    command(&mut app, "help");
+    assert!(draw(&mut app, 140, 36).contains("Enter a file or folder path"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), UNSAVED);
+    key(&mut app, KeyCode::Esc);
+    assert!(current.matches(&app.canvas, &app.ink.custom));
+}
+#[test]
+fn document_browser_filters_navigates_and_handles_invalid_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    let nested = dir.path().join("sketches");
+    std::fs::create_dir(&nested).unwrap();
+    let target = nested.join("scene.myrpaint");
+    myr_paint::document::Document::capture(&Canvas::new(2, 4), &[])
+        .save(&target, false)
+        .unwrap();
+    let mut app = app();
+    keys(&mut app, "o");
+    submit_path(&mut app, dir.path());
+    assert_eq!(
+        app.widgets.open.directory,
+        std::fs::canonicalize(dir.path()).unwrap()
+    );
+    keys(&mut app, "/sketches");
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.widgets.open.directory,
+        std::fs::canonicalize(&nested).unwrap()
+    );
+    assert_eq!(app.widgets.open.preview.as_ref().unwrap().height(), 4);
+    key(&mut app, KeyCode::Backspace);
+    assert_eq!(
+        app.widgets.open.directory,
+        std::fs::canonicalize(dir.path()).unwrap()
+    );
+    let bad = dir.path().join("broken.myrpaint");
+    std::fs::write(&bad, b"invalid").unwrap();
+    terminal::dispatch(
+        &mut app,
+        Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
+    );
+    assert!(app.widgets.open.preview_error.is_some());
+    assert!(app.widgets.open.preview.is_none());
+    key(&mut app, KeyCode::Enter);
+    assert!(app.widgets.open.editor.error.is_some());
+    assert_eq!(app.canvas.width(), 48);
+    keys(&mut app, "/nothing-matches");
+    assert!(app.widgets.open.preview.is_none());
+    assert!(app.widgets.open.preview_error.is_none());
+    assert!(draw(&mut app, 48, 24).contains("No matching documents"));
 }
