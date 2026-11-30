@@ -45,11 +45,23 @@ Use `Ctrl-s` to save your drawing as an editable `.myrpaint` document.
 | --- | --- |
 | `Ctrl-s` / `:w` / `:save` | Save the editable document; ask for a path the first time |
 | `:saveAs` or **save** in tools | Save to another `.myrpaint` file |
-| `o` / `:openFile` or **open** in tools | Load a saved document |
+| `o` / `:openFile` or **open** in tools | Browse and preview saved documents |
 | `:export` or **export** in tools | Write PNG, JPEG or SVG, selected by filename extension |
 | `:wq` from the canvas | Save the document, then quit |
 | `q` / `Ctrl-c` / `:quit` | Offer **Save work**, **Discard changes** or **Cancel** when dirty |
 | `:q!` | Discard unsaved work and quit immediately |
+
+The Open pane starts in the current document's folder, or the working directory
+for an untitled drawing. It lists folders and `.myrpaint` files. Hover a file or
+move with `j`/`k` to preview it; `Enter` opens the selected file or folder. Previewing
+never changes your current drawing, custom colors or undo history.
+
+Use `/` to filter names, `Backspace` to go up a folder, and `Ctrl-r` to refresh.
+`i` lets you enter another file or folder path. After leaving input mode, `Esc`
+returns from the path form to the list; another `Esc` closes the Open pane. The preview stacks below the list on
+narrow terminals.
+
+![Open documents with a file list and a live drawing preview.](../../docs/assets/paint-open.png)
 
 In a file pane, `i` edits the path; `Enter` leaves input mode. Click the submit
 button or press `s` to finish. `:w` saves without closing a save/export pane;
