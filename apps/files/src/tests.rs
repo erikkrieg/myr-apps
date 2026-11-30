@@ -403,3 +403,27 @@ fn configured_pane_chooser_changes_focus_without_creating_a_directory_visit() {
     terminal::dispatch(&mut app, Event::Key(KeyCode::Esc.into()));
     assert_eq!(app.active(), BOOKMARKS);
 }
+
+#[test]
+fn documented_browser_layout_preserves_preview_and_bookmark_widgets() {
+    let demo = fs::demo().unwrap();
+    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    settle(&mut app);
+    let doc = layout::parse("files.myr", include_str!("../../../examples/files.myr")).unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    let output = draw(&mut app, 120);
+    assert!(output.contains("bookmarks"));
+    assert!(output.contains("preview"));
+    app.focus_pane(PREVIEW);
+    app.widget_event(WidgetEvent::Action(Action::Last, 1));
+    draw(&mut app, 45);
+    app.focus_pane(PREVIEW);
+    assert_eq!(app.host.floating(), Some(PREVIEW));
+    assert!(draw(&mut app, 45).contains("preview"));
+}

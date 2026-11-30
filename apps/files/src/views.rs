@@ -202,40 +202,72 @@ impl DirectoryView {
         text
     }
 }
-pub struct TextContent<'a> {
-    pub text: &'a str,
-    pub scroll: &'a mut ScrollState,
-    pub settings: TextSettings,
-    pub json: bool,
-    pub error: bool,
+pub struct FileText<'a> {
+    id: PaneId,
+    directory: &'a mut DirectoryView,
+    settings: TextSettings,
 }
-impl Widget for TextContent<'_> {
+impl<'a> FileText<'a> {
+    pub fn new(id: PaneId, directory: &'a mut DirectoryView) -> Self {
+        Self {
+            id,
+            directory,
+            settings: TextSettings::default(),
+        }
+    }
+    fn scroll(&mut self) -> &mut ScrollState {
+        if self.id == DETAILS {
+            &mut self.directory.details_scroll
+        } else {
+            &mut self.directory.preview_scroll
+        }
+    }
+}
+impl Widget for FileText<'_> {
     type Settings = TextSettings;
     type Message = Infallible;
     fn render(&mut self, frame: &mut Frame, view: View) {
-        let lines = if self.json && !self.error {
-            myr::json5::highlight(self.text, view.theme)
+        let state = &self.directory;
+        let text = if self.id == DETAILS {
+            std::borrow::Cow::Owned(state.details())
         } else {
-            self.text
-                .lines()
+            std::borrow::Cow::Borrowed(
+                state
+                    .preview
+                    .error()
+                    .or_else(|| state.preview.value().map(String::as_str))
+                    .unwrap_or(if state.preview.loading() {
+                        "Reading preview…"
+                    } else {
+                        "Select a file to preview."
+                    }),
+            )
+        };
+        let json = self.id == PREVIEW
+            && state
+                .selected()
+                .and_then(|e| e.path.extension())
+                .is_some_and(|e| e == "json" || e == "json5");
+        let error = self.id == PREVIEW && state.preview.error().is_some();
+        let lines = if json && !error {
+            myr::json5::highlight(&text, view.theme)
+        } else {
+            text.lines()
                 .map(|line| {
                     view.theme.line(
                         line.to_owned(),
-                        if self.error {
-                            Role::Negative
-                        } else {
-                            Role::Text
-                        },
+                        if error { Role::Negative } else { Role::Text },
                     )
                 })
                 .collect::<Vec<Line<'static>>>()
         };
-        let mut text = TextView::new(&lines, self.scroll);
-        text.configure(&self.settings);
+        let settings = self.settings;
+        let mut text = TextView::new(&lines, self.scroll());
+        text.configure(&settings);
         text.render(frame, view);
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Infallible> {
-        TextView::new(&[], self.scroll).event(event, now)
+        TextView::new(&[], self.scroll()).event(event, now)
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
         myr::text::bindings(pane)

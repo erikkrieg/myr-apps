@@ -8,6 +8,7 @@ Each app owns its data and uses Myr for modal interaction, configurable panes, t
 
 - [Choose an app](#choose-an-app)
 - [Run](#run)
+- [Try Myr interactions](#try-myr-interactions)
 - [Configuration](#configuration)
 - [Development](#development)
 
@@ -52,6 +53,24 @@ cargo run --locked
 With Rust 1.90+ already installed, the Cargo commands work without Nix; SSH access
 to Myr is still required. Both apps have been exercised on Apple Silicon macOS.
 
+## Try Myr interactions
+
+Both apps share the same Myr controls. Start a demo and try:
+
+| Try | What it demonstrates |
+| --- | --- |
+| `p`, then `h` / `j` / `k` / `l`; `Esc` to finish | Modal pane navigation |
+| `/` in a table, then `s` after accepting the filter | Widget-owned filtering and numeric sorting |
+| `?` or `:` | Actions for the focused widget, plus app commands |
+| `:panes`, especially after narrowing the terminal | Retained panes that move between the grid and floating placement |
+| `:theme`, then `j` / `k` | Live theme preview, palette swatches, and cancel/accept |
+| `:logs` in Monitor; `/` to filter | Myr's live logs widget, with app-owned diagnostic entries |
+
+The [example configurations](examples/README.md) put bookmarks or logs in the
+main grid and use different built-in themes. Copy one to a temporary file to
+experiment with live reload and `:editPaneConfig` without changing your normal
+settings.
+
 ## Configuration
 
 Both apps provide `?` help, `:` commands, `:theme`, configurable `.myr` layouts,
@@ -78,6 +97,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked --workspace
 python3 -B tools/files_terminal_check.py
 python3 -B tools/terminal_check.py
+python3 -B tools/framework_panes_check.py
 ```
 
 The browser checks use disposable files and a test editor. The monitor check uses

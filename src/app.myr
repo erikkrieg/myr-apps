@@ -7,7 +7,9 @@ pane help { title: 'help', floating: { width: 92, height: 28 } }
 
 pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
 
-screen monitor { floating: ['help', 'commands'] } [
+pane logs { title: 'logs', floating: { width: 100, height: 24 } }
+
+screen monitor { floating: ['help', 'commands', 'logs'] } [
   cpu   cpu   cpu     memory
   disks disks network network
 ] cols < 60 || rows < 23 [

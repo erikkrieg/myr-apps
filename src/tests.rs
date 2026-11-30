@@ -255,11 +255,11 @@ fn command_adapter_handles_paste_navigation_and_escape() {
     terminal::dispatch(&mut app, Event::Paste("pause".into()));
     key(&mut app, KeyCode::Enter);
     assert!(app.paused);
-    assert!(app.overlay.is_none());
+    assert_eq!(app.active(), CPU);
     key(&mut app, KeyCode::Char(':'));
     key(&mut app, KeyCode::Esc);
     assert!(!app.quit);
-    assert!(app.overlay.is_none());
+    assert_eq!(app.active(), CPU);
 }
 
 #[test]
@@ -341,13 +341,12 @@ fn pane_chooser_uses_widget_filter_and_selection() {
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.active(), NETWORK);
-    assert!(app.overlay.is_none());
     app.action(Action::Custom("panes"));
     key(&mut app, KeyCode::Char('/'));
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
     key(&mut app, KeyCode::Esc);
-    assert!(app.overlay.is_none());
+    assert_eq!(app.active(), NETWORK);
 }
 
 #[test]
@@ -523,7 +522,7 @@ fn shared_dispatch_does_not_run_a_command_when_clicking_another_pane() {
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.context().mode, Mode::Normal);
     assert_eq!(app.views.network.session.picker.query.value(), "en");
-    assert!(app.error.is_none());
+    assert!(app.diagnostics.latest().is_none());
 }
 
 #[test]
@@ -693,7 +692,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
         app.configuration.session().theme().palette(),
         BuiltinTheme::Lavender.palette()
     );
-    assert!(app.overlay.is_none());
+    assert_eq!(app.active(), NETWORK);
     app.action(Action::Custom("theme"));
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("paper".into()));
@@ -703,7 +702,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
         app.configuration.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
-    assert!(app.overlay.is_none());
+    assert_eq!(app.active(), NETWORK);
     app.action(Action::Custom("theme"));
     assert_eq!(
         app.configuration.session().theme().palette(),
@@ -865,20 +864,80 @@ fn utility_help_keeps_its_origin_through_commands_and_returns_from_fixed_placeme
 }
 
 #[test]
-fn app_error_overlay_keeps_input_precedence_over_a_framework_pane() {
+fn logs_use_normal_pane_input_without_changing_background_picker_state() {
     let mut app = App::new(true, None, false).unwrap();
     render(&mut app, 120, 40);
     app.action(Action::Custom("panes"));
     key(&mut app, KeyCode::Char('/'));
-    app.action(Action::Custom("errors"));
+    app.focus_pane(LOGS);
     key(&mut app, KeyCode::Esc);
-    assert!(app.overlay.is_none());
-    assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
+    assert_eq!(app.active(), CPU);
+    app.focus_pane(myr::pane::PANE_CHOOSER);
     assert_eq!(app.context().mode, Mode::Filter);
-    app.action(Action::Custom("errors"));
+    app.focus_pane(LOGS);
+    key(&mut app, KeyCode::Char('/'));
+    assert_eq!(app.context().mode, Mode::Filter);
     terminal::dispatch(
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
     );
     assert!(app.quit);
+}
+
+#[test]
+fn logs_retain_filter_and_scroll_across_updates_help_and_configuration() {
+    let mut app = App::new(true, None, false).unwrap();
+    for n in 0..30 {
+        app.diagnostics
+            .record("config", format!("invalid option {n}"));
+    }
+    app.focus_pane(LOGS);
+    render(&mut app, 120, 40);
+    key(&mut app, KeyCode::Char('/'));
+    terminal::dispatch(&mut app, Event::Paste("config".into()));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('j'));
+    let offset = app.diagnostics.pane.offset();
+    assert!(offset > 0);
+    app.diagnostics.record("sampling", "temporary failure");
+    assert_eq!(app.diagnostics.pane.query(), "config");
+    assert_eq!(app.diagnostics.pane.offset(), offset);
+    key(&mut app, KeyCode::Char('?'));
+    assert!(render(&mut app, 120, 40).contains("Filter"));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), LOGS);
+    let doc = layout::parse(
+        "fixed.myr",
+        "screen monitor {floating:['help','commands']} [cpu logs]",
+    )
+    .unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&doc.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    app.focus_pane(CPU);
+    app.focus_pane(LOGS);
+    assert!(app.access.floating().is_none());
+    assert!(render(&mut app, 120, 40).contains("invalid option"));
+    assert_eq!(app.diagnostics.pane.query(), "config");
+    assert_eq!(app.diagnostics.pane.offset(), offset);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), LOGS);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.active(), CPU);
+}
+
+#[test]
+fn documented_monitor_layout_is_a_valid_configuration() {
+    let doc = layout::parse("monitor.myr", include_str!("../examples/monitor.myr")).unwrap();
+    let configuration = config::definition()
+        .unwrap()
+        .resolve(&doc.overrides)
+        .unwrap();
+    let mut app = App::new(true, None, false).unwrap();
+    app.apply_config(configuration).unwrap();
+    assert!(render(&mut app, 120, 40).contains("logs"));
 }

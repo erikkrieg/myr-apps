@@ -22,19 +22,6 @@ pub fn select<'a>(
     match id {
         BOOKMARKS => WidgetRef::new(bookmarks, Message::Open),
         FILES => WidgetRef::new(&mut directory.files, Message::Open),
-        id => WidgetRef::new(
-            TextContent {
-                text: "",
-                scroll: if id == DETAILS {
-                    &mut directory.details_scroll
-                } else {
-                    &mut directory.preview_scroll
-                },
-                settings: Default::default(),
-                json: false,
-                error: false,
-            },
-            |never| match never {},
-        ),
+        id => WidgetRef::new(FileText::new(id, directory), |never| match never {}),
     }
 }

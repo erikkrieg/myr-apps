@@ -46,9 +46,10 @@ With Rust 1.90 or newer already installed, the same Cargo commands work without 
 | `s` | Choose the table's sort column and direction |
 | `Space` | Pause / resume sampling |
 | `?` | Contextual help |
-| `:` | Commands, including `panes`, `pause`, `theme`, and `errors` |
+| `:` | Commands, including `panes`, `pause`, `theme`, and `logs` |
 | `:theme` | Open the floating theme picker; focus a theme to preview the whole monitor |
-| `q` or `:q!` | Quit |
+| `:logs` (or `:errors`) | Filter and scroll errors from this session |
+| `q`, `:q!`, or `Ctrl-c` | Quit |
 
 Click a pane to focus it. On smaller terminals, use its letter or `:panes` to open an omitted pane as a floating pane; `Esc` closes it. Its filter and selected device survive resizing. Escape cancels active filtering or sorting before closing the pane.
 
@@ -64,7 +65,15 @@ in the picker so you can retry or cancel. `--no-config` keeps choices for the se
 
 ## Configure
 
-Myr reads overrides from `~/.config/myr-monitor/ui.myr`, or `$XDG_CONFIG_HOME/myr-monitor/ui.myr` when set. The file is optional. Changes reload while the monitor runs; invalid changes leave the previous configuration active and show an error. Use `:errors` to read the full message.
+Myr reads overrides from `~/.config/myr-monitor/ui.myr`, or
+`$XDG_CONFIG_HOME/myr-monitor/ui.myr` when set. The file is optional. Changes reload
+while the monitor runs; invalid changes leave the previous configuration active
+and show an error.
+
+Use `:logs` to read the full message. The logs pane retains up to 100 errors from
+the current session, newest first; entries are not written to disk. `/` searches
+operations and messages, and live updates keep the current filter and reading
+position. Like help and commands, logs can be floating or placed in the grid.
 
 ```myr
 app { theme: 'slate', intervalMs: 1500, historySeconds: 120 }
@@ -92,6 +101,9 @@ Grids use equal cells and repeated pane names for spans. Supplying a screen layo
 | Disk/network `sorting` | `true` | Show sort controls and enable `s`; preserves the current order when disabled |
 | `pane.showHistory` | `true` | Show the CPU, memory, or network history chart |
 | Pane `title`, `border`, `floating` | [Built-in configuration](../src/app.myr) | Myr pane presentation settings |
+
+Try the [tested configuration example](../examples/README.md#system-monitor) for
+a layout with logs in the main grid.
 
 Custom palettes and reusable JSON5 theme files use Myr's
 [theme configuration](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/recipes/themes.md).

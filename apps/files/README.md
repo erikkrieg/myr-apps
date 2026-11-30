@@ -79,9 +79,10 @@ The `:theme` picker saves the accepted theme there.
 ```myr
 app { theme: 'catppuccin-mocha' }
 pane files { filtering: true, sorting: true }
+pane bookmarks { sorting: false }
 pane preview { wrap: false }
 
-screen browser [
+screen browser { floating: ['help', 'commands'] } [
   bookmarks files files preview preview
   bookmarks files files details details
 ] cols < 80 [
@@ -92,7 +93,10 @@ screen browser [
 The [embedded defaults](src/app.myr) define the responsive layout. Layouts use equal
 cells, repeated names for spans, and terminal-size conditions. Files and bookmarks
 expose `filtering` and `sorting`; preview and details expose `wrap`. Columns remain
-app-defined. `help`, `commands`, and Myr's `themes` pane can also be placed and configured.
+app-defined. `help`, `commands`, and Myr's `themes` and `panes` panes can also be placed and configured.
+
+Try the [tested configuration example](../../examples/README.md#file-browser)
+with a disposable demo workspace.
 
 Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` for Myr's scoped editor.
 
@@ -113,12 +117,15 @@ Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` for Myr's scoped ed
 | `Router`: typed destinations and retained visits | Directory identities and parent relationships |
 | `Resource`: request relevance and loading/error state | Filesystem workers, bounded reads and refresh policy |
 | `PaneHost`, `.myr`, `ConfigRuntime` | Widget storage and interpreting app actions |
-| `UtilityPanes`: help, commands and return focus; theme picker and editor handoff | Bookmarks and explicit editor requests |
+| `UtilityPanes`: contextual help, commands and return focus | Available application actions |
+| `ConfigSession`: theme/pane pickers; `ConfiguredInput`: dispatch and discovery | Widget selection and domain messages |
+| Terminal runner and scoped configuration editor | Bookmarks and explicit file-editor requests |
 
 The app chooses its active widget with Myr’s borrowed `WidgetRef` adapter and
 maps domain messages in [`content.rs`](src/content.rs), then configures/publishes
-retained views in [`main.rs`](src/main.rs). The text preview uses Myr's scrolling
-bindings and supplies its content formatting.
+retained views in [`main.rs`](src/main.rs). The `FileText` widget borrows each
+directory visit for both input and drawing;
+Myr's `TextView` supplies scrolling and the app supplies file formatting.
 
 Myr's existing `FileBrowser` is a file-selection dialog. This app uses its generic
 `TableWidget` to support sortable metadata columns and independent preview/details

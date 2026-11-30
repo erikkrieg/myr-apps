@@ -22,13 +22,15 @@ pub const DISKS: PaneId = PaneId("disks");
 pub const NETWORK: PaneId = PaneId("network");
 pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
-pub const PANES: myr::pane_hotkeys::PaneSet<6> = myr::pane_set![
+pub const LOGS: PaneId = PaneId("logs");
+pub const PANES: myr::pane_hotkeys::PaneSet<7> = myr::pane_set![
     (CPU, "cpu", 'c'),
     (MEMORY, "memory", 'm'),
     (DISKS, "disks", 'd'),
     (NETWORK, "network", 'n'),
     (HELP, "help"),
     (COMMANDS, "commands"),
+    (LOGS, "logs"),
 ];
 pub fn bytes(value: f64) -> String {
     let units = ["B", "KiB", "MiB", "GiB", "TiB"];

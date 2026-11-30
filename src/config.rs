@@ -7,6 +7,7 @@ use myr::{
         self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, SettingsContract,
         WidgetSettings,
     },
+    logs::LogPane,
     ratatui::layout::Size,
     table::TableOptions,
 };
@@ -78,6 +79,7 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
     }
     panes.push(HelpPane::spec("help", HELP));
     panes.push(CommandDialog::<()>::spec("commands", COMMANDS));
+    panes.push(LogPane::spec("logs", LOGS));
     let catalog = PaneCatalog::new(panes)?;
     Ok(layout::parse("app.myr", include_str!("app.myr"))?
         .application(&catalog)?

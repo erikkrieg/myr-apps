@@ -1,0 +1,10 @@
+app { theme: 'catppuccin-mocha', intervalMs: 1000, historySeconds: 120 }
+pane logs { filter: { enable: true }, input: 'bottomBorder' }
+
+screen monitor { floating: ['help', 'commands'] } [
+  cpu   cpu     memory
+  disks network logs
+] cols < 85 || rows < 30 [
+  cpu
+  memory
+]

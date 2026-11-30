@@ -20,7 +20,9 @@ This is an independent consumer exercise: one screen with CPU, memory, disk, and
 | Earlier app wiring | Shared interface now used |
 | --- | --- |
 | Chooser overlay, input adapters, placement and accepted focus | `ConfigSession` owns the registered `panes` pane; the app uses its ordinary pane draw/input path. |
-| Framework-picker bindings missing from contextual help | `ConfigSession::active_input` composes the actual framework widget with the host dispatcher; `Application::action` receives unconsumed app intent. |
+| Framework-picker bindings missing from contextual help | `ConfigSession::input(...).active(...)` composes the actual framework widget with the host dispatcher; `Application::action` receives unconsumed app intent. |
+| Manual framework-or-app dispatch and impossible message conversion | `ConfiguredInput` selects the focused framework pane or lazily borrows an app widget for context, discovery and events. |
+| Hard-coded error overlay and special quit handling | `LogPane` supplies scrolling, filtering and normal fixed/floating placement. The app supplies a bounded session log. |
 | Dummy route and empty screen catalog for commands | `CommandDialog::from_commands` provides a command-only widget. Routed apps can still supply destination completion. |
 | Separate shortcut, command and help definitions | `ActionCatalog` combines app actions with the active widget bindings. Config editing retains its pane/screen/application scopes. |
 | Hard-coded command overlay and duplicated pane keys | Commands use `spec`/`draw` and `.myr` placement. `PaneSet` supplies keys and title mnemonics; help labels follow configured titles. |
@@ -87,7 +89,7 @@ Typed numeric settings work, but their Rust defaults use `Options::new(Value::Nu
 
 The monitor validates one-screen composition, custom drawing, tables, live updates, and configuration. It does not establish anything about large screen catalogs, editable domain models, or persisted sessions.
 
-The app implements its own lightweight error view and sampling policy. Those are application choices, not evidence that Myr lacks a logs pane or background-work facilities. The app chooses which widget settings to expose; using a framework table does not expose its column schema automatically.
+The app owns diagnostic collection/retention and sampling policy; Myr supplies the log view and background-work primitives. The app chooses which widget settings to expose; using a framework table does not expose its column schema automatically.
 
 ## Validation
 

@@ -20,9 +20,10 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
             .shortcut(Shortcut::new(vec![Key::char(' ')])),
     );
     catalog.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
-    catalog.define(
-        ActionDefinition::new(Action::Custom("errors"), "Inspect the last error").command("errors"),
-    );
+    catalog.define(ActionDefinition::from(
+        Command::new("logs", "Inspect session errors", Action::FocusPane(LOGS))
+            .aliases(&["errors"]),
+    ));
     for mut binding in PANES.bindings() {
         if let Action::FocusPane(id) = binding.action {
             let title = screen

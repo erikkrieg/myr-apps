@@ -476,37 +476,7 @@ impl App {
                     .draw(frame, area, theme);
             }
             _ => {
-                let text = if id == DETAILS {
-                    state.details()
-                } else {
-                    state
-                        .preview
-                        .error()
-                        .or_else(|| state.preview.value().map(String::as_str))
-                        .unwrap_or(if state.preview.loading() {
-                            "Reading preview…"
-                        } else {
-                            "Select a file to preview."
-                        })
-                        .to_owned()
-                };
-                let json = id == PREVIEW
-                    && state
-                        .selected()
-                        .and_then(|e| e.path.extension())
-                        .is_some_and(|e| e == "json" || e == "json5");
-                let error = id == PREVIEW && state.preview.error().is_some();
-                let mut text = TextContent {
-                    text: &text,
-                    scroll: if id == DETAILS {
-                        &mut state.details_scroll
-                    } else {
-                        &mut state.preview_scroll
-                    },
-                    settings: Default::default(),
-                    json,
-                    error,
-                };
+                let mut text = FileText::new(id, state);
                 settings
                     .widget
                     .configure(&mut text)

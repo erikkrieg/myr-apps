@@ -1,12 +1,14 @@
 mod actions;
 mod config;
 mod content;
+mod diagnostics;
 mod metrics;
 mod views;
 
 use config::Settings;
+use diagnostics::Diagnostics;
 use metrics::{Control, Model, Sampler};
-use myr::crossterm::event::{Event, KeyCode, KeyEventKind};
+use myr::crossterm::event::{Event, KeyEventKind};
 use myr::ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect, Size},
@@ -19,7 +21,7 @@ use myr::{
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
     layout::{self, ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
-    pane::{self, Pane, PaneHost, Placement, Presentation},
+    pane::{Pane, PaneHost, Presentation},
     terminal::{self, Application},
     theme::{Role, Theme},
     widget::Event as WidgetEvent,
@@ -31,12 +33,10 @@ use std::{
 };
 use views::*;
 
-enum Overlay {
-    Error,
-}
 enum WidgetMessage {
     Utility(UtilityMessage),
     Selection,
+    Log(Action),
 }
 struct App {
     configuration: ConfigRuntime,
@@ -52,9 +52,8 @@ struct App {
     sampler: Option<Sampler>,
     paused: bool,
     demo: bool,
-    overlay: Option<Overlay>,
+    diagnostics: Diagnostics,
     terminal_size: Size,
-    error: Option<String>,
     quit: bool,
 }
 impl App {
@@ -97,6 +96,8 @@ impl App {
         } else {
             None
         };
+        let mut diagnostics = Diagnostics::default();
+        diagnostics.result("config", initial_error);
         let mut app = Self {
             configuration: runtime,
             screen,
@@ -111,9 +112,8 @@ impl App {
             sampler,
             paused: false,
             demo,
-            overlay: None,
+            diagnostics,
             terminal_size: Size::default(),
-            error: initial_error,
             quit: false,
         };
         app.configure_widgets()?;
@@ -131,6 +131,7 @@ impl App {
                 content::select(
                     id,
                     &mut self.utilities,
+                    &mut self.diagnostics.pane,
                     &mut self.views,
                     &self.model,
                     self.settings.history_seconds as f64,
@@ -146,6 +147,7 @@ impl App {
                 content::select(
                     id,
                     &mut self.utilities,
+                    &mut self.diagnostics.pane,
                     &mut self.views,
                     &self.model,
                     self.settings.history_seconds as f64,
@@ -164,7 +166,7 @@ impl App {
             ["Focused pane", "Screen", "Application"],
             self.configuration.session().theme(),
         ) {
-            self.error = Some(error);
+            self.diagnostics.record("help", error);
         }
     }
     fn focus_pane(&mut self, id: PaneId) {
@@ -187,6 +189,9 @@ impl App {
                     history_seconds: self.settings.history_seconds as f64,
                 })?;
             }
+        }
+        if let Some(settings) = self.screen.pane(LOGS) {
+            settings.widget.configure(&mut self.diagnostics.pane)?;
         }
         Ok(())
     }
@@ -234,7 +239,6 @@ impl App {
             Action::FocusPane(id) => self.focus_pane(id),
             Action::Help => self.focus_pane(HELP),
             Action::Commands => self.focus_pane(COMMANDS),
-            Action::Custom("errors") => self.overlay = Some(Overlay::Error),
             Action::Custom("reloadConfig") => {
                 self.configuration.request_reload();
             }
@@ -242,11 +246,12 @@ impl App {
                 if command == "discardConfig" || command.starts_with("edit") =>
             {
                 let pane = self.active();
-                self.error = self
+                let error = self
                     .configuration
                     .edit_command(command, self.screen.name(), pane.0)
                     .err()
                     .map(|e| e.to_string());
+                self.diagnostics.result("config editor", error);
             }
             _ => (),
         }
@@ -255,7 +260,7 @@ impl App {
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
-        let focused = self.active() == id && self.overlay.is_none();
+        let focused = self.active() == id;
         let presentation = Presentation {
             area,
             screen: frame.area(),
@@ -272,7 +277,13 @@ impl App {
         }
         if let Some(result) = self.utilities.draw(frame, id, settings, presentation) {
             if let Err(error) = result {
-                self.error = Some(error.to_string());
+                self.diagnostics.record("help", error.to_string());
+            }
+            return;
+        }
+        if id == LOGS {
+            if let Err(error) = self.diagnostics.pane.draw(frame, settings, presentation) {
+                self.diagnostics.record("logs", error.to_string());
             }
             return;
         }
@@ -299,6 +310,7 @@ impl App {
                 content::select(
                     id,
                     &mut self.utilities,
+                    &mut self.diagnostics.pane,
                     &mut self.views,
                     &self.model,
                     self.settings.history_seconds as f64,
@@ -308,6 +320,7 @@ impl App {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled | InputResult::Message(WidgetMessage::Selection)) => (),
             Ok(InputResult::Message(WidgetMessage::Utility(result))) => self.utility_result(result),
+            Ok(InputResult::Message(WidgetMessage::Log(action))) => self.action(action),
             Ok(InputResult::Action(action, _)) => self.action(action),
             Ok(InputResult::Focus(id, mouse)) => {
                 if self.context().mode.is_text() && self.active() != COMMANDS {
@@ -316,7 +329,7 @@ impl App {
                 self.focus_pane(id);
                 self.widget_event(WidgetEvent::Mouse(mouse));
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.diagnostics.record("input", error),
         }
         true
     }
@@ -338,26 +351,10 @@ impl App {
             None => (),
         }
     }
-    fn overlay_event(&mut self, event: WidgetEvent) -> bool {
-        let Some(overlay) = &mut self.overlay else {
-            return false;
-        };
-        match overlay {
-            Overlay::Error => {
-                if matches!(event, WidgetEvent::Key(key) if key.code == KeyCode::Esc) {
-                    self.overlay = None;
-                }
-            }
-        }
-        true
-    }
 }
 
 impl Application for App {
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
-        if self.overlay.is_some() {
-            return None;
-        }
         Some(ConfigView {
             session: self.configuration.session_mut(),
             screen: &self.screen,
@@ -464,7 +461,7 @@ impl Application for App {
                 Role::Muted,
             ),
         ];
-        if let Some(error) = &self.error {
+        if let Some(error) = self.diagnostics.latest() {
             status.push(
                 self.configuration
                     .session()
@@ -473,40 +470,8 @@ impl Application for App {
             );
         }
         frame.render_widget(Paragraph::new(Line::from(status)), rows[2]);
-        if let Some(overlay) = &mut self.overlay {
-            let rect = pane::clear_overlay(
-                frame,
-                area,
-                Placement::Center {
-                    width: 90,
-                    height: 24,
-                },
-            );
-            match overlay {
-                Overlay::Error => {
-                    let inner = Pane::new("errors").focused(true).render(
-                        frame,
-                        rect,
-                        self.configuration.session().theme(),
-                    );
-                    frame.render_widget(
-                        Paragraph::new(self.error.as_deref().unwrap_or("No errors"))
-                            .wrap(Wrap { trim: false }),
-                        inner,
-                    );
-                }
-            }
-        }
     }
     fn event(&mut self, event: Event) -> bool {
-        if self.overlay.is_some()
-            && matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release
-            && key.code == myr::crossterm::event::KeyCode::Char('c')
-            && key.modifiers.contains(myr::crossterm::event::KeyModifiers::CONTROL))
-        {
-            self.quit = true;
-            return true;
-        }
         let event = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
             Event::Paste(text) => WidgetEvent::Paste(text),
@@ -514,7 +479,7 @@ impl Application for App {
             Event::Resize(_, _) => return true,
             _ => return false,
         };
-        self.overlay_event(event.clone()) || self.widget_event(event)
+        self.widget_event(event)
     }
     fn tick(&mut self, _: Instant) -> bool {
         let mut changed = false;
@@ -526,16 +491,17 @@ impl Application for App {
                         .accept(sample, self.settings.history_seconds as f64);
                     self.views.update(&self.model.sample);
                 }
-                Err(error) => self.error = Some(error),
+                Err(error) => self.diagnostics.record("sampling", error),
                 _ => (),
             }
         }
-        let ready = !self.context().mode.is_text() && self.overlay.is_none();
+        let ready = !self.context().mode.is_text();
         if let Some(result) = self.configuration.poll(ready) {
-            self.error = result
+            let error = result
                 .map_err(|e| e.to_string())
                 .and_then(|config| self.apply_config(config))
                 .err();
+            self.diagnostics.result("config", error);
             changed = true;
         }
         changed
@@ -550,14 +516,15 @@ impl Application for App {
         self.configuration.take_editor_request()
     }
     fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
-        self.error = self
+        let error = self
             .configuration
             .editor_finished(result)
             .err()
             .map(|e| e.to_string());
+        self.diagnostics.result("config editor", error);
     }
     fn editor_notice(&mut self, message: &str) {
-        self.error = Some(message.into());
+        self.diagnostics.record("config editor", message);
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {
