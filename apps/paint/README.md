@@ -43,6 +43,7 @@ Use `Ctrl-s` to save your drawing as an editable `.myrpaint` document.
 
 | Input | Action |
 | --- | --- |
+| `:new` or **new file** in tools | Start a blank 48 × 24 drawing; offer to save unsaved work first |
 | `Ctrl-s` / `:w` / `:save` | Save the editable document; ask for a path the first time |
 | `:saveAs` or **save** in tools | Save to another `.myrpaint` file |
 | `o` / `:openFile` or **open** in tools | Browse and preview saved documents |
@@ -83,9 +84,10 @@ Reopen a document directly:
 cargo run --locked -p myr-paint -- painting.myrpaint
 ```
 
-A `*` beside the filename means unsaved changes. Opening another document offers
-the same save/discard/cancel choice. Failed saves keep the drawing open; invalid
-documents leave the current drawing intact. Undoing back to the saved content clears
+A `*` beside the filename means unsaved changes. Starting a new file or opening
+another document offers the same save/discard/cancel choice. New files reset the
+canvas, undo history and drawing tools to their startup defaults; use `r` to resize.
+Failed saves keep the drawing open; invalid documents leave the current drawing intact. Undoing back to the saved content clears
 the `*`. Brush size and cursor position are editing tools, not document changes.
 
 | Format | What it keeps |
@@ -187,7 +189,9 @@ it undoable. Each keyboard painting action is its own edit.
 
 On smaller terminals, the canvas scrolls to follow keyboard movement. Tools and
 palette remain available as floating panes through `t` and `a`. The cursor is
-marked with `[]`; `NO_COLOR` uses symbols in place of colored cells.
+marked with `[]` for pencil and `{}` for eraser. Larger brushes show these marks
+only along the footprint perimeter, keeping the interior visible. Both outlines
+work with `NO_COLOR`, which uses symbols in place of colored cells.
 
 ## Configure
 
