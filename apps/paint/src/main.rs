@@ -244,7 +244,7 @@ impl App {
         if !actions
             .entries
             .iter()
-            .any(|entry| entry.action == Action::Save)
+            .any(|entry| entry.action == Action::Save && entry.command.is_some())
         {
             actions.define(myr::actions::ActionDefinition::from(
                 myr::commands::Command::new("w", "Save editable document", Action::Save)

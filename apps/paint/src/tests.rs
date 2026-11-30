@@ -1057,3 +1057,25 @@ fn cancelling_save_for_new_file_does_not_leave_a_pending_reset() {
     assert_eq!(app.canvas.painted(), 1);
     assert!(!app.files.dirty(&app.canvas, &app.ink));
 }
+
+#[test]
+fn canvas_save_commands_remain_available_alongside_control_s() {
+    let mut app = app();
+    let actions = app.current_actions();
+    for (action, name) in [(Action::Save, "w"), (Action::SaveClose, "wq")] {
+        assert_eq!(
+            actions
+                .entries
+                .iter()
+                .find(|entry| entry.action == action)
+                .unwrap()
+                .command
+                .as_ref()
+                .unwrap()
+                .name,
+            name
+        );
+    }
+    command(&mut app, "w");
+    assert_eq!(app.active(), SAVE_FILE);
+}
