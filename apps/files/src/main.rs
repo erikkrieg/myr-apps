@@ -16,10 +16,13 @@ use myr::ratatui::{
 use myr::{
     actions::ActionCatalog,
     crossterm::event::{Event, KeyEventKind},
-    focus::{Context, Focus, PaneId},
-    interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
+    focus::{Context, PaneId},
+    interaction::{InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
-    layout::{self, ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
+    layout::{
+        self, ConfigRuntime, ConfigView, Configuration, ScreenNavigation, ScreenSession,
+        WatchOptions,
+    },
     loading::LoadStatus,
     pane::{self, Pane, PaneHost, Presentation},
     screen::{Router, ScreenCatalog},
@@ -34,11 +37,8 @@ use views::*;
 
 struct App {
     configuration: ConfigRuntime,
-    screen: ResolvedScreen,
-    focus: Focus,
+    screens: ScreenSession,
     host: PaneHost<()>,
-    input: InputDispatcher,
-    actions: ActionCatalog,
     router: Router<Directory, DirectoryView>,
     directory_worker: worker::Worker<Vec<fs::Entry>>,
     preview_worker: worker::Worker<String>,
@@ -70,13 +70,11 @@ impl App {
         )?;
         let mut error = runtime.take_error().map(|e| e.to_string());
         let configuration = runtime.configuration();
-        let screen = configuration
-            .start_screen()
-            .ok_or("Missing browser screen")?
-            .clone();
         let theme = configuration.theme(std::env::var_os("NO_COLOR").is_none());
-        let actions = config::actions(config_path.is_some(), &screen);
-        let input = InputDispatcher::new(config::keymap(&actions)?);
+        let router = Router::new(Directory(directory), &Catalog)?;
+        let screens = ScreenSession::new(&router, configuration, |_, screen| {
+            config::screen_setup(screen, config_path.is_some())
+        })?;
         let bookmark_data = bookmark_path
             .as_deref()
             .map(fs::Bookmarks::read)
@@ -88,21 +86,11 @@ impl App {
                 fs::Bookmarks::default()
             }
         };
-        let targets = screen.layout().panes();
-        let initial = targets
-            .iter()
-            .find(|t| t.id == FILES)
-            .or(targets.first())
-            .ok_or("Browser layout has no panes")?
-            .id;
         let mut app = Self {
             configuration: runtime,
-            focus: Focus::new(targets, initial)?,
-            screen,
+            screens,
             host: PaneHost::default(),
-            input,
-            actions,
-            router: Router::new(Directory(directory), &Catalog)?,
+            router,
             directory_worker: worker::Worker::new("directory-reader", fs::list)?,
             preview_worker: worker::Worker::new("file-preview", fs::preview)?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
@@ -121,12 +109,16 @@ impl App {
         Ok(app)
     }
     fn active(&self) -> PaneId {
-        self.host.focus(&self.focus).context().pane
+        self.host.focus(&self.screens.focus).context().pane
     }
     fn context(&mut self) -> Context {
         self.configuration
             .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .input(
+                &mut self.screens.input,
+                &mut self.host,
+                &mut self.screens.focus,
+            )
             .context(|id| {
                 content::select(
                     id,
@@ -140,7 +132,11 @@ impl App {
         let actions = self
             .configuration
             .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .input(
+                &mut self.screens.input,
+                &mut self.host,
+                &mut self.screens.focus,
+            )
             .active(|id| {
                 content::select(
                     id,
@@ -150,7 +146,7 @@ impl App {
                 )
             })
             .expect("Valid browser bindings")
-            .actions(&self.actions);
+            .actions(&self.screens.actions);
         self.configuration.session().actions(actions)
     }
     fn update_utilities(&mut self) {
@@ -169,36 +165,29 @@ impl App {
         self.update_utilities();
         self.host.open(
             id,
-            self.screen.layout(),
+            self.screens.screen.layout(),
             self.terminal_size,
-            &mut self.focus,
+            &mut self.screens.focus,
         );
-        self.input.reset();
+        self.screens.input.reset();
     }
     fn configure_widgets(&mut self) -> Result<(), layout::Error> {
         for visit in self.router.screens_mut() {
-            if let Some(settings) = self.screen.pane(FILES) {
+            if let Some(settings) = self.screens.screen.pane(FILES) {
                 settings.widget.configure(&mut visit.state.files)?;
             }
         }
-        if let Some(settings) = self.screen.pane(BOOKMARKS) {
+        if let Some(settings) = self.screens.screen.pane(BOOKMARKS) {
             settings.widget.configure(&mut self.bookmark_table)?;
         }
         Ok(())
     }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
-        let screen = configuration
-            .screen("browser")
-            .ok_or("Missing browser screen")?
-            .clone();
-        let mut focus = self.focus.clone();
-        focus.replace_targets(screen.layout().panes())?;
-        let actions = config::actions(self.configuration.path().is_some(), &screen);
-        let keymap = config::keymap(&actions)?;
-        self.focus = focus;
-        self.screen = screen;
-        self.actions = actions;
-        self.input.set_keymap(keymap);
+        let has_config = self.configuration.path().is_some();
+        self.screens
+            .refresh(&self.router, &configuration, |_, screen| {
+                config::screen_setup(screen, has_config)
+            })?;
         self.configure_widgets().map_err(|e| e.to_string())?;
         self.configuration.publish(configuration);
         Ok(())
@@ -240,15 +229,30 @@ impl App {
             }
         }
     }
-    fn navigate(&mut self, directory: Directory) {
-        match self.router.goto(directory, &Catalog) {
+    fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
+        self.host.close(&mut self.screens.focus);
+        let has_config = self.configuration.path().is_some();
+        match self.screens.navigate(
+            &mut self.router,
+            navigation,
+            &Catalog,
+            self.configuration.configuration(),
+            &self.host,
+            |_, screen| config::screen_setup(screen, has_config),
+        ) {
             Ok(true) => {
-                self.focus_pane(FILES);
                 self.configure_widgets().expect("Validated settings");
                 self.refresh();
             }
-            Ok(false) => self.focus_pane(FILES),
+            Ok(false) => (),
             Err(error) => self.error = Some(error),
+        }
+    }
+    fn navigate(&mut self, directory: Directory) {
+        if self.router.current().route() == &directory {
+            self.focus_pane(FILES);
+        } else {
+            self.change_visit(ScreenNavigation::Goto(directory));
         }
     }
     fn open(&mut self, path: PathBuf) {
@@ -320,7 +324,7 @@ impl App {
     }
     fn action(&mut self, action: Action) {
         if self.configuration.session_mut().action(action)
-            || self.host.navigate(&mut self.focus, action)
+            || self.host.navigate(&mut self.screens.focus, action)
         {
             return;
         }
@@ -334,17 +338,8 @@ impl App {
                     self.navigate(parent);
                 }
             }
-            Action::Back | Action::Forward => {
-                let moved = if action == Action::Back {
-                    self.router.back()
-                } else {
-                    self.router.forward()
-                };
-                if moved {
-                    self.focus_pane(FILES);
-                    self.refresh();
-                }
-            }
+            Action::Back => self.change_visit(ScreenNavigation::Back),
+            Action::Forward => self.change_visit(ScreenNavigation::Forward),
             Action::Custom("refresh") => self.refresh(),
             Action::Custom("hidden") => {
                 let state = &mut self.router.current_mut().state;
@@ -360,7 +355,7 @@ impl App {
                 let pane = self.active();
                 self.error = self
                     .configuration
-                    .edit_command(command, self.screen.name(), pane.0)
+                    .edit_command(command, self.screens.screen.name(), pane.0)
                     .err()
                     .map(|e| e.to_string());
             }
@@ -371,7 +366,11 @@ impl App {
         let result = self
             .configuration
             .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .input(
+                &mut self.screens.input,
+                &mut self.host,
+                &mut self.screens.focus,
+            )
             .event(event, Instant::now(), |id| {
                 content::select(
                     id,
@@ -399,11 +398,15 @@ impl App {
         let intent = match self
             .configuration
             .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .input(
+                &mut self.screens.input,
+                &mut self.host,
+                &mut self.screens.focus,
+            )
             .complete_utility(
                 &mut self.utilities,
                 message,
-                self.screen.layout(),
+                self.screens.screen.layout(),
                 self.terminal_size,
             ) {
             Ok(intent) => intent,
@@ -427,7 +430,7 @@ impl App {
     }
     fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
         let entered = self.context().mode != myr::focus::Mode::Pane;
-        let Some(settings) = self.screen.pane(id) else {
+        let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
         let theme = self.configuration.session().theme();
@@ -498,11 +501,11 @@ impl Application for App {
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
         Some(ConfigView {
             session: self.configuration.session_mut(),
-            screen: &self.screen,
+            screen: &self.screens.screen,
             host: &mut self.host,
-            focus: &mut self.focus,
+            focus: &mut self.screens.focus,
             terminal: self.terminal_size,
-            input: &mut self.input,
+            input: &mut self.screens.input,
         })
     }
     fn action(&mut self, action: Action, _: usize) -> bool {
@@ -535,10 +538,10 @@ impl Application for App {
         );
         self.update_utilities();
         match self.host.arrange(
-            self.screen.layout(),
+            self.screens.screen.layout(),
             self.terminal_size,
             rows[1],
-            &mut self.focus,
+            &mut self.screens.focus,
         ) {
             Ok(targets) => {
                 for target in targets {
@@ -548,11 +551,13 @@ impl Application for App {
             Err(_) => frame.render_widget(Paragraph::new("Resize to at least 26 × 12."), rows[1]),
         }
         if let Some(id) = self.host.floating()
-            && let Some(settings) = self.screen.pane(id)
+            && let Some(settings) = self.screens.screen.pane(id)
         {
             let rect = settings.floating.area(rows[1]);
             frame.render_widget(myr::ratatui::widgets::Clear, rect);
-            self.host.focus_mut(&mut self.focus).set_area(id, rect);
+            self.host
+                .focus_mut(&mut self.screens.focus)
+                .set_area(id, rect);
             self.draw_pane(frame, id, rect);
         }
         let status = if let Some(error) = &self.error {
@@ -565,7 +570,7 @@ impl Application for App {
                 if state.show_hidden { "shown" } else { "hidden" }
             );
             let context = self.context();
-            let mode = self.input.mode_label(context);
+            let mode = self.screens.input.mode_label(context);
             self.theme().line(format!("{mode}{flags}"), Role::Muted)
         };
         frame.render_widget(Paragraph::new(status), rows[2]);

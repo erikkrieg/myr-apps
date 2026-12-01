@@ -16,7 +16,7 @@ fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
     reader.reflow(40, 8);
     reader.turn(true, 1);
     let position = reader.anchor;
-    app.focus.set_mode(Mode::Normal);
+    app.screens.focus.set_mode(Mode::Normal);
     app.follow("field-guide.md#on-the-ridge".into());
     assert_eq!(
         app.router.current().state.page().unwrap().document.title,

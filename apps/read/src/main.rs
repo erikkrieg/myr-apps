@@ -9,12 +9,13 @@ mod views;
 
 use library::{Library, Source};
 use myr::{
-    actions::ActionCatalog,
     crossterm::event::{Event, KeyEventKind},
-    focus::{Context, Focus, Mode, PaneId},
-    interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
+    focus::{Context, Mode, PaneId},
+    interaction::{InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
-    layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
+    layout::{
+        ConfigRuntime, ConfigView, Configuration, ScreenNavigation, ScreenSession, WatchOptions,
+    },
     pane::{PaneHost, Presentation},
     ratatui::{
         Frame,
@@ -34,11 +35,8 @@ struct App {
     configuration: ConfigRuntime,
     library: Library,
     router: Router<Location, Visit>,
-    screen: ResolvedScreen,
-    focus: Focus,
+    screens: ScreenSession,
     host: PaneHost<()>,
-    input: InputDispatcher,
-    actions: ActionCatalog,
     utilities: UtilityPanes,
     terminal_size: Size,
     error: Option<String>,
@@ -69,28 +67,18 @@ impl App {
             .flatten()
         });
         let route = initial.map_or(Location::Library, |s| Location::Document(s, String::new()));
-        let screen = configuration
-            .configuration()
-            .screen(route.screen_id().0)
-            .ok_or("Missing initial screen")?
-            .clone();
-        let actions = config::actions(matches!(route, Location::Document(..)), path.is_some());
-        let input = InputDispatcher::new(config::keymap(
-            &actions,
-            matches!(route, Location::Document(..)),
-        )?);
-        let targets = screen.layout().panes();
-        let first = targets.first().ok_or("Screen needs a pane")?.id;
+        let router = Router::new(route, &library)?;
+        let screens = ScreenSession::new(&router, configuration.configuration(), |route, _| {
+            config::screen_setup(route, path.is_some())
+        })?;
+        let first = screens.focus.context().pane;
         let mut app = Self {
             utilities: UtilityPanes::new(HELP, COMMANDS, first, configuration.session().theme())?,
-            router: Router::new(route, &library)?,
+            router,
             library,
             configuration,
-            screen,
-            focus: Focus::new(targets, first)?,
+            screens,
             host: PaneHost::default(),
-            input,
-            actions,
             terminal_size: Size::default(),
             error,
             quit: false,
@@ -101,7 +89,11 @@ impl App {
     fn context(&mut self) -> Context {
         self.configuration
             .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .input(
+                &mut self.screens.input,
+                &mut self.host,
+                &mut self.screens.focus,
+            )
             .context(|id| {
                 views::select(
                     id,
@@ -111,14 +103,18 @@ impl App {
             })
     }
     fn active(&self) -> PaneId {
-        self.host.focus(&self.focus).context().pane
+        self.host.focus(&self.screens.focus).context().pane
     }
     fn update_utilities(&mut self) {
         let source = self.active();
         let actions = self
             .configuration
             .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .input(
+                &mut self.screens.input,
+                &mut self.host,
+                &mut self.screens.focus,
+            )
             .active(|id| {
                 views::select(
                     id,
@@ -127,7 +123,7 @@ impl App {
                 )
             })
             .expect("Validated reader bindings")
-            .actions(&self.actions);
+            .actions(&self.screens.actions);
         let actions = self.configuration.session().actions(actions);
         if let Err(e) = self.utilities.refresh(
             source,
@@ -142,11 +138,11 @@ impl App {
         self.update_utilities();
         self.host.open(
             id,
-            self.screen.layout(),
+            self.screens.screen.layout(),
             self.terminal_size,
-            &mut self.focus,
+            &mut self.screens.focus,
         );
-        self.input.reset();
+        self.screens.input.reset();
     }
     fn configure_widgets(&mut self) -> Result<(), myr::layout::Error> {
         for visit in self.router.screens_mut() {
@@ -173,35 +169,29 @@ impl App {
         }
         Ok(())
     }
-    fn activate_route(&mut self) -> Result<(), String> {
-        let is_reader = matches!(self.router.current().route(), Location::Document(..));
-        let screen = self
-            .configuration
-            .configuration()
-            .screen(self.router.current().route().screen_id().0)
-            .ok_or("Missing screen")?
-            .clone();
-        let actions = config::actions(is_reader, self.configuration.path().is_some());
-        let keymap = config::keymap(&actions, is_reader)?;
-        let targets = screen.layout().panes();
-        let first = targets.first().ok_or("Screen needs a pane")?.id;
-        let mut focus = if let Some(f) = self.router.current().state.focus.clone() {
-            f
-        } else {
-            Focus::new(targets.clone(), first)?
-        };
-        focus.replace_targets(targets)?;
-        self.screen = screen;
-        self.actions = actions;
-        self.input.set_keymap(keymap);
-        self.focus = focus;
-        self.configure_widgets().map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    fn remember(&mut self) {
-        self.router.current_mut().state.focus = Some(self.focus.clone());
-        if let Some(reader) = self.router.current_mut().state.page_mut() {
-            reader.layout = None;
+    fn change_visit(&mut self, navigation: ScreenNavigation<Location>) {
+        let previous = self.router.current_id();
+        let has_config = self.configuration.path().is_some();
+        match self.screens.navigate(
+            &mut self.router,
+            navigation,
+            &self.library,
+            self.configuration.configuration(),
+            &self.host,
+            |route, _| config::screen_setup(route, has_config),
+        ) {
+            Ok(true) => {
+                if let Some(reader) = self
+                    .router
+                    .screen_mut(previous)
+                    .and_then(|v| v.state.page_mut())
+                {
+                    reader.layout = None;
+                }
+                self.error = self.configure_widgets().err().map(|e| e.to_string());
+            }
+            Ok(false) => (),
+            Err(e) => self.error = Some(e),
         }
     }
     fn navigate(&mut self, route: Location) {
@@ -216,11 +206,7 @@ impl App {
             }
             return;
         }
-        self.remember();
-        match self.router.goto(route, &self.library) {
-            Ok(_) => self.error = self.activate_route().err(),
-            Err(e) => self.error = Some(e),
-        }
+        self.change_visit(ScreenNavigation::Goto(route));
     }
     fn follow(&mut self, link: String) {
         let Location::Document(source, _) = self.router.current().route() else {
@@ -233,7 +219,7 @@ impl App {
     }
     fn action(&mut self, action: Action) {
         if self.configuration.session_mut().action(action)
-            || self.host.navigate(&mut self.focus, action)
+            || self.host.navigate(&mut self.screens.focus, action)
         {
             return;
         }
@@ -244,17 +230,8 @@ impl App {
             Action::Help => self.focus_pane(HELP),
             Action::Commands => self.focus_pane(COMMANDS),
             Action::Parent | Action::Custom("library") => self.navigate(Location::Library),
-            Action::Back | Action::Forward => {
-                self.remember();
-                let moved = if action == Action::Back {
-                    self.router.back()
-                } else {
-                    self.router.forward()
-                };
-                if moved {
-                    self.error = self.activate_route().err();
-                }
-            }
+            Action::Back => self.change_visit(ScreenNavigation::Back),
+            Action::Forward => self.change_visit(ScreenNavigation::Forward),
             Action::Custom("nextPage" | "previousPage") => {
                 if let Some(r) = self.router.current_mut().state.page_mut() {
                     r.turn(action == Action::Custom("nextPage"), 1);
@@ -265,7 +242,7 @@ impl App {
             {
                 self.error = self
                     .configuration
-                    .edit_command(command, self.screen.name(), self.active().0)
+                    .edit_command(command, self.screens.screen.name(), self.active().0)
                     .err()
                     .map(|e| e.to_string());
             }
@@ -276,7 +253,11 @@ impl App {
         let result = self
             .configuration
             .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .input(
+                &mut self.screens.input,
+                &mut self.host,
+                &mut self.screens.focus,
+            )
             .event(event, Instant::now(), |id| {
                 views::select(
                     id,
@@ -300,8 +281,8 @@ impl App {
                     .page()
                     .and_then(|r| r.document.headings.get(i))
                     .map(|h| format!("#{}", h.slug));
-                self.host.close(&mut self.focus);
-                self.input.reset();
+                self.host.close(&mut self.screens.focus);
+                self.screens.input.reset();
                 if let Some(s) = fragment {
                     self.follow(s);
                 }
@@ -319,11 +300,15 @@ impl App {
         let intent = match self
             .configuration
             .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .input(
+                &mut self.screens.input,
+                &mut self.host,
+                &mut self.screens.focus,
+            )
             .complete_utility(
                 &mut self.utilities,
                 message,
-                self.screen.layout(),
+                self.screens.screen.layout(),
                 self.terminal_size,
             ) {
             Ok(intent) => intent,
@@ -338,7 +323,7 @@ impl App {
     }
     fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
         let entered = self.context().mode != Mode::Pane;
-        let Some(settings) = self.screen.pane(id) else {
+        let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
         let theme = self.configuration.session().theme();
@@ -381,26 +366,23 @@ impl App {
                 return Err(format!("Missing {name} screen"));
             }
         }
-        let screen = candidate
-            .screen(self.router.current().route().screen_id().0)
-            .unwrap();
-        let mut focus = self.focus.clone();
-        focus.replace_targets(screen.layout().panes())?;
-        self.focus = focus;
-        self.router.current_mut().state.focus = Some(self.focus.clone());
+        let has_config = self.configuration.path().is_some();
+        self.screens.refresh(&self.router, &candidate, |route, _| {
+            config::screen_setup(route, has_config)
+        })?;
         self.configuration.publish(candidate);
-        self.activate_route()
+        self.configure_widgets().map_err(|e| e.to_string())
     }
 }
 impl Application for App {
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
         Some(ConfigView {
             session: self.configuration.session_mut(),
-            screen: &self.screen,
+            screen: &self.screens.screen,
             host: &mut self.host,
-            focus: &mut self.focus,
+            focus: &mut self.screens.focus,
             terminal: self.terminal_size,
-            input: &mut self.input,
+            input: &mut self.screens.input,
         })
     }
     fn action(&mut self, a: Action, _: usize) -> bool {
@@ -436,10 +418,10 @@ impl Application for App {
         );
         self.update_utilities();
         match self.host.arrange(
-            self.screen.layout(),
+            self.screens.screen.layout(),
             self.terminal_size,
             rows[1],
-            &mut self.focus,
+            &mut self.screens.focus,
         ) {
             Ok(targets) => {
                 for t in targets {
@@ -449,15 +431,17 @@ impl Application for App {
             Err(_) => frame.render_widget(Paragraph::new("Resize to at least 26 × 12."), rows[1]),
         }
         if let Some(id) = self.host.floating()
-            && let Some(s) = self.screen.pane(id)
+            && let Some(s) = self.screens.screen.pane(id)
         {
             let rect = s.floating.area(rows[1]);
             frame.render_widget(Clear, rect);
-            self.host.focus_mut(&mut self.focus).set_area(id, rect);
+            self.host
+                .focus_mut(&mut self.screens.focus)
+                .set_area(id, rect);
             self.draw_pane(frame, id, rect);
         }
         let context = self.context();
-        let mode = self.input.mode_label(context);
+        let mode = self.screens.input.mode_label(context);
         let hint = if self.router.current().state.page().is_some() {
             "PgUp/PgDn pages · Ctrl-o back · c contents · ? help"
         } else {

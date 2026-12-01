@@ -113,12 +113,14 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
             .preview
             .complete(stale, Ok("obsolete".into()))
     );
+    app.focus_pane(DETAILS);
     app.open(root.join("notes"));
     settle(&mut app);
     assert_eq!(app.router.current().route().0, root.join("notes"));
     app.action(Action::Back);
     settle(&mut app);
     assert_eq!(app.router.current().route().0, root);
+    assert_eq!(app.active(), DETAILS);
     assert_eq!(
         app.router
             .current()
@@ -131,6 +133,8 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
         "notes"
     );
     assert_eq!(app.router.current().state.selected().unwrap().name, "notes");
+    app.action(Action::Forward);
+    assert_eq!(app.active(), FILES);
 }
 #[test]
 fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_controls() {

@@ -143,3 +143,12 @@ pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
     );
     Keymap::new(bindings)
 }
+
+pub fn screen_setup(
+    screen: &layout::ResolvedScreen,
+    has_config: bool,
+) -> Result<layout::ScreenSetup, String> {
+    let actions = actions(has_config, screen);
+    let keymap = keymap(&actions)?;
+    Ok(layout::ScreenSetup::new(actions, keymap).focus(FILES))
+}

@@ -179,3 +179,13 @@ pub fn keymap(actions: &ActionCatalog, reader: bool) -> Result<Keymap, String> {
     );
     Keymap::new(bindings)
 }
+
+pub fn screen_setup(
+    route: &crate::routes::Location,
+    has_config: bool,
+) -> Result<layout::ScreenSetup, String> {
+    let reader = matches!(route, crate::routes::Location::Document(..));
+    let actions = actions(reader, has_config);
+    let keymap = keymap(&actions, reader)?;
+    Ok(layout::ScreenSetup::new(actions, keymap))
+}

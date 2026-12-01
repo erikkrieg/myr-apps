@@ -4,7 +4,7 @@ use crate::{
 };
 use myr::{
     Widget,
-    focus::{Context, Focus, Kind, Mode, PaneId},
+    focus::{Context, Kind, Mode, PaneId},
     interaction::{UtilityMessage, UtilityPanes},
     picker::{Item, Picker},
     ratatui::{
@@ -27,7 +27,6 @@ pub enum Body {
 }
 pub struct Visit {
     pub body: Body,
-    pub focus: Option<Focus>,
     pub contents: TableWidget<usize>,
 }
 impl Visit {
@@ -57,7 +56,6 @@ impl Visit {
                 TableWidget::new(TableSession::new(table, picker).unwrap())
                     .with_empty_message("No Markdown documents in this directory."),
             )),
-            focus: None,
             contents: contents(&[]),
         }
     }
@@ -71,7 +69,6 @@ impl Visit {
         Self {
             contents: contents(&headings),
             body: Body::Reader(reader),
-            focus: None,
         }
     }
     pub fn page(&self) -> Option<&Reader> {
