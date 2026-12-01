@@ -1,0 +1,176 @@
+use super::*;
+use myr::ratatui::{Terminal, backend::TestBackend};
+fn app() -> App {
+    App::new(Store::demo(), None).unwrap()
+}
+fn draw(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .chunks(width as usize)
+        .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+#[test]
+fn batch_draft_captures_ids_and_only_applies_changed_fields() {
+    let mut app = app();
+    draw(&mut app, 120, 40);
+    app.widgets.tasks.content.session.picker.rows.mark(1);
+    app.widgets.tasks.content.session.picker.rows.mark(2);
+    let before = app.store.tasks.clone();
+    app.action(Action::Custom("editTasks"));
+    assert_eq!(app.widgets.editor.targets, vec![1, 2]);
+    assert_eq!(app.widgets.editor.session.form.value(STATUS), None);
+    assert!(draw(&mut app, 120, 40).contains("Mixed values"));
+    app.widgets.tasks.content.session.picker.rows.select(&6);
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(PROJECT, "")
+        .unwrap();
+    assert!(app.save(true));
+    for (task, old) in app.store.tasks.iter().zip(before) {
+        assert_eq!(task.title, old.title);
+        assert_eq!(task.status, old.status);
+        assert_eq!(task.priority, old.priority);
+        if [1, 2].contains(&task.id) {
+            assert_eq!(task.project, "");
+        } else {
+            assert_eq!(task, &old);
+        }
+    }
+    assert_eq!(
+        app.widgets.tasks.content.session.picker.rows.marked().len(),
+        2
+    );
+}
+#[test]
+fn new_save_again_does_not_duplicate_and_failed_validation_keeps_draft() {
+    let mut app = app();
+    draw(&mut app, 80, 24);
+    app.action(Action::Custom("newTask"));
+    assert!(!app.save(false));
+    assert_eq!(app.store.tasks.len(), 6);
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(TITLE, "A new task")
+        .unwrap();
+    assert!(app.save(false));
+    assert_eq!(app.store.tasks.len(), 7);
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(TITLE, "Revised title")
+        .unwrap();
+    assert!(app.save(true));
+    assert_eq!(app.store.tasks.len(), 7);
+    assert_eq!(app.store.tasks.last().unwrap().title, "Revised title");
+}
+#[test]
+fn unsaved_quit_cancel_and_discard_preserve_saved_records() {
+    let mut app = app();
+    draw(&mut app, 100, 30);
+    app.request(Intent::Edit(vec![1]));
+    let before = app.store.tasks.clone();
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(TITLE, "Draft")
+        .unwrap();
+    app.action(Action::Custom("quit"));
+    assert_eq!(app.active(), UNSAVED);
+    assert!(!app.quit);
+    app.message(Message::Decide(Decision::Cancel));
+    assert_eq!(app.active(), EDITOR);
+    app.action(Action::Custom("quit"));
+    app.message(Message::Decide(Decision::Discard));
+    assert!(app.quit);
+    assert_eq!(app.store.tasks, before);
+}
+#[test]
+fn configuration_reload_preserves_draft_and_selection() {
+    let mut app = app();
+    draw(&mut app, 120, 40);
+    app.request(Intent::Edit(vec![1, 2]));
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(PROJECT, "Draft project")
+        .unwrap();
+    app.apply_config(app.configuration.configuration().clone())
+        .unwrap();
+    assert_eq!(
+        app.widgets.editor.session.form.value(PROJECT),
+        Some("Draft project")
+    );
+    for (width, height) in [(120, 40), (80, 24), (60, 20)] {
+        let text = draw(&mut app, width, height);
+        assert!(text.contains("2 tasks selected"));
+        assert!(text.contains("save changes"));
+    }
+}
+
+#[test]
+fn visual_selection_can_open_batch_editor_and_form_commands_win() {
+    let mut app = app();
+    draw(&mut app, 120, 40);
+    for key in ['V', 'j', 'e'] {
+        app.widget_event(WidgetEvent::Key(
+            myr::crossterm::event::KeyCode::Char(key).into(),
+        ));
+    }
+    assert_eq!(app.active(), EDITOR);
+    assert_eq!(app.widgets.editor.targets.len(), 2);
+    assert!(!app.widgets.tasks.content.session.picker.rows.is_visual());
+    let actions = app.current_actions();
+    assert!(
+        actions
+            .entries
+            .iter()
+            .any(|a| a.action == Action::Custom("editForm"))
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn invalid_editor_draft_prevents_quit_or_saving_old_values() {
+    use myr::Widget;
+    use std::os::unix::process::ExitStatusExt;
+    let mut app = app();
+    draw(&mut app, 100, 30);
+    app.request(Intent::Edit(vec![1]));
+    let before = app.store.tasks.clone();
+    app.widgets.editor.session.edit_with("unused-test-editor");
+    let request = app.widgets.editor.session.take_editor_request().unwrap();
+    let path = PathBuf::from(request.command.get_args().last().unwrap());
+    std::fs::write(&path, "not json").unwrap();
+    app.widgets
+        .editor
+        .session
+        .editor_finished(Ok(std::process::ExitStatus::from_raw(0)));
+    assert!(!app.widgets.editor.session.form.is_dirty());
+    assert!(app.widgets.editor.session.is_dirty());
+    app.action(Action::Custom("quit"));
+    assert_eq!(app.active(), UNSAVED);
+    app.message(Message::Decide(Decision::Save));
+    assert!(!app.quit);
+    assert_eq!(app.active(), EDITOR);
+    assert_eq!(app.store.tasks, before);
+    app.widgets
+        .editor
+        .session
+        .action(Action::Custom("discardFormEdit"), 1);
+    assert!(!app.widgets.editor.session.is_dirty());
+    app.action(Action::Custom("quit"));
+    assert!(app.quit);
+}

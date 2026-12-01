@@ -1,0 +1,101 @@
+"""Real terminal workflows against synthetic tasks and isolated files."""
+import argparse
+import json
+from pathlib import Path
+import tempfile
+from terminal_check import ROOT, Session, capture
+
+BINARY=ROOT / "target/debug/myr-todo"
+
+def command(ui, text):
+    ui.send(":" + text + "\r")
+
+def fixture():
+    return {"version":1,"tasks":[
+        dict(id=1,title="Alpha task",status="todo",priority="normal",project="Home",notes="First record"),
+        dict(id=2,title="Beta task",status="doing",priority="high",project="Work",notes="Second record"),
+        dict(id=3,title="Gamma task",status="done",priority="low",project="Home",notes="Unselected record"),
+    ]}
+
+def run(output=None):
+    with tempfile.TemporaryDirectory(prefix="myr-todo-check-") as folder:
+        root=Path(folder); data=root/"tasks.json"; config=root/"ui.myr"
+        data.write_text(json.dumps(fixture()))
+        editor=root/"editor.py"
+        editor.write_text("import json,sys\np=sys.argv[-1]\nv=json.load(open(p))\nv['project']='Edited JSON'\nopen(p,'w').write(json.dumps(v))\n")
+        import sys, shlex
+        env={"EDITOR": f"{shlex.quote(sys.executable)} {shlex.quote(str(editor))}", "VISUAL":""}
+        args=("--data",str(data),"--config",str(config))
+        ui=Session(width=120,height=38,args=args,binary=BINARY,env_overrides=env)
+        try:
+            ui.wait_for("Alpha task")
+            if output: capture(ui.screen,output/"todo.png")
+            ui.send("Vje")
+            ui.wait_for("2 tasks selected")
+            ui.wait_for("Mixed values")
+            if output: capture(ui.screen,output/"todo-batch.png")
+            # Set status to done; keep priority mixed; explicitly clear project.
+            ui.send("ijj\rjj")
+            command(ui,"clear")
+            ui.send("s")
+            ui.wait_for("NORMAL")
+            saved=json.loads(data.read_text())["tasks"]
+            assert [(t["status"],t["project"],t["priority"]) for t in saved] == [("done","","normal"),("done","","high"),("done","Home","low")],saved
+            # Starting a new task, validation failure, then successful save.
+            ui.send("n")
+            ui.wait_for("new task")
+            ui.send("s");ui.wait_for("Title must contain")
+            ui.send("iDelta task\x1b")
+            command(ui,"w")
+            ui.wait_for("Saved 1 task(s)")
+            command(ui,"wq")
+            assert len(json.loads(data.read_text())["tasks"])==4
+            # Clear marks/range, filter to a single task, edit through the JSON editor.
+            ui.send("\x1b")
+            ui.send("/Delta\r")
+            ui.send("\r")
+            ui.wait_for("1 task selected")
+            ui.send("e")
+            ui.wait_for("Edited JSON")
+            command(ui,"wq")
+            assert json.loads(data.read_text())["tasks"][-1]["project"]=="Edited JSON"
+            # Unsaved edit -> quit prompt -> cancel -> discard and quit.
+            ui.send("\r")
+            ui.wait_for("1 task selected")
+            command(ui,"clear")
+            ui.send("q");ui.wait_for("Save this task draft")
+            ui.send("\x1b");ui.wait_for("1 task selected")
+            ui.send("q");ui.wait_for("Save this task draft")
+            ui.send("j\r")
+        finally:
+            ui.close()
+        ui=Session(width=80,height=24,args=args,binary=BINARY)
+        try:
+            ui.wait_for("Delta task")
+            ui.send("?");ui.wait_for("help");ui.send("\x1b")
+            ui.send("Vje");ui.wait_for("2 tasks selected")
+            if output:capture(ui.screen,output/"todo-narrow.png")
+            ui.send("\x1b")
+            command(ui,"q!")
+        finally:
+            ui.close()
+        ui=Session(width=100,height=30,args=args,binary=BINARY)
+        try:
+            ui.send("/Delta\r")
+            ui.send("\r")
+            ui.wait_for("1 task selected")
+            ui.send("jjjiX")
+            ui.send("\x03")
+            ui.wait_for("Save this task draft")
+            ui.send("\r")
+        finally:
+            ui.close()
+        saved_project=json.loads(data.read_text())["tasks"][-1]["project"]
+        assert saved_project=="Edited JSONX",saved_project
+    print("PASS: batch patches, create/validate/save, JSON editing, unsaved save/cancel/discard, Ctrl-c in Insert, reload, help, narrow layout")
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser();parser.add_argument("--capture",type=Path)
+    args=parser.parse_args()
+    if args.capture:args.capture.mkdir(parents=True,exist_ok=True)
+    run(args.capture)

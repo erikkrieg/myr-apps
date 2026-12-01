@@ -1,0 +1,137 @@
+# Myr Todo
+
+Create tasks, mark a selection, and edit shared fields in one floating form.
+This sample exercises Myr's modal forms, mixed values, JSON editing, and table
+selection while keeping task data and saving in the app.
+
+<details>
+<summary>Table of contents</summary>
+
+- [Run](#run)
+- [Try a batch edit](#try-a-batch-edit)
+- [Controls](#controls)
+- [Your task file](#your-task-file)
+- [Configure](#configure)
+- [Framework integration](#framework-integration)
+- [Checks](#checks)
+
+</details>
+
+![Batch-editing two tasks: status is shared, priority has mixed values, and project is empty.](../../docs/assets/todo.png)
+
+## Run
+
+From the myr-apps checkout, enter `nix develop` once, then launch the disposable demo:
+
+```sh
+cargo run --locked -p myr-todo -- --demo --no-config
+```
+
+The demo contains six synthetic tasks. Edits stay in memory. To keep your own tasks,
+omit `--demo`:
+
+```sh
+cargo run --locked -p myr-todo
+```
+
+Rust 1.90+ also works without Nix. Both paths require SSH access to the private Myr
+repository.
+
+## Try a batch edit
+
+1. Press `V`, then `j` to select two tasks; press `e`.
+2. The editor shows the number of selected tasks. Shared values appear in their
+   inputs; different values show **Mixed values — unchanged**.
+3. Press `i` on status, choose with `j/k`, and press Enter.
+4. Press `s` to save and close. Only the changed fields apply to both tasks.
+
+Batch editing exposes **status, priority, and project**. Titles and notes are edited
+one task at a time. Space marks individual rows; marks hidden by a filter still
+count as targets. The header shows how many marks are hidden.
+
+## Controls
+
+| Where | Input | Action |
+| --- | --- | --- |
+| Tasks | `n` / `:new` | Create a task |
+| Tasks | Enter | Edit the current task |
+| Tasks | `e` / `:edit` | Edit marked tasks or the visual range; otherwise the current task |
+| Tasks | Space / `V` | Toggle a mark / begin a range |
+| Tasks | `/` / `s` | Filter / choose sort |
+| Form | `j/k`, Tab / Shift-Tab | Move between fields |
+| Form | `i` / Enter | Edit the field; select choices use `j/k` |
+| Form | `:clear` / `:resetField` | Clear the current field / restore its opening value |
+| Form | `s` / `:wq` | Save and close |
+| Form | `:w` | Save and keep the form open |
+| Form | `e` / `:edit` | Edit the same draft as JSON in `$EDITOR` |
+| Form | Escape | Leave Insert mode, then close the form; ask about unsaved edits |
+| Anywhere | `t` / `d` | Focus tasks / details in Normal mode |
+| Anywhere | `?` / `:` | Contextual help / commands |
+| Anywhere | `:theme` / `:panes` | Theme picker / pane chooser |
+| Anywhere | `q`, `Ctrl-c` / `:q!` | Quit with a draft prompt / discard the draft and quit |
+
+In batch JSON, `null` leaves a mixed field unchanged; a string sets it on every
+target, including `""` to clear project. Invalid JSON or invalid task values leave
+the draft available for correction. No records change until a successful save.
+
+## Your task file
+
+| Platform | Default location |
+| --- | --- |
+| macOS | `~/Library/Application Support/myr-todo/tasks.json` |
+| Linux | `$XDG_DATA_HOME/myr-todo/tasks.json`, or `~/.local/share/myr-todo/tasks.json` |
+
+Choose another file with `--data PATH`. `--help` prints the resolved default on
+your host. Saving replaces the versioned JSON file atomically. A second instance
+cannot open the same task file for editing; changes made by another program are
+reported instead of overwritten. Failed validation or saving leaves the original
+records intact. The JSON file contains plain-text task data.
+
+## Configure
+
+User overrides live at `~/.config/myr-todo/ui.myr`, or
+`$XDG_CONFIG_HOME/myr-todo/ui.myr`. Use `--config PATH` for an isolated configuration.
+Theme selection persists there; `--no-config` keeps theme changes session-only.
+
+```myr
+app { theme: 'catppuccin-latte' }
+pane editor { editor: { enabled: true, open: 'editor', mode: 'auto' } }
+pane tasks { sorting: true, filtering: true }
+```
+
+`open: 'editor'` goes directly to JSON when a task form opens. Set
+`editor.enabled: false` to disable editor integration. `:editPaneConfig` edits the
+focused pane's effective settings. Reloading settings preserves task drafts,
+selection and filters. The details pane is omitted on narrow terminals and remains
+available through `d` or `:panes`.
+
+## Framework integration
+
+| App owns | Myr provides |
+| --- | --- |
+| Task fields, IDs, validation and JSON storage | Table display, filtering, sorting, marks and visual ranges |
+| Capturing the IDs targeted by a draft | Form navigation, field drafts, mixed values and changed-field patches |
+| Deciding which task fields are batch-editable | JSON editor handoff and form commands |
+| Save/discard/cancel policy | Confirmation widget, floating panes, modal dispatch and contextual help |
+| Details content | Text scrolling, themes, responsive layouts and live configuration |
+
+See [the editor](src/views.rs), [app save policy](src/main.rs), and
+[task storage](src/model.rs). The task model does not depend on Myr. A batch draft
+uses `Field::mixed()` and `Form::changes()`; it does not encode “keep” as a task
+status or overwrite untouched values.
+
+## Checks
+
+Inside the development shell:
+
+```sh
+cargo test --locked -p myr-todo
+cargo clippy --locked -p myr-todo --all-targets -- -D warnings
+cargo build --locked -p myr-todo
+python -B tools/todo_terminal_check.py
+```
+
+Tests use synthetic records and temporary files. The terminal workflow exercises
+batch edits, validation, saving and reopening, JSON editing, unsaved drafts, help,
+and narrow layouts. `--capture DIRECTORY` writes images from actual terminal
+output. The current visual checks run on Apple Silicon macOS.

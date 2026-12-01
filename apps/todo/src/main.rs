@@ -1,0 +1,671 @@
+mod config;
+mod model;
+#[cfg(test)]
+mod tests;
+mod views;
+use model::Store;
+use myr::{
+    actions::ActionCatalog,
+    button::ActionPanelMessage,
+    confirmation::Confirmation,
+    crossterm::event::{Event, KeyEventKind},
+    focus::{Context, Focus, PaneId},
+    interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
+    keys::Action,
+    layout::{
+        ConfigRuntime, ConfigSession, ConfigView, Configuration, ResolvedScreen, WatchOptions,
+    },
+    pane::{Pane, PaneHost, Presentation},
+    ratatui::{
+        Frame,
+        layout::{Constraint, Layout, Rect, Size},
+        widgets::{Clear, Paragraph},
+    },
+    terminal::{self, Application},
+    theme::{Role, Theme},
+    widget::{Event as WidgetEvent, WidgetRef},
+};
+use std::{error::Error, path::PathBuf, time::Instant};
+use views::*;
+enum Message {
+    List(ActionPanelMessage<u64>),
+    Editor(Action),
+    Decide(Decision),
+    Utility(UtilityMessage),
+}
+struct Widgets {
+    tasks: TaskList,
+    details: Details,
+    editor: Editor,
+    unsaved: Confirmation<Decision>,
+    utilities: UtilityPanes,
+}
+impl Widgets {
+    fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
+        if let Some(widget) = self.utilities.widget(id) {
+            return WidgetRef::new(widget, Message::Utility);
+        }
+        match id {
+            TASKS => WidgetRef::new(&mut self.tasks, Message::List),
+            EDITOR => WidgetRef::new(&mut self.editor, Message::Editor),
+            UNSAVED => WidgetRef::new(&mut self.unsaved, Message::Decide),
+            _ => WidgetRef::new(&mut self.details, |never| match never {}),
+        }
+    }
+    fn configure(&mut self, screen: &ResolvedScreen) -> Result<(), String> {
+        for (id, pane) in screen.panes() {
+            if !ConfigSession::owns_pane(id) {
+                pane.widget
+                    .validate(&self.select(id))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        for (id, pane) in screen.panes() {
+            if !ConfigSession::owns_pane(id) {
+                pane.widget
+                    .configure(&mut self.select(id))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Clone)]
+enum Intent {
+    Quit,
+    Close,
+    New,
+    Edit(Vec<u64>),
+}
+struct App {
+    configuration: ConfigRuntime,
+    screen: ResolvedScreen,
+    focus: Focus,
+    host: PaneHost<()>,
+    input: InputDispatcher,
+    actions: ActionCatalog,
+    widgets: Widgets,
+    store: Store,
+    pending: Option<Intent>,
+    terminal_size: Size,
+    error: Option<String>,
+    quit: bool,
+    detail_id: Option<u64>,
+}
+impl App {
+    fn new(store: Store, path: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
+        let mut configuration = ConfigRuntime::load(
+            config::definition()?,
+            path.clone(),
+            Some(WatchOptions {
+                allow_initial_missing: true,
+                ..Default::default()
+            }),
+            std::env::var_os("NO_COLOR").is_none(),
+        )?;
+        let error = configuration.take_error().map(|e| e.to_string());
+        let screen = configuration
+            .configuration()
+            .start_screen()
+            .ok_or("Missing tasks screen")?
+            .clone();
+        let actions = config::actions(path.is_some(), &screen);
+        let input = InputDispatcher::new(config::keymap(&actions)?);
+        let targets = screen.layout().panes();
+        let initial = targets
+            .iter()
+            .find(|p| p.id == TASKS)
+            .or(targets.first())
+            .ok_or("No task panes")?
+            .id;
+        let mut editor = Editor::new(&[]);
+        editor.active = false;
+        let mut widgets = Widgets {
+            tasks: task_list(&store.tasks),
+            details: Details::default(),
+            editor,
+            unsaved: unsaved(),
+            utilities: UtilityPanes::new(HELP, COMMANDS, TASKS, configuration.session().theme())?,
+        };
+        widgets.configure(&screen)?;
+        Ok(Self {
+            configuration,
+            screen,
+            focus: Focus::new(targets, initial)?,
+            host: PaneHost::default(),
+            input,
+            actions,
+            widgets,
+            store,
+            pending: None,
+            terminal_size: Size::default(),
+            error,
+            quit: false,
+            detail_id: None,
+        })
+    }
+    fn active(&self) -> PaneId {
+        self.host.focus(&self.focus).context().pane
+    }
+    fn context(&mut self) -> Context {
+        self.configuration
+            .session_mut()
+            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .context(|id| self.widgets.select(id))
+    }
+    fn current_actions(&mut self) -> ActionCatalog {
+        let actions = self
+            .configuration
+            .session_mut()
+            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .active(|id| self.widgets.select(id))
+            .expect("Valid todo bindings")
+            .actions(&self.actions);
+        self.configuration.session().actions(actions)
+    }
+    fn update_utilities(&mut self) {
+        let source = self.active();
+        let actions = self.current_actions();
+        if let Err(error) = self.widgets.utilities.refresh(
+            source,
+            &actions,
+            ["Focused pane", "Tasks", "Application"],
+            self.configuration.session().theme(),
+        ) {
+            self.error = Some(error);
+        }
+    }
+    fn focus_pane(&mut self, id: PaneId) {
+        self.update_utilities();
+        self.host.open(
+            id,
+            self.screen.layout(),
+            self.terminal_size,
+            &mut self.focus,
+        );
+        self.input.reset();
+    }
+    fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
+        let screen = configuration
+            .screen("tasks")
+            .ok_or("Missing tasks screen")?
+            .clone();
+        let mut focus = self.focus.clone();
+        focus.replace_targets(screen.layout().panes())?;
+        let actions = config::actions(self.configuration.path().is_some(), &screen);
+        let keymap = config::keymap(&actions)?;
+        self.widgets.configure(&screen)?;
+        self.focus = focus;
+        self.screen = screen;
+        self.actions = actions;
+        self.input.set_keymap(keymap);
+        self.configuration.publish(configuration);
+        Ok(())
+    }
+    fn request(&mut self, intent: Intent) {
+        if self.widgets.editor.active && self.widgets.editor.session.is_dirty() {
+            self.pending = Some(intent);
+            self.focus_pane(UNSAVED);
+        } else {
+            self.finish(intent);
+        }
+    }
+    fn finish(&mut self, intent: Intent) {
+        self.pending = None;
+        match intent {
+            Intent::Quit => self.quit = true,
+            Intent::Close => {
+                self.widgets.editor.active = false;
+                self.focus_pane(TASKS);
+            }
+            Intent::New | Intent::Edit(_) => {
+                let tasks = match intent {
+                    Intent::Edit(ids) => ids
+                        .iter()
+                        .filter_map(|id| self.store.tasks.iter().find(|t| t.id == *id).cloned())
+                        .collect::<Vec<_>>(),
+                    _ => vec![],
+                };
+                self.widgets.editor = Editor::new(&tasks);
+                if let Some(settings) = self.screen.pane(EDITOR)
+                    && let Err(e) = settings.widget.configure(&mut self.widgets.editor)
+                {
+                    self.error = Some(e.to_string());
+                    return;
+                }
+                self.focus_pane(EDITOR);
+                self.widgets.editor.session.open();
+            }
+        }
+    }
+    fn save(&mut self, close: bool) -> bool {
+        let editor = &mut self.widgets.editor;
+        if !editor.active {
+            return false;
+        }
+        if editor.session.has_editor_draft() {
+            editor.error = Some("Finish the JSON edit or use :discardEdit before saving".into());
+            self.focus_pane(EDITOR);
+            return false;
+        }
+        let patch = editor.patch();
+        if !editor.targets.is_empty() && patch.is_empty() {
+            editor.notice = Some("No changes to save".into());
+            if close {
+                self.finish(Intent::Close);
+            }
+            return true;
+        }
+        match self.store.save(&editor.targets, &patch) {
+            Err(error) => {
+                editor.error = Some(error);
+                self.focus_pane(EDITOR);
+                false
+            }
+            Ok(ids) => {
+                editor.targets = ids;
+                editor.session.form.mark_saved();
+                editor.error = None;
+                editor.notice = Some(format!("Saved {} task(s)", editor.targets.len()));
+                self.widgets
+                    .tasks
+                    .content
+                    .replace_items(table(&self.store.tasks), items(&self.store.tasks))
+                    .unwrap();
+                if close {
+                    self.finish(Intent::Close);
+                }
+                true
+            }
+        }
+    }
+    fn action(&mut self, action: Action) {
+        match action {
+            Action::Custom("quit") => {
+                self.request(Intent::Quit);
+                return;
+            }
+            Action::Custom("forceQuit") => {
+                self.quit = true;
+                return;
+            }
+            Action::Escape if self.active() == EDITOR => {
+                self.request(Intent::Close);
+                return;
+            }
+            Action::Custom("newTask") => {
+                self.request(Intent::New);
+                return;
+            }
+            Action::Custom("editTasks") => {
+                let ids = self
+                    .widgets
+                    .tasks
+                    .content
+                    .session
+                    .picker
+                    .rows
+                    .action_targets();
+                if !ids.is_empty() {
+                    self.widgets
+                        .tasks
+                        .content
+                        .session
+                        .picker
+                        .rows
+                        .commit_visual();
+                    self.request(Intent::Edit(ids));
+                }
+                return;
+            }
+            _ => (),
+        }
+        if self.configuration.session_mut().action(action)
+            || self.host.navigate(&mut self.focus, action)
+        {
+            return;
+        }
+        match action {
+            Action::FocusPane(id) => self.focus_pane(id),
+            Action::Help => self.focus_pane(HELP),
+            Action::Commands => self.focus_pane(COMMANDS),
+            Action::Custom(command)
+                if command == "discardConfig" || command.starts_with("edit") =>
+            {
+                let pane = self.active();
+                self.error = self
+                    .configuration
+                    .edit_command(command, self.screen.name(), pane.0)
+                    .err()
+                    .map(|e| e.to_string());
+            }
+            _ => (),
+        }
+    }
+    fn message(&mut self, message: Message) {
+        match message {
+            Message::List(ActionPanelMessage::Content(id)) => self.request(Intent::Edit(vec![id])),
+            Message::List(ActionPanelMessage::Action(action)) => self.action(action),
+            Message::Editor(action) => match action {
+                Action::Save => {
+                    self.save(false);
+                }
+                Action::SaveClose | Action::Custom("submit") => {
+                    self.save(true);
+                }
+                _ => self.action(action),
+            },
+            Message::Decide(choice) => {
+                if choice == Decision::Cancel {
+                    self.pending = None;
+                    self.focus_pane(EDITOR);
+                } else {
+                    let intent = self.pending.take().unwrap_or(Intent::Close);
+                    if choice == Decision::Discard || self.save(false) {
+                        self.finish(intent);
+                    }
+                }
+            }
+            Message::Utility(message) => {
+                let Some(result) = self.widgets.utilities.complete(message) else {
+                    return;
+                };
+                let intent = result.restore(
+                    &mut self.host,
+                    &mut self.focus,
+                    self.screen.layout(),
+                    self.terminal_size,
+                );
+                self.input.reset();
+                if let Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) =
+                    intent
+                {
+                    self.widget_event(WidgetEvent::Action(action, 1));
+                }
+            }
+        }
+    }
+    fn widget_event(&mut self, event: WidgetEvent) -> bool {
+        let result = self
+            .configuration
+            .session_mut()
+            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .event(event, Instant::now(), |id| self.widgets.select(id));
+        match result {
+            Ok(InputResult::Ignored) => return false,
+            Ok(InputResult::Handled) => (),
+            Ok(InputResult::Message(message)) => self.message(message),
+            Ok(InputResult::Action(action, _)) => self.action(action),
+            Ok(InputResult::Focus(id, mouse)) => {
+                self.focus_pane(id);
+                self.widget_event(WidgetEvent::Mouse(mouse));
+            }
+            Err(error) => self.error = Some(error),
+        }
+        true
+    }
+    fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
+        let Some(settings) = self.screen.pane(id) else {
+            return;
+        };
+        let theme = self.configuration.session().theme();
+        let focused = self.active() == id;
+        let presentation = Presentation {
+            area,
+            screen: frame.area(),
+            focused,
+            active: focused,
+            theme,
+        };
+        if self
+            .configuration
+            .session_mut()
+            .draw_pane(frame, id, settings, presentation)
+        {
+            return;
+        }
+        if let Some(result) = self
+            .widgets
+            .utilities
+            .draw(frame, id, settings, presentation)
+        {
+            if let Err(e) = result {
+                self.error = Some(e.to_string());
+            }
+            return;
+        }
+        let mut pane = Pane::from_definition(PANES.get(id))
+            .with_title(&settings.title.value)
+            .focused(focused);
+        if !settings.border.value {
+            pane = pane.borderless();
+        }
+        pane.with_widget(self.widgets.select(id))
+            .draw(frame, area, theme);
+    }
+}
+impl Application for App {
+    fn configuration(&mut self) -> Option<ConfigView<'_>> {
+        Some(ConfigView {
+            session: self.configuration.session_mut(),
+            screen: &self.screen,
+            host: &mut self.host,
+            focus: &mut self.focus,
+            terminal: self.terminal_size,
+            input: &mut self.input,
+        })
+    }
+    fn action(&mut self, action: Action, _: usize) -> bool {
+        App::action(self, action);
+        true
+    }
+    fn theme(&self) -> Theme {
+        self.configuration.session().theme()
+    }
+    fn draw(&mut self, frame: &mut Frame) {
+        let area = frame.area();
+        self.terminal_size = area.as_size();
+        let rows = Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .split(area);
+        let theme = self.theme();
+        let selected = self
+            .widgets
+            .tasks
+            .content
+            .session
+            .picker
+            .rows
+            .current()
+            .copied();
+        if self.detail_id != selected {
+            self.widgets.details.scroll = Default::default();
+            self.detail_id = selected;
+        }
+        self.widgets.details.lines = detail_lines(
+            selected.and_then(|id| self.store.tasks.iter().find(|t| t.id == id)),
+            theme,
+        );
+        let marks = self
+            .widgets
+            .tasks
+            .content
+            .session
+            .picker
+            .rows
+            .marked()
+            .len();
+        let hidden = self
+            .widgets
+            .tasks
+            .content
+            .session
+            .picker
+            .rows
+            .hidden_marks();
+        frame.render_widget(
+            Paragraph::new(vec![
+                theme.line(
+                    format!(
+                        "myr todo · {} tasks · {} marked ({} hidden)",
+                        self.store.tasks.len(),
+                        marks,
+                        hidden
+                    ),
+                    Role::Strong,
+                ),
+                theme.line(
+                    if self.store.path.is_some() {
+                        "Changes save to your task file"
+                    } else {
+                        "Demo · changes stay in memory"
+                    },
+                    Role::Muted,
+                ),
+            ]),
+            rows[0],
+        );
+        self.update_utilities();
+        match self.host.arrange(
+            self.screen.layout(),
+            self.terminal_size,
+            rows[1],
+            &mut self.focus,
+        ) {
+            Ok(targets) => {
+                for target in targets {
+                    self.draw_pane(frame, target.id, target.area);
+                }
+            }
+            Err(_) => frame.render_widget(
+                Paragraph::new("Enlarge the terminal to view tasks."),
+                rows[1],
+            ),
+        }
+        if let Some(id) = self.host.floating()
+            && let Some(settings) = self.screen.pane(id)
+        {
+            let rect = settings.floating.area(rows[1]);
+            frame.render_widget(Clear, rect);
+            self.host.focus_mut(&mut self.focus).set_area(id, rect);
+            self.draw_pane(frame, id, rect);
+        }
+        let mode = self.context().mode.label();
+        frame.render_widget(
+            Paragraph::new(theme.line(
+                format!(
+                        "{mode} · {}",
+                        self.error
+                            .as_deref()
+                            .unwrap_or("Space mark · e edit selected · n new · ? help · :theme")
+                    ),
+                if self.error.is_some() {
+                    Role::Negative
+                } else {
+                    Role::Muted
+                },
+            )),
+            rows[2],
+        );
+    }
+    fn event(&mut self, event: Event) -> bool {
+        let event = match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
+            Event::Paste(text) => WidgetEvent::Paste(text),
+            Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
+            Event::Resize(_, _) => return true,
+            _ => return false,
+        };
+        self.widget_event(event)
+    }
+    fn tick(&mut self, _: Instant) -> bool {
+        let ready = !self.context().mode.is_text();
+        if let Some(result) = self.configuration.poll(ready) {
+            self.error = result
+                .map_err(|e| e.to_string())
+                .and_then(|c| self.apply_config(c))
+                .err();
+            true
+        } else {
+            false
+        }
+    }
+    fn finished(&self) -> bool {
+        self.quit
+    }
+    fn capture_mouse(&self) -> bool {
+        true
+    }
+    fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
+        self.configuration.take_editor_request().or_else(|| {
+            self.configuration
+                .session_mut()
+                .input(&mut self.input, &mut self.host, &mut self.focus)
+                .take_editor_request(|id| self.widgets.select(id))
+        })
+    }
+    fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
+        if self.input.editor_owner().is_some() {
+            if let Some(message) = self
+                .input
+                .editor_finished(result, |id| self.widgets.select(id))
+                .and_then(|o| o.message())
+            {
+                self.message(message);
+            }
+        } else {
+            self.error = self
+                .configuration
+                .editor_finished(result)
+                .err()
+                .map(|e| e.to_string());
+        }
+    }
+    fn editor_notice(&mut self, message: &str) {
+        self.error = Some(message.into());
+    }
+}
+fn main() -> Result<(), Box<dyn Error>> {
+    let dirs =
+        directories::ProjectDirs::from("", "", "myr-todo").ok_or("Cannot find user directories")?;
+    let mut config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .map(|p| p.join("myr-todo/ui.myr"));
+    let mut data = None;
+    let mut demo = false;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--demo" => demo = true,
+            "--no-config" => config = None,
+            "--config" => {
+                config = Some(PathBuf::from(
+                    args.next().ok_or("--config requires a path")?,
+                ))
+            }
+            "--data" => data = Some(PathBuf::from(args.next().ok_or("--data requires a path")?)),
+            "--help" | "-h" => {
+                println!(
+                    "myr-todo [--demo | --data PATH] [--config PATH | --no-config]\n\nn new task · e edit selected · Space mark · V select range · / filter · s sort\ni / Enter edit a field · s save and close · :w save · :wq save and close\n:clear clears a field · :resetField restores it · e / :edit edits form JSON\nq quits, asking about unsaved drafts; :q! discards and quits\nDefault task file: {}\nConfig: ~/.config/myr-todo/ui.myr (or XDG_CONFIG_HOME/myr-todo/ui.myr)\n--demo uses synthetic data and never saves tasks to disk",
+                    dirs.data_dir().join("tasks.json").display()
+                );
+                return Ok(());
+            }
+            _ => return Err(format!("Unknown argument {arg}").into()),
+        }
+    }
+    if demo && data.is_some() {
+        return Err("Choose either --demo or --data".into());
+    }
+    let store = if demo {
+        Store::demo()
+    } else {
+        Store::load(data.unwrap_or_else(|| dirs.data_dir().join("tasks.json")))?
+    };
+    terminal::run(&mut App::new(store, config)?)?;
+    Ok(())
+}

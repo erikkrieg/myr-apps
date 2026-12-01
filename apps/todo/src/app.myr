@@ -1,0 +1,13 @@
+app { startScreen: 'tasks', theme: 'catppuccin-mocha' }
+pane tasks { title: 'tasks', filtering: true, sorting: true }
+pane details { title: 'details', wrap: true }
+pane editor { title: 'edit tasks', editor: { enabled: true, open: 'form', mode: 'auto' }, floating: { width: 74, height: 29 } }
+pane unsaved { title: 'unsaved changes', floating: { width: 60, height: 10 } }
+pane help { title: 'help', floating: { width: 90, height: 28 } }
+pane commands { title: 'commands', input: 'reserved', floating: { width: 80, height: 22 } }
+
+screen tasks { floating: ['editor', 'unsaved', 'help', 'commands'] } [
+    tasks tasks details
+] cols < 100 [
+    tasks
+]
