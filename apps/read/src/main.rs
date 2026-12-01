@@ -16,11 +16,11 @@ use myr::{
     layout::{
         ConfigRuntime, ConfigView, Configuration, ScreenNavigation, ScreenSession, WatchOptions,
     },
-    pane::{PaneHost, Presentation},
+    pane::{PaneHost, PaneRender},
     ratatui::{
         Frame,
-        layout::{Constraint, Layout, Rect, Size},
-        widgets::{Clear, Paragraph},
+        layout::{Constraint, Layout, Size},
+        widgets::Paragraph,
     },
     screen::{Route, Router},
     terminal::{self, Application},
@@ -305,33 +305,24 @@ impl App {
             self.widget_event(WidgetEvent::Action(a, 1));
         }
     }
-    fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
-        let entered = self.context().mode != Mode::Pane;
+    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
+        let PaneRender { id, presentation } = render;
         let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
-        let theme = self.configuration.session().theme();
-        let focused = self.active() == id;
-        let presentation = Presentation {
-            area,
-            screen: frame.area(),
-            focused,
-            active: focused && entered,
-            theme,
-        };
-        if self
-            .configuration
-            .session_mut()
-            .draw_pane(frame, id, settings, presentation)
-        {
-            return;
-        }
-        if let Some(result) = self.utilities.draw(frame, id, settings, presentation) {
-            if let Err(e) = result {
-                self.error = Some(e.to_string());
+        if let Some(result) = render.draw_builtin(
+            frame,
+            settings,
+            self.configuration.session_mut(),
+            Some(&mut self.utilities),
+        ) {
+            if let Err(error) = result {
+                self.error = Some(error.to_string());
             }
             return;
         }
+        let area = presentation.area;
+        let theme = presentation.theme;
         let pane = presentation.pane(settings);
         let widget = views::select(
             id,
@@ -403,29 +394,19 @@ impl Application for App {
             rows[0],
         );
         self.update_utilities();
-        match self.host.arrange(
-            self.screens.screen.layout(),
+        let panes = self.host.prepare(
+            &self.screens.screen,
             self.terminal_size,
             rows[1],
             &mut self.screens.focus,
-        ) {
-            Ok(targets) => {
-                for t in targets {
-                    self.draw_pane(frame, t.id, t.area);
-                }
-            }
-            Err(_) => frame.render_widget(Paragraph::new("Resize to at least 26 × 12."), rows[1]),
+        );
+        if panes.error().is_some() {
+            frame.render_widget(Paragraph::new("Resize to at least 26 × 12."), rows[1]);
         }
-        if let Some(id) = self.host.floating()
-            && let Some(s) = self.screens.screen.pane(id)
-        {
-            let rect = s.floating.area(rows[1]);
-            frame.render_widget(Clear, rect);
-            self.host
-                .focus_mut(&mut self.screens.focus)
-                .set_area(id, rect);
-            self.draw_pane(frame, id, rect);
-        }
+        let entered = self.context().mode != Mode::Pane;
+        panes.draw(frame, self.theme(), entered, |frame, pane| {
+            self.draw_pane(frame, pane)
+        });
         let context = self.context();
         let mode = self.screens.input.mode_label(context);
         let hint = if self.router.current().state.page().is_some() {

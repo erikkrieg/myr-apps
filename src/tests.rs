@@ -432,7 +432,7 @@ fn shortcuts_commands_and_help_share_available_actions() {
 }
 
 #[test]
-fn configured_command_pane_preserves_draft_and_dispatches_to_its_origin() {
+fn configured_command_pane_preserves_open_draft_clears_on_close_and_dispatches_to_origin() {
     let mut app = App::new(true, None, false).unwrap();
     let config = layout::parse("test.myr", "pane commands { title: 'actions', border: false } screen monitor { floating: ['help'] } [network commands]").unwrap();
     app.apply_config(
@@ -448,10 +448,14 @@ fn configured_command_pane_preserves_draft_and_dispatches_to_its_origin() {
     assert_eq!(app.active(), COMMANDS);
     assert_eq!(app.access.floating(), None);
     terminal::dispatch(&mut app, Event::Paste("sort".into()));
-    assert!(render(&mut app, 120, 40).contains("actions"));
+    let open = render(&mut app, 120, 40);
+    assert!(open.contains("actions"));
+    assert!(open.contains(": sort"));
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), NETWORK);
     key(&mut app, KeyCode::Char(':'));
+    assert!(!render(&mut app, 120, 40).contains(": sort"));
+    terminal::dispatch(&mut app, Event::Paste("sort".into()));
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.active(), NETWORK);
     assert!(app.views.network.sort_is_open());

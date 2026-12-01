@@ -11,7 +11,7 @@ use metrics::{Control, Model, Sampler};
 use myr::crossterm::event::{Event, KeyEventKind};
 use myr::ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect, Size},
+    layout::{Constraint, Layout, Size},
     text::Line,
     widgets::{Paragraph, Wrap},
 };
@@ -21,7 +21,7 @@ use myr::{
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
     layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
-    pane::{Pane, PaneHost, Presentation},
+    pane::{Pane, PaneHost, PaneRender},
     terminal::{self, Application},
     theme::{Role, Theme},
     widget::Event as WidgetEvent,
@@ -257,32 +257,24 @@ impl App {
             _ => (),
         }
     }
-    fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
-        let entered = self.context().mode != myr::focus::Mode::Pane;
+    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
+        let PaneRender { id, presentation } = render;
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
-        let focused = self.active() == id;
-        let presentation = Presentation {
-            area,
-            screen: frame.area(),
-            focused,
-            active: focused && entered,
-            theme: self.configuration.session().theme(),
-        };
-        if self
-            .configuration
-            .session_mut()
-            .draw_pane(frame, id, settings, presentation)
-        {
-            return;
-        }
-        if let Some(result) = self.utilities.draw(frame, id, settings, presentation) {
+        if let Some(result) = render.draw_builtin(
+            frame,
+            settings,
+            self.configuration.session_mut(),
+            Some(&mut self.utilities),
+        ) {
             if let Err(error) = result {
                 self.diagnostics.record("help", error.to_string());
             }
             return;
         }
+        let area = presentation.area;
+        let theme = presentation.theme;
         if id == LOGS {
             if let Err(error) = self.diagnostics.pane.draw(frame, settings, presentation) {
                 self.diagnostics.record("logs", error.to_string());
@@ -291,8 +283,8 @@ impl App {
         }
         let mut pane = Pane::from_definition(PANES.get(id))
             .with_title(settings.title.value.as_str())
-            .focused(focused)
-            .active(entered);
+            .focused(presentation.focused)
+            .active(presentation.active);
         if !settings.border.value {
             pane = pane.borderless();
         }
@@ -302,7 +294,7 @@ impl App {
             views: &mut self.views,
             history_seconds: self.settings.history_seconds as f64,
         })
-        .draw(frame, area, self.configuration.session().theme());
+        .draw(frame, area, theme);
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
         let result = self
@@ -423,31 +415,20 @@ impl Application for App {
             header[1],
         );
         self.update_utilities();
-        match self.access.arrange(
-            self.screen.layout(),
-            self.terminal_size,
-            rows[1],
-            &mut self.focus,
-        ) {
-            Ok(targets) => {
-                for target in targets {
-                    self.draw_pane(frame, target.id, target.area);
-                }
-            }
-            Err(_) => frame.render_widget(
+        let panes = self
+            .access
+            .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
+        if panes.error().is_some() {
+            frame.render_widget(
                 Paragraph::new("Terminal too small. Enlarge it to at least 30 × 12.")
                     .wrap(Wrap { trim: true }),
                 rows[1],
-            ),
+            );
         }
-        if let Some(id) = self.access.floating()
-            && let Some(settings) = self.screen.pane(id)
-        {
-            let rect = settings.floating.area(rows[1]);
-            frame.render_widget(myr::ratatui::widgets::Clear, rect);
-            self.access.focus_mut(&mut self.focus).set_area(id, rect);
-            self.draw_pane(frame, id, rect);
-        }
+        let entered = self.context().mode != myr::focus::Mode::Pane;
+        panes.draw(frame, self.theme(), entered, |frame, pane| {
+            self.draw_pane(frame, pane)
+        });
         let context = self.context();
         let mode = self.input.mode_label(context);
         let mut status = vec![

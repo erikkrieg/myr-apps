@@ -10,7 +10,7 @@ mod worker;
 use content::Message;
 use myr::ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect, Size},
+    layout::{Constraint, Layout, Size},
     widgets::Paragraph,
 };
 use myr::{
@@ -24,7 +24,7 @@ use myr::{
         WatchOptions,
     },
     loading::LoadStatus,
-    pane::{self, Pane, PaneHost, Presentation},
+    pane::{self, Pane, PaneHost, PaneRender},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
     terminal::{self, Application},
@@ -428,38 +428,29 @@ impl App {
             None => (),
         }
     }
-    fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
-        let entered = self.context().mode != myr::focus::Mode::Pane;
+    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
+        let PaneRender { id, presentation } = render;
         let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
-        let theme = self.configuration.session().theme();
-        let focused = self.active() == id;
-        let presentation = Presentation {
-            area,
-            screen: frame.area(),
-            focused,
-            active: focused && entered,
-            theme,
-        };
-        if self
-            .configuration
-            .session_mut()
-            .draw_pane(frame, id, settings, presentation)
-        {
-            return;
-        }
-        if let Some(result) = self.utilities.draw(frame, id, settings, presentation) {
+        if let Some(result) = render.draw_builtin(
+            frame,
+            settings,
+            self.configuration.session_mut(),
+            Some(&mut self.utilities),
+        ) {
             if let Err(error) = result {
                 self.error = Some(error.to_string());
             }
             return;
         }
+        let area = presentation.area;
+        let theme = presentation.theme;
         let state = &mut self.router.current_mut().state;
         let mut pane = Pane::from_definition(PANES.get(id))
             .with_title(&settings.title.value)
-            .focused(focused)
-            .active(entered);
+            .focused(presentation.focused)
+            .active(presentation.active);
         if !settings.border.value {
             pane = pane.borderless();
         }
@@ -537,29 +528,19 @@ impl Application for App {
             rows[0],
         );
         self.update_utilities();
-        match self.host.arrange(
-            self.screens.screen.layout(),
+        let panes = self.host.prepare(
+            &self.screens.screen,
             self.terminal_size,
             rows[1],
             &mut self.screens.focus,
-        ) {
-            Ok(targets) => {
-                for target in targets {
-                    self.draw_pane(frame, target.id, target.area);
-                }
-            }
-            Err(_) => frame.render_widget(Paragraph::new("Resize to at least 26 × 12."), rows[1]),
+        );
+        if panes.error().is_some() {
+            frame.render_widget(Paragraph::new("Resize to at least 26 × 12."), rows[1]);
         }
-        if let Some(id) = self.host.floating()
-            && let Some(settings) = self.screens.screen.pane(id)
-        {
-            let rect = settings.floating.area(rows[1]);
-            frame.render_widget(myr::ratatui::widgets::Clear, rect);
-            self.host
-                .focus_mut(&mut self.screens.focus)
-                .set_area(id, rect);
-            self.draw_pane(frame, id, rect);
-        }
+        let entered = self.context().mode != myr::focus::Mode::Pane;
+        panes.draw(frame, self.theme(), entered, |frame, pane| {
+            self.draw_pane(frame, pane)
+        });
         let status = if let Some(error) = &self.error {
             self.theme().line(error.clone(), Role::Negative)
         } else {
