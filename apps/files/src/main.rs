@@ -406,6 +406,16 @@ impl App {
             self.terminal_size,
         );
         self.input.reset();
+        if let Some(UtilityIntent::Invocation(action, arguments)) = &intent {
+            match self.configuration.session_mut().invoke(*action, arguments) {
+                Ok(true) => return,
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    return;
+                }
+                Ok(false) => (),
+            }
+        }
         match intent {
             Some(UtilityIntent::Invocation(Action::Custom("cd"), path)) => {
                 match Catalog.resolve(&path, self.router.current().route()) {
@@ -420,6 +430,7 @@ impl App {
         }
     }
     fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
+        let entered = self.context().mode != myr::focus::Mode::Pane;
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
@@ -429,7 +440,7 @@ impl App {
             area,
             screen: frame.area(),
             focused,
-            active: focused,
+            active: focused && entered,
             theme,
         };
         if self
@@ -448,7 +459,8 @@ impl App {
         let state = &mut self.router.current_mut().state;
         let mut pane = Pane::from_definition(PANES.get(id))
             .with_title(&settings.title.value)
-            .focused(focused);
+            .focused(focused)
+            .active(entered);
         if !settings.border.value {
             pane = pane.borderless();
         }
@@ -556,7 +568,8 @@ impl Application for App {
                 " · {entries} entries · dotfiles {} · ? help",
                 if state.show_hidden { "shown" } else { "hidden" }
             );
-            let mode = self.context().mode.label();
+            let context = self.context();
+            let mode = self.input.mode_label(context);
             self.theme().line(format!("{mode}{flags}"), Role::Muted)
         };
         frame.render_widget(Paragraph::new(status), rows[2]);

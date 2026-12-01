@@ -250,6 +250,16 @@ impl App {
                     self.terminal_size,
                 );
                 self.input.reset();
+                if let Some(UtilityIntent::Invocation(action, arguments)) = &intent {
+                    match self.configuration.session_mut().invoke(*action, arguments) {
+                        Ok(true) => return,
+                        Err(error) => {
+                            self.error = Some(error.to_string());
+                            return;
+                        }
+                        Ok(false) => (),
+                    }
+                }
                 if let Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) =
                     intent
                 {
@@ -281,6 +291,7 @@ impl App {
         true
     }
     fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
+        let entered = self.context().mode != myr::focus::Mode::Pane;
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
@@ -290,7 +301,7 @@ impl App {
             area,
             screen: frame.area(),
             focused,
-            active: focused,
+            active: focused && entered,
             theme,
         };
         if self
@@ -312,7 +323,8 @@ impl App {
         }
         let mut pane = Pane::from_definition(PANES.get(id))
             .with_title(&settings.title.value)
-            .focused(focused);
+            .focused(focused)
+            .active(entered);
         if !settings.border.value {
             pane = pane.borderless();
         }
@@ -393,7 +405,8 @@ impl Application for App {
             self.host.focus_mut(&mut self.focus).set_area(id, rect);
             self.draw_pane(frame, id, rect);
         }
-        let mode = self.context().mode.label();
+        let context = self.context();
+        let mode = self.input.mode_label(context);
         let footer = match &self.error {
             Some(error) => theme.line(format!("{mode} · {error}"), Role::Negative),
             None => theme.line(

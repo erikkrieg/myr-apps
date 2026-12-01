@@ -3,12 +3,32 @@ import argparse
 import json
 from pathlib import Path
 import tempfile
+import time
 from terminal_check import ROOT, Session, capture
 
 BINARY=ROOT / "target/debug/myr-todo"
 
 def command(ui, text):
     ui.send(":" + text + "\r")
+
+def wait_mode(ui, mode):
+    end = time.monotonic() + 4
+    while time.monotonic() < end:
+        ui.read()
+        if ui.screen.display[-1].lstrip().startswith(mode + " "):
+            return
+    raise AssertionError(f"Missing exact mode {mode!r}:\n{ui.text()}")
+
+def legacy_session(**kwargs):
+    ui = Session(**kwargs)
+    try:
+        command(ui, "navigationKeys hl")
+        wait_mode(ui, "NORMAL")
+        assert "SCREEN · NORMAL" not in ui.text(), ui.text()
+        return ui
+    except BaseException:
+        ui.cleanup()
+        raise
 
 def fixture():
     return {"version":1,"tasks":[
@@ -34,7 +54,7 @@ def multiline_notes(output=None):
             assert second == first + 2, ui.text()
             assert rows[second].index("Second paragraph") == rows[first].index("First paragraph") + 2, ui.text()
 
-        ui = Session(width=120, height=38, args=args, binary=BINARY)
+        ui = legacy_session(width=120, height=38, args=args, binary=BINARY)
         try:
             ui.send("\r"); ui.wait_for("1 task selected")
             ui.send("jjjji")
@@ -46,7 +66,7 @@ def multiline_notes(output=None):
             if output: capture(ui.screen, output / "todo-multiline-notes.png")
         finally:
             ui.close()
-        ui = Session(width=120, height=38, args=args, binary=BINARY)
+        ui = legacy_session(width=120, height=38, args=args, binary=BINARY)
         try:
             ui.wait_for("First paragraph")
             check_spacing(ui)
@@ -67,7 +87,7 @@ def run(output=None):
         import sys, shlex
         env={"EDITOR": f"{shlex.quote(sys.executable)} {shlex.quote(str(editor))}", "VISUAL":""}
         args=("--data",str(data),"--config",str(config))
-        ui=Session(width=120,height=38,args=args,binary=BINARY,env_overrides=env)
+        ui=legacy_session(width=120,height=38,args=args,binary=BINARY,env_overrides=env)
         try:
             ui.wait_for("Alpha task")
             ui.send(":unusedCommandDraft")
@@ -133,7 +153,7 @@ def run(output=None):
             ui.send("j\r")
         finally:
             ui.close()
-        ui=Session(width=80,height=24,args=args,binary=BINARY)
+        ui=legacy_session(width=80,height=24,args=args,binary=BINARY)
         try:
             ui.wait_for("Delta task")
             ui.send("?");ui.wait_for("help");ui.send("\x1b")
@@ -143,7 +163,7 @@ def run(output=None):
             command(ui,"q!")
         finally:
             ui.close()
-        ui=Session(width=100,height=30,args=args,binary=BINARY)
+        ui=legacy_session(width=100,height=30,args=args,binary=BINARY)
         try:
             ui.send("/Delta\r")
             ui.send("\r")
@@ -165,7 +185,7 @@ def clipboard(output=None):
         data = Path(folder) / "tasks.json"
         original = json.dumps(fixture())
         data.write_text(original)
-        ui = Session(width=120, height=38, args=("--data", str(data), "--no-config"), binary=BINARY)
+        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--no-config"), binary=BINARY)
         chunks = []
         feed = ui.stream.feed
         def record(value):
@@ -210,8 +230,8 @@ def yank_highlight(output=None):
         data, config = root / "tasks.json", root / "ui.myr"
         original = json.dumps(fixture())
         data.write_text(original)
-        config.write_text("app {}")
-        ui = Session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
+        config.write_text("app {navigationKeys: 'hl'}")
+        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
         chunks = []
         feed = ui.stream.feed
         def record(value):
@@ -285,8 +305,8 @@ def floating_overlay(output=None):
         data, config = root / "tasks.json", root / "ui.myr"
         original = json.dumps(fixture())
         data.write_text(original)
-        config.write_text("app {}")
-        ui = Session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
+        config.write_text("app {navigationKeys: 'hl'}")
+        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
         def cells():
             return tuple(tuple(ui.screen.buffer[y][x] for x in range(ui.screen.columns)) for y in range(ui.screen.lines))
         def check_float(title, name, deferred=False):
@@ -297,7 +317,7 @@ def floating_overlay(output=None):
             bottom = next(y for y in range(top + 1, len(rows)) if rows[y][left] == "└")
             dimmed = cells()
             if output: capture(ui.screen, output / f"todo-overlay-{name}.png")
-            config.write_text("app {floatingOverlay: false}")
+            config.write_text("app {navigationKeys: 'hl', floatingOverlay: false}")
             ui.read(0.6)
             if deferred:
                 assert cells() == dimmed, "Theme preview must defer configuration reload"
@@ -316,7 +336,7 @@ def floating_overlay(output=None):
                         changed.add((x,y))
             assert changed, "Missing floating overlay"
             assert any(y < top for x,y in changed), "Screen header was not dimmed"
-            config.write_text("app {floatingOverlay: true}")
+            config.write_text("app {navigationKeys: 'hl', floatingOverlay: true}")
             ui.read(0.6)
             if deferred:
                 assert cells() == plain, "Theme preview must defer configuration reload"
@@ -351,8 +371,8 @@ def sort_overlay(output=None):
         data, config = root / "tasks.json", root / "ui.myr"
         original = json.dumps(fixture())
         data.write_text(original)
-        config.write_text("app {}")
-        ui = Session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
+        config.write_text("app {navigationKeys: 'hl'}")
+        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
         def cells():
             return tuple(tuple(ui.screen.buffer[y][x] for x in range(ui.screen.columns)) for y in range(ui.screen.lines))
         def bounds():
@@ -373,7 +393,7 @@ def sort_overlay(output=None):
             left, top, right, bottom = bounds()
             dimmed = cells()
             if output: capture(ui.screen, output / "todo-sort-overlay.png")
-            config.write_text("app {floatingOverlay:false}")
+            config.write_text("app {navigationKeys: 'hl', floatingOverlay:false}")
             ui.read(0.6)
             plain = cells()
             changed = set()
@@ -386,7 +406,7 @@ def sort_overlay(output=None):
                         changed.add((x,y))
             assert any(x > right for x,y in changed), "Details pane was not dimmed"
             assert any(y < top for x,y in changed), "Header was not dimmed"
-            config.write_text("app {floatingOverlay:true}")
+            config.write_text("app {navigationKeys: 'hl', floatingOverlay:true}")
             ui.read(0.6)
             assert cells() == dimmed, "Repeated draw accumulated dimming"
             # Parent buttons, pane switching, and background clicks stay beneath the picker.
@@ -421,13 +441,113 @@ def sort_overlay(output=None):
         assert data.read_text() == original
     print("PASS: screen-centered sort, backdrop override/restoration, keyboard/filter/mouse containment and resize")
 
+def navigation(output=None):
+    with tempfile.TemporaryDirectory(prefix="myr-todo-navigation-") as folder:
+        root = Path(folder)
+        data, config = root / "tasks.json", root / "ui.myr"
+        data.write_text(json.dumps(fixture()))
+        config.write_text("// Keep this preference\napp {theme:'catppuccin-mocha'}\n")
+        args = ("--data", str(data), "--config", str(config))
+        ui = Session(width=120, height=38, args=args, binary=BINARY)
+        try:
+            wait_mode(ui, "SCREEN · NORMAL")
+            if output: capture(ui.screen, output / "todo-navigation-screen.png")
+            ui.send("\x1b")
+            wait_mode(ui, "SCREEN · NORMAL")
+            assert ui.process.poll() is None
+            ui.send("l\r")
+            wait_mode(ui, "PANE · NORMAL")
+            assert "1 task selected" not in ui.text(), ui.text()
+            ui.send("\x1b")
+            wait_mode(ui, "SCREEN · NORMAL")
+            ui.send("h\r")
+            wait_mode(ui, "PANE · NORMAL")
+            if output: capture(ui.screen, output / "todo-navigation-entered.png")
+            ui.send("l")
+            assert "1 task selected" not in ui.text(), "l still activated a task"
+            ui.send(" ")
+            ui.wait_for("1 marked")
+            ui.send("\x1b")
+            wait_mode(ui, "SCREEN · NORMAL")
+            ui.send("lh\r")
+            ui.wait_for("1 marked")
+            ui.send("e")
+            ui.wait_for("1 task selected")
+            ui.send("\x1b")
+            wait_mode(ui, "PANE · NORMAL")
+            assert "edit tasks" not in ui.text(), ui.text()
+            command(ui,"theme")
+            ui.wait_for("Palette")
+            ui.send("\x1b")
+            wait_mode(ui, "PANE · NORMAL")
+            ui.send("\x1b")
+            wait_mode(ui, "SCREEN · NORMAL")
+            # A click directly enters the details widget; no extra Enter is needed.
+            ui.send("\x1b[<0;105;8M\x1b[<0;105;8m")
+            wait_mode(ui, "PANE · NORMAL")
+            ui.send("\x1b")
+            ui.send("h\rgg\r")
+            ui.wait_for("1 task selected")
+            ui.send("i\x05hl")
+            wait_mode(ui, "PANE · INSERT")
+            config.write_text("// Keep this preference\napp {theme:'catppuccin-mocha', navigationKeys:'hl'}\n")
+            ui.read(0.7)
+            assert "PANE · INSERT" in ui.text(), "Reload interrupted input"
+            ui.send("\x1b")
+            wait_mode(ui, "PANE · NORMAL")
+            ui.send("\x1b")
+            ui.wait_for("Save this task draft")
+            if output: capture(ui.screen, output / "todo-navigation-unsaved.png")
+            ui.send("\x1b")
+            ui.wait_for("1 task selected")
+            assert "hl" in ui.text(), "Cancel lost the field draft"
+            command(ui,"wq")
+            wait_mode(ui, "NORMAL")
+            assert "SCREEN · NORMAL" not in ui.text(), ui.text()
+            assert json.loads(data.read_text())["tasks"][0]["title"] == "Alpha taskhl"
+            # Existing h/l profile still activates immediately, and switching persists.
+            ui.send("l")
+            ui.wait_for("1 task selected")
+            ui.send("\x1b")
+            command(ui,"navigationKeys escapeEnter")
+            wait_mode(ui, "SCREEN · NORMAL")
+            saved = config.read_text()
+            assert "Keep this preference" in saved and "theme:'catppuccin-mocha'" in saved
+            assert 'navigationKeys:"escapeEnter"' in saved, saved
+            command(ui,"q!")
+            ui.process.wait(timeout=3)
+            ui.close()
+        finally:
+            ui.cleanup()
+        ui = Session(width=80,height=24,args=args,binary=BINARY)
+        try:
+            wait_mode(ui, "SCREEN · NORMAL")
+            ui.send("\r")
+            wait_mode(ui, "PANE · NORMAL")
+            assert "1 task selected" not in ui.text()
+            ui.send("s")
+            ui.wait_for("ascending")
+            ui.send("\x1b")
+            wait_mode(ui, "PANE · NORMAL")
+            ui.send("\x1b")
+            wait_mode(ui, "SCREEN · NORMAL")
+            if output: capture(ui.screen, output / "todo-navigation-narrow.png")
+            command(ui,"navigationKeys")
+            wait_mode(ui, "NORMAL")
+            assert 'navigationKeys:"hl"' in config.read_text()
+            assert "SCREEN · NORMAL" not in ui.text()
+            ui.close()
+        finally:
+            ui.cleanup()
+    print("PASS: screen/pane navigation, enter versus activation, retained marks, direct mouse, float return, draft guard, deferred reload, persisted switching and narrow sort")
+
 if __name__=="__main__":
-    parser=argparse.ArgumentParser();parser.add_argument("--capture",type=Path)
+    checks = dict(navigation=navigation, workflow=run, multiline=multiline_notes,
+        clipboard=clipboard, yank=yank_highlight, overlay=floating_overlay, sort=sort_overlay)
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--capture",type=Path)
+    parser.add_argument("--only",choices=list(checks),action="append")
     args=parser.parse_args()
     if args.capture:args.capture.mkdir(parents=True,exist_ok=True)
-    run(args.capture)
-    multiline_notes(args.capture)
-    clipboard(args.capture)
-    yank_highlight(args.capture)
-    floating_overlay(args.capture)
-    sort_overlay(args.capture)
+    for name in args.only or checks:
+        checks[name](args.capture)

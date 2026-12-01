@@ -258,6 +258,7 @@ impl App {
         }
     }
     fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
+        let entered = self.context().mode != myr::focus::Mode::Pane;
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
@@ -266,7 +267,7 @@ impl App {
             area,
             screen: frame.area(),
             focused,
-            active: focused,
+            active: focused && entered,
             theme: self.configuration.session().theme(),
         };
         if self
@@ -290,7 +291,8 @@ impl App {
         }
         let mut pane = Pane::from_definition(PANES.get(id))
             .with_title(settings.title.value.as_str())
-            .focused(focused);
+            .focused(focused)
+            .active(entered);
         if !settings.border.value {
             pane = pane.borderless();
         }
@@ -345,6 +347,16 @@ impl App {
             self.terminal_size,
         );
         self.input.reset();
+        if let Some(UtilityIntent::Invocation(action, arguments)) = &intent {
+            match self.configuration.session_mut().invoke(*action, arguments) {
+                Ok(true) => return,
+                Err(error) => {
+                    self.diagnostics.record("command", error.to_string());
+                    return;
+                }
+                Ok(false) => (),
+            }
+        }
         match intent {
             Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) => {
                 self.widget_event(WidgetEvent::Action(action, 1));
@@ -440,11 +452,13 @@ impl Application for App {
             self.access.focus_mut(&mut self.focus).set_area(id, rect);
             self.draw_pane(frame, id, rect);
         }
+        let context = self.context();
+        let mode = self.input.mode_label(context);
         let mut status = vec![
             self.configuration
                 .session()
                 .theme()
-                .span(format!("{}  ", self.context().mode.label()), Role::Muted),
+                .span(format!("{mode}  "), Role::Muted),
             self.configuration.session().theme().span(
                 if self.paused { "PAUSED" } else { "LIVE" },
                 if self.paused {

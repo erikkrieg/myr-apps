@@ -74,7 +74,10 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
         ActionDefinition::from(
             Command::new("quit", "Quit todo manager", Action::Custom("quit")).aliases(&["q"]),
         )
-        .shortcut(Shortcut::new(vec![Key::char('q')])),
+        .shortcut(Shortcut {
+            modes: vec![Mode::Normal, Mode::Pane],
+            ..Shortcut::new(vec![Key::char('q')])
+        }),
     );
     actions.define(ActionDefinition::from(
         Command::new(

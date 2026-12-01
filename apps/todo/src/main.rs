@@ -389,6 +389,16 @@ impl App {
                     self.terminal_size,
                 );
                 self.input.reset();
+                if let Some(UtilityIntent::Invocation(action, arguments)) = &intent {
+                    match self.configuration.session_mut().invoke(*action, arguments) {
+                        Ok(true) => return,
+                        Err(error) => {
+                            self.error = Some(error.to_string());
+                            return;
+                        }
+                        Ok(false) => (),
+                    }
+                }
                 if let Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) =
                     intent
                 {
@@ -417,6 +427,7 @@ impl App {
         true
     }
     fn draw_pane(&mut self, frame: &mut Frame, id: PaneId, area: Rect) {
+        let entered = self.context().mode != myr::focus::Mode::Pane;
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
@@ -426,7 +437,7 @@ impl App {
             area,
             screen: frame.area(),
             focused,
-            active: focused,
+            active: focused && entered,
             theme,
         };
         if self
@@ -448,7 +459,8 @@ impl App {
         }
         let mut pane = Pane::from_definition(PANES.get(id))
             .with_title(&settings.title.value)
-            .focused(focused);
+            .focused(focused)
+            .active(entered);
         if !settings.border.value {
             pane = pane.borderless();
         }
@@ -565,14 +577,19 @@ impl Application for App {
             self.host.focus_mut(&mut self.focus).set_area(id, rect);
             self.draw_pane(frame, id, rect);
         }
-        let mode = self.context().mode.label();
+        let context = self.context();
+        let mode = self.input.mode_label(context);
         frame.render_widget(
             Paragraph::new(theme.line(
                 format!(
                         "{mode} · {}",
-                        self.error
-                            .as_deref()
-                            .unwrap_or("Space mark · e edit selected · n new · ? help · :theme")
+                        self.error.as_deref().unwrap_or(
+                            if context.mode == myr::focus::Mode::Pane {
+                                "hjkl select pane · Enter enter · ? help · :navigationKeys"
+                            } else {
+                                "Space mark · e edit selected · n new · ? help · :navigationKeys"
+                            }
+                        )
                     ),
                 if self.error.is_some() {
                     Role::Negative
@@ -662,7 +679,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--data" => data = Some(PathBuf::from(args.next().ok_or("--data requires a path")?)),
             "--help" | "-h" => {
                 println!(
-                    "myr-todo [--demo | --data PATH] [--config PATH | --no-config]\n\nn new task · e edit selected · Space mark · V select range · / filter · s sort\ni / Enter edit a field · s save and close · :w save · :wq save and close\n:clear clears a field · :resetField restores it · e / :edit edits form JSON\nq quits, asking about unsaved drafts; :q! discards and quits\nDefault task file: {}\nConfig: ~/.config/myr-todo/ui.myr (or XDG_CONFIG_HOME/myr-todo/ui.myr)\n--demo uses synthetic data and never saves tasks to disk",
+                    "myr-todo [--demo | --data PATH] [--config PATH | --no-config]\n\nhjkl select pane · Enter enters · Esc leaves · :navigationKeys toggles controls\nn new task · e edit selected · Space mark · V select range · / filter · s sort\ni / Enter edit a field · s save and close · :w save · :wq save and close\n:clear clears a field · :resetField restores it · e / :edit edits form JSON\nq quits, asking about unsaved drafts; :q! discards and quits\nDefault task file: {}\nConfig: ~/.config/myr-todo/ui.myr (or XDG_CONFIG_HOME/myr-todo/ui.myr)\n--demo uses synthetic data and never saves tasks to disk",
                     dirs.data_dir().join("tasks.json").display()
                 );
                 return Ok(());

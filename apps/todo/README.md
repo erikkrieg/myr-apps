@@ -1,8 +1,8 @@
 # Myr Todo
 
 Create tasks, mark a selection, and edit shared fields in one floating form.
-This sample exercises Myr's modal forms, mixed values, JSON editing, and table
-selection while keeping task data and saving in the app.
+This sample exercises Myr's modal forms, mixed values, JSON editing, table
+selection, and configurable navigation. Task data and saving stay in the app.
 
 <details>
 <summary>Table of contents</summary>
@@ -39,7 +39,7 @@ repository.
 
 ## Try a batch edit
 
-1. Press `V`, then `j` to select two tasks; press `e`.
+1. Press Enter to enter the tasks pane, then `V`, `j`, and `e` to edit two tasks.
 2. The editor shows the number of selected tasks. Shared values appear in their
    inputs; different values show **Mixed values — unchanged**.
 3. Press `i` on status, choose with `j/k`, and press Enter.
@@ -51,8 +51,17 @@ count as targets. The header shows how many marks are hidden.
 
 ## Controls
 
+Todo starts in **SCREEN · NORMAL**. Enter a pane to use its widget controls;
+its status becomes **PANE · NORMAL**, **PANE · INSERT**, or the active input mode.
+Escape leaves the input before leaving the pane. The root tasks screen stays put
+when Escape is pressed again. Clicking a pane enters it directly.
+
 | Where | Input | Action |
 | --- | --- | --- |
+| Screen navigation | `hjkl` / arrows | Select a pane |
+| Screen navigation | Enter | Enter the pane without activating its item |
+| Entered pane | Escape | Return to screen navigation; dialogs use their close/draft policy |
+| Outside forms | `:navigationKeys` | Toggle Escape/Enter and the existing h/l controls |
 | Tasks | `n` / `:new` | Create a task |
 | Tasks | Enter | Edit the current task |
 | Tasks | `e` / `:edit` | Edit marked tasks or the visual range; otherwise the current task |
@@ -102,10 +111,16 @@ User overrides live at `~/.config/myr-todo/ui.myr`, or
 Theme selection persists there; `--no-config` keeps theme changes session-only.
 
 ```myr
-app { theme: 'catppuccin-latte' }
+app { theme: 'catppuccin-latte', navigationKeys: 'escapeEnter' }
+screen tasks { backToParent: false }
 pane editor { editor: { enabled: true, open: 'editor', mode: 'auto' } }
 pane tasks { sorting: true, filtering: true }
 ```
+
+Use `:navigationKeys hl` to restore the existing controls, or
+`:navigationKeys escapeEnter` to return to the experiment. The choice is saved in
+your user configuration; `--no-config` makes it session-only. The same setting can
+be edited live. A change waits for an active text field or floating editor to finish.
 
 `open: 'editor'` goes directly to JSON when a task form opens. Set
 `editor.enabled: false` to disable editor integration. `:editPaneConfig` edits the
