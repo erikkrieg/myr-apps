@@ -342,6 +342,9 @@ pub struct Details {
     settings: myr::text::TextSettings,
 }
 impl Widget for Details {
+    fn copy_regions(&self) -> Option<Vec<Rect>> {
+        Some(self.scroll.text_area().into_iter().collect())
+    }
     fn copy_text(&self) -> Option<String> {
         Some(
             self.lines
