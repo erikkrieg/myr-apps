@@ -199,6 +199,77 @@ def clipboard(output=None):
         assert data.read_text() == original, "Copying must not modify task data"
     print("PASS: pane yank, selected/hidden rows, scoped command, terminal clipboard and unchanged data")
 
+def yank_animation(output=None):
+    import base64
+    import copy
+    import os
+    import re
+    import time
+    with tempfile.TemporaryDirectory(prefix="myr-todo-animation-") as folder:
+        root = Path(folder)
+        data, config = root / "tasks.json", root / "ui.myr"
+        original = json.dumps(fixture())
+        data.write_text(original)
+        config.write_text("app {}")
+        ui = Session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
+        chunks = []
+        feed = ui.stream.feed
+        def record(value):
+            chunks.append(value)
+            feed(value)
+        ui.stream.feed = record
+        def cells():
+            return tuple(tuple(ui.screen.buffer[y][x] for x in range(ui.screen.columns)) for y in range(ui.screen.lines))
+        try:
+            ui.wait_for("Alpha task")
+            ui.read(0.2)
+            baseline = cells()
+            right = next(x for x, cell in enumerate(baseline[2]) if cell.data == "┐")
+            os.write(ui.master, b"y")
+            start = time.monotonic()
+            frames = []
+            captured = {}
+            while time.monotonic() - start < 0.85:
+                ui.read(0.02)
+                frame = cells()
+                frames.append(frame)
+                # Adjacent details and screen chrome never participate in the effect.
+                assert tuple(row[right+1:] for row in frame) == tuple(row[right+1:] for row in baseline)
+                elapsed = time.monotonic() - start
+                for name, at in [("contract", 0.10), ("center", 0.22), ("expand", 0.37), ("fill", 0.51)]:
+                    if output and elapsed >= at and name not in captured:
+                        captured[name] = copy.deepcopy(ui.screen)
+            assert any(frame != baseline for frame in frames), "No animation frames"
+            assert cells() == baseline, "Yank left drawing artifacts"
+            copied = re.findall(r"\x1b\]52;c;([A-Za-z0-9+/=]*)(?:\x07|\x1b\\)", "".join(chunks))
+            assert copied and "Alpha task\ttodo" in base64.b64decode(copied[-1]).decode()
+            chunks.clear()
+            ui.read(0.3)
+            assert not chunks, "Animation kept redrawing after completion"
+            for name, screen in captured.items():
+                capture(screen, output / f"todo-yank-{name}.png")
+            config.write_text("app { animations: false }")
+            ui.read(0.6)
+            baseline = cells()
+            os.write(ui.master, b"y")
+            for _ in range(14):
+                ui.read(0.05)
+                assert cells() == baseline, "User override did not disable animation"
+            # Enabled effects do not delay navigation, even during the contracting phase.
+            config.write_text("app { animations: true }")
+            ui.read(0.6)
+            os.write(ui.master, b"y")
+            ui.read(0.08)
+            ui.send("j")
+            ui.wait_for("Second record")
+            ui.read(0.6)
+            assert "Beta task" in ui.text()
+            if output: capture(ui.screen, output / "todo-yank-restored.png")
+        finally:
+            ui.close()
+        assert data.read_text() == original
+    print("PASS: yank animation, pane clipping, clipboard, restoration, idle output, live disable and responsive input")
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("--capture",type=Path)
     args=parser.parse_args()
@@ -206,3 +277,4 @@ if __name__=="__main__":
     run(args.capture)
     multiline_notes(args.capture)
     clipboard(args.capture)
+    yank_animation(args.capture)
