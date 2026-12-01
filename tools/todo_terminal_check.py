@@ -235,7 +235,7 @@ def yank_highlight(output=None):
             os.write(ui.master, b"y")
             start = time.monotonic()
             visible = None
-            while time.monotonic() - start < 0.18:
+            while time.monotonic() - start < 0.05:
                 ui.read(0.01)
                 current = cells()
                 changed = {(x,y) for y, row in enumerate(current) for x, cell in enumerate(row) if cell != baseline[y][x]}
@@ -246,9 +246,9 @@ def yank_highlight(output=None):
                     visible = copy.deepcopy(ui.screen)
             assert bool(visible) == bool(expected), "Missing or unexpected yank highlight"
             chunks.clear()
-            ui.read(0.03)
+            ui.read(0.02)
             assert not chunks, "Static highlight is continuously redrawing"
-            ui.read(0.2)
+            ui.read(0.1)
             assert cells() == baseline, "Yank left styling artifacts"
             if output and visible:
                 capture(visible, output / f"todo-yank-{name}.png")
