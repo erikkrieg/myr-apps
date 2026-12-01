@@ -147,7 +147,6 @@ impl Widget for Editor {
     fn render(&mut self, frame: &mut Frame, view: View) {
         let mut body = view.area;
         body.height = body.height.saturating_sub(3);
-        self.session.render(frame, body, view.focused, view.theme);
         let bottom = Rect::new(
             view.area.x,
             body.bottom(),
@@ -162,6 +161,7 @@ impl Widget for Editor {
             Paragraph::new(view.theme.line(text, role)).wrap(Wrap { trim: false }),
             bottom,
         );
+        Widget::render(&mut self.session, frame, View { area: body, ..view });
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Action> {
         self.session.event(event, now)

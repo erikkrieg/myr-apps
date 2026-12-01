@@ -78,6 +78,22 @@ def run(output=None):
             assert "unusedCommandDraft" not in ui.text(),ui.text()
             ui.send("\x1b")
             if output: capture(ui.screen,output/"todo.png")
+            ui.send("\r"); ui.wait_for("1 task selected")
+            ui.send("jjjj")
+            before = list(ui.screen.display)
+            top = next(i for i, row in enumerate(before) if "edit tasks" in row)
+            bottom = top + 28
+            ui.send(":")
+            assert ui.screen.cursor.y == bottom, ui.text()
+            assert ": " in ui.screen.display[bottom], ui.text()
+            assert ui.screen.display[top:top + 9] == before[top:top + 9], ui.text()
+            if output: capture(ui.screen, output / "todo-form-commands.png")
+            ui.send("wq")
+            assert ui.screen.cursor.y == bottom, ui.text()
+            assert ui.screen.display[top:top + 9] == before[top:top + 9], ui.text()
+            ui.send("\x1b")
+            assert ui.screen.display[top:bottom + 1] == before[top:bottom + 1], ui.text()
+            ui.send("\x1b")
             ui.send("Vje")
             ui.wait_for("2 tasks selected")
             ui.wait_for("Mixed values")
@@ -140,7 +156,7 @@ def run(output=None):
             ui.close()
         saved_project=json.loads(data.read_text())["tasks"][-1]["project"]
         assert saved_project=="Edited JSONX",saved_project
-    print("PASS: batch patches, create/validate/save, JSON editing, unsaved save/cancel/discard, Ctrl-c in Insert, reload, empty reopened commands, help, narrow layout")
+    print("PASS: batch patches, create/validate/save, JSON editing, unsaved save/cancel/discard, Ctrl-c in Insert, reload, empty reopened commands, pane-footer command overlay, help, narrow layout")
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("--capture",type=Path)

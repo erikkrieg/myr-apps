@@ -318,11 +318,11 @@ impl Widget for Editor {
             view.area.width,
             view.area.height.saturating_sub(height + bottom),
         );
-        self.session.render(frame, body, view.focused, view.theme);
         frame.render_widget(
             footer,
             Rect::new(view.area.x, body.bottom(), view.area.width, bottom),
         );
+        Widget::render(&mut self.session, frame, View { area: body, ..view });
     }
 }
 pub fn detail_lines(task: Option<&Task>, theme: myr::theme::Theme) -> Vec<Line<'static>> {
