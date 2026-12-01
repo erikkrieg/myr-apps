@@ -67,11 +67,16 @@ count as targets. The header shows how many marks are hidden.
 | Form | `e` / `:edit` | Edit the same draft as JSON in `$EDITOR` |
 | Form | Escape | Leave Insert mode, then close the form; ask about unsaved edits |
 | Anywhere | `t` / `d` | Focus tasks / details in Normal mode |
+| Normal / Visual | `y` / `:yank` | Copy selected rows, or the focused pane's content |
 | Anywhere | `?` | Contextual help |
 | Outside forms | `:` | Application commands |
 | Outside forms | `:theme` / `:panes` | Theme picker / pane chooser |
 | Anywhere | `q`, `Ctrl-c` | Quit with a draft prompt |
 | Outside forms | `:q!` | Discard the draft and quit |
+
+Copying uses the terminal's OSC 52 clipboard support. With no table marks, `y`
+copies all filtered rows; hidden marks are included when copying selected rows.
+Mouse selection remains terminal-native.
 
 In batch JSON, `null` leaves a mixed field unchanged; a string sets it on every
 target, including `""` to clear project. Invalid JSON or invalid task values leave

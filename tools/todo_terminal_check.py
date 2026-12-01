@@ -158,9 +158,51 @@ def run(output=None):
         assert saved_project=="Edited JSONX",saved_project
     print("PASS: batch patches, create/validate/save, JSON editing, unsaved save/cancel/discard, Ctrl-c in Insert, reload, empty reopened commands, pane-footer command overlay, help, narrow layout")
 
+def clipboard(output=None):
+    import base64
+    import re
+    with tempfile.TemporaryDirectory(prefix="myr-todo-copy-") as folder:
+        data = Path(folder) / "tasks.json"
+        original = json.dumps(fixture())
+        data.write_text(original)
+        ui = Session(width=120, height=38, args=("--data", str(data), "--no-config"), binary=BINARY)
+        chunks = []
+        feed = ui.stream.feed
+        def record(value):
+            chunks.append(value)
+            feed(value)
+        ui.stream.feed = record
+        def copied():
+            values = re.findall(r"\x1b\]52;c;([A-Za-z0-9+/=]*)(?:\x07|\x1b\\)", "".join(chunks))
+            assert values, "No clipboard write received"
+            return base64.b64decode(values[-1]).decode()
+        all_rows = "Alpha task\ttodo\tnormal\tHome\nBeta task\tdoing\thigh\tWork\nGamma task\tdone\tlow\tHome"
+        try:
+            ui.send("y")
+            assert copied() == all_rows, copied()
+            ui.send(" j y")
+            selected = "Alpha task\ttodo\tnormal\tHome\nBeta task\tdoing\thigh\tWork"
+            assert copied() == selected, copied()
+            ui.send("/Gamma\ry")
+            assert copied() == selected, copied()
+            ui.send("\x1b")
+            ui.send("y")
+            assert copied() == "Gamma task\tdone\tlow\tHome", copied()
+            ui.send("/\x15\rggd")
+            command(ui, "yank")
+            assert copied() == "Alpha task\n\ntodo · normal priority\nHome\n\nFirst record", copied()
+            ui.send("t")
+            ui.send("y")
+            assert copied() == all_rows, copied()
+        finally:
+            ui.close()
+        assert data.read_text() == original, "Copying must not modify task data"
+    print("PASS: pane yank, selected/hidden rows, scoped command, terminal clipboard and unchanged data")
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("--capture",type=Path)
     args=parser.parse_args()
     if args.capture:args.capture.mkdir(parents=True,exist_ok=True)
     run(args.capture)
     multiline_notes(args.capture)
+    clipboard(args.capture)

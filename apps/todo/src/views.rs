@@ -342,6 +342,15 @@ pub struct Details {
     settings: myr::text::TextSettings,
 }
 impl Widget for Details {
+    fn copy_text(&self) -> Option<String> {
+        Some(
+            self.lines
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
     type Settings = myr::text::TextSettings;
     type Message = std::convert::Infallible;
     fn configure(&mut self, s: &Self::Settings) {
