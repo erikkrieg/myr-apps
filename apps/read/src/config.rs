@@ -154,19 +154,8 @@ pub fn actions(reader: bool, has_config: bool) -> ActionCatalog {
     }
     actions
 }
-pub fn keymap(actions: &ActionCatalog, reader: bool) -> Result<Keymap, String> {
-    let mut bindings = Keymap::defaults([
-        DefaultBindings::Common,
-        DefaultBindings::PaneNavigation,
-        DefaultBindings::ScreenNavigation,
-    ]);
-    if reader {
-        bindings.retain(|b| {
-            !(b.modes.contains(&Mode::Pane)
-                && matches!(b.keys.as_slice(),[k] if *k==Key::char('h')||*k==Key::char('l')))
-        });
-    }
-    bindings.extend(actions.bindings());
+pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
+    let mut bindings = actions.bindings();
     bindings.push(
         myr::keys::Binding::new(vec![Key::ctrl('c')], Action::Custom("quit"), "Quit").modes(&[
             Mode::Normal,
@@ -177,7 +166,11 @@ pub fn keymap(actions: &ActionCatalog, reader: bool) -> Result<Keymap, String> {
             Mode::Command,
         ]),
     );
-    Keymap::new(bindings)
+    Keymap::new(bindings)?.with_defaults([
+        DefaultBindings::Common,
+        DefaultBindings::PaneNavigation,
+        DefaultBindings::ScreenNavigation,
+    ])
 }
 
 pub fn screen_setup(
@@ -186,6 +179,6 @@ pub fn screen_setup(
 ) -> Result<layout::ScreenSetup, String> {
     let reader = matches!(route, crate::routes::Location::Document(..));
     let actions = actions(reader, has_config);
-    let keymap = keymap(&actions, reader)?;
+    let keymap = keymap(&actions)?;
     Ok(layout::ScreenSetup::new(actions, keymap))
 }
