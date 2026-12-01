@@ -17,6 +17,47 @@ def fixture():
         dict(id=3,title="Gamma task",status="done",priority="low",project="Home",notes="Unselected record"),
     ]}
 
+def multiline_notes(output=None):
+    with tempfile.TemporaryDirectory(prefix="myr-todo-notes-") as folder:
+        data = Path(folder) / "tasks.json"
+        document = fixture()
+        document["tasks"] = document["tasks"][:1]
+        document["tasks"][0]["notes"] = ""
+        data.write_text(json.dumps(document))
+        args = ("--data", str(data), "--no-config")
+        expected = "\nFirst paragraph\n\n  Second paragraph\n\n"
+
+        def check_spacing(ui):
+            rows = ui.screen.display
+            first = next(i for i, row in enumerate(rows) if "First paragraph" in row)
+            second = next(i for i, row in enumerate(rows) if "Second paragraph" in row)
+            assert second == first + 2, ui.text()
+            assert rows[second].index("Second paragraph") == rows[first].index("First paragraph") + 2, ui.text()
+
+        ui = Session(width=120, height=38, args=args, binary=BINARY)
+        try:
+            ui.send("\r"); ui.wait_for("1 task selected")
+            ui.send("jjjji")
+            ui.send("\rFirst paragraph\r\r  Second paragraph\r\r")
+            ui.send("\x1b"); command(ui, "wq")
+            ui.wait_for("First paragraph")
+            assert json.loads(data.read_text())["tasks"][0]["notes"] == expected
+            check_spacing(ui)
+            if output: capture(ui.screen, output / "todo-multiline-notes.png")
+        finally:
+            ui.close()
+        ui = Session(width=120, height=38, args=args, binary=BINARY)
+        try:
+            ui.wait_for("First paragraph")
+            check_spacing(ui)
+            ui.send("\r"); ui.wait_for("1 task selected")
+            ui.send("jjjji\x05Tail")
+            ui.send("\x1b"); command(ui, "wq")
+            assert json.loads(data.read_text())["tasks"][0]["notes"] == expected + "Tail"
+        finally:
+            ui.close()
+    print("PASS: typed blank lines, indentation, save/restart/edit and details spacing")
+
 def run(output=None):
     with tempfile.TemporaryDirectory(prefix="myr-todo-check-") as folder:
         root=Path(folder); data=root/"tasks.json"; config=root/"ui.myr"
@@ -106,3 +147,4 @@ if __name__=="__main__":
     args=parser.parse_args()
     if args.capture:args.capture.mkdir(parents=True,exist_ok=True)
     run(args.capture)
+    multiline_notes(args.capture)

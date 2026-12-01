@@ -329,7 +329,7 @@ pub fn detail_lines(task: Option<&Task>, theme: myr::theme::Theme) -> Vec<Line<'
     let Some(t) = task else {
         return vec![theme.line("Select a task to see its details.", Role::Muted)];
     };
-    vec![
+    let mut lines = vec![
         theme.line(&t.title, Role::Strong),
         Line::default(),
         theme.line(
@@ -345,15 +345,13 @@ pub fn detail_lines(task: Option<&Task>, theme: myr::theme::Theme) -> Vec<Line<'
             Role::Accent,
         ),
         Line::default(),
-        theme.line(
-            if t.notes.is_empty() {
-                "No notes".into()
-            } else {
-                t.notes.clone()
-            },
-            Role::Text,
-        ),
-    ]
+    ];
+    if t.notes.is_empty() {
+        lines.push(theme.line("No notes", Role::Text));
+    } else {
+        lines.extend(t.notes.split('\n').map(|line| theme.line(line, Role::Text)));
+    }
+    lines
 }
 
 #[derive(Default)]

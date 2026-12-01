@@ -180,3 +180,51 @@ fn invalid_editor_draft_prevents_quit_or_saving_old_values() {
     app.action(Action::Custom("quit"));
     assert!(app.quit);
 }
+
+#[test]
+fn details_preserve_description_lines_and_whitespace() {
+    let mut app = app();
+    app.store.tasks[0].notes = "\nFirst paragraph\n\n  Second paragraph\n\n".into();
+    let lines = detail_lines(Some(&app.store.tasks[0]), app.theme());
+    assert_eq!(
+        lines
+            .iter()
+            .skip(5)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["", "First paragraph", "", "  Second paragraph", "", ""]
+    );
+    app.widgets
+        .tasks
+        .content
+        .session
+        .picker
+        .rows
+        .select(&app.store.tasks[0].id);
+    let rendered = draw(&mut app, 120, 40);
+    let rows: Vec<_> = rendered.lines().collect();
+    let first = rows
+        .iter()
+        .position(|r| r.contains("First paragraph"))
+        .unwrap();
+    let second = rows
+        .iter()
+        .position(|r| r.contains("Second paragraph"))
+        .unwrap();
+    assert_eq!(second, first + 2);
+    assert_eq!(
+        rows[second].find("Second paragraph"),
+        rows[first].find("First paragraph").map(|x| x + 2)
+    );
+
+    app.store.tasks[0].notes.clear();
+    assert_eq!(
+        detail_lines(Some(&app.store.tasks[0]), app.theme())[5].to_string(),
+        "No notes"
+    );
+    app.store.tasks[0].notes = "\n\n".into();
+    assert_eq!(
+        detail_lines(Some(&app.store.tasks[0]), app.theme()).len(),
+        8
+    );
+}
