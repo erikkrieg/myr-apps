@@ -18,6 +18,7 @@ Each app owns its data and uses Myr for modal interaction, configurable panes, t
 
 | App | Try it for… | Guide |
 | --- | --- | --- |
+| **myread** | Linked Markdown documents, terminal-sized pages and screen history | [Read with myread](apps/read/README.md) |
 | **Todo** | Single and batch forms, mixed values, selection and task persistence | [Manage tasks](apps/todo/README.md) |
 | **Paint** | Mouse dragging, forms, document saving, image export and undo/redo | [Draw with Myr Paint](apps/paint/README.md) |
 | **myrsweeper** | A custom game grid, mouse actions, keyboard movement and retained board state | [Play myrsweeper](apps/sweeper/README.md) |
@@ -71,6 +72,12 @@ Try creating and batch-editing tasks:
 cargo run --locked -p myr-todo -- --demo --no-config
 ```
 
+Read a linked Markdown library:
+
+```sh
+cargo run --locked -p myread -- --demo --no-config
+```
+
 With Rust 1.90+ already installed, the Cargo commands work without Nix; SSH access
 to Myr is still required. The apps have been exercised on Apple Silicon macOS.
 
@@ -81,6 +88,7 @@ The apps share Myr controls alongside their own interactions:
 | Try | What it demonstrates |
 | --- | --- |
 | `p`, then `h` / `j` / `k` / `l`; `Esc` to finish | Modal pane navigation |
+| Enter / Escape in Todo and myread; `:navigationKeys` to switch | Configurable screen and pane navigation |
 | `/` in a table, then `s` after accepting the filter | Widget-owned filtering and numeric sorting |
 | `?` or `:` | Actions for the focused widget, plus app commands |
 | `:panes`, especially after narrowing the terminal | Retained panes that move between the grid and floating placement |
@@ -96,11 +104,12 @@ settings.
 
 ## Configuration
 
-All five apps provide `?` help, `:` commands, `:theme`, configurable `.myr` layouts,
+All six apps provide `?` help, `:` commands, `:theme`, configurable `.myr` layouts,
 and live configuration reload. Each has its own optional settings directory:
 
 | App | Default user configuration |
 | --- | --- |
+| myread | `~/.config/myread/ui.myr` |
 | Todo | `~/.config/myr-todo/ui.myr` |
 | Paint | `~/.config/myr-paint/ui.myr` |
 | myrsweeper | `~/.config/myrsweeper/ui.myr` |
@@ -127,6 +136,7 @@ python3 -B tools/framework_panes_check.py
 python3 -B tools/sweeper_terminal_check.py
 python3 -B tools/paint_terminal_check.py
 python3 -B tools/todo_terminal_check.py
+python3 -B tools/read_terminal_check.py
 ```
 
 The browser checks use disposable files and a test editor. The monitor check uses
