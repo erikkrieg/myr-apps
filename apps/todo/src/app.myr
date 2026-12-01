@@ -1,4 +1,4 @@
-app { startScreen: 'tasks', theme: 'catppuccin-mocha', animations: true }
+app { startScreen: 'tasks', theme: 'catppuccin-mocha', floatingOverlay: true }
 pane tasks { title: 'tasks', filtering: true, sorting: true }
 pane details { title: 'details', wrap: true }
 pane editor { title: 'edit tasks', editor: { enabled: true, open: 'form', mode: 'auto' }, floating: { width: 74, height: 29 } }

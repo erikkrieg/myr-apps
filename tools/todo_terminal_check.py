@@ -262,11 +262,6 @@ def yank_highlight(output=None):
             highlight([], "hidden")
             ui.send("\x1b")
             highlight([3], "filtered")
-            config.write_text("app { animations: false }")
-            ui.read(0.6)
-            highlight([], "disabled")
-            config.write_text("app { animations: true }")
-            ui.read(0.6)
             ui.send("/\x15\rgg")
             os.write(ui.master, b"y")
             ui.read(0.04)
@@ -282,7 +277,73 @@ def yank_highlight(output=None):
         finally:
             ui.close()
         assert data.read_text() == original
-    print("PASS: copied-cell highlight, marked/hidden/filtered rows, unchanged chrome, clipboard, expiry, idle, live disable and input")
+    print("PASS: copied-cell highlight, marked/hidden/filtered rows, unchanged chrome, clipboard, expiry, idle and input")
+
+def floating_overlay(output=None):
+    with tempfile.TemporaryDirectory(prefix="myr-todo-overlay-") as folder:
+        root = Path(folder)
+        data, config = root / "tasks.json", root / "ui.myr"
+        original = json.dumps(fixture())
+        data.write_text(original)
+        config.write_text("app {}")
+        ui = Session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
+        def cells():
+            return tuple(tuple(ui.screen.buffer[y][x] for x in range(ui.screen.columns)) for y in range(ui.screen.lines))
+        def check_float(title, name, deferred=False):
+            rows = ui.screen.display
+            top = next(y for y, row in enumerate(rows) if title in row and "┌" in row)
+            left = rows[top].index("┌")
+            right = rows[top].index("┐", left)
+            bottom = next(y for y in range(top + 1, len(rows)) if rows[y][left] == "└")
+            dimmed = cells()
+            if output: capture(ui.screen, output / f"todo-overlay-{name}.png")
+            config.write_text("app {floatingOverlay: false}")
+            ui.read(0.6)
+            if deferred:
+                assert cells() == dimmed, "Theme preview must defer configuration reload"
+                ui.send("\x1b")
+                ui.read(0.3)
+                command(ui, "theme")
+                ui.wait_for(title)
+            plain = cells()
+            changed = set()
+            for y, row in enumerate(dimmed):
+                for x, cell in enumerate(row):
+                    assert cell.data == plain[y][x].data, "Overlay changed content or geometry"
+                    if left <= x <= right and top <= y <= bottom:
+                        assert cell == plain[y][x], "Overlay dimmed the floating pane"
+                    elif cell != plain[y][x]:
+                        changed.add((x,y))
+            assert changed, "Missing floating overlay"
+            assert any(y < top for x,y in changed), "Screen header was not dimmed"
+            config.write_text("app {floatingOverlay: true}")
+            ui.read(0.6)
+            if deferred:
+                assert cells() == plain, "Theme preview must defer configuration reload"
+                ui.send("\x1b")
+                ui.read(0.3)
+                command(ui, "theme")
+                ui.wait_for(title)
+            assert cells() == dimmed, "Reload accumulated dimming or changed float state"
+        try:
+            ui.wait_for("Alpha task")
+            normal = cells()
+            if output: capture(ui.screen, output / "todo-overlay-before.png")
+            ui.send("\r")
+            ui.wait_for("1 task selected")
+            check_float("edit tasks", "form")
+            ui.send("\x1b")
+            assert cells() == normal, "Closing a floating form left the background dimmed"
+            command(ui, "theme")
+            ui.wait_for("Themes")
+            check_float("Themes", "themes", deferred=True)
+            ui.send("\x1b")
+            assert cells() == normal, "Closing framework float left the background dimmed"
+            if output: capture(ui.screen, output / "todo-overlay-restored.png")
+        finally:
+            ui.close()
+        assert data.read_text() == original
+    print("PASS: floating form/framework overlay, unchanged foreground, live override, exact restoration and data")
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("--capture",type=Path)
@@ -292,3 +353,4 @@ if __name__=="__main__":
     multiline_notes(args.capture)
     clipboard(args.capture)
     yank_highlight(args.capture)
+    floating_overlay(args.capture)
