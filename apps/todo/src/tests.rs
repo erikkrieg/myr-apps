@@ -132,6 +132,12 @@ fn visual_selection_can_open_batch_editor_and_form_commands_win() {
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.widgets.editor.targets.len(), 2);
     assert!(!app.widgets.tasks.content.session.picker.rows.is_visual());
+    app.widget_event(WidgetEvent::Action(Action::Commands, 1));
+    assert_eq!(app.active(), EDITOR);
+    assert_eq!(app.context().mode, myr::focus::Mode::Command);
+    app.widget_event(WidgetEvent::Action(Action::Escape, 1));
+    assert_eq!(app.active(), EDITOR);
+    assert_eq!(app.context().mode, myr::focus::Mode::Normal);
     let actions = app.current_actions();
     assert!(
         actions

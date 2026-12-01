@@ -60,15 +60,18 @@ count as targets. The header shows how many marks are hidden.
 | Tasks | `/` / `s` | Filter / choose sort |
 | Form | `j/k`, Tab / Shift-Tab | Move between fields |
 | Form | `i` / Enter | Edit the field; select choices use `j/k` |
+| Form | `:` | Open form commands at the bottom of this pane |
 | Form | `:clear` / `:resetField` | Clear the current field / restore its opening value |
 | Form | `s` / `:wq` | Save and close |
 | Form | `:w` | Save and keep the form open |
 | Form | `e` / `:edit` | Edit the same draft as JSON in `$EDITOR` |
 | Form | Escape | Leave Insert mode, then close the form; ask about unsaved edits |
 | Anywhere | `t` / `d` | Focus tasks / details in Normal mode |
-| Anywhere | `?` / `:` | Contextual help / commands |
-| Anywhere | `:theme` / `:panes` | Theme picker / pane chooser |
-| Anywhere | `q`, `Ctrl-c` / `:q!` | Quit with a draft prompt / discard the draft and quit |
+| Anywhere | `?` | Contextual help |
+| Outside forms | `:` | Application commands |
+| Outside forms | `:theme` / `:panes` | Theme picker / pane chooser |
+| Anywhere | `q`, `Ctrl-c` | Quit with a draft prompt |
+| Outside forms | `:q!` | Discard the draft and quit |
 
 In batch JSON, `null` leaves a mixed field unchanged; a string sets it on every
 target, including `""` to clear project. Invalid JSON or invalid task values leave

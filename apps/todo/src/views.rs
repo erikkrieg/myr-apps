@@ -196,9 +196,7 @@ impl Editor {
             .with_submit(Button::new(SAVE, "save changes", 's').unwrap())
             .unwrap();
         Self {
-            session: FormSession::new(form, SAVE, 's')
-                .unwrap()
-                .with_host_commands(),
+            session: FormSession::new(form, SAVE, 's').unwrap(),
             targets: tasks.iter().map(|t| t.id).collect(),
             error: None,
             notice: None,
