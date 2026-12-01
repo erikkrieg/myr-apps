@@ -61,22 +61,27 @@ class Screen(pyte.Screen):
 class Session:
     def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None, binary=None):
         self.master, self.slave = pty.openpty()
-        self.original = termios.tcgetattr(self.slave)
-        self.screen = Screen(width, height)
-        self.screen.write_process_input = lambda value: os.write(self.master, value.encode())
-        self.stream = pyte.Stream(self.screen)
-        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.resize(width, height)
-        env = dict(os.environ, TERM="xterm-256color")
-        env.pop("NO_COLOR", None)
-        env.update(env_overrides or {})
-        self.process = subprocess.Popen([str(binary or ROOT / "target/debug/myr-monitor"), *args], stdin=self.slave, stdout=self.slave, stderr=self.slave, env=env, start_new_session=True)
-        self.wait_for("NORMAL")
+        self.process = None
+        try:
+            self.original = termios.tcgetattr(self.slave)
+            self.screen = Screen(width, height)
+            self.screen.write_process_input = lambda value: os.write(self.master, value.encode())
+            self.stream = pyte.Stream(self.screen)
+            self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+            self.resize(width, height)
+            env = dict(os.environ, TERM="xterm-256color")
+            env.pop("NO_COLOR", None)
+            env.update(env_overrides or {})
+            self.process = subprocess.Popen([str(binary or ROOT / "target/debug/myr-monitor"), *args], stdin=self.slave, stdout=self.slave, stderr=self.slave, env=env, start_new_session=True)
+            self.wait_for("NORMAL")
+        except BaseException:
+            self.cleanup()
+            raise
 
     def resize(self, width, height):
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
         self.screen.resize(height, width)
-        if hasattr(self, "process"):
+        if self.process is not None:
             os.kill(self.process.pid, signal.SIGWINCH)
 
     def read(self, seconds=0.15):
@@ -86,6 +91,8 @@ class Session:
                 try:
                     data = os.read(self.master, 131072)
                 except OSError:
+                    break
+                if not data:
                     break
                 self.stream.feed(self.decoder.decode(data))
 
@@ -114,11 +121,20 @@ class Session:
             assert self.process.returncode == 0
             assert termios.tcgetattr(self.slave) == self.original, "Terminal mode not restored"
         finally:
-            if self.process.poll() is None:
-                self.process.kill()
-                self.process.wait()
-            os.close(self.master)
-            os.close(self.slave)
+            self.cleanup()
+
+    def cleanup(self):
+        if self.process is not None:
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            self.process.wait()
+        for name in ("master", "slave"):
+            fd = getattr(self, name, None)
+            if fd is not None:
+                os.close(fd)
+                setattr(self, name, None)
 
 
 PALETTE = dict(default="#d9e0ed", black="#12141e", white="#d9e0ed", brightwhite="#ffffff", red="#ff6f80", green="#6eed98", brown="#e9c178", yellow="#e9c178", blue="#bea3f5", magenta="#ee77cc", cyan="#70d4e0", brightblack="#555363")
