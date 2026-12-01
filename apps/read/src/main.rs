@@ -15,7 +15,7 @@ use myr::{
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
     layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
-    pane::{Pane, PaneHost, Presentation},
+    pane::{PaneHost, Presentation},
     ratatui::{
         Frame,
         layout::{Constraint, Layout, Rect, Size},
@@ -367,13 +367,7 @@ impl App {
             }
             return;
         }
-        let mut pane = Pane::from_definition(PANES.get(id))
-            .with_title(&settings.title.value)
-            .focused(focused)
-            .active(entered);
-        if !settings.border.value {
-            pane = pane.borderless();
-        }
+        let pane = presentation.pane(settings);
         let mut widget = views::select(
             id,
             &mut self.router.current_mut().state,

@@ -21,14 +21,6 @@ pub const PAGE: PaneId = PaneId("page");
 pub const CONTENTS: PaneId = PaneId("contents");
 pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
-pub const PANES: myr::pane_hotkeys::PaneSet<6> = myr::pane_set![
-    (DOCUMENTS, "documents"),
-    (GUIDE, "guide"),
-    (PAGE, "page"),
-    (CONTENTS, "contents"),
-    (HELP, "help"),
-    (COMMANDS, "commands"),
-];
 pub enum Body {
     Library(Box<TableWidget<Source>>),
     Reader(Reader),
