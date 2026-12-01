@@ -363,6 +363,11 @@ pub struct MetricWidget<'a> {
 impl Widget for MetricWidget<'_> {
     type Settings = MetricSettings;
     type Message = String;
+    fn overlay_active(&self) -> bool {
+        self.views
+            .table(self.id)
+            .is_some_and(Widget::overlay_active)
+    }
     fn context(&self, _: PaneId) -> Option<Context> {
         self.views.context(self.id)
     }

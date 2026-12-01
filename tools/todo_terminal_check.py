@@ -345,6 +345,82 @@ def floating_overlay(output=None):
         assert data.read_text() == original
     print("PASS: floating form/framework overlay, unchanged foreground, live override, exact restoration and data")
 
+def sort_overlay(output=None):
+    with tempfile.TemporaryDirectory(prefix="myr-todo-sort-") as folder:
+        root = Path(folder)
+        data, config = root / "tasks.json", root / "ui.myr"
+        original = json.dumps(fixture())
+        data.write_text(original)
+        config.write_text("app {}")
+        ui = Session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
+        def cells():
+            return tuple(tuple(ui.screen.buffer[y][x] for x in range(ui.screen.columns)) for y in range(ui.screen.lines))
+        def bounds():
+            rows = ui.screen.display
+            top = next(y for y, row in enumerate(rows) if " sort " in row and "┌" in row)
+            left, right = rows[top].index("┌"), rows[top].index("┐")
+            bottom = next(y for y in range(top + 1, len(rows)) if rows[y][left] == "└")
+            assert left == (ui.screen.columns - 64) // 2, ui.text()
+            assert top == (ui.screen.lines - 13) // 2, ui.text()
+            return left, top, right, bottom
+        def click(x, y):
+            ui.send(f"\x1b[<0;{x+1};{y+1}M\x1b[<0;{x+1};{y+1}m")
+        try:
+            ui.wait_for("Alpha task")
+            normal = cells()
+            ui.send("s")
+            ui.wait_for("Task ↑ · ascending")
+            left, top, right, bottom = bounds()
+            dimmed = cells()
+            if output: capture(ui.screen, output / "todo-sort-overlay.png")
+            config.write_text("app {floatingOverlay:false}")
+            ui.read(0.6)
+            plain = cells()
+            changed = set()
+            for y, row in enumerate(dimmed):
+                for x, cell in enumerate(row):
+                    assert cell.data == plain[y][x].data, "Backdrop altered content"
+                    if left <= x <= right and top <= y <= bottom:
+                        assert cell == plain[y][x], "Sort picker was dimmed"
+                    elif cell != plain[y][x]:
+                        changed.add((x,y))
+            assert any(x > right for x,y in changed), "Details pane was not dimmed"
+            assert any(y < top for x,y in changed), "Header was not dimmed"
+            config.write_text("app {floatingOverlay:true}")
+            ui.read(0.6)
+            assert cells() == dimmed, "Repeated draw accumulated dimming"
+            # Parent buttons, pane switching, and background clicks stay beneath the picker.
+            click(100, 5)
+            ui.send("\tn")
+            assert cells() == dimmed, "Input leaked to the background"
+            ui.send("/Priority")
+            assert ui.screen.cursor.y == bottom, ui.text()
+            ui.send("\x1b")
+            ui.send("\x1b")
+            assert cells() == normal, "Closing sort left a backdrop or changed the table\n" + ui.text()
+            # Keyboard accept and a click over the neighboring pane both reach the picker.
+            ui.send("sj\r")
+            ui.wait_for("Sort: Task ↓")
+            ui.send("s")
+            left, top, right, bottom = bounds()
+            click(right - 2, top + 2)
+            ui.send("\r")
+            ui.wait_for("Sort: Task ↑")
+            assert cells() == normal, "Mouse sort failed or changed pane focus"
+            ui.send("s")
+            ui.resize(80, 24)
+            ui.read(0.3)
+            bounds()
+            if output: capture(ui.screen, output / "todo-sort-overlay-narrow.png")
+            ui.send("\x1b")
+            assert "ascending" not in ui.text(), ui.text()
+        finally:
+            ui.send("\x1b")
+            ui.send("\x1b")
+            ui.close()
+        assert data.read_text() == original
+    print("PASS: screen-centered sort, backdrop override/restoration, keyboard/filter/mouse containment and resize")
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("--capture",type=Path)
     args=parser.parse_args()
@@ -354,3 +430,4 @@ if __name__=="__main__":
     clipboard(args.capture)
     yank_highlight(args.capture)
     floating_overlay(args.capture)
+    sort_overlay(args.capture)
