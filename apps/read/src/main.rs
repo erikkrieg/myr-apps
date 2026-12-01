@@ -83,7 +83,10 @@ impl App {
             error,
             quit: false,
         };
-        app.configure_widgets()?;
+        app.router
+            .current_mut()
+            .state
+            .configure(&app.screens.screen)?;
         Ok(app)
     }
     fn context(&mut self) -> Context {
@@ -144,31 +147,6 @@ impl App {
         );
         self.screens.input.reset();
     }
-    fn configure_widgets(&mut self) -> Result<(), myr::layout::Error> {
-        for visit in self.router.screens_mut() {
-            let screen = self
-                .configuration
-                .configuration()
-                .screen(visit.route().screen_id().0)
-                .expect("Registered screen");
-            match &mut visit.state.body {
-                Body::Library(table) => {
-                    if let Some(s) = screen.pane(DOCUMENTS) {
-                        s.widget.configure(table.as_mut())?;
-                    }
-                }
-                Body::Reader(reader) => {
-                    if let Some(s) = screen.pane(PAGE) {
-                        s.widget.configure(reader)?;
-                    }
-                }
-            }
-            if let Some(s) = screen.pane(CONTENTS) {
-                s.widget.configure(&mut visit.state.contents)?;
-            }
-        }
-        Ok(())
-    }
     fn change_visit(&mut self, navigation: ScreenNavigation<Location>) {
         let previous = self.router.current_id();
         let has_config = self.configuration.path().is_some();
@@ -188,7 +166,13 @@ impl App {
                 {
                     reader.layout = None;
                 }
-                self.error = self.configure_widgets().err().map(|e| e.to_string());
+                self.error = self
+                    .router
+                    .current_mut()
+                    .state
+                    .configure(&self.screens.screen)
+                    .err()
+                    .map(|e| e.to_string());
             }
             Ok(false) => (),
             Err(e) => self.error = Some(e),
@@ -349,15 +333,11 @@ impl App {
             return;
         }
         let pane = presentation.pane(settings);
-        let mut widget = views::select(
+        let widget = views::select(
             id,
             &mut self.router.current_mut().state,
             &mut self.utilities,
         );
-        if let Err(e) = settings.widget.configure(&mut widget) {
-            self.error = Some(e.to_string());
-            return;
-        }
         pane.with_widget(widget).draw(frame, area, theme);
     }
     fn apply_config(&mut self, candidate: Configuration) -> Result<(), String> {
@@ -370,8 +350,14 @@ impl App {
         self.screens.refresh(&self.router, &candidate, |route, _| {
             config::screen_setup(route, has_config)
         })?;
+        for visit in self.router.screens_mut() {
+            let screen = candidate
+                .screen(visit.route().screen_id().0)
+                .expect("Registered screen");
+            visit.state.configure(screen).map_err(|e| e.to_string())?;
+        }
         self.configuration.publish(candidate);
-        self.configure_widgets().map_err(|e| e.to_string())
+        Ok(())
     }
 }
 impl Application for App {

@@ -71,6 +71,27 @@ impl Visit {
             body: Body::Reader(reader),
         }
     }
+    pub fn configure(
+        &mut self,
+        screen: &myr::layout::ResolvedScreen,
+    ) -> Result<(), myr::layout::Error> {
+        match &mut self.body {
+            Body::Library(table) => {
+                if let Some(settings) = screen.pane(DOCUMENTS) {
+                    settings.widget.configure(table.as_mut())?;
+                }
+            }
+            Body::Reader(reader) => {
+                if let Some(settings) = screen.pane(PAGE) {
+                    settings.widget.configure(reader)?;
+                }
+            }
+        }
+        if let Some(settings) = screen.pane(CONTENTS) {
+            settings.widget.configure(&mut self.contents)?;
+        }
+        Ok(())
+    }
     pub fn page(&self) -> Option<&Reader> {
         if let Body::Reader(r) = &self.body {
             Some(r)
