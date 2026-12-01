@@ -1,4 +1,4 @@
-use crate::model::{Patch, Task};
+use crate::model::Task;
 use myr::{
     Widget,
     button::{ActionButton, ActionPanel, Button},
@@ -201,25 +201,6 @@ impl Editor {
             error: None,
             notice: None,
             active: true,
-        }
-    }
-    pub fn patch(&self) -> Patch {
-        if self.targets.is_empty() {
-            [TITLE, STATUS, PRIORITY, PROJECT, NOTES]
-                .into_iter()
-                .map(|id| {
-                    (
-                        id.0.to_string(),
-                        self.session.form.value(id).unwrap_or("").to_string(),
-                    )
-                })
-                .collect()
-        } else {
-            self.session
-                .form
-                .changes()
-                .map(|(id, value)| (id.0.to_string(), value.to_string()))
-                .collect()
         }
     }
 }

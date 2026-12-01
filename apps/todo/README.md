@@ -120,8 +120,10 @@ available through `d` or `:panes`.
 
 See [the editor](src/views.rs), [app save policy](src/main.rs), and
 [task storage](src/model.rs). The task model does not depend on Myr. A batch draft
-uses `Field::mixed()` and `Form::changes()`; it does not encode “keep” as a task
-status or overwrite untouched values.
+uses `Field::mixed()` and `FormSession::prepare_submission(SubmissionMode::Changes)`.
+New tasks use `SubmissionMode::All` to include unchanged defaults. Every save path
+uses the same readiness check; task validation and atomic persistence stay in Todo.
+Untouched batch fields are omitted, while explicit empty strings clear a value.
 
 ## Checks
 

@@ -64,6 +64,16 @@ fn new_save_again_does_not_duplicate_and_failed_validation_keeps_draft() {
         .unwrap();
     assert!(app.save(false));
     assert_eq!(app.store.tasks.len(), 7);
+    let created = app.store.tasks.last().unwrap();
+    assert_eq!(
+        (
+            created.status.as_str(),
+            created.priority.as_str(),
+            created.project.as_str(),
+            created.notes.as_str()
+        ),
+        ("todo", "normal", "", "")
+    );
     app.widgets
         .editor
         .session
@@ -159,6 +169,8 @@ fn invalid_editor_draft_prevents_quit_or_saving_old_values() {
     app.widgets.editor.session.edit_with("unused-test-editor");
     let request = app.widgets.editor.session.take_editor_request().unwrap();
     let path = PathBuf::from(request.command.get_args().last().unwrap());
+    assert!(!app.save(false));
+    assert_eq!(app.store.tasks, before);
     std::fs::write(&path, "not json").unwrap();
     app.widgets
         .editor
@@ -166,6 +178,11 @@ fn invalid_editor_draft_prevents_quit_or_saving_old_values() {
         .editor_finished(Ok(std::process::ExitStatus::from_raw(0)));
     assert!(!app.widgets.editor.session.form.is_dirty());
     assert!(app.widgets.editor.session.is_dirty());
+    for action in [Action::Save, Action::SaveClose, Action::Custom("submit")] {
+        app.message(Message::Editor(action));
+        assert_eq!(app.active(), EDITOR);
+        assert_eq!(app.store.tasks, before);
+    }
     app.action(Action::Custom("quit"));
     assert_eq!(app.active(), UNSAVED);
     app.message(Message::Decide(Decision::Save));
@@ -227,4 +244,44 @@ fn details_preserve_description_lines_and_whitespace() {
         detail_lines(Some(&app.store.tasks[0]), app.theme()).len(),
         8
     );
+}
+
+#[test]
+fn failed_save_keeps_the_prepared_draft_dirty_for_retry() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("tasks.json");
+    let mut app = App::new(Store::load(path.clone()).unwrap(), None).unwrap();
+    draw(&mut app, 100, 30);
+    app.request(Intent::New);
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(TITLE, "Retry task")
+        .unwrap();
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(NOTES, "First\n\nSecond")
+        .unwrap();
+    std::fs::write(&path, "external change").unwrap();
+    assert!(!app.save(true));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "external change");
+    assert!(app.store.tasks.is_empty());
+    assert_eq!(app.active(), EDITOR);
+    assert!(app.widgets.editor.session.is_dirty());
+    assert_eq!(
+        app.widgets.editor.session.form.value(NOTES),
+        Some("First\n\nSecond")
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert!(app.save(false));
+    assert!(!app.widgets.editor.session.is_dirty());
+    assert!(app.save(true));
+    assert_eq!(app.store.tasks.len(), 1);
+    drop(app);
+    let store = Store::load(path).unwrap();
+    assert_eq!(store.tasks[0].title, "Retry task");
+    assert_eq!(store.tasks[0].notes, "First\n\nSecond");
 }

@@ -3,13 +3,14 @@ mod model;
 #[cfg(test)]
 mod tests;
 mod views;
-use model::Store;
+use model::{Patch, Store};
 use myr::{
     actions::ActionCatalog,
     button::ActionPanelMessage,
     confirmation::Confirmation,
     crossterm::event::{Event, KeyEventKind},
     focus::{Context, Focus, PaneId},
+    form::SubmissionMode,
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
     layout::{
@@ -243,12 +244,23 @@ impl App {
         if !editor.active {
             return false;
         }
-        if editor.session.has_editor_draft() {
-            editor.error = Some("Finish the JSON edit or use :discardEdit before saving".into());
-            self.focus_pane(EDITOR);
-            return false;
-        }
-        let patch = editor.patch();
+        let mode = if editor.targets.is_empty() {
+            SubmissionMode::All
+        } else {
+            SubmissionMode::Changes
+        };
+        let submission = match editor.session.prepare_submission(mode) {
+            Ok(submission) => submission,
+            Err(error) => {
+                editor.error = Some(error.to_string());
+                self.focus_pane(EDITOR);
+                return false;
+            }
+        };
+        let patch: Patch = submission
+            .values()
+            .map(|(id, value)| (id.0.to_string(), value.to_string()))
+            .collect();
         if !editor.targets.is_empty() && patch.is_empty() {
             editor.notice = Some("No changes to save".into());
             if close {
