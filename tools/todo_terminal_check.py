@@ -29,6 +29,13 @@ def run(output=None):
         ui=Session(width=120,height=38,args=args,binary=BINARY,env_overrides=env)
         try:
             ui.wait_for("Alpha task")
+            ui.send(":unusedCommandDraft")
+            ui.wait_for("unusedCommandDraft")
+            ui.send("\x1b")
+            ui.send(":")
+            ui.wait_for("commands")
+            assert "unusedCommandDraft" not in ui.text(),ui.text()
+            ui.send("\x1b")
             if output: capture(ui.screen,output/"todo.png")
             ui.send("Vje")
             ui.wait_for("2 tasks selected")
@@ -92,7 +99,7 @@ def run(output=None):
             ui.close()
         saved_project=json.loads(data.read_text())["tasks"][-1]["project"]
         assert saved_project=="Edited JSONX",saved_project
-    print("PASS: batch patches, create/validate/save, JSON editing, unsaved save/cancel/discard, Ctrl-c in Insert, reload, help, narrow layout")
+    print("PASS: batch patches, create/validate/save, JSON editing, unsaved save/cancel/discard, Ctrl-c in Insert, reload, empty reopened commands, help, narrow layout")
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("--capture",type=Path)
