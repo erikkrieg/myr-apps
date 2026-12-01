@@ -316,26 +316,22 @@ impl App {
         true
     }
     fn utility_result(&mut self, message: UtilityMessage) {
-        let Some(result) = self.utilities.complete(message) else {
-            return;
-        };
-        let intent = result.restore(
-            &mut self.host,
-            &mut self.focus,
-            self.screen.layout(),
-            self.terminal_size,
-        );
-        self.input.reset();
-        if let Some(UtilityIntent::Invocation(a, args)) = &intent {
-            match self.configuration.session_mut().invoke(*a, args) {
-                Ok(true) => return,
-                Err(e) => {
-                    self.error = Some(e.to_string());
-                    return;
-                }
-                Ok(false) => (),
+        let intent = match self
+            .configuration
+            .session_mut()
+            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .complete_utility(
+                &mut self.utilities,
+                message,
+                self.screen.layout(),
+                self.terminal_size,
+            ) {
+            Ok(intent) => intent,
+            Err(error) => {
+                self.error = Some(error);
+                return;
             }
-        }
+        };
         if let Some(UtilityIntent::Action(a) | UtilityIntent::Invocation(a, _)) = intent {
             self.widget_event(WidgetEvent::Action(a, 1));
         }

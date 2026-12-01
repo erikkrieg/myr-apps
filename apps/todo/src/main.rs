@@ -379,26 +379,22 @@ impl App {
                 }
             }
             Message::Utility(message) => {
-                let Some(result) = self.widgets.utilities.complete(message) else {
-                    return;
-                };
-                let intent = result.restore(
-                    &mut self.host,
-                    &mut self.focus,
-                    self.screen.layout(),
-                    self.terminal_size,
-                );
-                self.input.reset();
-                if let Some(UtilityIntent::Invocation(action, arguments)) = &intent {
-                    match self.configuration.session_mut().invoke(*action, arguments) {
-                        Ok(true) => return,
-                        Err(error) => {
-                            self.error = Some(error.to_string());
-                            return;
-                        }
-                        Ok(false) => (),
+                let intent = match self
+                    .configuration
+                    .session_mut()
+                    .input(&mut self.input, &mut self.host, &mut self.focus)
+                    .complete_utility(
+                        &mut self.widgets.utilities,
+                        message,
+                        self.screen.layout(),
+                        self.terminal_size,
+                    ) {
+                    Ok(intent) => intent,
+                    Err(error) => {
+                        self.error = Some(error);
+                        return;
                     }
-                }
+                };
                 if let Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) =
                     intent
                 {
