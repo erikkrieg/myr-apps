@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/files", "apps/sweeper", "apps/paint", "apps/todo"]
+members = ["apps/files", "apps/sweeper", "apps/paint", "apps/todo", "apps/read"]
 resolver = "2"
 
 [workspace.dependencies]

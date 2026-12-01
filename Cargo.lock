@@ -504,7 +504,7 @@ dependencies = [
 [[package]]
 name = "myr"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#84ac78bf3b88541a7462367ea60083f0d0d7420e"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#25c3e7c37e276d71d9fbf608b95bbd1e2c44bc8c"
 dependencies = [
  "crossterm",
  "json5",
@@ -535,7 +535,7 @@ dependencies = [
 [[package]]
 name = "myr-language"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#84ac78bf3b88541a7462367ea60083f0d0d7420e"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#25c3e7c37e276d71d9fbf608b95bbd1e2c44bc8c"
 dependencies = [
  "json5",
  "myr-layout",
@@ -547,7 +547,7 @@ dependencies = [
 [[package]]
 name = "myr-layout"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#84ac78bf3b88541a7462367ea60083f0d0d7420e"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#25c3e7c37e276d71d9fbf608b95bbd1e2c44bc8c"
 dependencies = [
  "json5",
  "serde",
@@ -565,7 +565,7 @@ dependencies = [
 [[package]]
 name = "myr-neovim"
 version = "0.1.0"
-source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#84ac78bf3b88541a7462367ea60083f0d0d7420e"
+source = "git+ssh://git@github.com/erikkrieg/myr.git?branch=main#25c3e7c37e276d71d9fbf608b95bbd1e2c44bc8c"
 
 [[package]]
 name = "myr-paint"
@@ -588,6 +588,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "myread"
+version = "0.1.0"
+dependencies = [
+ "myr",
+ "percent-encoding",
+ "pulldown-cmark",
+ "serde",
+ "tempfile",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -719,6 +732,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "percent-encoding"
+version = "2.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -750,6 +769,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "unicase",
 ]
 
 [[package]]
@@ -1124,6 +1154,12 @@ name = "ucd-trie"
 version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f20bdbfc9915686faa18fb5bbe8b4552778505defbf9f12289beefbc44092a6"
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-ident"
