@@ -236,7 +236,7 @@ def yank_animation(output=None):
                 # Adjacent details and screen chrome never participate in the effect.
                 assert tuple(row[right+1:] for row in frame) == tuple(row[right+1:] for row in baseline)
                 elapsed = time.monotonic() - start
-                for name, at in [("contract", 0.10), ("center", 0.22), ("expand", 0.37), ("fill", 0.51)]:
+                for name, at in [("contract", 0.05), ("center", 0.11), ("expand", 0.185), ("fill", 0.255)]:
                     if output and elapsed >= at and name not in captured:
                         captured[name] = copy.deepcopy(ui.screen)
             assert any(frame != baseline for frame in frames), "No animation frames"
