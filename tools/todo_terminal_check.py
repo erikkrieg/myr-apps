@@ -178,6 +178,51 @@ def run(output=None):
         assert saved_project=="Edited JSONX",saved_project
     print("PASS: batch patches, create/validate/save, JSON editing, unsaved save/cancel/discard, Ctrl-c in Insert, reload, empty reopened commands, pane-footer command overlay, help, narrow layout")
 
+def marked_rows(output=None):
+    for monochrome in [False, True]:
+        with tempfile.TemporaryDirectory(prefix="myr-todo-selection-") as folder:
+            data = Path(folder) / "tasks.json"
+            original = json.dumps(fixture())
+            data.write_text(original)
+            ui = legacy_session(
+                width=120, height=32, binary=BINARY,
+                args=("--data", str(data), "--no-config"),
+                env_overrides={"NO_COLOR": "1"} if monochrome else {},
+            )
+            try:
+                ui.send("j j gg")
+                for focused in [True, False]:
+                    if not focused:
+                        ui.send("d")
+                    right = next(x for x, cell in ui.screen.buffer[2].items() if cell.data == "┐")
+                    unmarked = next(y for y, text in enumerate(ui.screen.display) if "Alpha task" in text[:right])
+                    for task in fixture()["tasks"][1:]:
+                        y = next(y for y, text in enumerate(ui.screen.display) if task["title"] in text[:right])
+                        text = ui.screen.display[y][:right]
+                        cells = [ui.screen.buffer[y][text.index(task[key])] for key in ["title", "status", "priority", "project"]]
+                        assert len({(cell.fg, cell.bg, cell.reverse) for cell in cells}) == 1
+                        assert all(not cell.bold for cell in cells), "Marks add bold"
+                        start = text.index(task["title"])
+                        end = text.index(task["project"]) + len(task["project"])
+                        for x in range(start, end):
+                            cell = ui.screen.buffer[y][x]
+                            assert cell.bg == cells[0].bg
+                            assert cell.reverse == monochrome, ("Selection inversion", monochrome, x, y, cell)
+                        if not focused:
+                            unmarked_cell = ui.screen.buffer[unmarked][start]
+                            assert (cells[0].bg, cells[0].reverse) != (unmarked_cell.bg, unmarked_cell.reverse)
+                assert "✓" not in ui.text() and "›" not in ui.text()
+                if output:
+                    capture(ui.screen, output / ("selection-mono.png" if monochrome else "selection-color.png"))
+                ui.send("te")
+                ui.wait_for("2 tasks selected")
+                ui.send("\x1b")
+                assert data.read_text() == original
+            finally:
+                ui.close()
+    print("PASS: full-row selection with/without NO_COLOR, focus changes, batch targets and unchanged data")
+
+
 def clipboard(output=None):
     import base64
     import re
@@ -543,7 +588,7 @@ def navigation(output=None):
 
 if __name__=="__main__":
     checks = dict(navigation=navigation, workflow=run, multiline=multiline_notes,
-        clipboard=clipboard, yank=yank_highlight, overlay=floating_overlay, sort=sort_overlay)
+        clipboard=clipboard, selection=marked_rows, yank=yank_highlight, overlay=floating_overlay, sort=sort_overlay)
     parser=argparse.ArgumentParser()
     parser.add_argument("--capture",type=Path)
     parser.add_argument("--only",choices=list(checks),action="append")
