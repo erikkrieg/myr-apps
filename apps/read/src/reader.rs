@@ -176,7 +176,7 @@ impl Widget for Reader {
         })
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        let mut bindings: Vec<_> = [
+        [
             (Key::char('h'), Action::Left, "Previous link"),
             (Key::char('l'), Action::Right, "Next link"),
             (Key::char('j'), Action::Down, "Link below"),
@@ -191,9 +191,7 @@ impl Widget for Reader {
         ]
         .into_iter()
         .map(|(key, action, label)| Binding::new(vec![key], action, label).pane(pane))
-        .collect();
-        bindings.push(Binding::new(vec![Key::char('y')], Action::Yank, "Copy page").pane(pane));
-        bindings
+        .collect()
     }
     fn copy_text(&self) -> Option<String> {
         Some(self.layout.as_ref().map_or_else(String::new, |p| {

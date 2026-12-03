@@ -150,3 +150,53 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
         40
     );
 }
+
+#[test]
+fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
+    use myr::ratatui::{Terminal, backend::TestBackend};
+    let mut app = App::new(
+        Library::demo(),
+        Some(Source::Demo("welcome.md".into())),
+        None,
+    )
+    .unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(110, 32)).unwrap();
+    terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
+    key(&mut app, KeyCode::Enter);
+    terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
+    let visit = app.router.current_id();
+    let page = app.router.current().state.page().unwrap().page;
+    key(&mut app, KeyCode::Char('y'));
+    let text = app
+        .configuration()
+        .unwrap()
+        .input
+        .clipboard()
+        .take_copy()
+        .unwrap();
+    assert!(text.contains("A small library of journeys"));
+    assert!(text.contains("Welcome to myread."));
+    assert!(!text.contains(['┌', '┐', '│', '└', '┘']));
+    key(&mut app, KeyCode::Char(':'));
+    for c in "yank".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    assert!(
+        app.configuration()
+            .unwrap()
+            .input
+            .clipboard()
+            .take_copy()
+            .is_none()
+    );
+    key(&mut app, KeyCode::Enter);
+    terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
+    assert_eq!(
+        app.configuration().unwrap().input.clipboard().take_copy(),
+        Some(text)
+    );
+    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.router.current().state.page().unwrap().page, page);
+    assert_eq!(app.active(), PAGE);
+    assert_eq!(app.context().mode, Mode::Normal);
+}
