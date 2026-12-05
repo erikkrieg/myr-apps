@@ -241,11 +241,15 @@ def clipboard(output=None):
             values = re.findall(r"\x1b\]52;c;([A-Za-z0-9+/=]*)(?:\x07|\x1b\\)", "".join(chunks))
             assert values, "No clipboard write received"
             return base64.b64decode(values[-1]).decode()
-        all_rows = "Alpha task\ttodo\tnormal\tHome\nBeta task\tdoing\thigh\tWork\nGamma task\tdone\tlow\tHome"
+        alpha = "Alpha task\ttodo\tnormal\tHome"
+        beta = "Beta task\tdoing\thigh\tWork"
         try:
             ui.send("y")
-            assert copied() == all_rows, copied()
-            ui.send(" j y")
+            assert copied() == alpha, copied()
+            ui.send("j")
+            command(ui, "yank")
+            assert copied() == beta, copied()
+            ui.send("k j y")
             selected = "Alpha task\ttodo\tnormal\tHome\nBeta task\tdoing\thigh\tWork"
             assert copied() == selected, copied()
             ui.send("/Gamma\ry")
@@ -258,7 +262,7 @@ def clipboard(output=None):
             assert copied() == "Alpha task\n\ntodo · normal priority\nHome\n\nFirst record", copied()
             ui.send("t")
             ui.send("y")
-            assert copied() == all_rows, copied()
+            assert copied() == alpha, copied()
         finally:
             ui.close()
         assert data.read_text() == original, "Copying must not modify task data"
@@ -320,7 +324,7 @@ def yank_highlight(output=None):
         try:
             ui.wait_for("Alpha task")
             ui.read(0.2)
-            highlight([1,2,3], "all")
+            highlight([1], "focused")
             ui.send(" j")
             highlight([1], "marked")
             ui.send("/Gamma\r")
