@@ -42,7 +42,6 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
                             filtering: s.filtering,
                             sorting: s.sorting,
                             activate: true,
-                            multi_select: true,
                             ..Default::default()
                         })
                     },

@@ -345,6 +345,7 @@ pub fn difficulties() -> TableWidget<Difficulty> {
     let mut widget =
         TableWidget::new(TableSession::new(table, Picker::new(items).unwrap()).unwrap());
     widget.configure(&TableOptions {
+        multi_select: false,
         filtering: false,
         sorting: false,
         activate: true,

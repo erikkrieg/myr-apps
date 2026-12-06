@@ -649,6 +649,12 @@ fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
                 .any(|entry| entry.action == action)
         );
     }
+    key(&mut app, KeyCode::Char(' '));
+    assert!(
+        !app.paused,
+        "Table selection must take priority over the pause shortcut"
+    );
+    assert_eq!(app.views.network.session.picker.rows.marked().len(), 1);
 }
 
 #[test]

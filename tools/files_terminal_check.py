@@ -2,6 +2,8 @@
 from pathlib import Path
 import tempfile
 import json
+import base64
+import re
 from terminal_check import Session, ROOT, capture, wait_background
 
 BINARY = ROOT / 'target/debug/myr-files'
@@ -94,5 +96,49 @@ def run():
         demo.close()
     print('PASS: browsing, previews, editor handoff, history, filters, bookmarks, theme persistence, reload, narrow panes, errors and terminal restoration')
 
+def selection():
+    with tempfile.TemporaryDirectory(prefix='myr-files-selection-') as folder:
+        base = Path(folder).resolve()
+        root = base / 'workspace'
+        root.mkdir()
+        files = {'file-a.txt': 'Alpha', 'file-b.txt': 'Beta'}
+        for name, text in files.items():
+            (root / name).write_text(text)
+        config = base / 'ui.myr'
+        config.write_text("app {navigationKeys:'hl'}")
+        ui = browser(root, config, width=120, height=30)
+        chunks = []
+        feed = ui.stream.feed
+        def record(value):
+            chunks.append(value)
+            feed(value)
+        ui.stream.feed = record
+        def yank(keys='y'):
+            chunks.clear()
+            ui.send(keys)
+            values = re.findall(r"\x1b\]52;c;([A-Za-z0-9+/=]*)(?:\x07|\x1b\\)", ''.join(chunks))
+            assert values, 'No clipboard write'
+            text = base64.b64decode(values[-1]).decode()
+            return [row.split('\t')[0] for row in text.splitlines()]
+        try:
+            ui.wait_for('file-a.txt')
+            ui.send('gg j ')
+            assert yank() == ['file-a.txt', 'file-b.txt']
+            capture(ui.screen, Path('/private/tmp/myr-files-selected-rows.png'))
+            ui.send('/file-b\r')
+            assert yank(':yank\r') == ['file-b.txt', 'file-a.txt']
+            ui.send('\x1b')
+            ui.send('/\x15\rggVj')
+            selected = yank()
+            assert selected == ['file-a.txt', 'file-b.txt'], (selected, ui.text())
+            ui.send('\x1b')
+            assert yank() == ['file-b.txt']
+        finally:
+            ui.close()
+        assert {p.name:p.read_text() for p in root.iterdir()} == files
+    print('PASS: default file-table marks, hidden marks, visual range, yank and unchanged files')
+
+
 if __name__ == '__main__':
     run()
+    selection()

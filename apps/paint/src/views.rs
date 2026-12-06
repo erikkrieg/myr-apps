@@ -382,6 +382,7 @@ impl Choices {
         let mut table =
             TableWidget::new(TableSession::new(table, Picker::new(items).unwrap()).unwrap());
         table.configure(&TableOptions {
+            multi_select: false,
             filtering: false,
             sorting: false,
             activate: true,

@@ -44,7 +44,10 @@ With Rust 1.90 or newer already installed, the same Cargo commands work without 
 | `j` / `k`, arrows, mouse wheel | Navigate a table; `j` / `k` and wheel scroll CPU cores |
 | `/` | Filter the focused table; `Enter` accepts, `Esc` cancels |
 | `s` | Choose the table's sort column and direction |
-| `Space` | Pause / resume sampling |
+| `Space` | Mark a row in disks/network; pause or resume sampling in other panes |
+| `V`, then `j` / `k` | Select a range in a table |
+| `y` / `:yank` | Copy selected table rows, or the focused row |
+| `:pause` | Pause / resume sampling from any pane |
 | `?` | Contextual help |
 | `:` | Commands, including `panes`, `pause`, `theme`, and `logs` |
 | `:theme` | Open the floating theme picker; focus a theme to preview the whole monitor |

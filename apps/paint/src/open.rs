@@ -71,6 +71,7 @@ impl OpenBrowser {
         .without_header();
         let mut table = TableWidget::new(TableSession::new(table, picker).unwrap());
         table.configure(&TableOptions {
+            multi_select: false,
             filtering: true,
             sorting: false,
             activate: true,
