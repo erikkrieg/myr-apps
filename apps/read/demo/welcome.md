@@ -6,13 +6,13 @@ Visit the [field guide](field-guide.md) or step into the [observatory](observato
 
 ## Find your rhythm
 
-While the page is not entered, **h** turns back and **l** turns forward. The terminal determines how much fits on a page. Resize it and your place stays with the text.
+Use **Page Up** and **Page Down** to turn pages. The terminal determines how much fits on a page. Resize it and your place stays with the text.
 
-Press **Enter** to focus links. Use h/l to move through them in reading order, or j/k to move between lines. Enter follows the highlighted link. Escape returns to page turning.
+With default controls, press **Enter** to focus links. Use Tab and Shift-Tab to move through them in reading order, or j/k to move between lines. Enter follows the selected link. Press **?** for the current controls.
 
 > A page turn is not a new screen. A link is a new visit. Back brings you to the place you left.
 
-Use **Ctrl-o** for Back and **Ctrl-f** for Forward. Escape at screen level returns to the library. The contents pane opens with **c** or `:contents`.
+Use **Ctrl-o** for Back and **Ctrl-f** for Forward. Press **b** for the library. The contents pane opens with **c** or `:contents`.
 
 ## Reading notes
 
@@ -26,7 +26,7 @@ The documents are synthetic examples. Open a directory or a Markdown file on the
 
 ## A little room to breathe
 
-A long document becomes a sequence of pages. It is not necessary to scroll a paragraph one line at a time. At the end of a page, leave link focus with Escape and turn forward with l.
+A long document becomes a sequence of pages. At the end of a page, press Page Down to read on while keeping link focus.
 
 A wider terminal gives each paragraph more room. A shorter terminal produces more pages. The page numbers may change, but the reader keeps a position in the document rather than treating a page number as permanent.
 

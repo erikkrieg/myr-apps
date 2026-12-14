@@ -12,6 +12,10 @@ use myr::{
     table::TableOptions,
 };
 use serde::Deserialize;
+
+pub const LIST_MIN: Size = Size::new(20, 8);
+pub const PAGE_MIN: Size = Size::new(20, 6);
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TableSettings {
@@ -23,7 +27,7 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
         id,
         name: id.0.to_string().into(),
         kind: Kind::Rows,
-        minimum: Size::new(20, 5),
+        minimum: LIST_MIN,
         widget: WidgetSettings::new(
             Options::object([
                 ("filtering", true.into()),
@@ -47,7 +51,7 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             id: PAGE,
             name: PAGE.0.to_string().into(),
             kind: Kind::Display,
-            minimum: Size::new(20, 6),
+            minimum: PAGE_MIN,
             widget: WidgetSettings::new(
                 Options::object([("maxWidth", Options::new(layout::Value::Number("92".into())))]),
                 |o| {

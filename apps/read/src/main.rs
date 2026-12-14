@@ -2,6 +2,8 @@ mod config;
 mod document;
 mod library;
 mod reader;
+#[cfg(test)]
+mod reading_tests;
 mod routes;
 #[cfg(test)]
 mod tests;
@@ -9,6 +11,7 @@ mod views;
 
 use library::{Library, Source};
 use myr::{
+    actions::ActionCatalog,
     crossterm::event::{Event, KeyEventKind},
     focus::{Context, Mode, PaneId},
     interaction::{InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
@@ -108,7 +111,7 @@ impl App {
     fn active(&self) -> PaneId {
         self.host.focus(&self.screens.focus).context().pane
     }
-    fn update_utilities(&mut self) {
+    fn update_utilities(&mut self) -> ActionCatalog {
         let source = self.active();
         let actions = self
             .configuration
@@ -136,6 +139,7 @@ impl App {
         ) {
             self.error = Some(e);
         }
+        actions
     }
     fn focus_pane(&mut self, id: PaneId) {
         self.update_utilities();
@@ -150,21 +154,39 @@ impl App {
     fn change_visit(&mut self, navigation: ScreenNavigation<Location>) {
         let previous = self.router.current_id();
         let has_config = self.configuration.path().is_some();
-        match self.screens.navigate(
-            &mut self.router,
-            navigation,
-            &self.library,
-            self.configuration.configuration(),
-            &self.host,
-            |route, _| config::screen_setup(route, has_config),
-        ) {
+        let config = self.configuration.configuration();
+        let setup = |route: &Location, _: &myr::layout::ResolvedScreen| {
+            config::screen_setup(route, has_config)
+        };
+        let result = match navigation {
+            ScreenNavigation::Goto(route) => self
+                .screens
+                .visit(
+                    &mut self.router,
+                    route,
+                    &self.library,
+                    config,
+                    &self.host,
+                    setup,
+                )
+                .map(|()| true),
+            other => self.screens.navigate(
+                &mut self.router,
+                other,
+                &self.library,
+                config,
+                &self.host,
+                setup,
+            ),
+        };
+        match result {
             Ok(true) => {
                 if let Some(reader) = self
                     .router
                     .screen_mut(previous)
                     .and_then(|v| v.state.page_mut())
                 {
-                    reader.layout = None;
+                    reader.release_layout();
                 }
                 self.error = self
                     .router
@@ -179,15 +201,22 @@ impl App {
         }
     }
     fn navigate(&mut self, route: Location) {
-        if self.router.current().route() == &route {
-            if let Location::Document(_, fragment) = route
-                && let Some(reader) = self.router.current_mut().state.page_mut()
-            {
-                match reader.document.anchor(&fragment) {
-                    Ok(anchor) => reader.jump(anchor),
-                    Err(e) => self.error = Some(e),
+        self.error = None;
+        let visit = self.router.current();
+        if let (Location::Document(from, _), Location::Document(to, fragment)) =
+            (visit.route(), &route)
+            && from == to
+            && let Some(reader) = visit.state.page()
+        {
+            match reader.document.anchor(fragment) {
+                Ok(anchor) if reader.at(anchor) => return,
+                Ok(_) => (),
+                Err(error) => {
+                    self.error = Some(error);
+                    return;
                 }
             }
+        } else if visit.route() == &route {
             return;
         }
         self.change_visit(ScreenNavigation::Goto(route));
@@ -234,6 +263,10 @@ impl App {
         }
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
+        let input = matches!(
+            event,
+            WidgetEvent::Key(_) | WidgetEvent::Action(..) | WidgetEvent::Paste(_)
+        );
         let result = self
             .configuration
             .session_mut()
@@ -251,24 +284,23 @@ impl App {
             });
         match result {
             Ok(InputResult::Ignored) => return false,
-            Ok(InputResult::Handled) => (),
+            Ok(InputResult::Handled) => {
+                if input {
+                    self.error = None;
+                }
+            }
             Ok(InputResult::Action(a, _)) => self.action(a),
             Ok(InputResult::Message(Message::Open(s))) => {
                 self.navigate(Location::Document(s, String::new()))
             }
             Ok(InputResult::Message(Message::Link(s))) => self.follow(s),
             Ok(InputResult::Message(Message::Heading(i))) => {
-                let fragment = self
-                    .router
-                    .current()
-                    .state
-                    .page()
-                    .and_then(|r| r.document.headings.get(i))
-                    .map(|h| format!("#{}", h.slug));
+                let visit = self.router.current();
+                let heading = visit.state.page().and_then(|r| r.document.headings.get(i));
                 self.host.close(&mut self.screens.focus);
                 self.screens.input.reset();
-                if let Some(s) = fragment {
-                    self.follow(s);
+                if let (Location::Document(source, _), Some(heading)) = (visit.route(), heading) {
+                    self.navigate(Location::Document(source.clone(), heading.slug.clone()));
                 }
             }
             Ok(InputResult::Message(Message::Utility(m))) => self.utility_result(m),
@@ -388,10 +420,7 @@ impl Application for App {
         .split(area);
         let title = format!("myread / {}", self.router.title(&self.library));
         let subtitle = match self.router.current().route() {
-            Location::Library => format!(
-                "{} documents · / filter · Enter open",
-                self.library.entries.len()
-            ),
+            Location::Library => format!("{} documents", self.library.entries.len()),
             Location::Document(s, _) => s.label(),
         };
         frame.render_widget(
@@ -401,7 +430,6 @@ impl Application for App {
             ]),
             rows[0],
         );
-        self.update_utilities();
         let panes = self.host.prepare(
             &self.screens.screen,
             self.terminal_size,
@@ -409,22 +437,52 @@ impl Application for App {
             &mut self.screens.focus,
         );
         if panes.error().is_some() {
-            frame.render_widget(Paragraph::new("Resize to at least 26 × 12."), rows[1]);
+            let min = if self.router.current().state.page().is_some() {
+                config::PAGE_MIN
+            } else {
+                config::LIST_MIN
+            };
+            let hint = if rows[1].width < min.width || rows[1].height < min.height {
+                format!("Need {}×{}", min.width, min.height + 3)
+            } else {
+                "Enlarge terminal".to_string()
+            };
+            frame.render_widget(Paragraph::new(hint), rows[1]);
         }
         let entered = self.context().mode != Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
+        let actions = self.update_utilities();
         let context = self.context();
         let mode = self.screens.input.mode_label(context);
-        let hint = if self.router.current().state.page().is_some() {
-            "PgUp/PgDn pages · Ctrl-o back · c contents · ? help"
-        } else {
-            "Enter documents · ? help · :theme · q quit"
+        let bound = |action| {
+            actions
+                .entries
+                .iter()
+                .any(|entry| entry.action == action && !entry.shortcuts.is_empty())
+        };
+        let hint = match context.pane {
+            _ if context.mode == Mode::Filter => "Enter apply · Esc cancel",
+            COMMANDS => "Commands",
+            HELP => "Help",
+            PAGE if bound(Action::Accept) && context.mode == Mode::Normal => {
+                "Enter follow · Tab next · PgUp/PgDn pages · ? help"
+            }
+            PAGE if bound(Action::Custom("nextPage")) => "PgUp/PgDn pages · c contents · ? help",
+            DOCUMENTS | CONTENTS if context.mode == Mode::Normal && bound(Action::Filter) => {
+                "/ filter · Enter open · ? help"
+            }
+            _ => "? help",
+        };
+        let status = match &self.error {
+            Some(error) if area.width < 60 => format!("! {error}"),
+            Some(error) => format!("{mode} · {error}"),
+            None => format!("{mode} · {hint}"),
         };
         frame.render_widget(
             Paragraph::new(self.theme().line(
-                format!("{mode} · {}", self.error.as_deref().unwrap_or(hint)),
+                status,
                 if self.error.is_some() {
                     Role::Negative
                 } else {
@@ -492,7 +550,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Some("--config") => config = Some(args.next().ok_or("--config needs a path")?.into()),
             Some("--help" | "-h") => {
                 println!(
-                    "myread [PATH | --demo] [--config PATH | --no-config]\n\nRead a local Markdown file or browse a directory. No path opens the demo library.\nScreen: h/l pages · Enter links · Escape library\nLinks: hjkl select · Enter follow · Escape page turning\nCtrl-o back · Ctrl-f forward · c contents · :navigationKeys · :theme · q quit\nConfig: ~/.config/myread/ui.myr (or XDG_CONFIG_HOME/myread/ui.myr)"
+                    "myread [PATH | --demo] [--config PATH | --no-config]\n\nRead a local Markdown file or browse a directory. No path opens the demo library.\nPgUp/PgDn pages · b library · ? current controls\nDefault profile: Enter links · Esc page turning · Esc again for library\nLinks: Tab/Shift-Tab select · Enter follow\nCtrl-o back · Ctrl-f forward · c contents · :navigationKeys · :theme · q quit\nConfig: ~/.config/myread/ui.myr (or XDG_CONFIG_HOME/myread/ui.myr)"
                 );
                 return Ok(());
             }

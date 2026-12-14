@@ -169,14 +169,12 @@ impl Widget for Guide {
                 .line("Read a page. Follow a trail.", Role::Accent),
             view.theme.line("", Role::Text),
             view.theme
-                .line("Enter the document list, then open a book.", Role::Text),
+                .line("Press ? for the current controls.", Role::Text),
             view.theme.line("", Role::Text),
-            view.theme.line("h/l · Turn pages", Role::Accent2),
-            view.theme.line("Enter · Focus links", Role::Text),
-            view.theme.line("hjkl · Select a link", Role::Text),
-            view.theme.line("Enter · Follow it", Role::Text),
-            view.theme
-                .line("Esc · Leave links; then library", Role::Text),
+            view.theme.line("PgUp/PgDn · Turn pages", Role::Accent2),
+            view.theme.line("Tab · Next link in link mode", Role::Text),
+            view.theme.line("Enter · Follow selected link", Role::Text),
+            view.theme.line("b · Library", Role::Text),
             view.theme.line("", Role::Text),
             view.theme
                 .line("Ctrl-o/Ctrl-f · Back/forward", Role::Accent3),

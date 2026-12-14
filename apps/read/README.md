@@ -34,6 +34,9 @@ cargo run --locked -p myread -- --demo --no-config
 
 ## Read and follow links
 
+These are the default controls. Press `?` to check the current bindings after
+switching [navigation profiles](#configuration).
+
 | Context | Input | Action |
 | --- | --- | --- |
 | Screen | `h/l` | Previous / next page |
@@ -52,9 +55,10 @@ cargo run --locked -p myread -- --demo --no-config
 | Page entered | `y` | Copy the current page |
 | Any screen | `q` / `:q` | Quit |
 
-**Pages are view state; links create visits.** Turning ten pages does not add ten
-history entries. Resizing keeps a position in the text and recalculates the page
-containing it. Documents and reading positions are retained for the current session.
+**Page turns keep the same visit.** Following a link or choosing a heading adds
+a visit when it changes your place, even if you jump to the same heading again.
+Back and Forward restore the reading position and selected link at the new
+terminal size. In link mode, `[2/3]` means the second of three links on this page.
 
 ## Open your documents
 
@@ -65,19 +69,31 @@ cargo run --locked -p myread -- /path/to/book.md
 cargo run --locked -p myread -- /path/to/library
 ```
 
-Relative links such as `[Next](chapter-two.md)` and heading anchors such as
-`[Details](#details)` work within and between documents. Percent-encoded spaces
-in paths are supported. Heading IDs are lowercase text with spaces replaced by
-hyphens; repeated headings receive `-1`, `-2`, and so on. Explicit heading IDs
-such as `## Details {#details}` are supported too.
+Opening a directory lists Markdown files recursively. Discovery skips dotfiles,
+dot directories, `target`, `node_modules` and symlinks. It stops with an error
+if it encounters more than 4,096 entries. Opening a file lists just that document.
+
+Links can reach neighboring chapters under the directory you opened, or under
+the resolved file's parent when you opened a single file. For example,
+`[Next](part%20two.md#details)` opens a file named `part two.md`. A path like
+`../intro.md` works from a subdirectory if it stays inside the book. Links
+cannot cross that boundary, use an absolute path or follow a symlink. They
+skip the same hidden entries and directories as discovery. The reader decodes
+paths and fragments once. Use forward slashes and omit URL schemes and queries.
+Missing or unsupported targets leave your current visit intact.
+
+`[Details](#details)` jumps within a chapter. Generated IDs keep lowercase
+Unicode letters, numbers, hyphens and underscores, replacing whitespace with
+hyphens. Repeated headings receive `-1`, `-2` and so on, skipping IDs already
+used. Explicit IDs such as `## Details {#Part-One}` preserve spelling and case.
 
 The reader displays headings, paragraphs, lists, emphasis, quotes, code and links.
 Images appear as alt-text placeholders; HTML appears as text. This first version
 does not render tables as grids, fetch web pages or open external links.
 
-Files must be UTF-8 Markdown (`.md` or `.markdown`) up to 1 MiB. Directory discovery
-is recursive, skips hidden entries, `target`, `node_modules` and symlinked entries,
-and stops with an error beyond 4,096 entries. Documents are read-only.
+Documents are read-only. Use regular UTF-8 Markdown files (`.md` or `.markdown`)
+up to 1 MiB. Open trusted local libraries. Path checks assume files and
+directories stay in place during a read.
 
 ## Configuration
 
@@ -96,7 +112,7 @@ Smaller terminals still wrap to the available width. Layout and theme edits relo
 live without reopening the document.
 
 `:navigationKeys` toggles between Myr's Escape/Enter and h/l navigation profiles.
-In the h/l profile, use `p` to enter pane/page navigation and Escape to leave it;
+In the h/l profile, use `p` to enter pane/page navigation and Escape to leave it.
 Page Up / Page Down remain available while using links. `:editConfig`,
 `:editScreenConfig` and `:editPaneConfig` open scoped configuration drafts in your
 editor.

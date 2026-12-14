@@ -1,0 +1,262 @@
+use super::*;
+use myr::{
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    ratatui::{Terminal, backend::TestBackend, buffer::Buffer},
+};
+use std::fs;
+
+fn chapter(text: &str) -> (tempfile::TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("index.md");
+    fs::write(&path, text).unwrap();
+    let mut app = App::new(Library::file(path.clone()), Some(Source::File(path)), None).unwrap();
+    terminal::dispatch(&mut app, Event::Resize(110, 36));
+    (dir, app)
+}
+
+fn draw(app: &mut App, width: u16, height: u16) -> Buffer {
+    let mut screen = Terminal::new(TestBackend::new(width, height)).unwrap();
+    screen.draw(|frame| terminal::draw(app, frame)).unwrap();
+    screen.backend().buffer().clone()
+}
+
+fn text(buffer: &Buffer) -> String {
+    buffer.content.iter().map(|cell| cell.symbol()).collect()
+}
+
+fn key(app: &mut App, code: KeyCode) {
+    let modifiers = match code {
+        KeyCode::BackTab => KeyModifiers::SHIFT,
+        _ => KeyModifiers::NONE,
+    };
+    terminal::dispatch(app, Event::Key(KeyEvent::new(code, modifiers)));
+}
+
+fn history(app: &mut App, key: char) {
+    let event = KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL);
+    terminal::dispatch(app, Event::Key(event));
+}
+
+fn page(app: &App) -> &reader::Reader {
+    app.router.current().state.page().unwrap()
+}
+
+#[test]
+fn resize_and_back_follow_the_chosen_occurrence_by_keyboard_and_mouse() {
+    let label = "A long chapter name that wraps at the smaller reading measure 界 e\u{301}";
+    let (dir, mut app) = chapter(&format!(
+        "# Index\n\n[{label}](Upper.md)\n\n{}[{label}](Lower.md)",
+        "Paragraph.\n\n".repeat(9)
+    ));
+    fs::write(dir.path().join("Upper.md"), "# Upper").unwrap();
+    fs::write(dir.path().join("Lower.md"), "# Lower").unwrap();
+    draw(&mut app, 110, 36);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Tab);
+    assert!(text(&draw(&mut app, 110, 36)).contains("[2/2] Lower.md"));
+    assert!(text(&draw(&mut app, 66, 15)).contains("Lower.md"));
+    assert!(page(&app).page > 0);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(page(&app).document.title, "Lower");
+    history(&mut app, 'o');
+    draw(&mut app, 110, 36);
+    assert_eq!(page(&app).target(), Some("Lower.md"));
+    key(&mut app, KeyCode::BackTab);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(page(&app).document.title, "Upper");
+    history(&mut app, 'o');
+    let wide = draw(&mut app, 110, 36);
+    let cell = wide
+        .content
+        .iter()
+        .rposition(|c| c.symbol() == "界")
+        .unwrap();
+    terminal::dispatch(
+        &mut app,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: (cell % 110) as u16 + 1,
+            row: (cell / 110) as u16,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    assert_eq!(page(&app).document.title, "Lower");
+    history(&mut app, 'o');
+    let narrow = text(&draw(&mut app, 66, 15));
+    assert!(narrow.contains("[1/1] Lower.md") && narrow.contains("e\u{301}"));
+    key(&mut app, KeyCode::PageUp);
+    assert!(text(&draw(&mut app, 66, 15)).contains("No links"));
+    let visit = app.router.current_id();
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(page(&app).target(), None);
+}
+
+#[test]
+fn repeated_anchor_visits_restore_both_pages_and_links_in_order() {
+    let (_dir, mut app) = chapter(
+        "# Start\n\n[Here](#start)\n\n# Two\n\n[Bad](#missing) [Go](#start)\n\n\
+         # Three\n\n[Bad](missing.md) [Go](#start)",
+    );
+    let reflow = |app: &mut App| {
+        app.router
+            .current_mut()
+            .state
+            .page_mut()
+            .unwrap()
+            .reflow(20, 4);
+    };
+    for turns in [2, 1] {
+        reflow(&mut app);
+        for _ in 0..turns {
+            key(&mut app, KeyCode::PageDown);
+        }
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.error.is_some());
+        key(&mut app, KeyCode::Tab);
+        assert!(app.error.is_none());
+        assert_eq!(page(&app).target(), Some("#start"));
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(page(&app).page, 0);
+    }
+    reflow(&mut app);
+    app.follow("#start".into());
+    assert_eq!(app.router.history().count(), 3);
+    for (key_code, index, link) in [('o', 1, 2), ('o', 2, 4), ('f', 1, 2), ('f', 0, 0)] {
+        history(&mut app, key_code);
+        reflow(&mut app);
+        assert_eq!((page(&app).page, page(&app).selected), (index, Some(link)));
+        if key_code == 'o' {
+            let visit = app.router.current_id();
+            app.follow("#absent".into());
+            assert!(app.error.is_some());
+            assert_eq!(app.router.current_id(), visit);
+            assert_eq!(page(&app).target(), Some("#start"));
+        }
+    }
+}
+
+#[test]
+fn library_and_page_fit_at_their_boundaries_and_keep_focus() {
+    let (_dir, mut app) = chapter("# Book\n\n[Go](#book)");
+    for (w, h) in [(19, 9), (20, 8), (20, 9), (21, 10)] {
+        let screen = text(&draw(&mut app, w, h));
+        assert_eq!(screen.contains("Need 20×9"), w < 20 || h < 9);
+        if w >= 20 && h >= 9 {
+            assert!(screen.contains("page 1 /"));
+        }
+    }
+    key(&mut app, KeyCode::Char('b'));
+    for (w, h) in [(19, 11), (20, 10), (20, 11), (21, 12)] {
+        let screen = text(&draw(&mut app, w, h));
+        assert_eq!(screen.contains("Need 20×11"), w < 20 || h < 11);
+        if w >= 20 && h >= 11 {
+            assert!(screen.contains("index.md"));
+        }
+    }
+    for w in [89, 90, 91, 89] {
+        let screen = text(&draw(&mut app, w, 11));
+        assert_eq!(screen.contains("reading guide"), w >= 90);
+        assert!(screen.contains("index.md"));
+        assert_eq!(app.active(), DOCUMENTS);
+    }
+    draw(&mut app, 89, 24);
+    key(&mut app, KeyCode::Char(':'));
+    terminal::dispatch(&mut app, Event::Paste("panes".into()));
+    key(&mut app, KeyCode::Enter);
+    draw(&mut app, 89, 24);
+    assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
+    draw(&mut app, 90, 24);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), DOCUMENTS);
+}
+
+#[test]
+fn controls_follow_the_active_profile_and_contents_filter() {
+    let (_dir, mut app) = chapter("# Book\n\n[Bad](missing.md) [Go](#book)");
+    let screen = text(&draw(&mut app, 100, 30));
+    assert!(screen.contains("PgUp/PgDn pages"));
+    assert!(!screen.contains("Enter follow"));
+    key(&mut app, KeyCode::Char('?'));
+    assert!(text(&draw(&mut app, 100, 30)).contains("Next page"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char(':'));
+    terminal::dispatch(&mut app, Event::Paste("navigationKeys hl".into()));
+    key(&mut app, KeyCode::Enter);
+    app.tick(Instant::now());
+    let links = text(&draw(&mut app, 100, 30));
+    assert!(links.contains("Enter follow") && !links.contains("Esc library"));
+    let actions = app.update_utilities();
+    let commands = actions.commands().unwrap();
+    assert!(
+        commands
+            .entries()
+            .iter()
+            .any(|c| c.name == "contents" && c.action == Action::FocusPane(CONTENTS))
+    );
+    key(&mut app, KeyCode::Enter);
+    assert!(text(&draw(&mut app, 100, 30)).contains("Cannot open link"));
+    key(&mut app, KeyCode::Tab);
+    assert!(text(&draw(&mut app, 100, 30)).contains("[2/2] #book"));
+    key(&mut app, KeyCode::Char('c'));
+    assert_eq!(app.active(), CONTENTS);
+    key(&mut app, KeyCode::Char('/'));
+    let filter = text(&draw(&mut app, 66, 15));
+    assert!(filter.contains("FILTER") && !filter.contains("Cannot open link"));
+    assert!(!filter.contains("PgUp/PgDn pages"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), PAGE);
+    assert_eq!(page(&app).target(), Some("#book"));
+}
+
+#[test]
+#[ignore = "manual release timing of parsing and retained visits"]
+fn anchor_cost_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("book.md");
+    let route = Location::Document(Source::File(path.clone()), String::new());
+    for n in [250, 500, 1000, 2000] {
+        for repeated in [false, true] {
+            let (source, last) = if repeated {
+                ("# Examples\n\n".repeat(n), format!("examples-{}", n - 1))
+            } else {
+                let source = (0..n).map(|i| format!("# Name{i:04}\n\n")).collect();
+                (source, format!("name{:04}", n - 1))
+            };
+            fs::write(&path, &source).unwrap();
+            let mut times = [[0u128; 5]; 4];
+            for run in 0..=5 {
+                let start = Instant::now();
+                let doc = document::Document::parse(&source, "Book");
+                let parse = start.elapsed();
+                assert_eq!(doc.headings.len(), n);
+                assert_eq!(doc.headings[n - 1].slug, last);
+                let mut app = App::new(Library::file(path.clone()), None, None).unwrap();
+                let start = Instant::now();
+                app.navigate(route.clone());
+                let open = start.elapsed();
+                assert_eq!(page(&app).document.headings[n - 1].slug, last);
+                let start = Instant::now();
+                app.action(Action::Back);
+                let back = start.elapsed();
+                assert_eq!(app.router.current().route(), &Location::Library);
+                let start = Instant::now();
+                app.navigate(route.clone());
+                let reopen = start.elapsed();
+                assert_eq!(page(&app).document.headings[n - 1].slug, last);
+                if run > 0 {
+                    for (samples, t) in times.iter_mut().zip([parse, open, back, reopen]) {
+                        samples[run - 1] = t.as_nanos();
+                    }
+                }
+            }
+            let medians = times.map(|mut samples| {
+                samples.sort_unstable();
+                samples[2]
+            });
+            println!("n={n} repeated={repeated} median_ns [parse, open, back, reopen]={medians:?}");
+        }
+    }
+}

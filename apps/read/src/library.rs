@@ -3,9 +3,10 @@ use percent_encoding::percent_decode_str;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
+    ffi::OsStr,
     fs,
     io::Read,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{Arc, Weak},
 };
 const MAX_BYTES: u64 = 1_048_576;
@@ -30,6 +31,7 @@ pub struct Entry {
 }
 pub struct Library {
     pub entries: Vec<Entry>,
+    root: Option<PathBuf>,
     cache: RefCell<BTreeMap<Source, Weak<Document>>>,
 }
 pub const DEMO: &[(&str, &str)] = &[
@@ -40,6 +42,7 @@ pub const DEMO: &[(&str, &str)] = &[
 impl Library {
     pub fn demo() -> Self {
         Self {
+            root: None,
             entries: DEMO
                 .iter()
                 .map(|(name, _)| Entry {
@@ -57,6 +60,7 @@ impl Library {
             .to_string_lossy()
             .into_owned();
         Self {
+            root: path.parent().map(Path::to_owned),
             entries: vec![Entry {
                 source: Source::File(path),
                 label,
@@ -79,9 +83,7 @@ impl Library {
                     ));
                 }
                 let name = entry.file_name();
-                if name.to_string_lossy().starts_with('.')
-                    || matches!(name.to_str(), Some("target" | "node_modules"))
-                {
+                if skipped(&name) {
                     continue;
                 }
                 let kind = entry.file_type().map_err(|e| e.to_string())?;
@@ -103,6 +105,7 @@ impl Library {
         entries.sort_by_key(|e| e.label.to_lowercase());
         Ok(Self {
             entries,
+            root: Some(root),
             cache: RefCell::default(),
         })
     }
@@ -120,9 +123,13 @@ impl Library {
                 if !markdown(path) {
                     return Err("Only .md and .markdown documents can be opened".into());
                 }
-                let meta = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let meta =
+                    fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
                 if !meta.is_file() || meta.len() > MAX_BYTES {
                     return Err("Open a regular Markdown file up to 1 MiB".into());
+                }
+                if path.canonicalize().ok().as_ref() != Some(path) {
+                    return Err("Document path changed since discovery".into());
                 }
                 let mut text = String::new();
                 fs::File::open(path)
@@ -142,32 +149,81 @@ impl Library {
     }
     pub fn resolve(&self, from: &Source, link: &str) -> Result<(Source, String), String> {
         let (path, fragment) = link.split_once('#').unwrap_or((link, ""));
-        if path.contains(':') || path.starts_with("//") || path.contains('?') {
+        let path: Vec<u8> = percent_decode_str(path).collect();
+        if path.starts_with(b"/") || path.iter().any(|&b| matches!(b, b':' | b'?' | b'\\' | 0)) {
             return Err("This reader follows local Markdown links only".into());
         }
-        let decode = |s: &str| {
-            percent_decode_str(s)
-                .decode_utf8()
-                .map(|v| v.into_owned())
-                .map_err(|_| "Link contains invalid UTF-8".to_string())
-        };
-        let path = decode(path)?;
-        let fragment = decode(fragment)?;
+        let fragment = percent_decode_str(fragment)
+            .decode_utf8()
+            .map_err(|_| "Link contains invalid UTF-8")?
+            .into_owned();
         if path.is_empty() {
             return Ok((from.clone(), fragment));
         }
         let source = match from {
-            Source::Demo(_) => Source::Demo(path.trim_start_matches("./").to_string()),
-            Source::File(p) => Source::File(
-                p.parent()
-                    .unwrap_or(Path::new("."))
-                    .join(path)
-                    .canonicalize()
-                    .map_err(|e| format!("Cannot open link: {e}"))?,
-            ),
+            Source::Demo(_) => {
+                let name = std::str::from_utf8(&path).map_err(|_| "Invalid demo link")?;
+                Source::Demo(name.trim_start_matches("./").to_string())
+            }
+            Source::File(p) => Source::File(self.link_path(p, &native_path(path)?)?),
         };
         Ok((source, fragment))
     }
+    fn link_path(&self, from: &Path, relative: &Path) -> Result<PathBuf, String> {
+        let denied = "Cannot open link outside the visible library";
+        let root = self.root.as_deref().ok_or(denied)?;
+        let mut path = from
+            .parent()
+            .filter(|p| p.starts_with(root))
+            .ok_or(denied)?
+            .to_owned();
+        let mut parts = relative.components().peekable();
+        while let Some(component) = parts.next() {
+            match component {
+                Component::CurDir => (),
+                Component::ParentDir if path != root => {
+                    path.pop();
+                }
+                Component::Normal(name) if !skipped(name) => {
+                    path.push(name);
+                    let meta = fs::symlink_metadata(&path)
+                        .map_err(|e| format!("Cannot open link: {e}"))?;
+                    if meta.is_symlink() {
+                        return Err("Cannot open link through a symlink".into());
+                    }
+                    if parts.peek().is_some() && !meta.is_dir() {
+                        return Err("Cannot open link through a file".into());
+                    }
+                }
+                _ => return Err(denied.into()),
+            }
+        }
+        let path = path
+            .canonicalize()
+            .map_err(|e| format!("Cannot open link: {e}"))?;
+        let local = path.strip_prefix(root).map_err(|_| denied)?;
+        if local.iter().any(skipped) || !markdown(&path) || !path.is_file() {
+            return Err("Cannot open link: expected a visible Markdown file".into());
+        }
+        Ok(path)
+    }
+}
+fn native_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Ok(std::ffi::OsString::from_vec(bytes).into())
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(bytes)
+            .map(PathBuf::from)
+            .map_err(|_| "Invalid link path".into())
+    }
+}
+fn skipped(name: &OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".")
+        || matches!(name.to_str(), Some("target" | "node_modules"))
 }
 fn markdown(p: &Path) -> bool {
     p.extension()
@@ -194,15 +250,85 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &lib.load(&src).unwrap()));
     }
     #[test]
+    fn links_stay_in_the_opened_book_and_skip_hidden_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("book");
+        fs::create_dir_all(root.join("parts")).unwrap();
+        fs::write(root.join("parts/a.md"), "# A").unwrap();
+        fs::write(root.join("two words.markdown"), "# Été 界").unwrap();
+        fs::write(root.join("notes.txt"), "notes").unwrap();
+        fs::write(root.join(".draft.md"), "# Draft").unwrap();
+        fs::write(dir.path().join("outside.md"), "# Outside").unwrap();
+        for hidden in [".notes", "target", "node_modules"] {
+            fs::create_dir(root.join(hidden)).unwrap();
+            fs::write(root.join(hidden).join("a.md"), "# Hidden").unwrap();
+        }
+        let book = Library::directory(&root).unwrap();
+        assert_eq!(book.entries.len(), 2);
+        let chapter = Source::File(root.join("parts/a.md"));
+        let link = "../two%20words.markdown#%C3%A9t%C3%A9-%E7%95%8C";
+        let (target, id) = book.resolve(&chapter, link).unwrap();
+        assert_eq!(id, "été-界");
+        assert_eq!(book.load(&target).unwrap().anchor(&id).unwrap().block, 0);
+        let single = Library::file(root.join("parts/a.md"));
+        assert!(single.resolve(&chapter, link).is_err());
+        for denied in [
+            "../../outside.md",
+            "%2e%2e/%2E%2E%2Foutside.md",
+            "../../book/parts/a.md",
+            "../%2edraft.md",
+            "../.notes/a.md",
+            "../target/a.md",
+            "../node_modules/a.md",
+            "../notes.txt",
+            "a.md/../a.md",
+            "a.md#%ff",
+            "file%3A///a.md",
+            "%2F%2Fhost/chapter.md",
+            "%5C%5Chost%5Cchapter.md",
+        ] {
+            assert!(book.resolve(&chapter, denied).is_err(), "{denied}");
+        }
+        let absolute = root.join("parts/a.md");
+        assert!(book.resolve(&chapter, absolute.to_str().unwrap()).is_err());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn native_filenames_survive_and_symlink_components_are_refused() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let bytes = b"chapter-\xff.md";
+        let decoded = native_path(bytes.to_vec()).unwrap();
+        assert_eq!(decoded.as_os_str(), OsStr::from_bytes(bytes));
+        let name = "chapter-#.md";
+        fs::write(root.join(name), "# Native").unwrap();
+        fs::write(root.join("a.md"), "# A").unwrap();
+        symlink("a.md", root.join("alias.md")).unwrap();
+        symlink(".", root.join("alias")).unwrap();
+        let book = Library::directory(&root).unwrap();
+        assert_eq!(book.entries.len(), 2);
+        let src = Source::File(root.join("a.md"));
+        let (native, _) = book.resolve(&src, "chapter-%23.md").unwrap();
+        assert_eq!(native, Source::File(root.join(name)));
+        assert_eq!(book.load(&native).unwrap().title, "Native");
+        assert!(book.resolve(&src, "alias.md").is_err());
+        assert!(book.resolve(&src, "alias/a.md").is_err());
+        fs::remove_file(root.join("a.md")).unwrap();
+        symlink(name, root.join("a.md")).unwrap();
+        assert!(book.load(&src).is_err());
+    }
+    #[test]
     fn document_limits_and_non_markdown_are_rejected() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("huge.md");
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("huge.md");
         fs::write(&path, vec![b'x'; MAX_BYTES as usize + 1]).unwrap();
-        let lib = Library::demo();
+        fs::write(root.join("invalid.md"), [0xff]).unwrap();
+        fs::write(root.join("data.json"), "{}").unwrap();
+        let lib = Library::directory(&root).unwrap();
         assert!(lib.load(&Source::File(path)).is_err());
-        assert!(
-            lib.load(&Source::File(dir.path().join("data.json")))
-                .is_err()
-        );
+        assert!(lib.load(&Source::File(root.join("invalid.md"))).is_err());
+        assert!(lib.load(&Source::File(root.join("data.json"))).is_err());
     }
 }

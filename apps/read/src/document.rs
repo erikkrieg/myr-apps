@@ -1,5 +1,5 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -60,7 +60,7 @@ impl Document {
         let mut quote = 0usize;
         let mut lists: Vec<Option<u64>> = vec![];
         let mut explicit_slug = None;
-        let mut slugs = BTreeSet::new();
+        let mut next_suffix = BTreeMap::new();
         let options = Options::ENABLE_STRIKETHROUGH
             | Options::ENABLE_TASKLISTS
             | Options::ENABLE_HEADING_ATTRIBUTES;
@@ -78,18 +78,12 @@ impl Document {
                 Event::End(TagEnd::Heading(_)) => {
                     let title: String = block.glyphs.iter().map(|g| g.text.as_str()).collect();
                     let base = explicit_slug.take().unwrap_or_else(|| slug(&title));
-                    let mut unique = base.clone();
-                    let mut n = 1;
-                    while !slugs.insert(unique.clone()) {
-                        unique = format!("{base}-{n}");
-                        n += 1;
-                    }
                     if doc.headings.is_empty() {
                         doc.title = title.clone();
                     }
                     doc.headings.push(Heading {
                         title,
-                        slug: unique,
+                        slug: unique_slug(base, &mut next_suffix),
                         block: doc.blocks.len(),
                     });
                     push_block(&mut doc.blocks, &mut block);
@@ -213,6 +207,18 @@ fn push_block(blocks: &mut Vec<Block>, block: &mut Block) {
     if !block.glyphs.is_empty() {
         blocks.push(std::mem::take(block));
     }
+}
+fn unique_slug(base: String, next_suffix: &mut BTreeMap<String, usize>) -> String {
+    let mut candidate = base.clone();
+    while let Some(suffix) = next_suffix.get_mut(&base) {
+        candidate = format!("{base}-{suffix}");
+        *suffix += 1;
+        if !next_suffix.contains_key(&candidate) {
+            break;
+        }
+    }
+    next_suffix.insert(candidate.clone(), 1);
+    candidate
 }
 fn slug(text: &str) -> String {
     text.to_lowercase()
@@ -373,6 +379,30 @@ mod tests {
                 .collect::<String>(),
             "a\n\n b\n"
         );
+    }
+    #[test]
+    fn generated_and_explicit_ids_share_suffixes_in_source_order() {
+        let doc = Document::parse(
+            "# Été 界\n# Été 界-1\n# Alias {#été-界-3}\n# Été 界\n# Été 界\n\
+             # Collision {#été-界-2}\n# Été 界-2\n# Exact {#e\u{301}}",
+            "test",
+        );
+        for (block, id) in [
+            "été-界",
+            "été-界-1",
+            "été-界-3",
+            "été-界-2",
+            "été-界-4",
+            "été-界-2-1",
+            "été-界-2-2",
+            "e\u{301}",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(doc.headings[block].slug, id);
+            assert_eq!(doc.anchor(id).unwrap(), Position { block, glyph: 0 });
+        }
     }
     #[test]
     fn reflow_keeps_the_reading_position_and_wraps_unicode() {
