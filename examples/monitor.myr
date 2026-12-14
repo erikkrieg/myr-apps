@@ -4,7 +4,9 @@ pane logs { filter: { enable: true }, input: 'bottomBorder' }
 screen monitor { floating: ['help', 'commands'] } [
   cpu   cpu     memory
   disks network logs
-] cols < 85 || rows < 30 [
+] rows < 21 [
+  cpu
+] cols < 90 || rows < 30 [
   cpu
   memory
 ]

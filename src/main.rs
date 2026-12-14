@@ -46,6 +46,8 @@ struct App {
     access: PaneHost<()>,
     input: InputDispatcher,
     actions: ActionCatalog,
+    utility_context: Option<(Context, Theme, &'static str)>,
+    hint: Option<String>,
     model: Model,
     views: Views,
     utilities: UtilityPanes,
@@ -67,14 +69,23 @@ impl App {
             }),
             std::env::var_os("NO_COLOR").is_none(),
         )?;
-        let initial_error = runtime.take_error().map(|e| e.to_string());
+        let mut diagnostics = Diagnostics::default();
+        if let Some(error) = runtime.take_error() {
+            diagnostics.config_error(error);
+        }
         let configuration = runtime.configuration();
         let screen = configuration
             .start_screen()
             .ok_or("Missing start screen")?
             .clone();
         let settings = *configuration.app().custom.get::<Settings>().unwrap();
-        let focus = Focus::new(screen.layout().panes(), CPU)?;
+        let targets = screen.layout().panes();
+        let origin = targets
+            .iter()
+            .find(|target| target.focusable)
+            .ok_or("Monitor needs a focusable pane")?
+            .id;
+        let focus = Focus::new(targets, origin)?;
         let theme = configuration.theme(std::env::var_os("NO_COLOR").is_none());
         let mut model = Model::default();
         if demo {
@@ -87,7 +98,7 @@ impl App {
         }
         let views = Views::new(&model.sample);
         let actions = actions::catalog(path.is_some(), &screen);
-        let keymap = actions::keymap(&actions)?;
+        let keymap = actions::keymap(&actions, &screen)?;
         let sampler = if live {
             Some(Sampler::spawn(
                 demo,
@@ -96,8 +107,6 @@ impl App {
         } else {
             None
         };
-        let mut diagnostics = Diagnostics::default();
-        diagnostics.result("config", initial_error);
         let mut app = Self {
             configuration: runtime,
             screen,
@@ -106,9 +115,11 @@ impl App {
             access: PaneHost::default(),
             input: InputDispatcher::new(keymap),
             actions,
+            utility_context: None,
+            hint: None,
             model,
             views,
-            utilities: UtilityPanes::new(HELP, COMMANDS, CPU, theme)?,
+            utilities: UtilityPanes::new(HELP, COMMANDS, origin, theme)?,
             sampler,
             paused: false,
             demo,
@@ -146,7 +157,7 @@ impl App {
             })
     }
     fn current_actions(&mut self) -> ActionCatalog {
-        let actions = self
+        let mut actions = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.access, &mut self.focus)
@@ -162,19 +173,35 @@ impl App {
             })
             .expect("Valid monitor bindings")
             .actions(&self.actions);
+        if matches!(self.active(), CPU | MEMORY | DISKS | NETWORK) {
+            actions
+                .entries
+                .retain(|entry| !matches!(entry.action, Action::Left | Action::Right));
+        }
         self.configuration.session().actions(actions)
     }
-    fn update_utilities(&mut self) {
-        let source = self.active();
+    fn update_utilities(&mut self) -> Context {
+        let context = self.context();
+        let theme = self.theme();
+        let source = (context, theme, self.input.mode_label(context));
+        if self.utility_context == Some(source)
+            || (self.utilities.owns(context.pane) && self.utility_context.is_some())
+        {
+            return context;
+        }
         let actions = self.current_actions();
         if let Err(error) = self.utilities.refresh(
-            source,
+            context.pane,
             &actions,
             ["Focused pane", "Screen", "Application"],
-            self.configuration.session().theme(),
+            theme,
         ) {
             self.diagnostics.record("help", error);
+        } else {
+            self.utility_context = Some(source);
+            self.hint = actions::hint(context, &actions);
         }
+        context
     }
     fn focus_pane(&mut self, id: PaneId) {
         self.update_utilities();
@@ -185,6 +212,15 @@ impl App {
             &mut self.focus,
         );
         self.input.reset();
+    }
+    fn config_result(&mut self, result: Result<Configuration, myr::layout::Error>) {
+        match result {
+            Ok(config) => {
+                let error = self.apply_config(config).err();
+                self.diagnostics.result("config", error);
+            }
+            Err(error) => self.diagnostics.config_error(error),
+        }
     }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
         let screen = configuration
@@ -199,7 +235,7 @@ impl App {
         let mut focus = self.focus.clone();
         focus.replace_targets(screen.layout().panes())?;
         let actions = actions::catalog(self.configuration.path().is_some(), &screen);
-        let keymap = actions::keymap(&actions)?;
+        let keymap = actions::keymap(&actions, &screen)?;
         content::configure(
             &screen,
             &mut self.utilities,
@@ -211,6 +247,7 @@ impl App {
         .map_err(|e| e.to_string())?;
         self.focus = focus;
         self.actions = actions;
+        self.utility_context = None;
         self.input.set_keymap(keymap);
         self.screen = screen;
         self.settings = settings;
@@ -311,6 +348,9 @@ impl App {
                     self.settings.history_seconds as f64,
                 )
             });
+        if !matches!(result, Err(_) | Ok(InputResult::Ignored)) {
+            self.diagnostics.dismiss(&["input", "command"]);
+        }
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled | InputResult::Message(WidgetMessage::Selection)) => (),
@@ -318,13 +358,29 @@ impl App {
             Ok(InputResult::Message(WidgetMessage::Log(action))) => self.action(action),
             Ok(InputResult::Action(action, _)) => self.action(action),
             Ok(InputResult::Focus(id, mouse)) => {
-                if self.context().mode.is_text() && self.active() != COMMANDS {
-                    self.widget_event(WidgetEvent::Action(Action::Accept, 1));
-                }
                 self.focus_pane(id);
                 self.widget_event(WidgetEvent::Mouse(mouse));
             }
             Err(error) => self.diagnostics.record("input", error),
+        }
+        true
+    }
+    fn receive(&mut self, result: Result<metrics::Sample, String>) -> bool {
+        match result {
+            Ok(_) if self.paused => return false,
+            Ok(sample) => {
+                if self.views.sampling_failed {
+                    self.diagnostics.dismiss(&["sampling"]);
+                }
+                self.views.sampling_failed = false;
+                self.views.update(&self.model.sample, &sample);
+                self.model
+                    .accept(sample, self.settings.history_seconds as f64);
+            }
+            Err(error) => {
+                self.views.sampling_failed = true;
+                self.diagnostics.record("sampling", error);
+            }
         }
         true
     }
@@ -414,22 +470,20 @@ impl Application for App {
             .alignment(myr::ratatui::layout::Alignment::Right),
             header[1],
         );
-        self.update_utilities();
         let panes = self
             .access
             .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
-        if panes.error().is_some() {
+        let context = self.update_utilities();
+        if let Some(error) = panes.error() {
             frame.render_widget(
-                Paragraph::new("Terminal too small. Enlarge it to at least 30 × 12.")
-                    .wrap(Wrap { trim: true }),
+                Paragraph::new(error.to_string()).wrap(Wrap { trim: true }),
                 rows[1],
             );
         }
-        let entered = self.context().mode != myr::focus::Mode::Pane;
+        let entered = context.mode != myr::focus::Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
-        let context = self.context();
         let mode = self.input.mode_label(context);
         let mut status = vec![
             self.configuration
@@ -437,8 +491,18 @@ impl Application for App {
                 .theme()
                 .span(format!("{mode}  "), Role::Muted),
             self.configuration.session().theme().span(
-                if self.paused { "PAUSED" } else { "LIVE" },
-                if self.paused {
+                if self.views.sampling_failed {
+                    "FAILED"
+                } else if self.paused {
+                    "PAUSED"
+                } else if self.model.samples == 0 {
+                    "SAMPLING"
+                } else {
+                    "LIVE"
+                },
+                if self.views.sampling_failed {
+                    Role::Negative
+                } else if self.paused {
                     Role::Warning
                 } else {
                     Role::Positive
@@ -453,13 +517,31 @@ impl Application for App {
                 Role::Muted,
             ),
         ];
+        if let Some(table) = self.views.table(context.pane) {
+            let rows = &table.session.picker.rows;
+            if table.sort_is_open() {
+                status.insert(2, self.theme().span(" · Sort", Role::Strong));
+            } else if !rows.marked().is_empty() {
+                let mut marks = format!(" · {} marked", rows.marked().len());
+                let hidden = if table.session.picker.query.value().is_empty() {
+                    0
+                } else {
+                    rows.hidden_marks()
+                };
+                if hidden > 0 {
+                    marks.push_str(&format!(" ({hidden} hidden)"));
+                }
+                status.insert(2, self.theme().span(marks, Role::Strong));
+            }
+        }
         if let Some(error) = self.diagnostics.latest() {
-            status.push(
-                self.configuration
-                    .session()
-                    .theme()
-                    .span(format!(" · {error}"), Role::Negative),
-            );
+            status.insert(2, self.theme().span(format!(" · {error}"), Role::Negative));
+        } else if !self.utilities.owns(context.pane)
+            && let Some(hint) = &self.hint
+            && status.iter().map(|span| span.width()).sum::<usize>() + hint.chars().count() + 3
+                <= usize::from(rows[2].width)
+        {
+            status.push(self.theme().span(format!(" · {hint}"), Role::Muted));
         }
         frame.render_widget(Paragraph::new(Line::from(status)), rows[2]);
     }
@@ -476,24 +558,11 @@ impl Application for App {
     fn tick(&mut self, _: Instant) -> bool {
         let mut changed = false;
         if let Some(sample) = self.sampler.as_ref().and_then(Sampler::take) {
-            changed = true;
-            match sample {
-                Ok(sample) if !self.paused => {
-                    self.model
-                        .accept(sample, self.settings.history_seconds as f64);
-                    self.views.update(&self.model.sample);
-                }
-                Err(error) => self.diagnostics.record("sampling", error),
-                _ => (),
-            }
+            changed = self.receive(sample);
         }
         let ready = !self.context().mode.is_text();
         if let Some(result) = self.configuration.poll(ready) {
-            let error = result
-                .map_err(|e| e.to_string())
-                .and_then(|config| self.apply_config(config))
-                .err();
-            self.diagnostics.result("config", error);
+            self.config_result(result);
             changed = true;
         }
         changed

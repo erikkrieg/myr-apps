@@ -1,12 +1,12 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 use sysinfo::{DiskRefreshKind, Disks, Networks, System};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Volume {
     pub mount: String,
     pub filesystem: String,
@@ -62,19 +62,37 @@ impl Model {
             sample.elapsed,
             percent(sample.memory_used, sample.memory_total),
         ));
-        self.cpu_history.retain(|p| p.0 >= cutoff);
-        self.memory_history.retain(|p| p.0 >= cutoff);
-        self.network_history
-            .retain(|name, _| sample.network.iter().any(|n| &n.name == name));
+        while self.cpu_history.front().is_some_and(|p| p.0 < cutoff) {
+            self.cpu_history.pop_front();
+        }
+        while self.memory_history.front().is_some_and(|p| p.0 < cutoff) {
+            self.memory_history.pop_front();
+        }
+        if !self
+            .sample
+            .network
+            .iter()
+            .map(|n| &n.name)
+            .eq(sample.network.iter().map(|n| &n.name))
+        {
+            let connected: BTreeSet<_> = sample.network.iter().map(|n| &n.name).collect();
+            self.network_history
+                .retain(|name, _| connected.contains(name));
+        }
         for interface in &sample.network {
-            let history = self
-                .network_history
-                .entry(interface.name.clone())
-                .or_default();
+            let history = match self.network_history.get_mut(&interface.name) {
+                Some(history) => history,
+                None => self
+                    .network_history
+                    .entry(interface.name.clone())
+                    .or_default(),
+            };
             if let (Some(down), Some(up)) = (interface.down, interface.up) {
                 history.push_back((sample.elapsed, down, up));
             }
-            history.retain(|p| p.0 >= cutoff);
+            while history.front().is_some_and(|p| p.0 < cutoff) {
+                history.pop_front();
+            }
         }
         self.sample = sample;
         self.samples += 1;

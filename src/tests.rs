@@ -1,3 +1,6 @@
+mod interaction;
+mod layouts;
+
 use super::*;
 use myr::crossterm::event::{KeyCode, KeyModifiers};
 use myr::layout;
@@ -62,7 +65,7 @@ fn filter_survives_new_samples_and_cancel_restores_selection() {
         key(&mut app, KeyCode::Char(c));
     }
     assert_eq!(app.context().mode, Mode::Filter);
-    app.views.update(&metrics::synthetic(61, 61.0));
+    app.receive(Ok(metrics::synthetic(61, 61.0)));
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
     assert_eq!(
         app.views.network.session.picker.rows.ids(),
@@ -159,7 +162,7 @@ fn throughput_sort_is_numeric_and_cursor_tracks_identity() {
     sample.network[0].down = Some(90.0);
     sample.network[1].down = Some(10000.0);
     sample.network[2].down = Some(1000.0);
-    app.views.update(&sample);
+    app.receive(Ok(sample));
     assert_eq!(
         app.views.network.session.picker.rows.ids(),
         &["en1", "utun0", "en0"]
@@ -274,7 +277,7 @@ fn floating_table_handles_cancel_before_close_and_keeps_sort_state() {
     assert_eq!(app.access.floating(), Some(NETWORK));
     assert_eq!(app.views.network.session.picker.query.value(), "");
     key(&mut app, KeyCode::Char('s'));
-    app.views.update(&metrics::synthetic(61, 61.0));
+    app.receive(Ok(metrics::synthetic(61, 61.0)));
     assert!(app.views.network.sort_is_open());
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.access.floating(), Some(NETWORK));
@@ -698,6 +701,10 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
         app.configuration.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
+    assert_eq!(
+        app.configuration.configuration().app().theme_name.value,
+        "lavender"
+    );
     key(&mut app, KeyCode::Esc);
     assert_eq!(
         app.configuration.session().theme().palette(),
@@ -719,11 +726,25 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
         app.configuration.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
+    assert_eq!(
+        app.configuration.configuration().app().theme_name.value,
+        "paper"
+    );
+    key(&mut app, KeyCode::Char('k'));
+    assert_ne!(
+        app.configuration.session().theme().palette(),
+        BuiltinTheme::Paper.palette()
+    );
     key(&mut app, KeyCode::Esc);
     assert_eq!(
         app.configuration.configuration().app().theme_name.value,
-        "lavender"
+        "paper"
     );
+    assert_eq!(
+        app.configuration.session().theme().palette(),
+        BuiltinTheme::Paper.palette()
+    );
+    assert!(app.configuration.path().is_none());
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
     assert_eq!(
         app.views

@@ -25,9 +25,25 @@ impl Diagnostics {
     pub fn latest(&self) -> Option<&str> {
         self.latest.as_deref()
     }
+    pub fn dismiss(&mut self, operations: &[&str]) {
+        if self
+            .entries
+            .first()
+            .is_some_and(|entry| operations.contains(&entry.operation.as_str()))
+        {
+            self.latest = None;
+        }
+    }
     pub fn record(&mut self, operation: &str, message: impl Into<String>) {
         let message = message.into();
         self.latest = Some(message.clone());
+        self.append(operation, message);
+    }
+    pub fn config_error(&mut self, error: myr::layout::Error) {
+        self.append("config", error.to_string());
+        self.latest = Some(error.message);
+    }
+    fn append(&mut self, operation: &str, message: String) {
         if self
             .entries
             .first()

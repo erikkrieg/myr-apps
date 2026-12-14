@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DRIVERS = (
     "files_terminal_check", "terminal_check", "framework_panes_check",
     "sweeper_terminal_check", "paint_terminal_check", "todo_terminal_check",
-    "read_terminal_check", "navigation_terminal_check",
+    "read_terminal_check", "navigation_terminal_check", "monitor_terminal_check",
 )
 
 

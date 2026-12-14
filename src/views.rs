@@ -1,20 +1,24 @@
 use crate::metrics::{Interface, Model, Sample, Volume, percent};
 use myr::ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Position, Rect},
     symbols::Marker,
     text::{Line, Span},
     widgets::{Axis, Chart, Dataset, GraphType, Paragraph},
 };
 use myr::{
     Widget,
-    focus::{Context, Kind, PaneId},
+    focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
     picker::{Item, Picker},
     table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
     theme::{Role, Theme, ThemeColor},
     widget::{Event, Outcome, View},
 };
+use std::collections::BTreeMap;
+
+#[cfg(all(test, not(debug_assertions)))]
+mod refresh;
 
 pub const CPU: PaneId = PaneId("cpu");
 pub const MEMORY: PaneId = PaneId("memory");
@@ -110,9 +114,7 @@ fn history(
     area: Rect,
     series: &[(&[(f64, f64)], Role)],
     window: (f64, f64),
-    max: f64,
     theme: Theme,
-    percentage: bool,
 ) {
     let (now, seconds) = window;
     if area.width < 12 || area.height < 3 {
@@ -128,11 +130,6 @@ fn history(
                 .style(theme.style(*role))
         })
         .collect();
-    let ceiling = if percentage {
-        "100%".into()
-    } else {
-        speed(Some(max))
-    };
     frame.render_widget(
         Chart::new(datasets)
             .style(theme.base_style())
@@ -144,8 +141,8 @@ fn history(
             )
             .y_axis(
                 Axis::default()
-                    .bounds([0.0, max.max(1.0)])
-                    .labels(["0".to_owned(), ceiling])
+                    .bounds([0.0, 100.0])
+                    .labels(["0", "100%"])
                     .style(theme.style(Role::Muted)),
             ),
         area,
@@ -161,44 +158,64 @@ fn network_history(
     max: f64,
     theme: Theme,
 ) {
-    history(
-        frame,
-        area,
-        &[(down, Role::Accent), (up, Role::Accent2)],
-        window,
-        max,
-        theme,
-        false,
-    );
-    if area.width < 12 || area.height < 3 {
+    if area.width < 12 || area.height < 5 {
         return;
     }
+    let (now, seconds) = window;
+    let height = (area.height - 1) / 2;
     let palette = theme.palette();
-    let ramps = [
+    let lanes = [
         (
-            theme.style(Role::Accent).fg,
+            "Down",
+            down,
+            Role::Accent,
             theme.gradient(palette.accent, palette.warning),
         ),
         (
-            theme.style(Role::Accent2).fg,
+            "Up",
+            up,
+            Role::Accent2,
             theme.gradient(palette.accent2, palette.positive),
         ),
     ];
-    // Chart reserves the bottom two rows for the x axis and its labels.
-    let plot_height = usize::from(area.height - 2);
-    for row in 0..plot_height {
-        for x in area.left()..area.right() {
-            let cell = &mut frame.buffer_mut()[(x, area.y + row as u16)];
-            if cell
-                .symbol()
-                .chars()
-                .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
-                && let Some((_, ramp)) = ramps.iter().find(|(color, _)| *color == Some(cell.fg))
-            {
-                cell.set_fg(ramp.step(plot_height - 1 - row, plot_height));
+    for (index, (label, data, role, ramp)) in lanes.into_iter().enumerate() {
+        let y = area.y + index as u16 * height;
+        line(frame, Rect::new(area.x, y, 4, 1), theme.line(label, role));
+        let plot = Rect::new(area.x + 5, y, area.width - 5, height);
+        let trace = Dataset::default()
+            .data(data)
+            .graph_type(GraphType::Line)
+            .marker(Marker::Braille)
+            .style(theme.style(role));
+        frame.render_widget(
+            Chart::new(vec![trace])
+                .style(theme.base_style())
+                .x_axis(Axis::default().bounds([now - seconds, now]))
+                .y_axis(Axis::default().bounds([0.0, max.max(1.0)])),
+            plot,
+        );
+        for row in 0..height {
+            let color = ramp.step(usize::from(height - 1 - row), usize::from(height));
+            for x in plot.left()..plot.right() {
+                let cell = &mut frame.buffer_mut()[(x, y + row)];
+                if cell
+                    .symbol()
+                    .chars()
+                    .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
+                {
+                    cell.set_fg(color);
+                }
             }
         }
     }
+    line(
+        frame,
+        Rect::new(area.x, area.bottom() - 1, area.width, 1),
+        theme.line(
+            format!("−{seconds:.0}s → now · {}", speed(Some(max))),
+            Role::Muted,
+        ),
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -209,6 +226,8 @@ pub struct MetricSettings {
 
 pub struct Views {
     history_visible: std::collections::BTreeSet<PaneId>,
+    pub sampling_failed: bool,
+    range_anchors: BTreeMap<PaneId, String>,
     pub core_offset: usize,
     pub disks: TableWidget<String>,
     pub network: TableWidget<String>,
@@ -217,6 +236,8 @@ impl Views {
     pub fn new(sample: &Sample) -> Self {
         Self {
             history_visible: [CPU, MEMORY, DISKS, NETWORK].into_iter().collect(),
+            sampling_failed: false,
+            range_anchors: BTreeMap::new(),
             core_offset: 0,
             disks: session(disk_table(sample), disk_items(sample))
                 .with_empty_message("No mounted volumes reported"),
@@ -224,13 +245,41 @@ impl Views {
                 .with_empty_message("No non-loopback interfaces reported"),
         }
     }
-    pub fn update(&mut self, sample: &Sample) {
-        self.disks
-            .replace_items(disk_table(sample), disk_items(sample))
-            .expect("Stable device columns");
-        self.network
-            .replace_items(network_table(sample), network_items(sample))
-            .expect("Stable device columns");
+    pub fn update(&mut self, previous: &Sample, sample: &Sample) {
+        if previous.disks != sample.disks {
+            let same_devices = previous
+                .disks
+                .iter()
+                .map(|v| (&v.mount, &v.filesystem))
+                .eq(sample.disks.iter().map(|v| (&v.mount, &v.filesystem)));
+            refresh_table(
+                &mut self.disks,
+                self.range_anchors.get(&DISKS),
+                same_devices,
+                disk_table(sample),
+                || disk_items(sample),
+            );
+        }
+        let same_interfaces = previous
+            .network
+            .iter()
+            .map(|n| &n.name)
+            .eq(sample.network.iter().map(|n| &n.name));
+        if !same_interfaces
+            || previous
+                .network
+                .iter()
+                .zip(&sample.network)
+                .any(|(old, new)| (old.down, old.up) != (new.down, new.up))
+        {
+            refresh_table(
+                &mut self.network,
+                self.range_anchors.get(&NETWORK),
+                same_interfaces,
+                network_table(sample),
+                || network_items(sample),
+            );
+        }
     }
     pub fn show_history(&self, id: PaneId) -> bool {
         self.history_visible.contains(&id)
@@ -240,7 +289,15 @@ impl Views {
     }
     pub fn bindings(&self, id: PaneId) -> Vec<Binding> {
         if let Some(table) = self.table(id) {
-            return table.bindings(id);
+            let mut bindings = table.bindings(id);
+            if !table.sort_is_open() {
+                bindings.push(
+                    Binding::new(vec![Key::ctrl('p')], Action::Custom("panes"), "Choose pane")
+                        .modes(&[Mode::Filter])
+                        .pane(id),
+                );
+            }
+            return bindings;
         }
         if id != CPU {
             return Vec::new();
@@ -273,6 +330,45 @@ impl Views {
         }
     }
 }
+fn refresh_table(
+    widget: &mut TableWidget<String>,
+    anchor: Option<&String>,
+    same_devices: bool,
+    table: Table<String>,
+    items: impl FnOnce() -> Vec<Item<String>>,
+) {
+    let session = &mut widget.session;
+    let rows = &mut session.picker.rows;
+    let endpoints = anchor
+        .filter(|_| rows.is_visual())
+        .zip(rows.current())
+        .map(|(a, c)| (a, c.clone()));
+    // Search terms are device metadata. A live numeric sort during filtering
+    // also needs Myr to re-sort the private Escape snapshot.
+    let numeric_sort = session.sort.is_some_and(|sort| sort.column != 0);
+    if same_devices && !(numeric_sort && session.filter.is_some()) {
+        if !numeric_sort {
+            session.table = table;
+            return;
+        }
+        table
+            .sort(rows, session.sort)
+            .expect("Stable device columns");
+        session.table = table;
+    } else {
+        widget
+            .replace_items(table, items())
+            .expect("Stable device columns");
+    }
+    let rows = &mut widget.session.picker.rows;
+    if let Some((anchor, cursor)) = endpoints
+        && rows.current() == Some(&cursor)
+        && rows.select(anchor)
+    {
+        rows.begin_visual();
+        rows.select(&cursor);
+    }
+}
 fn session(table: Table<String>, items: Vec<Item<String>>) -> TableWidget<String> {
     TableWidget::new(
         TableSession::new(table, Picker::new(items).expect("Unique device identities"))
@@ -296,11 +392,11 @@ fn network_items(sample: &Sample) -> Vec<Item<String>> {
 fn disk_table(sample: &Sample) -> Table<String> {
     Table::new(
         vec![
-            Column::text("Volume", |v: &Volume| v.mount.clone().into())
+            Column::text("Volume", |v: &&Volume| v.mount.clone().into())
                 .role(Role::Text)
                 .sort_by(|v| v.mount.clone())
                 .default_sort(Direction::Ascending),
-            Column::value("Used", |v: &Volume| {
+            Column::value("Used", |v: &&Volume| {
                 format!(
                     "{:.0}%",
                     percent(v.total.saturating_sub(v.available), v.total)
@@ -309,23 +405,20 @@ fn disk_table(sample: &Sample) -> Table<String> {
             })
             .role(Role::Strong)
             .sort_by(|v| (percent(v.total.saturating_sub(v.available), v.total) * 100.0) as u64),
-            Column::value("Free", |v: &Volume| bytes(v.available as f64).into())
+            Column::value("Free", |v: &&Volume| bytes(v.available as f64).into())
                 .role(Role::Text)
-                .sort_by(|v| v.available),
-            Column::value("Read/s", |v: &Volume| speed(v.read).into())
+                .sort_by(|v| v.available)
+                .optional(),
+            Column::value("Read/s", |v: &&Volume| speed(v.read).into())
                 .role(Role::Accent)
                 .sort_by(|v| v.read.unwrap_or(0.0) as u64)
                 .optional(),
-            Column::value("Write/s", |v: &Volume| speed(v.write).into())
+            Column::value("Write/s", |v: &&Volume| speed(v.write).into())
                 .role(Role::Warning)
                 .sort_by(|v| v.write.unwrap_or(0.0) as u64)
                 .optional(),
         ],
-        sample
-            .disks
-            .iter()
-            .map(|v| (v.mount.clone(), v.clone()))
-            .collect(),
+        sample.disks.iter().map(|v| (v.mount.clone(), v)).collect(),
         None,
     )
     .unwrap()
@@ -333,22 +426,19 @@ fn disk_table(sample: &Sample) -> Table<String> {
 fn network_table(sample: &Sample) -> Table<String> {
     Table::new(
         vec![
-            Column::text("Interface", |v: &Interface| v.name.clone().into())
+            Column::text("Interface", |v: &&Interface| v.name.clone().into())
                 .role(Role::Text)
                 .sort_by(|v| v.name.clone()),
-            Column::value("Down", |v: &Interface| speed(v.down).into())
+            Column::value("Down", |v: &&Interface| speed(v.down).into())
                 .role(Role::Accent)
                 .sort_by(|v| v.down.unwrap_or(0.0) as u64)
                 .default_sort(Direction::Descending),
-            Column::value("Up", |v: &Interface| speed(v.up).into())
+            Column::value("Up", |v: &&Interface| speed(v.up).into())
                 .role(Role::Accent2)
-                .sort_by(|v| v.up.unwrap_or(0.0) as u64),
+                .sort_by(|v| v.up.unwrap_or(0.0) as u64)
+                .optional(),
         ],
-        sample
-            .network
-            .iter()
-            .map(|v| (v.name.clone(), v.clone()))
-            .collect(),
+        sample.network.iter().map(|v| (v.name.clone(), v)).collect(),
         None,
     )
     .unwrap()
@@ -363,6 +453,12 @@ pub struct MetricWidget<'a> {
 impl Widget for MetricWidget<'_> {
     type Settings = MetricSettings;
     type Message = String;
+    fn copy_text(&self) -> Option<String> {
+        self.views.table(self.id).and_then(Widget::copy_text)
+    }
+    fn copy_regions(&self) -> Option<Vec<Rect>> {
+        self.views.table(self.id).and_then(Widget::copy_regions)
+    }
     fn overlay_active(&self) -> bool {
         self.views
             .table(self.id)
@@ -376,7 +472,18 @@ impl Widget for MetricWidget<'_> {
     }
     fn event(&mut self, event: Event, now: std::time::Instant) -> Outcome<String> {
         if let Some(table) = self.views.table_mut(self.id) {
-            return table.event(event, now);
+            let was_visual = table.session.picker.rows.is_visual();
+            let result = table.event(event, now);
+            let rows = &table.session.picker.rows;
+            if !was_visual
+                && rows.is_visual()
+                && let Some(id) = rows.current().cloned()
+            {
+                self.views.range_anchors.insert(self.id, id);
+            } else if was_visual && !rows.is_visual() {
+                self.views.range_anchors.remove(&self.id);
+            }
+            return result;
         }
         if self.id != CPU {
             return Outcome::Ignored;
@@ -406,6 +513,20 @@ impl Widget for MetricWidget<'_> {
         }
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
+        if self.model.samples == 0
+            && !self
+                .views
+                .table(self.id)
+                .is_some_and(TableWidget::is_editing)
+        {
+            let label = if self.views.sampling_failed {
+                "Sample unavailable"
+            } else {
+                "Waiting for first sample…"
+            };
+            line(frame, view.area, view.theme.line(label, Role::Muted));
+            return;
+        }
         match self.id {
             CPU => self.cpu(frame, view),
             MEMORY => self.memory(frame, view),
@@ -446,9 +567,7 @@ impl MetricWidget<'_> {
                 top(&mut area, h),
                 &[(&data, Role::Accent)],
                 (sample.elapsed, self.history_seconds),
-                100.0,
                 view.theme,
-                true,
             );
         }
         if area.height > 2 {
@@ -554,9 +673,7 @@ impl MetricWidget<'_> {
                 top(&mut area, h),
                 &[(&data, Role::Accent2)],
                 (s.elapsed, self.history_seconds),
-                100.0,
                 view.theme,
-                true,
             );
         }
         top(&mut area, 1);
@@ -609,20 +726,22 @@ impl MetricWidget<'_> {
                 view.theme,
                 [view.theme.palette().positive, view.theme.palette().accent2],
             );
-            line(
-                frame,
-                top(&mut view.area, 1),
-                view.theme.line(
-                    format!(
-                        "{} free of {}",
-                        bytes(v.available as f64),
-                        bytes(v.total as f64)
+            if view.area.height > 4 {
+                line(
+                    frame,
+                    top(&mut view.area, 1),
+                    view.theme.line(
+                        format!(
+                            "{} free of {}",
+                            bytes(v.available as f64),
+                            bytes(v.total as f64)
+                        ),
+                        Role::Muted,
                     ),
-                    Role::Muted,
-                ),
-            );
+                );
+            }
         }
-        self.views.disks.render(frame, view);
+        render_table(&mut self.views.disks, frame, view);
     }
     fn network(&mut self, frame: &mut Frame, mut view: View) {
         if let Some(selected) = self.views.network.session.picker.rows.current()
@@ -633,24 +752,40 @@ impl MetricWidget<'_> {
                 .iter()
                 .find(|v| &v.name == selected)
         {
-            line(
-                frame,
-                top(&mut view.area, 1),
-                Line::from(vec![
-                    view.theme.span(format!("{}  ", v.name), Role::Strong),
-                    Span::styled(
-                        format!("↓ {}  ", speed(v.down)),
-                        view.theme.style(Role::Accent),
-                    ),
-                    Span::styled(
-                        format!("↑ {}", speed(v.up)),
-                        view.theme.style(Role::Accent2),
-                    ),
-                ]),
-            );
+            let narrow = view.area.width < 36;
+            if narrow {
+                line(
+                    frame,
+                    top(&mut view.area, 1),
+                    view.theme
+                        .line(format!("{}  ↓ {}", v.name, speed(v.down)), Role::Strong),
+                );
+                line(
+                    frame,
+                    top(&mut view.area, 1),
+                    view.theme.line(format!("↑ {}", speed(v.up)), Role::Accent2),
+                );
+            } else {
+                line(
+                    frame,
+                    top(&mut view.area, 1),
+                    Line::from(vec![
+                        view.theme.span(format!("{}  ", v.name), Role::Strong),
+                        Span::styled(
+                            format!("↓ {}  ", speed(v.down)),
+                            view.theme.style(Role::Accent),
+                        ),
+                        Span::styled(
+                            format!("↑ {}", speed(v.up)),
+                            view.theme.style(Role::Accent2),
+                        ),
+                    ]),
+                );
+            }
             if self.views.show_history(self.id)
-                && view.area.height >= 9
+                && view.area.height >= 10
                 && let Some(points) = self.model.network_history.get(&v.name)
+                && !points.is_empty()
             {
                 let down: Vec<_> = points.iter().map(|p| (p.0, p.1)).collect();
                 let up: Vec<_> = points.iter().map(|p| (p.0, p.2)).collect();
@@ -659,7 +794,7 @@ impl MetricWidget<'_> {
                     .map(|p| p.1.max(p.2))
                     .fold(1024.0_f64, f64::max)
                     * 1.1;
-                let h = (view.area.height / 2).min(7);
+                let h = if view.area.height >= 12 { 7 } else { 5 };
                 network_history(
                     frame,
                     top(&mut view.area, h),
@@ -670,20 +805,40 @@ impl MetricWidget<'_> {
                     view.theme,
                 );
             }
-            line(
-                frame,
-                top(&mut view.area, 1),
-                view.theme.line(
-                    format!(
-                        "Since interface reset: ↓ {} · ↑ {}",
-                        bytes(v.received as f64),
-                        bytes(v.transmitted as f64)
+            if !narrow && view.area.height > 4 {
+                line(
+                    frame,
+                    top(&mut view.area, 1),
+                    view.theme.line(
+                        format!(
+                            "Since interface reset: ↓ {} · ↑ {}",
+                            bytes(v.received as f64),
+                            bytes(v.transmitted as f64)
+                        ),
+                        Role::Muted,
                     ),
-                    Role::Muted,
-                ),
-            );
+                );
+            }
         }
-        self.views.network.render(frame, view);
+        render_table(&mut self.views.network, frame, view);
+    }
+}
+
+fn render_table(table: &mut TableWidget<String>, frame: &mut Frame, view: View) {
+    table.render(frame, view);
+    let rows = &table.session.picker.rows;
+    if view.bordered
+        && view.area.x > 0
+        && !table.sort_is_open()
+        && (rows.is_visual() || !rows.marked().is_empty())
+    {
+        for y in view.area.top()..view.area.bottom() {
+            if let Some(id) = rows.row_at(Position::new(view.area.x, y))
+                && rows.is_marked(id)
+            {
+                frame.buffer_mut()[(view.area.x - 1, y)].set_symbol("*");
+            }
+        }
     }
 }
 
@@ -697,79 +852,62 @@ mod gradient_tests {
 
     #[test]
     fn network_history_colors_follow_height_without_recoloring_axes() {
-        let down = [(0.0, 100.0), (30.0, 100.0), (30.0, 0.0), (60.0, 0.0)];
-        let up = [(0.0, 50.0), (60.0, 50.0)];
+        let down = [(0.0, 0.0), (15.0, 100.0), (30.0, 0.0), (60.0, 0.0)];
+        let up = [(0.0, 0.0), (30.0, 0.0), (45.0, 100.0), (60.0, 0.0)];
         let area = Rect::new(2, 1, 28, 7);
-        for color in [true, false] {
-            let theme = Theme::builtin(BuiltinTheme::Lavender, color);
-            let mut plain = Terminal::new(TestBackend::new(32, 9)).unwrap();
-            plain
+        for (palette, color) in [
+            (BuiltinTheme::Lavender, true),
+            (BuiltinTheme::Paper, true),
+            (BuiltinTheme::Terminal, true),
+            (BuiltinTheme::Lavender, false),
+        ] {
+            let theme = Theme::builtin(palette, color);
+            let mut terminal = Terminal::new(TestBackend::new(32, 9)).unwrap();
+            terminal
                 .draw(|frame| {
-                    history(
-                        frame,
-                        area,
-                        &[(&down, Role::Accent), (&up, Role::Accent2)],
-                        (60.0, 60.0),
-                        100.0,
-                        theme,
-                        false,
-                    )
+                    theme.background(frame, frame.area());
+                    network_history(frame, area, &down, &up, (60.0, 60.0), 100.0, theme)
                 })
                 .unwrap();
-            let mut shaded = Terminal::new(TestBackend::new(32, 9)).unwrap();
-            shaded
-                .draw(|frame| network_history(frame, area, &down, &up, (60.0, 60.0), 100.0, theme))
-                .unwrap();
-            let mut top_colors = Vec::new();
-            let mut bottom_colors = Vec::new();
-            let mut middle_colors = Vec::new();
-            for y in 0..9 {
-                for x in 0..32 {
-                    let before = &plain.backend().buffer()[(x, y)];
-                    let after = &shaded.backend().buffer()[(x, y)];
-                    assert_eq!(before.symbol(), after.symbol());
-                    assert_eq!(before.bg, after.bg);
-                    assert_eq!(before.modifier, after.modifier);
-                    if before
-                        .symbol()
-                        .chars()
-                        .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
-                    {
-                        match y {
-                            1 => top_colors.push(after.fg),
-                            3 => middle_colors.push(after.fg),
-                            5 => bottom_colors.push(after.fg),
-                            _ => {}
-                        }
-                        if !color {
-                            assert_eq!(after.fg, Color::Reset);
-                        }
-                    } else {
-                        assert_eq!(before.fg, after.fg);
-                    }
+            let buffer = terminal.backend().buffer();
+            let row = |y| (2..30).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+            assert!(row(1).starts_with("Down"));
+            assert!(row(4).starts_with("Up"));
+            assert!(row(7).contains("−60s → now · 100 B/s"));
+            let ink = |x: u16, y: u16| {
+                buffer[(x, y)]
+                    .symbol()
+                    .chars()
+                    .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
+            };
+            for (y, left, high, low) in [
+                (1, true, Role::Warning, Role::Accent),
+                (4, false, Role::Positive, Role::Accent2),
+            ] {
+                let peak = (7..30).filter(|&x| ink(x, y)).collect::<Vec<_>>();
+                assert!(!peak.is_empty());
+                for x in peak {
+                    assert_eq!(x < 18, left);
+                    assert_eq!(
+                        buffer[(x, y)].fg,
+                        theme.style(high).fg.unwrap_or(Color::Reset)
+                    );
                 }
-            }
-            assert!(
-                !top_colors.is_empty() && !bottom_colors.is_empty() && !middle_colors.is_empty()
-            );
-            assert!(
-                top_colors
-                    .iter()
-                    .all(|c| *c == theme.style(Role::Warning).fg.unwrap_or(Color::Reset)),
-                "color={color}: {top_colors:?}, expected {:?}",
-                theme.style(Role::Warning).fg
-            );
-            assert!(
-                bottom_colors
-                    .iter()
-                    .all(|c| *c == theme.style(Role::Accent).fg.unwrap_or(Color::Reset))
-            );
-            if color {
-                assert!(
-                    middle_colors
-                        .iter()
-                        .all(|c| *c == Color::Rgb(155, 191, 204))
+                let base = (7..30).find(|&x| ink(x, y + 2)).unwrap();
+                assert_eq!(
+                    buffer[(base, y + 2)].fg,
+                    theme.style(low).fg.unwrap_or(Color::Reset)
                 );
+            }
+            assert_eq!(
+                buffer[(2, 7)].fg,
+                theme
+                    .style(Role::Muted)
+                    .fg
+                    .unwrap_or_else(|| theme.base_style().fg.unwrap_or(Color::Reset))
+            );
+            if !color {
+                assert!(buffer.content.iter().all(|cell| cell.fg == Color::Reset));
             }
         }
     }
