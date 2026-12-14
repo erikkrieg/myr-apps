@@ -278,6 +278,10 @@ impl App {
             error,
             quit: false,
         };
+        app.widgets
+            .utilities
+            .commands
+            .set_exact_name_actions(&[Action::Custom("forceQuit")]);
         if app.screen.name() == "documents" {
             app.prepare_file_pane(OPEN_FILE);
         }

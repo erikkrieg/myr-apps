@@ -6,14 +6,17 @@ mod views;
 use myr::{
     actions::ActionCatalog,
     crossterm::event::{Event, KeyEventKind},
-    focus::{Context, Focus, PaneId},
-    interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
+    focus::{Context, Focus, Mode, PaneId},
+    interaction::{
+        ActiveInput, InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes,
+    },
     keys::Action,
     layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
     pane::{Pane, PaneHost, PaneRender},
     ratatui::{
         Frame,
         layout::{Constraint, Layout, Size},
+        text::Line,
         widgets::Paragraph,
     },
     scroll::ScrollState,
@@ -154,28 +157,58 @@ impl App {
             .input(&mut self.input, &mut self.host, &mut self.focus)
             .context(|id| self.widgets.select(id, &self.game, now))
     }
-    fn current_actions(&mut self) -> ActionCatalog {
+    fn update_utilities(&mut self) -> ActiveInput {
         let now = self.clock.elapsed();
-        let actions = self
+        let active = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
             .active(|id| self.widgets.select(id, &self.game, now))
-            .expect("Valid game bindings")
-            .actions(&self.actions);
-        self.configuration.session().actions(actions)
-    }
-    fn update_utilities(&mut self) {
-        let source = self.active();
-        let actions = self.current_actions();
+            .expect("Valid game bindings");
+        let actions = self
+            .configuration
+            .session()
+            .actions(active.actions(&self.actions));
         if let Err(error) = self.widgets.utilities.refresh(
-            source,
+            active.context.pane,
             &actions,
             ["Focused pane", "Game", "Application"],
             self.configuration.session().theme(),
         ) {
             self.error = Some(error);
         }
+        active
+    }
+    fn footer(&self, active: &ActiveInput, width: u16) -> Line<'static> {
+        let theme = self.theme();
+        let mode = self.input.mode_label(active.context);
+        if let Some(error) = &self.error {
+            return theme.line(format!("{mode} · {error}"), Role::Negative);
+        }
+        let hints: &[(Action, &str)] = match (active.context.mode, active.context.pane) {
+            (Mode::Pane, _) => &[(Action::NormalMode, "use pane"), (Action::Help, "help")],
+            (Mode::Command, _) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
+            (Mode::Filter, _) => &[(Action::Accept, "apply"), (Action::Escape, "cancel")],
+            (_, NEW_GAME) => &[(Action::Accept, "start"), (Action::Escape, "cancel")],
+            (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
+            (_, BOARD | STATUS) => &[
+                (Action::FocusPane(NEW_GAME), "new"),
+                (Action::Help, "help"),
+                (Action::Commands, "commands"),
+            ],
+            _ => &[(Action::Accept, "choose"), (Action::Escape, "cancel")],
+        };
+        let mut line = theme.line(mode, Role::Muted);
+        for &(action, label) in hints {
+            if let Some(binding) = active.bindings().find(|b| b.action == action) {
+                let hint = theme.hint_line(&[(&binding.key_label(), label)]);
+                if line.width() + 3 + hint.width() <= usize::from(width) {
+                    line.spans.push(theme.span(" · ", Role::Muted));
+                    line.spans.extend(hint.spans);
+                }
+            }
+        }
+        line
     }
     fn focus_pane(&mut self, id: PaneId) {
         self.update_utilities();
@@ -354,38 +387,33 @@ impl Application for App {
             .panes()
             .any(|pane| pane.id == STATUS)
         {
-            heading.push(theme.line(
-                format!(
-                    "{} · {:03} seconds · {} / {} flags",
-                    self.game.phase().label(),
-                    self.game.elapsed(self.clock.elapsed()).as_secs(),
-                    self.game.flags(),
-                    self.game.mines()
-                ),
+            let phase = self.game.phase().label();
+            let seconds = self.game.elapsed(self.clock.elapsed()).as_secs();
+            let flags = format!("{} / {} flags", self.game.flags(), self.game.mines());
+            let status = theme.line(
+                format!("{phase} · {seconds:03} seconds · {flags}"),
                 Role::Muted,
-            ));
+            );
+            if status.width() <= usize::from(area.width) {
+                heading.push(status);
+            } else {
+                heading[0] = theme.line(format!("myrsweeper · {phase}"), Role::Strong);
+                heading.push(theme.line(format!("{seconds:03}s · {flags}"), Role::Muted));
+            }
         }
         frame.render_widget(Paragraph::new(heading), rows[0]);
-        self.update_utilities();
         let panes = self
             .host
             .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
+        let active = self.update_utilities();
         if panes.error().is_some() {
             frame.render_widget(Paragraph::new("Enlarge the terminal to play."), rows[1]);
         }
-        let entered = self.context().mode != myr::focus::Mode::Pane;
+        let entered = active.context.mode != Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
-        let context = self.context();
-        let mode = self.input.mode_label(context);
-        let footer = match &self.error {
-            Some(error) => theme.line(format!("{mode} · {error}"), Role::Negative),
-            None => theme.line(
-                format!("{mode} · n new game · ? help · :theme"),
-                Role::Muted,
-            ),
-        };
+        let footer = self.footer(&active, rows[2].width);
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
     fn event(&mut self, event: Event) -> bool {

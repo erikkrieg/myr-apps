@@ -560,6 +560,86 @@ def sort_overlay(binary, output):
         assert data.read_text() == original
     print("PASS: screen-centered sort, backdrop override/restoration, keyboard/filter/mouse containment and resize")
 
+def hints(binary, output):
+    with tempfile.TemporaryDirectory(prefix="myr-todo-hints-") as folder:
+        data = Path(folder) / "tasks.json"
+        data.write_text(json.dumps(fixture()))
+        ui = Session(width=120, height=38, binary=binary, env_overrides={"NO_COLOR": "1"},
+                     args=("--data", str(data), "--no-config"))
+
+        def footer(mode, *expected):
+            wait_mode(ui, mode)
+            line = ui.screen.display[-1]
+            for hint in expected:
+                assert hint in line, ui.text()
+            if not any(hint.startswith("Space mark") for hint in expected):
+                assert "Space mark" not in line and "e edit selected" not in line, ui.text()
+
+        try:
+            footer("SCREEN · NORMAL", "Enter use pane")
+            assert ui.screen.display[2].startswith("╔"), ui.text()
+            assert not any("▐" in line and "Alpha task" in line for line in ui.screen.display)
+            ui.send("l\r")
+            footer("PANE · NORMAL", "y copy details", "t tasks")
+            ui.send("?")
+            ui.wait_for("Scroll down")
+            footer("PANE · NORMAL", "/ filter help")
+            ui.send("\x1b")
+            ui.send(":edit")
+            footer("PANE · COMMAND", "Enter run")
+            assert "Edit selected tasks" not in ui.text(), ui.text()
+            ui.send("\x1b")
+            ui.send("t")
+            footer("PANE · NORMAL", "Space mark", "e edit selected", "n new")
+            assert any("▐" in line and "Alpha task" in line for line in ui.screen.display)
+            ui.send("s")
+            footer("PANE · NORMAL", "Enter apply sort")
+            ui.send("\x1b")
+            ui.send("/no-such-task")
+            ui.wait_for("No matching rows")
+            footer("PANE · FILTER", "Enter apply filter", "Esc cancel")
+            ui.send("\r")
+            footer("PANE · NORMAL", "n new")
+            ui.send("/\x05\x15\r")
+            ui.wait_for("Alpha task")
+            ui.send("V")
+            footer("PANE · VISUAL", "Space mark range", "e edit selected")
+            ui.send("\x1b")
+            ui.send(":edit")
+            ui.wait_for("Edit selected tasks")
+            ui.send("\r")
+            ui.wait_for("1 task selected")
+            footer("PANE · NORMAL", "i edit field", "s save and close", ":w save")
+            ui.send("i\x05!")
+            footer("PANE · INSERT", "Esc leave input")
+            ui.send("\x1b")
+            ui.send(":w")
+            footer("PANE · COMMAND", "Enter run")
+            ui.send("\r")
+            ui.wait_for("Saved 1 task(s)")
+            ui.send("i\x05Z")
+            ui.wait_for("Alpha task!Z")
+            assert "Saved 1 task(s)" not in ui.text(), ui.text()
+            if output:
+                capture(ui.screen, output / "todo-hints-dirty.png")
+            ui.send("\x1b")
+            ui.send("\x1b")
+            ui.wait_for("Save this task draft")
+            footer("PANE · NORMAL", "Enter choose", "Esc keep editing")
+            ui.send("\x1b")
+            ui.wait_for("Alpha task!Z")
+            command(ui, "resetField")
+            assert "Saved 1 task(s)" not in ui.text(), ui.text()
+            ui.send("\x1b")
+            footer("PANE · NORMAL", "Space mark")
+            command(ui, "navigationKeys hl")
+            footer("NORMAL", "Space mark", "n new")
+            assert json.loads(data.read_text())["tasks"][0]["title"] == "Alpha task!"
+        finally:
+            ui.close()
+    print("PASS: contextual hints, monochrome focus, commands, save notice expiry and profile switch")
+
+
 def navigation(binary, output):
     with tempfile.TemporaryDirectory(prefix="myr-todo-navigation-") as folder:
         root = Path(folder)
@@ -661,7 +741,7 @@ def navigation(binary, output):
     print("PASS: screen/pane navigation, enter versus activation, retained marks, direct mouse, float return, draft guard, deferred reload, persisted switching and narrow sort")
 
 if __name__=="__main__":
-    checks = dict(navigation=navigation, workflow=run, confirmations=confirmations, multiline=multiline_notes,
+    checks = dict(navigation=navigation, hints=hints, workflow=run, confirmations=confirmations, multiline=multiline_notes,
         clipboard=clipboard, selection=marked_rows, yank=yank_highlight, overlay=floating_overlay, sort=sort_overlay)
     args = arguments("myr-todo", checks=list(checks))
     for name in args.only or checks:

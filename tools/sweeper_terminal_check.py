@@ -1,5 +1,6 @@
 """Exercise the actual game binary with deterministic boards and disposable settings."""
 from pathlib import Path
+import re
 import tempfile
 from terminal_gate import arguments
 from terminal_check import Session, capture
@@ -85,6 +86,61 @@ def check(binary, output):
     print('PASS: mouse reveal/flag, help, new-game cancel/accept, theme isolation, live config, small viewport, live status focus setting, pane chooser, quit and terminal restoration')
 
 
+def compact(binary, output):
+    ui = Session(width=24, height=16, binary=binary, args=('--seed', '42', '--no-config'),
+                 env_overrides={'NO_COLOR': '1'})
+    try:
+        ui.wait_for('[■]')
+        assert 'Ready' in ui.screen.display[0], ui.text()
+        assert ui.screen.display[1].strip() == '000s · 0 / 10 flags', ui.text()
+        assert 'n new' in ui.screen.display[-1] and '? help' in ui.screen.display[-1], ui.text()
+        ui.send('f')
+        ui.wait_for('[F]')
+        assert ui.screen.display[1].strip() == '000s · 1 / 10 flags', ui.text()
+        ui.send('\r')
+        assert 'Ready' in ui.screen.display[0] and '[F]' in ui.text(), ui.text()
+        ui.send('l ')
+        ui.wait_for('Playing')
+        ui.send('h')
+        ui.wait_for('[F]')
+        assert re.fullmatch(r'\d+s · 1 / 10 flags', ui.screen.display[1].strip()), ui.text()
+        if output:
+            capture(ui.screen, output / 'myrsweeper-compact-plain.png')
+        ui.resize(120, 38)
+        ui.wait_for('Board controls')
+        ui.send('?')
+        ui.wait_for('Reveal cell')
+        assert 'unflagged neighbors' in ui.text() and 'clear flagged' not in ui.text(), ui.text()
+        assert 'n new' not in ui.screen.display[-1], ui.text()
+        ui.send('\x1b')
+        ui.send(':chord')
+        ui.wait_for('Open unflagged neighbors when flags match')
+        ui.send('\x1b')
+        ui.send(':flag\r')
+        ui.wait_for('0 / 10 flags')
+        ui.wait_for('[■]')
+        ui.send('n')
+        ui.wait_for('Difficulty')
+        assert 'Enter start' in ui.screen.display[-1], ui.text()
+        ui.send('\x1b')
+        ui.wait_for('[■]')
+        ui.send(':navigationKeys escapeEnter\r')
+        ui.wait_for('SCREEN · NORMAL')
+        assert '[■]' not in ui.text() and 'hjkl move' not in ui.text(), ui.text()
+        ui.send('\r')
+        ui.wait_for('[■]')
+        ui.wait_for('hjkl move')
+        ui.resize(24, 16)
+        ui.wait_for('0 / 10 flags')
+        assert 'Playing' in ui.screen.display[0], ui.text()
+        assert re.fullmatch(r'\d+s · 0 / 10 flags', ui.screen.display[1].strip()), ui.text()
+    finally:
+        ui.close()
+    print('PASS: compact monochrome status, keyboard flag and reveal, help, commands and profile switch')
+
+
 if __name__ == '__main__':
-    args = arguments('myrsweeper')
-    check(args.binaries['myrsweeper'], args.capture)
+    checks = {'gameplay': check, 'compact': compact}
+    args = arguments('myrsweeper', checks=list(checks))
+    for name in args.only or checks:
+        checks[name](args.binaries['myrsweeper'], args.capture)

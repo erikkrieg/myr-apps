@@ -50,7 +50,7 @@ Use `Ctrl-s` to save your drawing as an editable `.myrpaint` document.
 | `:export` or **export** in tools | Write PNG, JPEG or SVG, selected by filename extension |
 | `:wq` from the canvas | Save the document, then quit |
 | `q` / `Ctrl-c` / `:quit` | Offer **Save work**, **Discard changes** or **Cancel** when dirty |
-| `:q!` | Discard unsaved work and quit immediately |
+| `:q!` or `:forceQuit` | Discard unsaved work and quit immediately. A partial search needs Tab to complete the name first. |
 
 Paint stores new drawings in **Pictures/Myr Paint** under your user account
 (`~/Pictures/Myr Paint` on macOS). The folder is created when needed. Launching

@@ -8,11 +8,11 @@ use myr::{
     actions::ActionCatalog,
     button::ActionPanelMessage,
     confirmation::Confirmation,
-    crossterm::event::{Event, KeyEventKind},
-    focus::{Context, Focus, PaneId},
+    crossterm::event::{Event, KeyCode, KeyEventKind},
+    focus::{Context, Focus, Kind, Mode, PaneId},
     form::SubmissionMode,
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
-    keys::Action,
+    keys::{Action, Key},
     layout::{
         ConfigRuntime, ConfigSession, ConfigView, Configuration, ResolvedScreen, WatchOptions,
     },
@@ -20,6 +20,7 @@ use myr::{
     ratatui::{
         Frame,
         layout::{Constraint, Layout, Size},
+        text::Line,
         widgets::Paragraph,
     },
     terminal::{self, Application},
@@ -130,6 +131,10 @@ impl App {
             unsaved: unsaved(),
             utilities: UtilityPanes::new(HELP, COMMANDS, TASKS, configuration.session().theme())?,
         };
+        widgets
+            .utilities
+            .commands
+            .set_exact_name_actions(&[Action::Custom("forceQuit")]);
         widgets.configure(&screen)?;
         Ok(Self {
             configuration,
@@ -159,16 +164,28 @@ impl App {
             .context(|id| self.widgets.select(id))
     }
     fn current_actions(&mut self) -> ActionCatalog {
-        let actions = self
+        let active = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
             .active(|id| self.widgets.select(id))
-            .expect("Valid todo bindings")
-            .actions(&self.actions);
+            .expect("Valid todo bindings");
+        let mut actions = active.actions(&self.actions);
+        let rows = &self.widgets.tasks.content.session.picker.rows;
+        if active.context.pane == TASKS
+            && active.context.mode == Mode::Normal
+            && active.context.kind == Kind::Rows
+            && rows.current().is_none()
+        {
+            actions.entries.retain(|entry| match entry.action {
+                Action::Accept | Action::Toggle | Action::Visual => false,
+                Action::Custom("editTasks") => !rows.marked().is_empty(),
+                _ => true,
+            });
+        }
         self.configuration.session().actions(actions)
     }
-    fn update_utilities(&mut self) {
+    fn update_utilities(&mut self) -> ActionCatalog {
         let source = self.active();
         let actions = self.current_actions();
         if let Err(error) = self.widgets.utilities.refresh(
@@ -179,6 +196,99 @@ impl App {
         ) {
             self.error = Some(error);
         }
+        actions
+    }
+    fn footer_hints(&self, context: Context) -> &'static [(Action, &'static str)] {
+        match (context.mode, context.pane) {
+            (Mode::Pane, _) => &[
+                (Action::NormalMode, "use pane"),
+                (Action::FocusNext, "next pane"),
+                (Action::Help, "help"),
+                (Action::Custom("navigationKeys"), ""),
+            ],
+            (Mode::Command, _) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
+            (Mode::Filter, _) => &[(Action::Accept, "apply filter"), (Action::Escape, "cancel")],
+            (Mode::Insert, _) => &[
+                (Action::Escape, "leave input"),
+                (Action::FocusNext, "next field"),
+            ],
+            (Mode::Visual, TASKS) => &[
+                (Action::Toggle, "mark range"),
+                (Action::Custom("editTasks"), "edit selected"),
+                (Action::Escape, "clear selection"),
+            ],
+            (_, TASKS) if self.widgets.tasks.content.sort_is_open() => {
+                &[(Action::Accept, "apply sort"), (Action::Escape, "cancel")]
+            }
+            (_, TASKS) if context.kind == Kind::Button => &[
+                (Action::Accept, "activate"),
+                (Action::FocusNext, "task list"),
+            ],
+            (_, TASKS) => &[
+                (Action::Toggle, "mark"),
+                (Action::Custom("editTasks"), "edit selected"),
+                (Action::Custom("newTask"), "new"),
+                (Action::Filter, "filter"),
+                (Action::Sort, "sort"),
+                (Action::Help, "help"),
+                (Action::Custom("navigationKeys"), ""),
+            ],
+            (_, DETAILS) => &[
+                (Action::Yank, "copy details"),
+                (Action::FocusPane(TASKS), "tasks"),
+                (Action::Help, "help"),
+            ],
+            (_, EDITOR) if self.widgets.editor.session.has_editor_draft() => &[
+                (Action::Custom("editForm"), "retry edit"),
+                (Action::Custom("discardFormEdit"), "discard editor draft"),
+                (Action::Escape, "close"),
+            ],
+            (_, EDITOR) => &[
+                (Action::Insert, "edit field"),
+                (Action::Custom("submit"), "save and close"),
+                (Action::Save, "save"),
+                (Action::Escape, "close"),
+                (Action::Custom("clearFormField"), "clear field"),
+                (Action::Custom("resetFormField"), "restore field"),
+            ],
+            (_, UNSAVED) => &[(Action::Accept, "choose"), (Action::Escape, "keep editing")],
+            (_, HELP) => &[(Action::Filter, "filter help"), (Action::Escape, "close")],
+            _ => &[(Action::Accept, "choose"), (Action::Escape, "cancel")],
+        }
+    }
+    fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
+        let mode = self.input.mode_label(context);
+        let theme = self.theme();
+        if let Some(error) = &self.error {
+            return theme.line(format!("{mode} · {error}"), Role::Negative);
+        }
+        let mut line = theme.line(mode, Role::Muted);
+        let bindings = actions.bindings();
+        let command_key = bindings
+            .iter()
+            .find(|binding| binding.action == Action::Commands);
+        for &(action, label) in self.footer_hints(context) {
+            let key = bindings
+                .iter()
+                .filter(|b| b.action == action)
+                .min_by_key(|b| b.keys != [Key::code(KeyCode::Enter)])
+                .map(|binding| binding.key_label())
+                .or_else(|| {
+                    let prefix = command_key?.key_label();
+                    let entry = actions
+                        .entries
+                        .iter()
+                        .find(|entry| entry.action == action)?;
+                    Some(format!("{prefix}{}", entry.command.as_ref()?.name))
+                });
+            let Some(key) = key else { continue };
+            let hint = theme.hint_line(&[(&key, label)]);
+            if line.width() + 3 + hint.width() <= usize::from(width) {
+                line.spans.push(theme.span(" · ", Role::Muted));
+                line.spans.extend(hint.spans);
+            }
+        }
+        line
     }
     fn dirty_draft(&self) -> bool {
         self.widgets.editor.active && self.widgets.editor.session.is_dirty()
@@ -593,42 +703,23 @@ impl Application for App {
             ]),
             rows[0],
         );
-        self.update_utilities();
         let panes = self
             .host
             .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
+        let actions = self.update_utilities();
         if panes.error().is_some() {
             frame.render_widget(
                 Paragraph::new("Enlarge the terminal to view tasks."),
                 rows[1],
             );
         }
-        let entered = self.context().mode != myr::focus::Mode::Pane;
+        let entered = self.context().mode != Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
         let context = self.context();
-        let mode = self.input.mode_label(context);
-        frame.render_widget(
-            Paragraph::new(theme.line(
-                format!(
-                        "{mode} · {}",
-                        self.error.as_deref().unwrap_or(
-                            if context.mode == myr::focus::Mode::Pane {
-                                "hjkl select pane · Enter enter · ? help · :navigationKeys"
-                            } else {
-                                "Space mark · e edit selected · n new · ? help · :navigationKeys"
-                            }
-                        )
-                    ),
-                if self.error.is_some() {
-                    Role::Negative
-                } else {
-                    Role::Muted
-                },
-            )),
-            rows[2],
-        );
+        let footer = self.footer(context, &actions, rows[2].width);
+        frame.render_widget(Paragraph::new(footer), rows[2]);
     }
     fn event(&mut self, event: Event) -> bool {
         let event = match event {

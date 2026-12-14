@@ -80,7 +80,7 @@ when Escape is pressed again. Clicking a pane enters it directly.
 | Outside forms | `:` | Application commands |
 | Outside forms | `:theme` / `:panes` | Theme picker / pane chooser |
 | Anywhere | `q`, `Ctrl-c` | Quit with a draft prompt |
-| Outside forms | `:q!` | Discard the draft and quit |
+| Outside forms | `:q!` or `:forceQuit` | Discard the draft and quit. A partial search needs Tab to complete the name first. |
 
 Copying uses the terminal's OSC 52 clipboard support. With no table marks, `y`
 copies the focused row; hidden marks are included when copying selected rows.

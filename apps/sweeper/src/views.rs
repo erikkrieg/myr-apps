@@ -34,6 +34,17 @@ pub const PANES: myr::pane_hotkeys::PaneSet<5> = myr::pane_set![
     (COMMANDS, "commands"),
 ];
 
+const REVEAL: KeyCode = KeyCode::Enter;
+const FLAG: char = 'f';
+const CHORD: char = 'c';
+const REVEAL_HINT: &str = "Reveal cell or open unflagged neighbors";
+const MOVES: [(char, KeyCode, &str, &str); 4] = [
+    ('h', KeyCode::Left, "left", "Move cell left"),
+    ('j', KeyCode::Down, "down", "Move cell down"),
+    ('k', KeyCode::Up, "up", "Move cell up"),
+    ('l', KeyCode::Right, "right", "Move cell right"),
+];
+
 #[derive(Default)]
 pub struct BoardView {
     pub cursor: usize,
@@ -60,12 +71,7 @@ impl Widget for Board<'_> {
     fn configure(&mut self, _: &()) {}
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
         let mut bindings = Vec::new();
-        for (key, arrow, action, label) in [
-            ('h', KeyCode::Left, "left", "Move cell left"),
-            ('j', KeyCode::Down, "down", "Move cell down"),
-            ('k', KeyCode::Up, "up", "Move cell up"),
-            ('l', KeyCode::Right, "right", "Move cell right"),
-        ] {
+        for (key, arrow, action, label) in MOVES {
             for key in [Key::char(key), Key::code(arrow)] {
                 bindings.push(
                     Binding::new(vec![key], Action::Custom(action), label)
@@ -78,18 +84,14 @@ impl Widget for Board<'_> {
             }
         }
         for (key, action, label) in [
+            (Key::code(REVEAL), "reveal", REVEAL_HINT),
+            (Key::char(' '), "reveal", REVEAL_HINT),
+            (Key::char(FLAG), "flag", "Flag / unflag cell"),
             (
-                Key::code(KeyCode::Enter),
-                "reveal",
-                "Reveal cell / clear flagged neighbors",
+                Key::char(CHORD),
+                "chord",
+                "Open unflagged neighbors when flags match",
             ),
-            (
-                Key::char(' '),
-                "reveal",
-                "Reveal cell / clear flagged neighbors",
-            ),
-            (Key::char('f'), "flag", "Flag / unflag cell"),
-            (Key::char('c'), "chord", "Clear neighbors when flags match"),
         ] {
             bindings.push(
                 Binding::new(vec![key], Action::Custom(action), label)
@@ -184,16 +186,20 @@ impl Widget for Board<'_> {
             rows as u16,
         );
         self.state.area = grid;
+        let difficulty = self.game.difficulty.label();
+        let mut title = theme.line(
+            format!(
+                "{difficulty} · {} mines · {}",
+                self.game.mines(),
+                self.game.phase().label()
+            ),
+            Role::Accent,
+        );
+        if title.width() > usize::from(area.width) {
+            title = theme.line(difficulty, Role::Accent);
+        }
         frame.render_widget(
-            Paragraph::new(theme.line(
-                format!(
-                    "{} · {} mines · {}",
-                    self.game.difficulty.label(),
-                    self.game.mines(),
-                    self.game.phase().label()
-                ),
-                Role::Accent,
-            )),
+            Paragraph::new(title),
             Rect::new(area.x, area.y, area.width, 1),
         );
         for col in 0..cols {
@@ -259,11 +265,15 @@ impl Widget for Board<'_> {
                 );
             }
         }
+        let mut position = theme.line(format!("row {} · col {}", y + 1, x + 1), Role::Muted);
+        let keys: String = MOVES.iter().map(|entry| entry.0).collect();
+        let movement = theme.hint_line(&[(&keys, "move")]);
+        if view.focused && position.width() + 3 + movement.width() <= usize::from(area.width) {
+            position.spans.push(theme.span(" · ", Role::Muted));
+            position.spans.extend(movement.spans);
+        }
         frame.render_widget(
-            Paragraph::new(theme.line(
-                format!("row {} · col {} · hjkl move", y + 1, x + 1),
-                Role::Muted,
-            )),
+            Paragraph::new(position),
             Rect::new(area.x, area.bottom() - 1, area.width, 1),
         );
     }
@@ -295,27 +305,54 @@ impl Widget for Status<'_> {
             Phase::Lost => Role::Negative,
             _ => Role::Accent,
         };
-        let lines = vec![
-            t.line(game.phase().label(), phase), Line::default(),
+        let mut lines = vec![
+            t.line(game.phase().label(), phase),
+            Line::default(),
             t.line(game.difficulty.label(), Role::Strong),
-            t.line(format!("{} × {} cells", game.width(), game.height()), Role::Muted),
+            t.line(
+                format!("{} × {} cells", game.width(), game.height()),
+                Role::Muted,
+            ),
             Line::default(),
-            t.line(format!("{:03} seconds", game.elapsed(self.now).as_secs()), Role::Accent2),
-            t.line(format!("{} / {} flags", game.flags(), game.mines()), Role::Warning),
-            t.line(format!("{} / {} safe cells", game.revealed(), game.cells().len()-game.mines()), Role::Text),
+            t.line(
+                format!("{:03} seconds", game.elapsed(self.now).as_secs()),
+                Role::Accent2,
+            ),
+            t.line(
+                format!("{} / {} flags", game.flags(), game.mines()),
+                Role::Warning,
+            ),
+            t.line(
+                format!(
+                    "{} / {} safe cells",
+                    game.revealed(),
+                    game.cells().len() - game.mines()
+                ),
+                Role::Text,
+            ),
             Line::default(),
-            t.line("Enter / click  reveal", Role::Text),
-            t.line("f / right click  flag", Role::Text),
-            t.line("c / middle click  clear neighbors", Role::Text),
-            t.line("n  choose a new game", Role::Text),
-            Line::default(),
-            t.line(match game.phase() {
-                Phase::Ready => "Your first reveal and its neighbors are safe.",
-                Phase::Playing => "Numbers count neighboring mines. Clear a number when its adjacent flags match.",
-                Phase::Won => "Every safe cell is clear. Press n to play again.",
-                Phase::Lost => "* mine · x incorrect flag. Press n to try again.",
-            }, Role::Muted),
+            t.line("Board controls", Role::Strong),
+            t.hint_line(&[(&Key::code(REVEAL).label(), "/ click  reveal")]),
+            t.hint_line(&[(&FLAG.to_string(), "/ right click  flag")]),
+            t.hint_line(&[(
+                &CHORD.to_string(),
+                "/ middle click  open unflagged neighbors",
+            )]),
         ];
+        if let Some(key) = PANES.get(NEW_GAME).shortcut() {
+            lines.push(t.hint_line(&[(&key.to_string(), "new game")]));
+        }
+        let note = match game.phase() {
+            Phase::Ready => "Your first reveal and its neighbors are safe.",
+            Phase::Playing => concat!(
+                "Numbers count nearby mines. Open unflagged neighbors when the flag count ",
+                "matches the number. A wrong flag can expose a mine."
+            ),
+            Phase::Won => "Every safe cell is clear.",
+            Phase::Lost => "* mine · x incorrect flag.",
+        };
+        lines.push(Line::default());
+        lines.push(t.line(note, Role::Muted));
         TextView::new(&lines, self.scroll).render(frame, view);
     }
 }

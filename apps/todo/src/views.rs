@@ -102,7 +102,7 @@ pub fn task_list(tasks: &[Task]) -> TaskList {
         TableWidget::new(
             TableSession::new(table(tasks), Picker::new(items(tasks)).unwrap()).unwrap(),
         )
-        .with_empty_message("No tasks. Press n to create one."),
+        .with_empty_message("No tasks."),
         vec![
             ActionButton::new("new", Action::Custom("newTask")).shortcut(Key::char('n')),
             ActionButton::new("edit selected", Action::Custom("editTasks"))
@@ -203,6 +203,11 @@ impl Editor {
             active: true,
         }
     }
+    fn expire_notice_on_change(&mut self) {
+        if self.notice.is_some() && self.session.is_dirty() {
+            self.notice = None;
+        }
+    }
 }
 impl Widget for Editor {
     type Settings = FormSettings;
@@ -231,14 +236,18 @@ impl Widget for Editor {
         self.session.take_editor_request()
     }
     fn editor_finished(&mut self, r: std::io::Result<std::process::ExitStatus>) -> Outcome<Action> {
-        self.session.editor_finished(r)
+        let outcome = self.session.editor_finished(r);
+        self.expire_notice_on_change();
+        outcome
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Action> {
         if !self.active {
             return Outcome::Ignored;
         }
         let leave = matches!(event, Event::Action(Action::Escape | Action::Parent, _));
-        match self.session.event(event, now) {
+        let outcome = self.session.event(event, now);
+        self.expire_notice_on_change();
+        match outcome {
             Outcome::Ignored if leave => Outcome::Message(Action::Escape),
             outcome => outcome,
         }
@@ -261,16 +270,11 @@ impl Widget for Editor {
                 if count == 1 { "" } else { "s" }
             )
         };
-        let hint = if count > 1 {
-            "Only changed fields apply. :clear clears a field; :resetField undoes its change."
-        } else {
-            "i / Enter edit · j/k fields · s save · :w / :wq · Esc close"
-        };
-        let header = Paragraph::new(vec![
-            view.theme.line(heading, Role::Strong),
-            view.theme.line(hint, Role::Muted),
-        ])
-        .wrap(Wrap { trim: false });
+        let mut header = vec![view.theme.line(heading, Role::Strong)];
+        if count > 1 {
+            header.push(view.theme.line("Only changed fields apply.", Role::Muted));
+        }
+        let header = Paragraph::new(header).wrap(Wrap { trim: false });
         let height = (header.line_count(view.area.width) as u16).min(view.area.height);
         frame.render_widget(
             header,
