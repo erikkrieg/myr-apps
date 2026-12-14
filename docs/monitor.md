@@ -17,7 +17,7 @@ A small btop-style system monitor built with [Myr](https://github.com/erikkrieg/
 
 ## Run
 
-You need Nix with flakes enabled and SSH access to the private Myr repository. From the repository root:
+From the repository root, start the [development shell](../README.md#run) and the live monitor.
 
 ```sh
 nix develop

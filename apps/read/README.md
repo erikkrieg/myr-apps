@@ -19,8 +19,8 @@ into another document. Back restores the place you left.
 
 ## Try it
 
-From the myr-apps checkout, enter `nix develop` once. Nix needs flakes enabled and
-SSH access to the private Myr repository. Then run the bundled library:
+From the myr-apps checkout, use [Rust or the development shell](../../README.md#run)
+to open the bundled library.
 
 ```sh
 cargo run --locked -p myread -- --demo --no-config

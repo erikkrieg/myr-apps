@@ -30,29 +30,30 @@ Each app owns its data and uses Myr for modal interaction, configurable panes, t
 
 ## Run
 
-You need Nix with flakes enabled and SSH access to the private Myr repository.
-From this checkout, enter the development shell once:
+Use Git, a terminal and either Rust 1.90 or later or Nix with flakes enabled.
+Cargo and Nix fetch the same revision of [Myr](https://github.com/erikkrieg/myr)
+over HTTPS.
 
 ```sh
-nix develop
+git clone https://github.com/erikkrieg/myr-apps.git
+cd myr-apps
 ```
 
-Start the file browser in the current directory, or pass a directory:
+If you use Nix, run `nix develop` once. Otherwise use your installed Rust toolchain.
 
-```sh
-cargo run --locked -p myr-files -- .
-```
-
-Explore its disposable sample workspace:
+Explore the file browser in a disposable workspace. Press `q` to quit.
 
 ```sh
 cargo run --locked -p myr-files -- --demo --no-config
 ```
 
-Start the monitor (the existing default command still works):
+To browse the current directory instead, run `cargo run --locked -p myr-files -- .`.
+
+Try the system monitor with synthetic readings. Run `cargo run --locked`
+to sample this computer.
 
 ```sh
-cargo run --locked
+cargo run --locked -p myr-monitor -- --demo --no-config
 ```
 
 Play Minesweeper:
@@ -79,8 +80,7 @@ Read a linked Markdown library:
 cargo run --locked -p myread -- --demo --no-config
 ```
 
-With Rust 1.90+ already installed, the Cargo commands work without Nix; SSH access
-to Myr is still required. The apps have been exercised on Apple Silicon macOS.
+The apps have been exercised on Apple Silicon macOS.
 
 ## Try Myr interactions
 

@@ -18,7 +18,7 @@ Reveal the safe cells, flag the mines, and keep the same game while rearranging 
 
 ## Play
 
-From the repository root, with SSH access to the private Myr dependency:
+From the repository root, enter the [development shell](../../README.md#run) and launch the app.
 
 ```sh
 nix develop

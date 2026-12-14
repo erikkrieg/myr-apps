@@ -19,7 +19,7 @@ Draw pixel art with a mouse or keyboard. Myr Paint is a small canvas app that us
 
 ## Draw
 
-From the repository root, with SSH access to the private Myr dependency:
+From the repository root, enter the [development shell](../../README.md#run) and launch the app.
 
 ```sh
 nix develop

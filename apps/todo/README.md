@@ -34,8 +34,7 @@ omit `--demo`:
 cargo run --locked -p myr-todo
 ```
 
-Rust 1.90+ also works without Nix. Both paths require SSH access to the private Myr
-repository.
+If you already have Rust 1.90 or later, you can skip `nix develop`.
 
 ## Try a batch edit
 
