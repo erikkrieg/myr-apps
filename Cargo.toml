@@ -2,11 +2,17 @@
 members = ["apps/files", "apps/sweeper", "apps/paint", "apps/todo", "apps/read"]
 resolver = "2"
 
+[workspace.package]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/erikkrieg/myr-apps"
+
 [workspace.dependencies]
 myr = { git = "ssh://git@github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
 
 [package]
 name = "myr-monitor"
+license.workspace = true
+repository.workspace = true
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"

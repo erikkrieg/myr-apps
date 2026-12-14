@@ -11,6 +11,7 @@ Each app owns its data and uses Myr for modal interaction, configurable panes, t
 - [Try Myr interactions](#try-myr-interactions)
 - [Configuration](#configuration)
 - [Development](#development)
+- [License](#license)
 
 </details>
 
@@ -145,3 +146,9 @@ output. Dependencies and build output stay in `.cargo-home` and `target`.
 
 See the [monitor framework assessment](docs/framework-feedback.md) and
 [file-browser integration notes](apps/files/README.md#framework-integration).
+
+## License
+
+Copyright © 2026 Erik Krieg. Choose either the [MIT License](LICENSE-MIT) or
+[Apache License 2.0](LICENSE-APACHE) for first-party code, examples and
+documentation. [Third-party notices](THIRD_PARTY.md) apply separately.
