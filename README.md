@@ -1,131 +1,165 @@
 # Myr apps
 
-Small, independently runnable terminal apps built with [Myr](https://github.com/erikkrieg/myr).
-Each app owns its data and uses Myr for modal interaction, configurable panes, themes, and help.
+[Myr](https://github.com/erikkrieg/myr) is a Rust framework for terminal
+interfaces. These six apps use it for pane layouts, keyboard and mouse input,
+tables, forms and help. Each app supplies its own data and actions.
 
-<details>
-<summary>Table of contents</summary>
-
-- [Choose an app](#choose-an-app)
-- [Run](#run)
-- [Try Myr interactions](#try-myr-interactions)
-- [Configuration](#configuration)
-- [Development](#development)
-- [License](#license)
-
-</details>
-
-## Choose an app
-
-| App | Try it for… | Guide |
-| --- | --- | --- |
-| **myread** | Linked Markdown documents, terminal-sized pages and screen history | [Read with myread](apps/read/README.md) |
-| **Todo** | Single and batch forms, mixed values, selection and task persistence | [Manage tasks](apps/todo/README.md) |
-| **Paint** | Mouse dragging, forms, document saving, image export and undo/redo | [Draw with Myr Paint](apps/paint/README.md) |
-| **myrsweeper** | A custom game grid, mouse actions, keyboard movement and retained board state | [Play myrsweeper](apps/sweeper/README.md) |
-| **Files** | Browsing directories, previewing text, bookmarking locations, opening files in your editor | [File browser](apps/files/README.md) |
-| **Monitor** | CPU cores and history, memory, disk usage and network traffic | [System monitor](docs/monitor.md) |
-
-![Myr Files showing a directory listing, text preview, and file metadata.](docs/assets/files.png)
+[Run](#run) · [Apps and source](#choose-an-app) ·
+[Controls](#try-myr-interactions) · [Configuration](#configuration) ·
+[Development](#development) · [License](#license)
 
 ## Run
 
-Use Git, a terminal and either Rust 1.90 or later or Nix with flakes enabled.
-Cargo and Nix fetch the same revision of [Myr](https://github.com/erikkrieg/myr)
-over HTTPS.
+You need a terminal, Git and HTTPS access to Myr and
+[myr-apps](https://github.com/erikkrieg/myr-apps). If you already have a
+checkout, skip the clone and start in its root.
 
 ```sh
 git clone https://github.com/erikkrieg/myr-apps.git
 cd myr-apps
 ```
 
-If you use Nix, run `nix develop` once. Otherwise use your installed Rust toolchain.
+Use Rust 1.90 or later. If you prefer Nix, enable flakes and run
+`nix develop` once from the repository root. Cargo fetches Myr on the
+first build. Start with the [Monitor demo](#monitor) or pick another app.
 
-Explore the file browser in a disposable workspace. Press `q` to quit.
+## Choose an app
 
-```sh
-cargo run --locked -p myr-files -- --demo --no-config
-```
+- [Filter interfaces](#monitor) · [Monitor source](src/main.rs)
+- [Preview text files](#files) · [Files source](apps/files/src/main.rs)
+- [Edit tasks in bulk](#todo) · [Todo source](apps/todo/src/main.rs)
+- [Read Markdown](#myread) · [myread source](apps/read/src/main.rs)
+- [Draw pixel art](#paint) · [Paint source](apps/paint/src/main.rs)
+- [Play Minesweeper](#myrsweeper) · [myrsweeper source](apps/sweeper/src/main.rs)
 
-To browse the current directory instead, run `cargo run --locked -p myr-files -- .`.
+Run one app at a time. Press `?` for help and `q` to quit in normal mode.
+Each command skips saved UI settings with `--no-config`. Keep `--demo`
+where shown to use sample data.
 
-Try the system monitor with synthetic readings. Run `cargo run --locked`
-to sample this computer.
+### Monitor
+
+Start with synthetic readings. Without `--demo`, Monitor samples this computer.
 
 ```sh
 cargo run --locked -p myr-monitor -- --demo --no-config
 ```
 
-Play Minesweeper:
+1. Look for `myr monitor · demo`. Press `n` to focus **network**.
+   At 80 columns it opens in a floating pane.
+2. Type `/en1` and press Enter. Myr keeps the table filtered to `en1`
+   as Monitor supplies new samples.
+3. Press `s` to see sort choices, then Esc to cancel. If the pane is
+   floating, press Esc again to close it. Press `q` to quit.
+
+![Paused Monitor demo with CPU and memory graphs above the disks and network tables.](docs/assets/monitor.png)
+
+*Before filtering, the network table at lower right lists `en0`, `en1` and
+`utun0`. The floating pane shows the same interfaces.*
+
+[Monitor guide](docs/monitor.md)
+
+### Files
 
 ```sh
-cargo run --locked -p myrsweeper
+cargo run --locked -p myr-files -- --demo --no-config
 ```
 
-Draw with a mouse or keyboard:
+Type `/README`, press Enter, then press `v` to preview **Aster workspace**.
+Files creates a temporary directory and keeps demo bookmarks in memory.
 
-```sh
-cargo run --locked -p myr-paint
-```
+[Files guide](apps/files/README.md)
 
-Try creating and batch-editing tasks:
+### Todo
 
 ```sh
 cargo run --locked -p myr-todo -- --demo --no-config
 ```
 
-Read a linked Markdown library:
+Press Enter to focus the task list, then `V`, `j` and `e` to edit two
+tasks together. Look for **Mixed values** in the form. Esc closes the
+untouched form. Only `--demo` keeps tasks in memory. With just
+`--no-config`, Todo still opens your task file.
+
+[Todo guide](apps/todo/README.md)
+
+### myread
 
 ```sh
 cargo run --locked -p myread -- --demo --no-config
 ```
 
-The apps have been exercised on Apple Silicon macOS.
+Press Enter to focus the library list. Type `/welcome`, press Enter to
+apply the filter, then Enter again to open the bundled Markdown document.
+Press Enter to focus links. Use Tab to pick a link, Enter to follow it and
+Ctrl-o to return to your reading position.
+
+[myread guide](apps/read/README.md)
+
+### Paint
+
+```sh
+art=$(mktemp -d) &&
+  cargo run --locked -p myr-paint -- --demo --no-config \
+    --documents-dir "$art"
+```
+
+Drag across the sample landscape or press `L` to paint one cell to the
+right. Press `u` to undo. The sample starts unsaved. Press `q` and choose
+**Discard changes** to leave without saving. Paint uses the temporary
+directory for relative saves and exports. Files saved there remain after exit.
+
+[Paint guide](apps/paint/README.md)
+
+### myrsweeper
+
+```sh
+cargo run --locked -p myrsweeper -- --seed 42 --no-config
+```
+
+Press Enter to reveal the first cell. Move with the arrow keys and press
+`f` to flag a covered cell. The same seed and first reveal reproduce the
+initial board.
+
+[myrsweeper guide](apps/sweeper/README.md)
 
 ## Try Myr interactions
 
-The apps share Myr controls alongside their own interactions:
-
-| Try | What it demonstrates |
-| --- | --- |
-| `p`, then `h` / `j` / `k` / `l`; `Esc` to finish | Modal pane navigation |
-| Enter / Escape in Todo and myread; `:navigationKeys` to switch | Configurable screen and pane navigation |
-| `/` in a table, then `s` after accepting the filter | Widget-owned filtering and numeric sorting |
-| `?` or `:` | Actions for the focused widget, plus app commands |
-| `:panes`, especially after narrowing the terminal | Retained panes that move between the grid and floating placement |
-| `:theme`, then `j` / `k` | Live theme preview, palette swatches, and cancel/accept |
-| Drag or `HJKL` in Paint | App-owned canvas editing with Myr pointer capture |
-| Click or `hjkl` in myrsweeper | A custom grid widget with app-owned game rules |
-| `:logs` in Monitor; `/` to filter | Myr's live logs widget, with app-owned diagnostic entries |
-
-The [example configurations](examples/README.md) put bookmarks or logs in the
-main grid and use different built-in themes. Copy one to a temporary file to
-experiment with live reload and `:editPaneConfig` without changing your normal
-settings.
+- Press `?` for help in the focused pane or `:` to browse commands.
+  Type `:panes` and press Enter to choose a pane that no longer fits
+  after a resize.
+- In Monitor, Files, Paint and myrsweeper, press `p` then `h`, `j`, `k` or
+  `l` to move between panes. Esc leaves pane navigation.
+- In Todo and myread, select a pane, press Enter to use it and Esc to
+  leave it. Use `:navigationKeys` to switch profiles.
+- Run `:theme` and move with `j` or `k` to preview a theme. Esc cancels the
+  preview. With `--no-config`, accepted themes last for this session.
+- In Monitor, open `:logs` and press `/` to search session errors.
 
 ## Configuration
 
-All six apps provide `?` help, `:` commands, `:theme`, configurable `.myr` layouts,
-and live configuration reload. Each has its own optional settings directory:
+Each app reads an optional `ui.myr` from `~/.config/<package>/`, where
+`<package>` is the name after `-p` above. For example, Monitor reads
+`~/.config/myr-monitor/ui.myr`. `$XDG_CONFIG_HOME` replaces `~/.config` when set.
 
-| App | Default user configuration |
-| --- | --- |
-| myread | `~/.config/myread/ui.myr` |
-| Todo | `~/.config/myr-todo/ui.myr` |
-| Paint | `~/.config/myr-paint/ui.myr` |
-| myrsweeper | `~/.config/myrsweeper/ui.myr` |
-| Files | `~/.config/myr-files/ui.myr` |
-| Monitor | `~/.config/myr-monitor/ui.myr` |
-
-`$XDG_CONFIG_HOME` replaces `~/.config` when set. See the app guides for controls,
-settings, and data persistence.
+Try the [example layouts](examples/README.md) to put bookmarks beside files
+or logs beside network readings. Both examples use `--config` with a temporary
+copy so you can try live reload and `:editPaneConfig` without changing your
+usual settings.
 
 ## Development
 
-This workspace consumes Myr through its Git dependency on `main`; the lockfiles
-pin the tested revision. Domain data and filesystem/OS access stay in these apps.
+Each source link above opens `main.rs`. Look for `impl Application for App`
+to see how the app handles events and draws its panes. The adjacent `app.myr`
+defines the default layout. Compare [Monitor's layout](src/app.myr) with
+[its network table](src/views.rs) and [sample data](src/metrics.rs).
 
-Inside the development shell, run checks serially:
+The [workspace](Cargo.toml) depends on Myr's `main` branch over HTTPS.
+[Cargo.lock](Cargo.lock) pins the revision compiled into the apps.
+[flake.lock](flake.lock) pins the Myr input for the development shell.
+Check both when updating Myr. The [toolchain file](rust-toolchain.toml)
+selects Rust 1.90.0. The apps have been exercised on Apple Silicon macOS.
+
+Run these checks one at a time in the same `nix develop` shell.
 
 ```sh
 cargo test --locked --workspace
@@ -136,10 +170,12 @@ python3 -B tools/check_terminal.py
 
 The [terminal tests](docs/testing.md) cover navigation, cleanup and all six apps
 using synthetic data. Live sampling and image capture are separate, opt-in checks.
-Dependencies and build output stay in `.cargo-home` and `target`.
+The development shell sets `CARGO_HOME` to `.cargo-home` and
+`CARGO_TARGET_DIR` to `target` in this checkout.
 
-See the [monitor framework assessment](docs/framework-feedback.md) and
-[file-browser integration notes](apps/files/README.md#framework-integration).
+See the [Monitor framework assessment](docs/framework-feedback.md),
+[Files integration notes](apps/files/README.md#framework-integration),
+[dependency checks](docs/dependencies.md) and [contribution guide](CONTRIBUTING.md).
 
 ## License
 
