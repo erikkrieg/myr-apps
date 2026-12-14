@@ -60,6 +60,19 @@ class Screen(pyte.Screen):
         self.cursor.attrs = StyledChar(**values)
 
 
+def signal_group(pid, sig):
+    # A Darwin group exiting with its PTY can briefly report EPERM before ESRCH.
+    for delay in (0.01, 0.04, None):
+        try:
+            os.killpg(pid, sig)
+            return
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            if delay is None or sys.platform != "darwin":
+                raise
+            time.sleep(delay)
+
 class Session:
     def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None, *, binary, private=False):
         self.binary = Path(binary).resolve()
@@ -161,10 +174,7 @@ class Session:
                     os.close(fd)
                     setattr(self, name, None)
             if self.process is not None and not self._reaped:
-                try:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                signal_group(self.process.pid, signal.SIGKILL)
                 self.process.wait(timeout=3)
                 self._reaped = True
                 if sys.exc_info()[0] is not None and not self.private:
@@ -174,6 +184,20 @@ class Session:
 
 
 PALETTE = dict(default="#d9e0ed", black="#12141e", white="#d9e0ed", brightwhite="#ffffff", red="#ff6f80", green="#6eed98", brown="#e9c178", yellow="#e9c178", blue="#bea3f5", magenta="#ee77cc", cyan="#70d4e0", brightblack="#555363")
+
+
+DOUBLE_BORDERS = {"═": "lr", "║": "ud", "╔": "rd", "╗": "ld", "╚": "ru", "╝": "lu"}
+
+
+def draw_double_border(draw, glyph, box, foreground, scale):
+    left, top, right, bottom = box
+    directions = DOUBLE_BORDERS[glyph]
+    for offset in (-2 * scale, 2 * scale):
+        x = (left + right) // 2 + (offset if "r" in directions else -offset)
+        y = (top + bottom) // 2 + (offset if "d" in directions else -offset)
+        ends = {"l": (left, y), "r": (right - 1, y), "u": (x, top), "d": (x, bottom - 1)}
+        start, stop = directions
+        draw.line((ends[start], (x, y), ends[stop]), fill=foreground, width=scale)
 
 
 def color(value, default):
@@ -198,7 +222,7 @@ def capture(screen, path):
             c = screen.buffer[y][x]
             fg = color(c.fg, "#d9e0ed")
             bg = color(c.bg, "#12141e") if c.bg != "default" else "#12141e"
-            if c.dim:
+            if getattr(c, "dim", False):
                 fg = "#" + "".join(f"{int(int(fg[i:i+2], 16) * 0.66):02x}" for i in (1, 3, 5))
             if c.reverse:
                 fg, bg = bg, fg
@@ -213,8 +237,18 @@ def capture(screen, path):
             ends = {"l": (x, center[1]), "r": (x + cw, center[1]), "u": (center[0], y), "d": (center[0], y + ch)}
             for direction in lines[c.data]:
                 draw.line((center, ends[direction]), fill=fg, width=scale)
-        elif code == 0x2588 or code == 0x2590:
-            draw.rectangle((x if code == 0x2588 else x + cw // 2, y, x + cw - 1, y + ch - 1), fill=fg)
+        elif c.data in DOUBLE_BORDERS:
+            draw_double_border(draw, c.data, (x, y, x + cw, y + ch), fg, scale)
+        elif code == 0x2580:
+            draw.rectangle((x, y, x + cw - 1, y + ch // 2 - 1), fill=fg)
+        elif 0x2581 <= code <= 0x2588:
+            top = y + round(ch * (0x2588 - code) / 8)
+            draw.rectangle((x, top, x + cw - 1, y + ch - 1), fill=fg)
+        elif 0x2589 <= code <= 0x258f:
+            right = x + round(cw * (0x2590 - code) / 8)
+            draw.rectangle((x, y, right - 1, y + ch - 1), fill=fg)
+        elif code == 0x2590:
+            draw.rectangle((x + cw // 2, y, x + cw - 1, y + ch - 1), fill=fg)
         elif 0x2800 <= code <= 0x28ff:
             for bit, (dx, dy) in enumerate([(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)]):
                 if (code - 0x2800) & (1 << bit):

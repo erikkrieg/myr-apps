@@ -11,10 +11,19 @@ import unittest
 from unittest.mock import Mock, patch
 
 import terminal_check
-from terminal_check import Session
+from terminal_check import Session, signal_group
 
 
 class TerminalPolicy(unittest.TestCase):
+    def test_darwin_cleanup_tolerates_only_a_transient_race(self):
+        with patch("sys.platform", "darwin"), patch("time.sleep"), patch("os.killpg") as send:
+            send.side_effect = [PermissionError(), ProcessLookupError()]
+            signal_group(123, signal.SIGKILL)
+            self.assertEqual(send.call_count, 2)
+            send.side_effect = PermissionError()
+            with self.assertRaises(PermissionError):
+                signal_group(123, signal.SIGKILL)
+
     def test_monitor_defaults_to_demo_without_capture_or_live_sampling(self):
         args = Mock(binaries={"myr-monitor": Path("monitor")}, capture=None, live=False)
         with contextlib.redirect_stdout(io.StringIO()), patch("terminal_check.arguments", return_value=args), \
