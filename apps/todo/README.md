@@ -175,8 +175,8 @@ Inside the development shell:
 cargo test --locked -p myr-todo
 cargo clippy --locked -p myr-todo --all-targets -- -D warnings
 cargo build --locked -p myr-todo
-python -B tools/todo_terminal_check.py
-python -B tools/todo_terminal_check.py --only confirmations
+python3 -B tools/todo_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
+python3 -B tools/todo_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug" --only confirmations
 ```
 
 Tests use synthetic records and temporary files. The terminal workflow exercises

@@ -142,8 +142,8 @@ Inside `nix develop`, run these serially:
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 cargo build --locked
-python tools/terminal_check.py
-python -B tools/framework_panes_check.py
+python3 -B tools/terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
+python3 -B tools/framework_panes_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
 The terminal check exercises the built binary, validates terminal restoration, checks live configuration changes, and regenerates the synthetic screenshot. PNG rendering uses macOS Menlo. It also briefly samples live metrics without saving a live screenshot. Dependencies and build output stay in `.cargo-home` and `target`.

@@ -127,7 +127,7 @@ Inside the development shell:
 cargo test --locked -j 2 -p myread
 cargo clippy --locked -j 2 -p myread --all-targets -- -D warnings
 cargo build --locked -j 2 -p myread
-python -B tools/read_terminal_check.py
+python3 -B tools/read_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
 The terminal workflow uses synthetic documents and temporary configuration. It

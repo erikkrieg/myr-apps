@@ -1,7 +1,8 @@
 """Exercise the actual game binary with deterministic boards and disposable settings."""
 from pathlib import Path
 import tempfile
-from terminal_check import ROOT, Session, capture
+from terminal_gate import arguments
+from terminal_check import Session, capture
 
 
 def mouse(ui, button, column, row):
@@ -9,11 +10,11 @@ def mouse(ui, button, column, row):
     ui.send(f'\x1b[<{button};{column + 1};{row + 1}m')
 
 
-def check():
+def check(binary, output):
     with tempfile.TemporaryDirectory(prefix='myrsweeper-check-') as folder:
         config = Path(folder) / 'ui.myr'
         config.write_text('')
-        ui = Session(width=110, height=32, binary=ROOT/'target/debug/myrsweeper',
+        ui = Session(width=110, height=32, binary=binary,
                      args=('--seed', '42', '--config', str(config)))
         try:
             ui.wait_for('Ready')
@@ -29,7 +30,8 @@ def check():
             mouse(ui, 0, column, row)
             ui.wait_for('Playing')
             assert '[■]' not in ui.text()
-            capture(ui.screen, Path('/tmp/myrsweeper-board.png'))
+            if output:
+                capture(ui.screen, output / 'myrsweeper-board.png')
             config.write_text("pane status {title:'status enabled',focusable:true}")
             ui.wait_for('status enabled')
             ui.send('\t')
@@ -48,7 +50,8 @@ def check():
             ui.send('\x1b')
             ui.send('n')
             ui.wait_for('Difficulty')
-            capture(ui.screen, Path('/tmp/myrsweeper-new-game.png'))
+            if output:
+                capture(ui.screen, output / 'myrsweeper-new-game.png')
             ui.send('j\x1b')
             ui.wait_for('Beginner')
             ui.send('n\r')
@@ -67,7 +70,8 @@ def check():
             ui.wait_for('minefield')
             ui.send('l' * 29 + 'j' * 15)
             ui.wait_for('row 16 · col 16')
-            capture(ui.screen, Path('/tmp/myrsweeper-narrow.png'))
+            if output:
+                capture(ui.screen, output / 'myrsweeper-narrow.png')
             ui.send('t\t\x1b[Zpl\x1b')
             ui.wait_for('1 / 40 flags')
             assert '[■]' in ui.text()
@@ -82,4 +86,5 @@ def check():
 
 
 if __name__ == '__main__':
-    check()
+    args = arguments('myrsweeper')
+    check(args.binaries['myrsweeper'], args.capture)

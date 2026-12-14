@@ -1,9 +1,8 @@
 """Exercise Paint through a real PTY with a disposable configuration and drawing."""
 from pathlib import Path
 import tempfile
-from terminal_check import ROOT, Session as TerminalSession, capture
-
-BINARY = ROOT / 'target/debug/myr-paint'
+from terminal_gate import arguments
+from terminal_check import Session as TerminalSession, capture
 
 
 class Session(TerminalSession):
@@ -33,16 +32,18 @@ def cursor(ui):
 
 
 def close(ui):
-    if ui.process.poll() is None:
-        ui.send('\x1b\x1b:q!\r')
-    ui.close()
+    try:
+        if ui.process.poll() is None:
+            ui.send('\x1b\x1b:q!\r')
+    finally:
+        ui.close()
 
 
-def check():
+def check(binary, output):
     with tempfile.TemporaryDirectory(prefix='myr-paint-check-') as folder:
         config = Path(folder) / 'ui.myr'
         config.write_text('')
-        ui = Session(width=140, height=36, binary=BINARY, args=('--config', str(config)))
+        ui = Session(width=140, height=36, binary=binary, args=('--config', str(config)))
         try:
             ui.wait_for('0 painted')
             x, y = cursor(ui)
@@ -97,7 +98,8 @@ def check():
             ui.wait_for('drawing')
             ui.send('99l99j ')
             ui.wait_for('col 48 · row 24')
-            capture(ui.screen, Path('/tmp/myr-paint-narrow.png'))
+            if output:
+                capture(ui.screen, output / 'myr-paint-narrow.png')
             ui.send('a')
             ui.wait_for('Coral')
             ui.send('j\x1b')
@@ -114,17 +116,18 @@ def check():
             ui.send(':q!\r')
         finally:
             close(ui)
-    demo = Session(width=140, height=36, binary=BINARY)
+    demo = Session(width=140, height=36, binary=binary)
     try:
         demo.wait_for('1152 painted')
-        capture(demo.screen, Path('/tmp/myr-paint-demo.png'))
+        if output:
+            capture(demo.screen, output / 'myr-paint-demo.png')
     finally:
         close(demo)
     print('PASS: captured strokes, outside release, undo/redo, keyboard painting, tools/colors, interruption, help, themes, live config, narrow viewports and terminal restoration')
 
 
-def expanded_check():
-    ui = Session(width=140, height=36, binary=BINARY, args=('--no-config',))
+def expanded_check(binary, output):
+    ui = Session(width=140, height=36, binary=binary, args=('--no-config',))
     try:
         ui.send('b')
         ui.wait_for('size (1–64 cells)')
@@ -156,11 +159,13 @@ def expanded_check():
         # RGB edits immediately update the picker and its preview.
         ui.send('i\x15#8b5cf6\r')
         ui.wait_for('rgb(139, 92, 246)')
-        capture(ui.screen, Path('/tmp/myr-paint-color-wide.png'))
+        if output:
+            capture(ui.screen, output / 'myr-paint-color-wide.png')
         ui.resize(48, 28)
         ui.wait_for('saturation →')
         ui.wait_for('#8b5cf6')
-        capture(ui.screen, Path('/tmp/myr-paint-color-narrow.png'))
+        if output:
+            capture(ui.screen, output / 'myr-paint-color-narrow.png')
         ui.resize(30, 16)
         ui.wait_for('hex or rgb')
         assert 'saturation →' not in ui.text()
@@ -178,7 +183,8 @@ def expanded_check():
         ui.resize(140, 36)
         ui.send('b')
         ui.wait_for('Circle')
-        capture(ui.screen, Path('/tmp/myr-paint-brush.png'))
+        if output:
+            capture(ui.screen, output / 'myr-paint-brush.png')
         ui.send('\x1b')
         ui.send(':q!\r')
     finally:
@@ -186,27 +192,28 @@ def expanded_check():
     print('PASS: brush form, circular footprint, canvas resize/undo, RGB/hex colors, mouse picker, palettes, wide/narrow editor layouts')
 
 
-def persistence_check():
+def persistence_check(binary, output):
     import json
     import xml.etree.ElementTree as ET
     from PIL import Image
     with tempfile.TemporaryDirectory(prefix='myr-paint-files-') as folder:
         folder = Path(folder)
         document = folder / 'painting.myrpaint'
-        ui = Session(width=120, height=32, binary=BINARY, args=('--no-config',))
+        ui = Session(width=120, height=32, binary=binary, args=('--no-config',))
         try:
             ui.send('ni\x15#123abc\rs3Lq')
             ui.wait_for('Save work')
             ui.wait_for('Discard changes')
-            capture(ui.screen, Path('/tmp/myr-paint-unsaved.png'))
+            if output:
+                capture(ui.screen, output / 'myr-paint-unsaved.png')
             ui.send('\x1b')
             for suffix in ['png', 'jpg', 'svg']:
-                output = folder / ('painting.' + suffix)
+                exported = folder / ('painting.' + suffix)
                 ui.send(':export\r')
                 ui.wait_for('file path')
-                ui.send('i\x15' + str(output) + '\rs')
+                ui.send('i\x15' + str(exported) + '\rs')
                 ui.wait_for('Exported ')
-                assert output.exists()
+                assert exported.exists()
             with Image.open(folder / 'painting.png') as png:
                 assert png.size == (48, 24)
                 assert png.getpixel((1, 0)) == (18, 58, 188, 255)
@@ -233,7 +240,7 @@ def persistence_check():
         assert saved['pixels'][1:4] == [[18, 58, 188]] * 3
         other = folder / 'other.myrpaint'
         other.write_text(json.dumps(dict(version=1, width=3, height=2, pixels=[None]*6)))
-        ui = Session(width=120, height=32, binary=BINARY, args=('--no-config', str(document)))
+        ui = Session(width=120, height=32, binary=binary, args=('--no-config', str(document)))
         try:
             ui.wait_for('3 painted · undo 0')
             ui.send('3lL')
@@ -257,7 +264,7 @@ def persistence_check():
     print('PASS: save/discard/cancel, save-and-quit, CLI and in-app loading, independent PNG/JPEG/SVG decoding, transparency, custom colors and clean quit')
 
 
-def browser_check():
+def browser_check(binary, output):
     import json
     with tempfile.TemporaryDirectory(prefix='myr-paint-browser-') as folder:
         folder = Path(folder)
@@ -274,7 +281,7 @@ def browser_check():
         landscape.write_text(json.dumps(dict(version=1, width=48, height=24, pixels=pixels)))
         (folder / 'ignored.png').write_bytes(b'not a native document')
         (folder / 'broken.myrpaint').write_text('invalid')
-        ui = Session(width=120, height=36, binary=BINARY, args=('--no-config', str(first)))
+        ui = Session(width=120, height=36, binary=binary, args=('--no-config', str(first)))
         try:
             assert 1003 << 5 in ui.screen.mode, 'Hover reporting was not enabled'
             ui.send('Lo')
@@ -287,10 +294,12 @@ def browser_check():
             assert '1 painted · undo 1' in ui.screen.display[1]
             assert 'current.myrpaint *' in ui.screen.display[0]
             assert ' preview ' not in ui.text()
-            capture(ui.screen, Path('/tmp/myr-paint-open-wide.png'))
+            if output:
+                capture(ui.screen, output / 'myr-paint-open-wide.png')
             ui.resize(48, 30)
             ui.wait_for('48 × 24 · 1152 painted')
-            capture(ui.screen, Path('/tmp/myr-paint-open-narrow.png'))
+            if output:
+                capture(ui.screen, output / 'myr-paint-open-narrow.png')
             ui.send('/broken\r')
             ui.wait_for('Cannot preview:')
             assert '1 painted · undo 1' in ui.screen.display[1]
@@ -311,20 +320,23 @@ def browser_check():
     print('PASS: saved-folder listing, main-canvas hover preview, name filtering, narrow layout, corrupt files and guarded open')
 
 
-def new_file_check():
+def new_file_check(binary, output):
     import json
-    ui = Session(width=140, height=36, binary=BINARY, args=('--no-config',))
+    ui = Session(width=140, height=36, binary=binary, args=('--no-config',))
     try:
         ui.send(']]4l3j ')
         ui.wait_for('9 painted · undo 1')
         ui.wait_for('[    ]')
-        capture(ui.screen, Path('/tmp/myr-paint-pencil-cursor.png'))
+        if output:
+            capture(ui.screen, output / 'myr-paint-pencil-cursor.png')
         ui.send('e')
         ui.wait_for('{    }')
-        capture(ui.screen, Path('/tmp/myr-paint-eraser-cursor.png'))
+        if output:
+            capture(ui.screen, output / 'myr-paint-eraser-cursor.png')
         ui.resize(48, 24)
         ui.wait_for('{    }')
-        capture(ui.screen, Path('/tmp/myr-paint-eraser-narrow.png'))
+        if output:
+            capture(ui.screen, output / 'myr-paint-eraser-narrow.png')
         ui.send(':new\r')
         ui.wait_for('Save work')
         ui.send('\x1b')
@@ -348,25 +360,27 @@ def new_file_check():
         ui.wait_for('0 painted · undo 0')
         ui.send('?/new\r')
         ui.wait_for('New file')
-        capture(ui.screen, Path('/tmp/myr-paint-new-help.png'))
+        if output:
+            capture(ui.screen, output / 'myr-paint-new-help.png')
         ui.send('\x1b')
         ui.send('q')
         ui.process.wait(timeout=4)
     finally:
         close(ui)
-    mono = Session(width=100, height=30, binary=BINARY, args=('--no-config',), env_overrides={'NO_COLOR': '1'})
+    mono = Session(width=100, height=30, binary=binary, args=('--no-config',), env_overrides={'NO_COLOR': '1'})
     try:
         mono.send(']]4l3j')
         mono.wait_for('[····]')
         mono.send('e')
         mono.wait_for('{····}')
-        capture(mono.screen, Path('/tmp/myr-paint-eraser-monochrome.png'))
+        if output:
+            capture(mono.screen, output / 'myr-paint-eraser-monochrome.png')
     finally:
         close(mono)
     print('PASS: New file save/cancel/discard, tools button, help discovery and distinct wide/narrow/monochrome cursor outlines')
 
 
-def form_editor_check():
+def form_editor_check(binary, output):
     import json
     import shlex
     import sys
@@ -377,7 +391,7 @@ def form_editor_check():
         editor = ' '.join(shlex.quote(str(p)) for p in (sys.executable, script, payload, record))
         config.write_text("pane brush {editor:{mode:'suspend'}}")
         payload.write_text(json.dumps({'size': '5', 'shape': 'circle'}))
-        ui = Session(width=110, height=32, binary=BINARY, args=('--config', str(config)), env_overrides={'EDITOR': editor})
+        ui = Session(width=110, height=32, binary=binary, args=('--config', str(config)), env_overrides={'EDITOR': editor})
         def wait_edits(count):
             for _ in range(30):
                 ui.read()
@@ -398,7 +412,8 @@ def form_editor_check():
             ui.send('b')
             ui.send(':edit\r')
             ui.wait_for(':discardEdit to discard.')
-            capture(ui.screen, Path('/tmp/myr-paint-editor-error.png'))
+            if output:
+                capture(ui.screen, output / 'myr-paint-editor-error.png')
             payload.write_text(json.dumps({'size': '7', 'shape': 'circle'}))
             ui.send(':edit\r')
             wait_edits(3)
@@ -414,11 +429,12 @@ def form_editor_check():
             close(ui)
         config.write_text("pane brush {editor:{open:'editor',mode:'suspend'}}")
         payload.write_text(json.dumps({'size': '9', 'shape': 'circle'}))
-        ui = Session(width=110, height=32, binary=BINARY, args=('--config', str(config)), env_overrides={'EDITOR': editor})
+        ui = Session(width=110, height=32, binary=binary, args=('--config', str(config)), env_overrides={'EDITOR': editor})
         try:
             ui.send('t\t:edit\r')
             wait_edits(4)
-            capture(ui.screen, Path('/tmp/myr-paint-editor-return.png'))
+            if output:
+                capture(ui.screen, output / 'myr-paint-editor-return.png')
             ui.send(':wq\r')
             ui.wait_for('Circle 9')
         finally:
@@ -427,9 +443,10 @@ def form_editor_check():
 
 
 if __name__ == '__main__':
-    check()
-    expanded_check()
-    persistence_check()
-    browser_check()
-    new_file_check()
-    form_editor_check()
+    args = arguments('myr-paint')
+    check(args.binaries['myr-paint'], args.capture)
+    expanded_check(args.binaries['myr-paint'], args.capture)
+    persistence_check(args.binaries['myr-paint'], args.capture)
+    browser_check(args.binaries['myr-paint'], args.capture)
+    new_file_check(args.binaries['myr-paint'], args.capture)
+    form_editor_check(args.binaries['myr-paint'], args.capture)

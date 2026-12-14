@@ -131,18 +131,12 @@ Inside the development shell, run checks serially:
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked --workspace
-python3 -B tools/files_terminal_check.py
-python3 -B tools/terminal_check.py
-python3 -B tools/framework_panes_check.py
-python3 -B tools/sweeper_terminal_check.py
-python3 -B tools/paint_terminal_check.py
-python3 -B tools/todo_terminal_check.py
-python3 -B tools/read_terminal_check.py
+python3 -B tools/check_terminal.py
 ```
 
-The browser checks use disposable files and a test editor. The monitor check uses
-synthetic metrics plus a brief live sampling check. Captures use real terminal
-output. Dependencies and build output stay in `.cargo-home` and `target`.
+The [terminal tests](docs/testing.md) cover navigation, cleanup and all six apps
+using synthetic data. Live sampling and image capture are separate, opt-in checks.
+Dependencies and build output stay in `.cargo-home` and `target`.
 
 See the [monitor framework assessment](docs/framework-feedback.md) and
 [file-browser integration notes](apps/files/README.md#framework-integration).

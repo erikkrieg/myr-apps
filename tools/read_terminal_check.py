@@ -1,12 +1,10 @@
 """Real-terminal reader workflows with synthetic documents and disposable config."""
-import argparse
 from pathlib import Path
 import re
 import tempfile
-from terminal_check import ROOT, Session, capture, wait_background
+from terminal_gate import arguments
+from terminal_check import Session, capture, wait_background
 from todo_terminal_check import wait_mode, command
-
-BINARY = ROOT / "target/debug/myread"
 
 
 def page(ui):
@@ -15,21 +13,22 @@ def page(ui):
     return tuple(map(int, match.groups()))
 
 
-def run(output):
-    output.mkdir(parents=True, exist_ok=True)
+def run(binary, output):
     with tempfile.TemporaryDirectory(prefix="myread-check-") as folder:
         root = Path(folder)
         config = root / "ui.myr"
-        ui = Session(binary=BINARY, width=110, height=32, args=("--demo", "--config", str(config)))
+        ui = Session(binary=binary, width=110, height=32, args=("--demo", "--config", str(config)))
         try:
             ui.wait_for("myread / library")
             wait_mode(ui, "SCREEN · NORMAL")
-            capture(ui.screen, output / "library.png")
+            if output:
+                capture(ui.screen, output / "library.png")
             ui.send("\r/welcome\r\r")
             ui.wait_for("myread / A small library of journeys")
             wait_mode(ui, "SCREEN · NORMAL")
             assert page(ui)[0] == 1 and page(ui)[1] > 1
-            capture(ui.screen, output / "reader.png")
+            if output:
+                capture(ui.screen, output / "reader.png")
             ui.send("l")
             assert page(ui)[0] == 2, ui.text()
             ui.send("h\r")
@@ -46,7 +45,8 @@ def run(output):
             wait_mode(ui, "PANE · NORMAL")
             assert "observatory.md" in ui.text(), "Back lost selected link"
             assert page(ui)[0] == 1
-            capture(ui.screen, output / "links.png")
+            if output:
+                capture(ui.screen, output / "links.png")
             ui.send("\x06")
             ui.wait_for("myread / The observatory")
             ui.send("\x0f")
@@ -63,7 +63,8 @@ def run(output):
             ui.resize(62, 19)
             ui.read(0.4)
             ui.wait_for("Reading notes")
-            capture(ui.screen, output / "narrow.png")
+            if output:
+                capture(ui.screen, output / "narrow.png")
             ui.resize(110, 32)
             ui.read(0.3)
             ui.wait_for("Reading notes")
@@ -73,7 +74,8 @@ def run(output):
             wait_background(ui, "282a36")
             ui.wait_for("Reading notes")
             assert "dracula" in config.read_text()
-            capture(ui.screen, output / "dracula.png")
+            if output:
+                capture(ui.screen, output / "dracula.png")
             ui.send("?")
             ui.wait_for("Next page")
             ui.send("\x1b")
@@ -92,7 +94,7 @@ def run(output):
         original = "# First\n\n[Second](second%20doc.md#target) · [Missing](missing.md) · [Web](https://example.com)\n"
         first.write_text(original)
         second.write_text("# Second\n\nIntro.\n\n## Target\n\nA local heading target.\n\n[First](first.md)\n")
-        ui = Session(binary=BINARY, width=90, height=25, args=(str(first), "--no-config"))
+        ui = Session(binary=binary, width=90, height=25, args=(str(first), "--no-config"))
         try:
             ui.wait_for("myread / First")
             ui.send("\r\r")
@@ -119,6 +121,5 @@ def run(output):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--capture", type=Path, default=Path("/tmp/myread-captures"))
-    run(parser.parse_args().capture)
+    args = arguments("myread")
+    run(args.binaries["myread"], args.capture)

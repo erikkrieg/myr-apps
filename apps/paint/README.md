@@ -284,7 +284,7 @@ Inside the development shell:
 cargo test --locked -p myr-paint
 cargo clippy --locked -p myr-paint --all-targets -- -D warnings
 cargo build --locked -p myr-paint
-python3 -B tools/paint_terminal_check.py
+python3 -B tools/paint_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
 Tests cover document round trips, guarded quit/open, atomic writes, export decoding,

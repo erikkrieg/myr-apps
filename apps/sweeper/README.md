@@ -129,7 +129,7 @@ Inside the development shell:
 cargo test --locked -p myrsweeper
 cargo clippy --locked -p myrsweeper --all-targets -- -D warnings
 cargo build --locked -p myrsweeper
-python -B tools/sweeper_terminal_check.py
+python3 -B tools/sweeper_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
 Tests use fixed board fixtures and seeded generation. The terminal check covers

@@ -1,7 +1,8 @@
 """Check the shared navigation switch in the other sample apps, using disposable state."""
 from pathlib import Path
 import tempfile
-from terminal_check import ROOT, Session
+from terminal_check import Session, capture
+from terminal_gate import arguments
 from todo_terminal_check import command, wait_mode
 
 
@@ -17,10 +18,11 @@ def run():
             "myrsweeper": ("--seed", "42"),
             "myr-paint": ("--demo", "--documents-dir", str(root / "drawings")),
         }
-        for name, arguments in samples.items():
+        args = arguments(*samples)
+        for name, options in samples.items():
             config = root / f"{name}.myr"
-            ui = Session(width=120, height=38, binary=ROOT / "target/debug" / name,
-                args=(*arguments, "--config", str(config)))
+            ui = Session(width=120, height=38, binary=args.binaries[name],
+                args=(*options, "--config", str(config)))
             try:
                 wait_mode(ui, "NORMAL")
                 command(ui, "navigationKeys escapeEnter")
@@ -28,6 +30,8 @@ def run():
                 assert '"escapeEnter"' in config.read_text()
                 ui.send("\r")
                 wait_mode(ui, "PANE · NORMAL")
+                if args.capture:
+                    capture(ui.screen, args.capture / f"{name}-navigation.png")
                 ui.send("\x1b")
                 wait_mode(ui, "SCREEN · NORMAL")
                 command(ui, "navigationKeys hl")

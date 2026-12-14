@@ -1,12 +1,10 @@
 """Real terminal workflows against synthetic tasks and isolated files."""
-import argparse
 import json
 from pathlib import Path
 import tempfile
 import time
-from terminal_check import ROOT, Session, capture
-
-BINARY=ROOT / "target/debug/myr-todo"
+from terminal_gate import arguments
+from terminal_check import Session, capture
 
 def command(ui, text):
     ui.send(":" + text + "\r")
@@ -37,7 +35,7 @@ def fixture():
         dict(id=3,title="Gamma task",status="done",priority="low",project="Home",notes="Unselected record"),
     ]}
 
-def multiline_notes(output=None):
+def multiline_notes(binary, output):
     with tempfile.TemporaryDirectory(prefix="myr-todo-notes-") as folder:
         data = Path(folder) / "tasks.json"
         document = fixture()
@@ -54,7 +52,7 @@ def multiline_notes(output=None):
             assert second == first + 2, ui.text()
             assert rows[second].index("Second paragraph") == rows[first].index("First paragraph") + 2, ui.text()
 
-        ui = legacy_session(width=120, height=38, args=args, binary=BINARY)
+        ui = legacy_session(width=120, height=38, args=args, binary=binary)
         try:
             ui.send("\r"); ui.wait_for("1 task selected")
             ui.send("jjjji")
@@ -66,7 +64,7 @@ def multiline_notes(output=None):
             if output: capture(ui.screen, output / "todo-multiline-notes.png")
         finally:
             ui.close()
-        ui = legacy_session(width=120, height=38, args=args, binary=BINARY)
+        ui = legacy_session(width=120, height=38, args=args, binary=binary)
         try:
             ui.wait_for("First paragraph")
             check_spacing(ui)
@@ -78,7 +76,7 @@ def multiline_notes(output=None):
             ui.close()
     print("PASS: typed blank lines, indentation, save/restart/edit and details spacing")
 
-def run(output=None):
+def run(binary, output):
     with tempfile.TemporaryDirectory(prefix="myr-todo-check-") as folder:
         root=Path(folder); data=root/"tasks.json"; config=root/"ui.myr"
         data.write_text(json.dumps(fixture()))
@@ -87,7 +85,7 @@ def run(output=None):
         import sys, shlex
         env={"EDITOR": f"{shlex.quote(sys.executable)} {shlex.quote(str(editor))}", "VISUAL":""}
         args=("--data",str(data),"--config",str(config))
-        ui=legacy_session(width=120,height=38,args=args,binary=BINARY,env_overrides=env)
+        ui=legacy_session(width=120,height=38,args=args,binary=binary,env_overrides=env)
         try:
             ui.wait_for("Alpha task")
             ui.send(":unusedCommandDraft")
@@ -153,7 +151,7 @@ def run(output=None):
             ui.send("j\r")
         finally:
             ui.close()
-        ui=legacy_session(width=80,height=24,args=args,binary=BINARY)
+        ui=legacy_session(width=80,height=24,args=args,binary=binary)
         try:
             ui.wait_for("Delta task")
             ui.send("?");ui.wait_for("help");ui.send("\x1b")
@@ -163,7 +161,7 @@ def run(output=None):
             command(ui,"q!")
         finally:
             ui.close()
-        ui=legacy_session(width=100,height=30,args=args,binary=BINARY)
+        ui=legacy_session(width=100,height=30,args=args,binary=binary)
         try:
             ui.send("/Delta\r")
             ui.send("\r")
@@ -178,13 +176,13 @@ def run(output=None):
         assert saved_project=="Edited JSONX",saved_project
     print("PASS: batch patches, create/validate/save, JSON editing, unsaved save/cancel/discard, Ctrl-c in Insert, reload, empty reopened commands, pane-footer command overlay, help, narrow layout")
 
-def confirmations(output=None):
+def confirmations(binary, output):
     with tempfile.TemporaryDirectory(prefix="myr-todo-decisions-") as folder:
         data = Path(folder) / "tasks.json"
         expected = fixture()
         original = json.dumps(expected)
         data.write_text(original)
-        ui = legacy_session(width=120, height=38, binary=BINARY,
+        ui = legacy_session(width=120, height=38, binary=binary,
                             args=("--data", str(data), "--no-config"))
         prompt = "Save this task draft"
 
@@ -250,14 +248,14 @@ def confirmations(output=None):
             ui.cleanup()
     print("PASS: guarded chooser, pointer cancel/discard, fresh save selection and persisted tasks")
 
-def marked_rows(output=None):
+def marked_rows(binary, output):
     for monochrome in [False, True]:
         with tempfile.TemporaryDirectory(prefix="myr-todo-selection-") as folder:
             data = Path(folder) / "tasks.json"
             original = json.dumps(fixture())
             data.write_text(original)
             ui = legacy_session(
-                width=120, height=32, binary=BINARY,
+                width=120, height=32, binary=binary,
                 args=("--data", str(data), "--no-config"),
                 env_overrides={"NO_COLOR": "1"} if monochrome else {},
             )
@@ -295,14 +293,14 @@ def marked_rows(output=None):
     print("PASS: full-row selection with/without NO_COLOR, focus changes, batch targets and unchanged data")
 
 
-def clipboard(output=None):
+def clipboard(binary, output):
     import base64
     import re
     with tempfile.TemporaryDirectory(prefix="myr-todo-copy-") as folder:
         data = Path(folder) / "tasks.json"
         original = json.dumps(fixture())
         data.write_text(original)
-        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--no-config"), binary=BINARY)
+        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--no-config"), binary=binary)
         chunks = []
         feed = ui.stream.feed
         def record(value):
@@ -340,7 +338,7 @@ def clipboard(output=None):
         assert data.read_text() == original, "Copying must not modify task data"
     print("PASS: pane yank, selected/hidden rows, scoped command, terminal clipboard and unchanged data")
 
-def yank_highlight(output=None):
+def yank_highlight(binary, output):
     import base64
     import copy
     import os
@@ -352,7 +350,7 @@ def yank_highlight(output=None):
         original = json.dumps(fixture())
         data.write_text(original)
         config.write_text("app {navigationKeys: 'hl'}")
-        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
+        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=binary)
         chunks = []
         feed = ui.stream.feed
         def record(value):
@@ -420,14 +418,14 @@ def yank_highlight(output=None):
         assert data.read_text() == original
     print("PASS: copied-cell highlight, marked/hidden/filtered rows, unchanged chrome, clipboard, expiry, idle and input")
 
-def floating_overlay(output=None):
+def floating_overlay(binary, output):
     with tempfile.TemporaryDirectory(prefix="myr-todo-overlay-") as folder:
         root = Path(folder)
         data, config = root / "tasks.json", root / "ui.myr"
         original = json.dumps(fixture())
         data.write_text(original)
         config.write_text("app {navigationKeys: 'hl'}")
-        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
+        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=binary)
         def cells():
             return tuple(tuple(ui.screen.buffer[y][x] for x in range(ui.screen.columns)) for y in range(ui.screen.lines))
         def check_float(title, name, deferred=False):
@@ -486,14 +484,14 @@ def floating_overlay(output=None):
         assert data.read_text() == original
     print("PASS: floating form/framework overlay, unchanged foreground, live override, exact restoration and data")
 
-def sort_overlay(output=None):
+def sort_overlay(binary, output):
     with tempfile.TemporaryDirectory(prefix="myr-todo-sort-") as folder:
         root = Path(folder)
         data, config = root / "tasks.json", root / "ui.myr"
         original = json.dumps(fixture())
         data.write_text(original)
         config.write_text("app {navigationKeys: 'hl'}")
-        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=BINARY)
+        ui = legacy_session(width=120, height=38, args=("--data", str(data), "--config", str(config)), binary=binary)
         def cells():
             return tuple(tuple(ui.screen.buffer[y][x] for x in range(ui.screen.columns)) for y in range(ui.screen.lines))
         def bounds():
@@ -562,14 +560,14 @@ def sort_overlay(output=None):
         assert data.read_text() == original
     print("PASS: screen-centered sort, backdrop override/restoration, keyboard/filter/mouse containment and resize")
 
-def navigation(output=None):
+def navigation(binary, output):
     with tempfile.TemporaryDirectory(prefix="myr-todo-navigation-") as folder:
         root = Path(folder)
         data, config = root / "tasks.json", root / "ui.myr"
         data.write_text(json.dumps(fixture()))
         config.write_text("// Keep this preference\napp {theme:'catppuccin-mocha'}\n")
         args = ("--data", str(data), "--config", str(config))
-        ui = Session(width=120, height=38, args=args, binary=BINARY)
+        ui = Session(width=120, height=38, args=args, binary=binary)
         try:
             wait_mode(ui, "SCREEN · NORMAL")
             if output: capture(ui.screen, output / "todo-navigation-screen.png")
@@ -640,7 +638,7 @@ def navigation(output=None):
             ui.close()
         finally:
             ui.cleanup()
-        ui = Session(width=80,height=24,args=args,binary=BINARY)
+        ui = Session(width=80,height=24,args=args,binary=binary)
         try:
             wait_mode(ui, "SCREEN · NORMAL")
             ui.send("\r")
@@ -665,10 +663,6 @@ def navigation(output=None):
 if __name__=="__main__":
     checks = dict(navigation=navigation, workflow=run, confirmations=confirmations, multiline=multiline_notes,
         clipboard=clipboard, selection=marked_rows, yank=yank_highlight, overlay=floating_overlay, sort=sort_overlay)
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--capture",type=Path)
-    parser.add_argument("--only",choices=list(checks),action="append")
-    args=parser.parse_args()
-    if args.capture:args.capture.mkdir(parents=True,exist_ok=True)
+    args = arguments("myr-todo", checks=list(checks))
     for name in args.only or checks:
-        checks[name](args.capture)
+        checks[name](args.binaries["myr-todo"], args.capture)

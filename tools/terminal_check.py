@@ -10,14 +10,16 @@ import select
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
 
 import pyte
-from PIL import Image, ImageDraw, ImageFont
+from terminal_gate import arguments
 
-ROOT = Path(__file__).resolve().parents[1]
+MAX_OUTPUT = 16 * 1024 * 1024
+SESSION_SECONDS = 120
 
 
 StyledChar = namedtuple("StyledChar", [*pyte.screens.Char._fields, "dim"])
@@ -59,20 +61,32 @@ class Screen(pyte.Screen):
 
 
 class Session:
-    def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None, binary=None):
-        self.master, self.slave = pty.openpty()
+    def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None, *, binary, private=False):
+        self.binary = Path(binary).resolve()
+        self.private = private
+        self.deadline = time.monotonic() + SESSION_SECONDS
+        self.received = 0
+        self.master = self.slave = None
         self.process = None
+        self._reaped = False
+        self.home = tempfile.TemporaryDirectory(prefix="myr-app-pty-")
         try:
+            self.master, self.slave = pty.openpty()
+            os.set_blocking(self.master, False)
             self.original = termios.tcgetattr(self.slave)
             self.screen = Screen(width, height)
-            self.screen.write_process_input = lambda value: os.write(self.master, value.encode())
+            # A copied screen must not deepcopy the session and its child process.
+            self.screen.write_process_input = lambda value: self._write(value)
             self.stream = pyte.Stream(self.screen)
             self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
             self.resize(width, height)
-            env = dict(os.environ, TERM="xterm-256color")
-            env.pop("NO_COLOR", None)
+            env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERMINFO", "TERMINFO_DIRS") if k in os.environ}
+            env.update(TERM="xterm-256color", HOME=self.home.name, TMPDIR=self.home.name, PYTHONDONTWRITEBYTECODE="1")
             env.update(env_overrides or {})
-            self.process = subprocess.Popen([str(binary or ROOT / "target/debug/myr-monitor"), *args], stdin=self.slave, stdout=self.slave, stderr=self.slave, env=env, start_new_session=True)
+            self.process = subprocess.Popen(
+                [str(self.binary), *args], stdin=self.slave, stdout=self.slave, stderr=self.slave,
+                cwd=self.home.name, env=env, start_new_session=True,
+            )
             self.wait_for("NORMAL")
         except BaseException:
             self.cleanup()
@@ -87,6 +101,8 @@ class Session:
     def read(self, seconds=0.15):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
+            if time.monotonic() > self.deadline:
+                raise TimeoutError(f"Terminal exceeded {SESSION_SECONDS}s: {self.binary}")
             if select.select([self.master], [], [], max(0, end - time.monotonic()))[0]:
                 try:
                     data = os.read(self.master, 131072)
@@ -94,6 +110,9 @@ class Session:
                     break
                 if not data:
                     break
+                self.received += len(data)
+                if self.received > MAX_OUTPUT:
+                    raise AssertionError(f"Terminal exceeded {MAX_OUTPUT} bytes: {self.binary}")
                 self.stream.feed(self.decoder.decode(data))
 
     def text(self):
@@ -107,14 +126,25 @@ class Session:
                 return
             if self.process.poll() is not None:
                 break
-        raise AssertionError(f"Missing {text!r}:\n{self.text()}")
+        raise AssertionError(f"Missing {text!r} in {self.binary} within {timeout}s")
+
+    def _write(self, keys):
+        data = keys.encode()
+        while data:
+            if not select.select([], [self.master], [], 1)[1]:
+                raise TimeoutError(f"Terminal input stalled: {self.binary}")
+            data = data[os.write(self.master, data):]
 
     def send(self, keys):
-        os.write(self.master, keys.encode())
+        self._write(keys)
         self.read()
 
     def close(self):
+        if self.master is None:
+            return
         try:
+            if sys.exc_info()[0] is not None:
+                return
             if self.process.poll() is None:
                 self.send("\x03")
             self.process.wait(timeout=3)
@@ -124,17 +154,23 @@ class Session:
             self.cleanup()
 
     def cleanup(self):
-        if self.process is not None:
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            self.process.wait()
-        for name in ("master", "slave"):
-            fd = getattr(self, name, None)
-            if fd is not None:
-                os.close(fd)
-                setattr(self, name, None)
+        try:
+            for name in ("master", "slave"):
+                fd = getattr(self, name)
+                if fd is not None:
+                    os.close(fd)
+                    setattr(self, name, None)
+            if self.process is not None and not self._reaped:
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                self.process.wait(timeout=3)
+                self._reaped = True
+                if sys.exc_info()[0] is not None and not self.private:
+                    print(f"Last screen for {self.binary} ({self.received} bytes)\n{self.text()[-8192:]}", file=sys.stderr)
+        finally:
+            self.home.cleanup()
 
 
 PALETTE = dict(default="#d9e0ed", black="#12141e", white="#d9e0ed", brightwhite="#ffffff", red="#ff6f80", green="#6eed98", brown="#e9c178", yellow="#e9c178", blue="#bea3f5", magenta="#ee77cc", cyan="#70d4e0", brightblack="#555363")
@@ -145,12 +181,15 @@ def color(value, default):
 
 
 def capture(screen, path):
+    from PIL import Image, ImageDraw, ImageFont
+
     scale = 2
     cw, ch, margin = 10 * scale, 20 * scale, 12 * scale
     font = Path("/System/Library/Fonts/Menlo.ttc")
-    if not font.exists():
-        raise RuntimeError("PNG capture requires Menlo; terminal checks remain portable")
-    fonts = [ImageFont.truetype(str(font), 15 * scale, index=i) for i in range(4)]
+    if font.is_file():
+        fonts = [ImageFont.truetype(str(font), 15 * scale, index=i) for i in range(4)]
+    else:
+        fonts = [ImageFont.load_default(size=15 * scale)] * 4
     image = Image.new("RGB", (screen.columns * cw + 2 * margin, screen.lines * ch + 2 * margin), "#12141e")
     draw = ImageDraw.Draw(image)
     cells = []
@@ -187,14 +226,15 @@ def capture(screen, path):
     image.save(path)
 
 
-def check():
-    session = Session()
+def check(binary, output):
+    session = Session(binary=binary)
     try:
         for text in ("12 logical cores", "32.0 GiB", "network", "disks"):
             session.wait_for(text)
         session.send(" ")
         session.wait_for("PAUSED")
-        capture(session.screen, ROOT / "docs/assets/monitor.png")
+        if output:
+            capture(session.screen, output / "monitor.png")
         session.send("\x1b[<0;110;8M\x1b[<0;110;8m")
         session.send("?")
         session.wait_for("Focused pane")
@@ -219,7 +259,8 @@ def check():
         assert "network" in session.text(), "Filter cancel closed the pane"
         session.send("s")
         session.wait_for("sort")
-        capture(session.screen, Path(tempfile.gettempdir()) / "myr-monitor-sort.png")
+        if output:
+            capture(session.screen, output / "myr-monitor-sort.png")
         session.send("\x1b")
         assert "network" in session.text(), "Sort cancel closed the pane"
         session.send("\x1b")
@@ -235,7 +276,7 @@ def check():
     with tempfile.TemporaryDirectory(prefix="myr-monitor-") as folder:
         path = Path(folder) / "ui.myr"
         path.write_text("pane cpu { title: 'processor' }\n")
-        session = Session(args=("--demo", "--config", str(path)))
+        session = Session(binary=binary, args=("--demo", "--config", str(path)))
         try:
             session.wait_for("processor")
             path.write_text("pane cpu { title: 'live reload' }\napp { intervalMs: 500 }\n")
@@ -249,13 +290,22 @@ def check():
         finally:
             session.close()
     print("PASS: initial user config, live reload, invalid config recovery")
-    session = Session(args=("--no-config",))
+
+
+def check_live(binary):
+    session = Session(binary=binary, args=("--no-config",), private=True)
     try:
-        session.read(2.2)
-        assert "0 logical cores" not in session.text()
-        assert "sampling…" not in session.text()
-        assert "No mounted volumes reported" not in session.text()
-        assert "Metric sampler failed" not in session.text()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            session.read()
+            text = session.text()
+            if "Metric sampler failed" in text:
+                raise AssertionError("Metric sampler failed")
+            count = re.search(r"\b(\d+) logical cores\b", text)
+            if count and int(count.group(1)) > 0 and "sampling…" not in text:
+                break
+        else:
+            raise AssertionError("No valid CPU sample within 10s")
     finally:
         session.close()
     print("PASS: live sampling smoke check (no live capture saved)")
@@ -270,7 +320,7 @@ def wait_background(session, value, timeout=4):
     raise AssertionError(f"Expected background {value}, got {session.screen.buffer[0][0].bg}")
 
 
-def check_themes():
+def check_themes(binary, output):
     with tempfile.TemporaryDirectory(prefix="myr-monitor-themes-") as folder:
         root = Path(folder)
         path = root / "ui.myr"
@@ -278,7 +328,7 @@ def check_themes():
         palette.write_text("{base:'slate',colors:{accent:'#e7a0d6'}}")
         source = "app {theme:'lavender',themes:{dusk:{file:'dusk.json5'},unavailable:{file:'missing.json5'}}}"
         path.write_text(source)
-        session = Session(args=("--demo", "--config", str(path)))
+        session = Session(binary=binary, args=("--demo", "--config", str(path)))
         try:
             wait_background(session, "181622")
             session.send(" n/en1\rsjj\r")
@@ -296,7 +346,8 @@ def check_themes():
             session.send("/paper")
             wait_background(session, "f5f1e9")
             session.wait_for("#6e43a3")
-            capture(session.screen, Path(tempfile.gettempdir()) / "myr-monitor-theme-picker.png")
+            if output:
+                capture(session.screen, output / "myr-monitor-theme-picker.png")
             session.send("\x1b")
             wait_background(session, "17212d")
             session.send("\x1b")
@@ -335,7 +386,8 @@ def check_themes():
             session.wait_for("configured")
             palette.write_text("{base:'paper'}")
             wait_background(session, "f5f1e9")
-            capture(session.screen, Path(tempfile.gettempdir()) / "myr-monitor-paper.png")
+            if output:
+                capture(session.screen, output / "myr-monitor-paper.png")
             palette.write_text("{colors:{accent:'not-a-color'}}")
             # Long paths can truncate the footer; inspect the complete diagnostic in its pane.
             session.send(":errors\r")
@@ -349,7 +401,7 @@ def check_themes():
             session.process.wait(timeout=3)
         finally:
             session.close()
-        reopened = Session(args=("--demo", "--config", str(path)))
+        reopened = Session(binary=binary, args=("--demo", "--config", str(path)))
         try:
             wait_background(reopened, "17212d")
             reopened.wait_for("configured")
@@ -358,8 +410,7 @@ def check_themes():
     print("PASS: theme startup, floating preview, filter, mouse, cancellation, save/reopen, error recovery, retained state and live palette reload")
 
 
-def check_gradients(artifacts=None):
-    artifacts = Path(artifacts or tempfile.gettempdir())
+def check_gradients(binary, output):
     blocks = set("█▏▎▍▌▋▊▉")
 
     def ramp_colors(session):
@@ -372,7 +423,7 @@ def check_gradients(artifacts=None):
         config = Path(folder) / "ui.myr"
         for theme, width, monochrome in cases:
             config.write_text(f"app {{theme:'{theme}'}}")
-            session = Session(width=width, height=36, args=("--demo", "--config", str(config)),
+            session = Session(binary=binary, width=width, height=36, args=("--demo", "--config", str(config)),
                               env_overrides={"NO_COLOR": "1"} if monochrome else None)
             try:
                 session.send(" ")
@@ -386,7 +437,8 @@ def check_gradients(artifacts=None):
                 else:
                     assert len(colors) >= 6, colors
                 name = f"myr-gradients-{'mono' if monochrome else theme}-{width}.png"
-                capture(session.screen, artifacts / name)
+                if output:
+                    capture(session.screen, output / name)
                 if theme == "lavender" and width == 120:
                     session.send(":theme\r/paper")
                     wait_background(session, "f5f1e9")
@@ -400,7 +452,16 @@ def check_gradients(artifacts=None):
     print("PASS: gradient ramps, theme preview/cancel, ANSI fallback and monochrome at 80/120 columns")
 
 
+def main(argv=None):
+    args = arguments("myr-monitor", live=True, argv=argv)
+    binary = args.binaries["myr-monitor"]
+    if args.live:
+        check_live(binary)
+    else:
+        check(binary, args.capture)
+        check_themes(binary, args.capture)
+        check_gradients(binary, args.capture)
+
+
 if __name__ == "__main__":
-    check()
-    check_themes()
-    check_gradients()
+    main()
