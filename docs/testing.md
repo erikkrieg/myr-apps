@@ -24,6 +24,8 @@ then runs all eight drivers against the same build. The tests cover startup
 failure, timeouts, child cleanup, output limits and terminal restoration.
 Navigation checks switch keyboard profiles in Monitor, Files, myrsweeper
 and Paint. The myread and Todo drivers include their own navigation checks.
+Use the [filter and focus check](filter-focus.md) for a change to filter editing,
+pane navigation or the selection retained across a switch.
 
 Each driver prints the resolved executable paths and SHA-256 digests. Each
 child gets a disposable home and working directory. Sessions fail after
