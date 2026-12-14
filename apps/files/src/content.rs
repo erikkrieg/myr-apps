@@ -21,7 +21,9 @@ pub fn select<'a>(
     }
     match id {
         BOOKMARKS => WidgetRef::new(bookmarks, Message::Open),
-        FILES => WidgetRef::new(&mut directory.files, Message::Open),
+        FILES => WidgetRef::new(&mut directory.files, |path| {
+            Message::Open(path.to_path_buf())
+        }),
         id => WidgetRef::new(FileText::new(id, directory), |never| match never {}),
     }
 }

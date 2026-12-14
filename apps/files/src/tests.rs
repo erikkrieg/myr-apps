@@ -74,14 +74,16 @@ fn listings_sort_by_values_and_preserve_non_utf8_identities() {
         let template = entries.iter().find(|e| e.name == "small").unwrap().clone();
         for name in [vec![0xff], vec![0xfe]] {
             let path = demo.path().join(std::ffi::OsString::from_vec(name));
-            entries.push(fs::Entry {
-                name: fs::display(path.file_name().unwrap().to_string_lossy()),
-                path,
-                ..template.clone()
-            });
+            let mut entry = template.clone();
+            entry.name = fs::display(path.file_name().unwrap().to_string_lossy());
+            entry.path = path.into();
+            entries.push(entry);
         }
     }
-    let mut table = views::table_widget(views::file_table(&entries), views::items(&entries));
+    let mut table = views::table_widget(
+        views::file_table(&entries, std::time::SystemTime::now()),
+        views::items(&entries, true),
+    );
     table
         .session
         .set_sort(myr::table::Sort {
@@ -93,6 +95,16 @@ fn listings_sort_by_values_and_preserve_non_utf8_identities() {
         table.session.picker.rows.ids()[0].file_name().unwrap(),
         "large"
     );
+    #[cfg(unix)]
+    for entry in &entries[entries.len() - 2..] {
+        assert!(table.session.picker.rows.select(&entry.path));
+        let activation = myr::Widget::event(
+            &mut table,
+            WidgetEvent::Action(Action::Accept, 1),
+            Instant::now(),
+        );
+        assert_eq!(activation.message().as_ref(), Some(&entry.path));
+    }
 }
 #[test]
 fn directory_history_retains_filters_and_stale_previews_are_ignored() {
@@ -111,7 +123,7 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
             .current_mut()
             .state
             .preview
-            .complete(stale, Ok("obsolete".into()))
+            .complete(stale, Ok(vec![]))
     );
     app.focus_pane(DETAILS);
     app.open(root.join("notes"));
@@ -289,6 +301,227 @@ fn relative_navigation_has_clean_directory_identities() {
         Catalog.resolve("/../../", &current).unwrap().0,
         PathBuf::from("/")
     );
+    assert_eq!(
+        Catalog.resolve("directory notes ", &current).unwrap().0,
+        current.0.join("directory notes ")
+    );
+}
+
+#[test]
+fn literal_directory_command_row_bookmark_and_history_agree() {
+    use myr::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use myr::ratatui::layout::Position;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let target = root.join("directory notes");
+    for name in ["notes", "directory notes"] {
+        let path = root.join(name);
+        stdfs::create_dir(&path).unwrap();
+        stdfs::write(path.join("marker"), name).unwrap();
+    }
+    let mut app = App::new(root.to_owned(), None, None).unwrap();
+    settle(&mut app);
+    draw(&mut app, 120);
+    app.focus_pane(COMMANDS);
+    app.widget_event(WidgetEvent::Paste("cd directory notes".into()));
+    app.widget_event(WidgetEvent::Key(KeyCode::Enter.into()));
+    settle(&mut app);
+    assert_eq!(app.router.current().route().0, target);
+    assert_eq!(
+        app.router.current().state.preview.value().unwrap()[0].plain_text(),
+        "directory notes"
+    );
+    app.toggle_bookmark();
+    let visit = app.router.current_id();
+    app.action(Action::Back);
+    settle(&mut app);
+    app.action(Action::Forward);
+    settle(&mut app);
+    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.router.current().route().0, target);
+    app.action(Action::Back);
+    settle(&mut app);
+    draw(&mut app, 120);
+    let rows = &mut app.router.current_mut().state.files.session.picker.rows;
+    assert!(rows.select(&root.join("notes").into()));
+    let point = (0..32)
+        .flat_map(|y| (0..120).map(move |x| Position::new(x, y)))
+        .find(|p| rows.row_at(*p).map(AsRef::as_ref) == Some(target.as_path()))
+        .unwrap();
+    app.widget_event(WidgetEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: point.x,
+        row: point.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+    app.widget_event(WidgetEvent::Key(KeyCode::Enter.into()));
+    settle(&mut app);
+    assert_eq!(app.router.current().route().0, target);
+    app.action(Action::Back);
+    settle(&mut app);
+    app.focus_pane(BOOKMARKS);
+    app.widget_event(WidgetEvent::Key(KeyCode::Enter.into()));
+    settle(&mut app);
+    assert_eq!(app.router.current().route().0, target);
+}
+
+#[cfg(unix)]
+#[test]
+fn native_bookmarks_round_trip_alongside_existing_string_paths() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("bookmarks.json");
+    stdfs::write(&saved, r#"{"paths":["/docs/directory notes"]}"#).unwrap();
+    let a = dir.path().join(OsStr::from_bytes(b"a\xfe"));
+    let b = dir.path().join(OsStr::from_bytes(b"a\xff"));
+    let bookmarks = fs::Bookmarks::read(&saved).unwrap().toggled(&a).toggled(&b);
+    bookmarks.save(&saved).unwrap();
+    let restored = fs::Bookmarks::read(&saved).unwrap();
+    assert_eq!(restored.paths, bookmarks.paths);
+    assert_eq!(restored.paths.len(), 3);
+    let document: serde_json::Value =
+        serde_json::from_slice(&stdfs::read(&saved).unwrap()).unwrap();
+    assert!(
+        document["paths"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("/docs/directory notes"))
+    );
+    let mut table = views::bookmarks(&restored.paths);
+    for path in [a, b] {
+        assert!(table.session.picker.rows.select(&path));
+        let selected = myr::Widget::event(
+            &mut table,
+            WidgetEvent::Action(Action::Accept, 1),
+            Instant::now(),
+        );
+        assert_eq!(selected.message(), Some(path));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn editor_refuses_stale_targets_at_dispatch() {
+    use std::os::unix::fs::symlink;
+
+    for change in ["delete", "rename", "file", "directory", "link"] {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("project notes");
+        let other = dir.path().join("other");
+        stdfs::write(&target, "original").unwrap();
+        let mut app = App::new(dir.path().to_owned(), None, None).unwrap();
+        settle(&mut app);
+        if change != "rename" {
+            app.edit_file();
+        }
+        match change {
+            "delete" => stdfs::remove_file(&target).unwrap(),
+            "rename" => {
+                stdfs::rename(&target, &other).unwrap();
+                app.edit_file();
+            }
+            "file" => {
+                stdfs::write(&other, "replaced").unwrap();
+                stdfs::rename(&other, &target).unwrap();
+            }
+            "directory" => {
+                stdfs::remove_file(&target).unwrap();
+                stdfs::create_dir(&target).unwrap();
+            }
+            "link" => {
+                stdfs::rename(&target, &other).unwrap();
+                symlink(&other, &target).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        assert!(app.pending_file.is_some());
+        assert!(
+            app.next_editor_request(|| panic!("editor reached for {change}"))
+                .is_none()
+        );
+        assert!(app.error.as_deref().unwrap().contains("Refresh"));
+        assert!(app.pending_file.is_none());
+        assert_eq!(app.editor_owner, None);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn queued_file_never_consumes_a_configuration_completion() {
+    use std::{io, os::unix::process::ExitStatusExt, process::ExitStatus};
+
+    for status in [Some(0), Some(1), None] {
+        let result = || match status {
+            Some(code) => Ok(ExitStatus::from_raw(code << 8)),
+            None => Err(io::Error::other("launch failed")),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let settings = tempfile::tempdir().unwrap();
+        let config = settings.path().join("ui.myr");
+        let target = dir.path().join("project notes");
+        stdfs::write(&target, "original").unwrap();
+        stdfs::write(dir.path().join("second"), "another").unwrap();
+        let mut app = App::new(dir.path().to_owned(), Some(config.clone()), None).unwrap();
+        settle(&mut app);
+        app.configuration
+            .open_editor(
+                layout::EditScope::Pane("files".into()),
+                Some("browser"),
+                "record-config",
+            )
+            .unwrap();
+        let config_request = app.take_editor_request().unwrap();
+        assert_eq!(config_request.command.get_program(), "record-config");
+        let draft = config_request.command.get_args().last().unwrap();
+        stdfs::write(draft, "pane files { title: 'Changed' }").unwrap();
+        app.edit_file();
+        app.widget_event(WidgetEvent::Action(Action::Down, 1));
+        app.edit_file();
+        assert!(
+            app.next_editor_request(|| panic!("already running"))
+                .is_none()
+        );
+        assert_eq!(app.editor_owner, Some(EditorOwner::Configuration));
+        app.editor_finished(result());
+        assert!(!app.configuration.editor_active());
+        if status.is_some() {
+            assert!(stdfs::read_to_string(&config).unwrap().contains("Changed"));
+        } else {
+            assert!(!config.exists());
+            assert_eq!(
+                stdfs::read_to_string(draft).unwrap(),
+                "pane files { title: 'Changed' }"
+            );
+            assert!(app.error.as_deref().unwrap().contains("Draft retained"));
+        }
+        assert_eq!(app.error.is_none(), status == Some(0));
+        assert!(!app.router.current().state.listing.loading());
+        let request = app
+            .next_editor_request(|| Ok("record-file".into()))
+            .unwrap();
+        assert_eq!(request.command.get_program(), "record-file");
+        assert_eq!(
+            request.command.get_args().collect::<Vec<_>>(),
+            [target.as_os_str()]
+        );
+        assert_eq!(app.editor_owner, Some(EditorOwner::File));
+        assert!(app.take_editor_request().is_none());
+        app.editor_finished(result());
+        assert_eq!(app.error.is_none(), status == Some(0));
+        assert!(app.router.current().state.listing.loading());
+        assert_eq!(app.editor_owner, None);
+        assert!(app.take_editor_request().is_none());
+        settle(&mut app);
+        app.editor_finished(Err(io::Error::other("late result")));
+        assert!(!app.router.current().state.listing.loading());
+        assert!(
+            app.error
+                .as_deref()
+                .is_none_or(|error| !error.contains("late result"))
+        );
+    }
 }
 
 #[test]

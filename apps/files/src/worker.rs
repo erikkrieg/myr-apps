@@ -15,20 +15,21 @@ pub struct Reply<T> {
     pub job: Job,
     pub result: Result<T, String>,
 }
-pub struct Worker<T> {
-    send: Sender<Job>,
+pub struct Worker<T, Context = ()> {
+    send: Sender<(Job, Context)>,
     pub replies: Receiver<Reply<T>>,
 }
-impl<T: Send + 'static> Worker<T> {
-    pub fn new(name: &str, read: fn(&Path) -> io::Result<T>) -> io::Result<Self> {
-        let (send, jobs) = mpsc::channel::<Job>();
+impl<T: Send + 'static, Context: Send + 'static> Worker<T, Context> {
+    pub fn new(name: &str, read: fn(&Path, Context) -> io::Result<T>) -> io::Result<Self> {
+        let (send, jobs) = mpsc::channel::<(Job, Context)>();
         let (result, replies) = mpsc::channel();
         thread::Builder::new().name(name.into()).spawn(move || {
-            while let Ok(mut job) = jobs.recv() {
+            while let Ok(mut work) = jobs.recv() {
                 while let Ok(newer) = jobs.try_recv() {
-                    job = newer;
+                    work = newer;
                 }
-                let outcome = read(&job.path)
+                let (job, context) = work;
+                let outcome = read(&job.path, context)
                     .map_err(|e| format!("{}: {e}", crate::fs::path_label(&job.path)));
                 if result
                     .send(Reply {
@@ -43,9 +44,9 @@ impl<T: Send + 'static> Worker<T> {
         })?;
         Ok(Self { send, replies })
     }
-    pub fn submit(&self, job: Job) -> Result<(), String> {
+    pub fn submit(&self, job: Job, context: Context) -> Result<(), String> {
         self.send
-            .send(job)
+            .send((job, context))
             .map_err(|_| "Filesystem worker stopped".into())
     }
 }

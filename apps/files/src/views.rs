@@ -1,20 +1,21 @@
-use crate::fs::{self, Entry, Kind};
-use myr::ratatui::{Frame, text::Line};
+use crate::fs::{self, Entry, FileId, Kind};
+use myr::ratatui::Frame;
 use myr::{
     Widget,
     focus::{Context, Kind as PaneKind, Mode, PaneId},
     keys::Binding,
     picker::{Item, Picker},
-    request::Resource,
+    request::{RequestId, Resource},
     scroll::ScrollState,
     table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
-    text::{TextSettings, TextView},
+    text::{SemanticLine, TextSettings, TextView},
     theme::Role,
     widget::{Event, Outcome, View},
 };
 use std::{
     convert::Infallible,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::Arc,
     time::{Instant, SystemTime},
 };
 
@@ -48,72 +49,84 @@ pub fn bytes(n: u64) -> String {
         format!("{v:.1} {unit}")
     }
 }
-fn age(time: Option<SystemTime>) -> String {
-    match time.and_then(|t| SystemTime::now().duration_since(t).ok()) {
-        Some(d) if d.as_secs() < 60 => "just now".into(),
-        Some(d) if d.as_secs() < 3600 => format!("{}m ago", d.as_secs() / 60),
-        Some(d) if d.as_secs() < 86400 => format!("{}h ago", d.as_secs() / 3600),
-        Some(d) => format!("{}d ago", d.as_secs() / 86400),
+fn age_bucket(time: Option<SystemTime>, now: SystemTime) -> Option<(u64, &'static str)> {
+    let seconds = now.duration_since(time?).ok()?.as_secs();
+    Some(match seconds {
+        0..3600 => (seconds / 60, "m"),
+        3600..86400 => (seconds / 3600, "h"),
+        _ => (seconds / 86400, "d"),
+    })
+}
+fn age(time: Option<SystemTime>, now: SystemTime) -> String {
+    match age_bucket(time, now) {
+        Some((0, _)) => "just now".into(),
+        Some((count, unit)) => format!("{count}{unit} ago"),
         None => "—".into(),
     }
 }
-pub fn file_table(entries: &[Entry]) -> Table<PathBuf> {
-    Table::new(
-        vec![
-            Column::text("Name", |e: &Entry| {
-                format!(
-                    "{}{}",
-                    e.name,
-                    if e.kind == Kind::Directory { "/" } else { "" }
-                )
-                .into()
-            })
+
+fn name_label(entry: &Entry) -> String {
+    let mut name = entry.name.clone();
+    if entry.kind == Kind::Directory {
+        name.push('/');
+    }
+    name
+}
+fn name_key(entry: &Entry) -> (bool, Option<String>, FileId) {
+    (
+        entry.kind != Kind::Directory,
+        entry
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_lowercase),
+        entry.path.clone(),
+    )
+}
+fn size_label(entry: &Entry) -> String {
+    if entry.kind == Kind::File {
+        bytes(entry.bytes)
+    } else {
+        "—".into()
+    }
+}
+fn file_columns<'a>(now: SystemTime) -> Vec<Column<'a, &'a Entry>> {
+    vec![
+        Column::text("Name", |e: &&Entry| name_label(e).into())
             .role_by(|e| match e.kind {
                 Kind::Directory => Role::Accent,
                 Kind::Link => Role::Accent2,
                 _ => Role::Text,
             })
-            .sort_by(|e| {
-                (
-                    e.kind != Kind::Directory,
-                    e.name.to_lowercase(),
-                    e.path.clone(),
-                )
-            })
+            .sort_by(|e| name_key(e))
             .default_sort(Direction::Ascending),
-            Column::content("Kind", |e: &Entry| e.kind.label().into())
-                .role(Role::Muted)
-                .sort_by(|e| e.kind)
-                .optional(),
-            Column::value("Size", |e: &Entry| {
-                if e.kind == Kind::File {
-                    bytes(e.bytes)
-                } else {
-                    "—".into()
-                }
-                .into()
-            })
-            .sort_by(|e| e.bytes),
-            Column::content("Modified", |e: &Entry| age(e.modified).into())
-                .role(Role::Muted)
-                .sort_by(|e| e.modified)
-                .optional(),
-        ],
-        entries
-            .iter()
-            .map(|e| (e.path.clone(), e.clone()))
-            .collect(),
+        Column::content("Kind", |e: &&Entry| e.kind.label().into())
+            .role(Role::Muted)
+            .sort_by(|e| e.kind)
+            .optional(),
+        Column::value("Size", |e: &&Entry| size_label(e).into()).sort_by(|e| e.bytes),
+        Column::content("Modified", move |e: &&Entry| age(e.modified, now).into())
+            .role(Role::Muted)
+            .sort_by(|e| e.modified)
+            .optional(),
+    ]
+}
+pub fn file_table(entries: &[Entry], now: SystemTime) -> Table<FileId> {
+    Table::new(
+        file_columns(now),
+        entries.iter().map(|e| (e.path.clone(), e)).collect(),
         None,
     )
     .unwrap()
 }
-pub fn items(entries: &[Entry]) -> Vec<Item<PathBuf>> {
+pub fn items(entries: &[Entry], show_hidden: bool) -> Vec<Item<FileId>> {
     entries
         .iter()
+        .filter(|e| show_hidden || !e.hidden)
         .map(|e| Item::new(e.path.clone(), &e.name, e.kind.label()))
         .collect()
 }
-pub fn table_widget(table: Table<PathBuf>, items: Vec<Item<PathBuf>>) -> TableWidget<PathBuf> {
+pub fn table_widget<Id: Ord + Clone>(table: Table<Id>, items: Vec<Item<Id>>) -> TableWidget<Id> {
     let mut widget =
         TableWidget::new(TableSession::new(table, Picker::new(items).unwrap()).unwrap());
     widget.configure(&TableOptions {
@@ -142,48 +155,136 @@ pub fn bookmarks(paths: &[PathBuf]) -> TableWidget<PathBuf> {
     )
     .with_empty_message("No bookmarks. Press B to bookmark the current directory.")
 }
+pub struct Listing {
+    pub entries: Vec<Entry>,
+    observed: SystemTime,
+}
+pub struct DirectoryUpdate {
+    listing: Arc<Listing>,
+    table: Option<Table<FileId>>,
+}
+impl DirectoryUpdate {
+    pub fn read(path: &Path, previous: Option<Arc<Listing>>) -> std::io::Result<Self> {
+        let entries = fs::list(path)?;
+        Ok(Self::prepare(entries, SystemTime::now(), previous))
+    }
+    fn prepare(entries: Vec<Entry>, observed: SystemTime, previous: Option<Arc<Listing>>) -> Self {
+        if let Some(listing) = previous
+            && entries == listing.entries
+            && entries.iter().all(|entry| {
+                age_bucket(entry.modified, listing.observed) == age_bucket(entry.modified, observed)
+            })
+        {
+            return Self {
+                listing,
+                table: None,
+            };
+        }
+        Self {
+            table: Some(file_table(&entries, observed)),
+            listing: Arc::new(Listing { entries, observed }),
+        }
+    }
+}
+
+pub type Preview = Vec<SemanticLine>;
+
+pub fn preview(path: &Path) -> std::io::Result<Preview> {
+    let text = fs::preview(path)?;
+    if path
+        .extension()
+        .is_some_and(|e| e == "json" || e == "json5")
+    {
+        Ok(myr::json5::semantic(&text))
+    } else {
+        Ok(plain_lines(&text))
+    }
+}
+
+fn plain_lines(text: &str) -> Vec<SemanticLine> {
+    text.lines()
+        .map(|line| SemanticLine::new(line.to_owned(), Role::Text))
+        .collect()
+}
+
 pub struct DirectoryView {
-    pub listing: Resource<Vec<Entry>>,
-    pub files: TableWidget<PathBuf>,
-    pub preview: Resource<String>,
-    pub previewed: Option<PathBuf>,
-    pub preview_scroll: ScrollState,
-    pub details_scroll: ScrollState,
+    pub listing: Resource<Arc<Listing>>,
+    pub files: TableWidget<FileId>,
+    pub preview: Resource<Preview>,
+    pub previewed: Option<FileId>,
+    preview_scroll: ScrollState,
+    details_scroll: ScrollState,
+    details: Option<Vec<SemanticLine>>,
     pub show_hidden: bool,
 }
 impl Default for DirectoryView {
     fn default() -> Self {
         Self {
             listing: Resource::default(),
-            files: table_widget(file_table(&[]), vec![])
+            files: table_widget(file_table(&[], SystemTime::now()), vec![])
                 .with_empty_message("No files match. Use H to toggle hidden files."),
             preview: Resource::default(),
             previewed: None,
             preview_scroll: ScrollState::default(),
             details_scroll: ScrollState::default(),
+            details: None,
             show_hidden: false,
         }
     }
 }
 impl DirectoryView {
     pub fn selected(&self) -> Option<&Entry> {
-        let path = self.files.session.picker.rows.current()?;
-        self.listing.value()?.iter().find(|e| &e.path == path)
+        self.entry(self.files.session.picker.rows.current()?)
     }
-    pub fn project(&mut self) {
-        let entries = self
-            .listing
-            .value()
-            .into_iter()
-            .flatten()
-            .filter(|e| self.show_hidden || !e.hidden)
-            .cloned()
-            .collect::<Vec<_>>();
+    pub fn entry(&self, path: &Path) -> Option<&Entry> {
+        let entries = &self.listing.value()?.entries;
+        let index = entries
+            .binary_search_by(|e| e.path.as_os_str().cmp(path.as_os_str()))
+            .ok()?;
+        entries.get(index)
+    }
+    pub fn complete(
+        &mut self,
+        request: RequestId,
+        result: Result<DirectoryUpdate, String>,
+    ) -> bool {
+        let update = match result {
+            Ok(update) => update,
+            Err(error) => return self.listing.complete(request, Err(error)),
+        };
+        if !self.listing.complete(request, Ok(update.listing)) {
+            return false;
+        }
+        if let Some(table) = update.table {
+            self.project(table);
+            self.details = None;
+        }
+        true
+    }
+    pub fn toggle_hidden(&mut self) {
+        self.show_hidden = !self.show_hidden;
+        if self.listing.value().is_some() {
+            // Reuse the full listing's cells and ranks. Only picker membership changes.
+            let table = std::mem::replace(
+                &mut self.files.session.table,
+                file_table(&[], SystemTime::now()),
+            );
+            self.project(table);
+        }
+    }
+    fn project(&mut self, table: Table<FileId>) {
+        let listing = self.listing.value().expect("Loaded directory");
         self.files
-            .replace_items(file_table(&entries), items(&entries))
-            .unwrap();
+            .replace_items(table, items(&listing.entries, self.show_hidden))
+            .expect("File paths are unique");
     }
-    pub fn details(&self) -> String {
+    pub fn reset_preview(&mut self) {
+        self.preview.take();
+        self.preview_scroll = ScrollState::default();
+        self.details_scroll = ScrollState::default();
+        self.details = None;
+    }
+    fn details(&self) -> String {
         let Some(e) = self.selected() else {
             return "Select a file to inspect its metadata.".into();
         };
@@ -192,7 +293,7 @@ impl DirectoryView {
             e.name,
             e.kind.label(),
             bytes(e.bytes),
-            age(e.modified),
+            age(e.modified, self.listing.value().unwrap().observed),
             if e.readonly { "yes" } else { "no" },
             fs::path_label(&e.path)
         );
@@ -227,43 +328,26 @@ impl Widget for FileText<'_> {
     type Settings = TextSettings;
     type Message = Infallible;
     fn render(&mut self, frame: &mut Frame, view: View) {
-        let state = &self.directory;
-        let text = if self.id == DETAILS {
-            std::borrow::Cow::Owned(state.details())
+        let state = &mut *self.directory;
+        let message;
+        let mut text = if self.id == DETAILS {
+            if state.details.is_none() {
+                state.details = Some(plain_lines(&state.details()));
+            }
+            TextView::semantic(state.details.as_deref().unwrap(), &mut state.details_scroll)
+        } else if let Some(lines) = state.preview.value() {
+            TextView::semantic(lines, &mut state.preview_scroll)
         } else {
-            std::borrow::Cow::Borrowed(
-                state
-                    .preview
-                    .error()
-                    .or_else(|| state.preview.value().map(String::as_str))
-                    .unwrap_or(if state.preview.loading() {
-                        "Reading preview…"
-                    } else {
-                        "Select a file to preview."
-                    }),
-            )
+            message = [if let Some(error) = state.preview.error() {
+                SemanticLine::new(error.to_owned(), Role::Negative)
+            } else if state.preview.loading() {
+                SemanticLine::new("Reading preview…", Role::Text)
+            } else {
+                SemanticLine::new("Select a file to preview.", Role::Text)
+            }];
+            TextView::semantic(&message, &mut state.preview_scroll)
         };
-        let json = self.id == PREVIEW
-            && state
-                .selected()
-                .and_then(|e| e.path.extension())
-                .is_some_and(|e| e == "json" || e == "json5");
-        let error = self.id == PREVIEW && state.preview.error().is_some();
-        let lines = if json && !error {
-            myr::json5::highlight(&text, view.theme)
-        } else {
-            text.lines()
-                .map(|line| {
-                    view.theme.line(
-                        line.to_owned(),
-                        if error { Role::Negative } else { Role::Text },
-                    )
-                })
-                .collect::<Vec<Line<'static>>>()
-        };
-        let settings = self.settings;
-        let mut text = TextView::new(&lines, self.scroll());
-        text.configure(&settings);
+        text.configure(&self.settings);
         text.render(frame, view);
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Infallible> {
@@ -283,3 +367,6 @@ impl Widget for FileText<'_> {
         self.settings = *settings;
     }
 }
+
+#[cfg(test)]
+mod measurements;

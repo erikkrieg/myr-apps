@@ -30,11 +30,10 @@ impl ScreenCatalog for Catalog {
         fs::path_label(&route.0)
     }
     fn resolve(&self, input: &str, current: &Directory) -> Result<Directory, String> {
-        let value = input.strip_prefix("directory ").unwrap_or(input).trim();
-        if value.is_empty() {
+        if input.is_empty() {
             return Err("Provide a directory path".into());
         }
-        let path = PathBuf::from(value);
+        let path = PathBuf::from(input);
         Ok(Directory(logical_path(&if path.is_absolute() {
             path
         } else {

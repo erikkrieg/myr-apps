@@ -32,23 +32,29 @@ use myr::{
     widget::Event as WidgetEvent,
 };
 use routes::{Catalog, Directory};
-use std::{error::Error, path::PathBuf, time::Instant};
+use std::{error::Error, path::PathBuf, sync::Arc, time::Instant};
 use views::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditorOwner {
+    File,
+    Configuration,
+}
 
 struct App {
     configuration: ConfigRuntime,
     screens: ScreenSession,
     host: PaneHost<()>,
     router: Router<Directory, DirectoryView>,
-    directory_worker: worker::Worker<Vec<fs::Entry>>,
-    preview_worker: worker::Worker<String>,
+    directory_worker: worker::Worker<DirectoryUpdate, Option<Arc<Listing>>>,
+    preview_worker: worker::Worker<Preview>,
     bookmarks: fs::Bookmarks,
     bookmark_table: TableWidget<PathBuf>,
     bookmark_path: Option<PathBuf>,
     utilities: UtilityPanes,
     terminal_size: Size,
-    file_editor: Option<myr::editor::Request>,
-    editing_file: bool,
+    pending_file: Option<fs::Entry>,
+    editor_owner: Option<EditorOwner>,
     error: Option<String>,
     quit: bool,
     demo_root: Option<PathBuf>,
@@ -91,15 +97,15 @@ impl App {
             screens,
             host: PaneHost::default(),
             router,
-            directory_worker: worker::Worker::new("directory-reader", fs::list)?,
-            preview_worker: worker::Worker::new("file-preview", fs::preview)?,
+            directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
+            preview_worker: worker::Worker::new("file-preview", |path, ()| views::preview(path))?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
             bookmarks,
             bookmark_path,
             utilities: UtilityPanes::new(HELP, COMMANDS, FILES, theme)?,
             terminal_size: Size::default(),
-            file_editor: None,
-            editing_file: false,
+            pending_file: None,
+            editor_owner: None,
             error,
             quit: false,
             demo_root: None,
@@ -213,11 +219,15 @@ impl App {
         let path = self.router.current().route().0.clone();
         let state = &mut self.router.current_mut().state;
         let request = state.listing.begin();
-        if let Err(error) = self.directory_worker.submit(worker::Job {
+        let job = worker::Job {
             visit,
             request,
             path,
-        }) {
+        };
+        if let Err(error) = self
+            .directory_worker
+            .submit(job, state.listing.value().cloned())
+        {
             state.listing.complete(request, Err(error));
         }
         state.previewed = None;
@@ -231,16 +241,15 @@ impl App {
             return;
         }
         state.previewed = selected.clone();
-        state.preview.take();
-        state.preview_scroll = Default::default();
-        state.details_scroll = Default::default();
+        state.reset_preview();
         if let Some(path) = selected {
             let request = state.preview.begin();
-            if let Err(error) = self.preview_worker.submit(worker::Job {
+            let job = worker::Job {
                 visit,
                 request,
-                path,
-            }) {
+                path: path.to_path_buf(),
+            };
+            if let Err(error) = self.preview_worker.submit(job, ()) {
                 state.preview.complete(request, Err(error));
             }
         }
@@ -277,13 +286,8 @@ impl App {
                 .router
                 .current()
                 .state
-                .listing
-                .value()
-                .is_some_and(|entries| {
-                    entries
-                        .iter()
-                        .any(|e| e.path == path && e.kind == fs::Kind::Directory)
-                })
+                .entry(&path)
+                .is_some_and(|entry| entry.kind == fs::Kind::Directory)
         {
             self.navigate(Directory(path));
         } else {
@@ -291,6 +295,10 @@ impl App {
         }
     }
     fn edit_file(&mut self) {
+        if self.pending_file.is_some() || self.editor_owner == Some(EditorOwner::File) {
+            self.error = Some("A file edit is already pending or open".into());
+            return;
+        }
         let Some(entry) = self.router.current().state.selected() else {
             return;
         };
@@ -298,14 +306,37 @@ impl App {
             self.error = Some("Select a regular file to open in $EDITOR".into());
             return;
         }
-        let result = myr::editor::environment()
-            .and_then(|editor| myr::editor::command(&editor, &entry.path));
-        match result {
+        self.pending_file = Some(entry.clone());
+    }
+    fn next_editor_request(
+        &mut self,
+        editor: impl FnOnce() -> std::io::Result<String>,
+    ) -> Option<myr::editor::Request> {
+        if self.editor_owner.is_some() {
+            return None;
+        }
+        if let Some(request) = self.configuration.take_editor_request() {
+            self.editor_owner = Some(EditorOwner::Configuration);
+            return Some(request);
+        }
+        let entry = self.pending_file.take()?;
+        if let Err(error) = entry.verify_edit_target() {
+            self.error = Some(format!(
+                "Cannot edit {}: {error}. Refresh with r.",
+                entry.name
+            ));
+            return None;
+        }
+        let command = editor().and_then(|value| myr::editor::command(&value, &entry.path));
+        match command {
             Ok(command) => {
-                self.file_editor = Some(myr::editor::Request::from_environment(command));
-                self.editing_file = true;
+                self.editor_owner = Some(EditorOwner::File);
+                Some(myr::editor::Request::from_environment(command))
             }
-            Err(e) => self.error = Some(e.to_string()),
+            Err(error) => {
+                self.error = Some(error.to_string());
+                None
+            }
         }
     }
     fn toggle_bookmark(&mut self) {
@@ -358,9 +389,7 @@ impl App {
             Action::Forward => self.change_visit(ScreenNavigation::Forward),
             Action::Custom("refresh") => self.refresh(),
             Action::Custom("hidden") => {
-                let state = &mut self.router.current_mut().state;
-                state.show_hidden = !state.show_hidden;
-                state.project();
+                self.router.current_mut().state.toggle_hidden();
                 self.sync_preview();
             }
             Action::Custom("bookmark") => self.toggle_bookmark(),
@@ -561,7 +590,10 @@ impl Application for App {
             self.theme().line(error.clone(), Role::Negative)
         } else {
             let state = &self.router.current().state;
-            let entries = state.listing.value().map_or(0, Vec::len);
+            let entries = state
+                .listing
+                .value()
+                .map_or(0, |listing| listing.entries.len());
             let flags = format!(
                 " · {entries} entries · dotfiles {} · ? help",
                 if state.show_hidden { "shown" } else { "hidden" }
@@ -586,12 +618,8 @@ impl Application for App {
         let mut changed = false;
         while let Ok(reply) = self.directory_worker.replies.try_recv() {
             if let Some(visit) = self.router.screen_mut(reply.job.visit)
-                && visit
-                    .state
-                    .listing
-                    .complete(reply.job.request, reply.result)
+                && visit.state.complete(reply.job.request, reply.result)
             {
-                visit.state.project();
                 changed = true;
             }
         }
@@ -623,25 +651,26 @@ impl Application for App {
         true
     }
     fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
-        self.file_editor
-            .take()
-            .or_else(|| self.configuration.take_editor_request())
+        self.next_editor_request(myr::editor::environment)
     }
     fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
-        if self.editing_file {
-            self.editing_file = false;
-            self.error = match result {
-                Ok(status) if status.success() => None,
-                Ok(status) => Some(format!("Editor exited with {status}")),
-                Err(e) => Some(e.to_string()),
-            };
-            self.refresh();
-        } else {
-            self.error = self
-                .configuration
-                .editor_finished(result)
-                .err()
-                .map(|e| e.to_string());
+        match self.editor_owner.take() {
+            Some(EditorOwner::File) => {
+                self.error = match result {
+                    Ok(status) if status.success() => None,
+                    Ok(status) => Some(format!("Editor exited with {status}")),
+                    Err(e) => Some(e.to_string()),
+                };
+                self.refresh();
+            }
+            Some(EditorOwner::Configuration) => {
+                self.error = self
+                    .configuration
+                    .editor_finished(result)
+                    .err()
+                    .map(|e| e.to_string());
+            }
+            None => (),
         }
     }
     fn editor_notice(&mut self, message: &str) {

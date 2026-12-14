@@ -35,6 +35,13 @@ explicitly opens a regular file in `$EDITOR` (or `$VISUAL` if `EDITOR` is unset)
 your editor can save changes. Myr uses its terminal/multiplexer handoff and refreshes
 the listing and preview when the editor exits.
 
+One file edit can wait for a configuration editor. Files checks the queued path
+against the listing just before handing it to Myr. If the file disappeared, changed
+identity, or became a link or directory, press `r` and select it again. On Unix the
+check uses the device, inode and change time. Elsewhere it uses creation time,
+modification time and size. The editor opens the path itself, so a later replacement
+can still affect what it opens.
+
 ## Controls
 
 | Key or command | Action |
@@ -62,6 +69,11 @@ Click to focus a pane. The preview follows the selected row. On a narrow termina
 `v`, `d`, `b`, or `:panes` opens content that does not fit as a floating pane.
 Escape closes it after finishing any active filter or sort interaction.
 
+Use `:cd directory notes` to open the literal name `directory notes`. For a name
+that starts with a space, use a relative path such as `:cd ./ notes`. For names
+that cannot be typed as UTF-8, select the row and press Enter. Display labels can
+coincide. Selection, directory history and bookmarks retain the native paths.
+
 Bookmarks are saved in `~/.config/myr-files/bookmarks.json`; `$XDG_CONFIG_HOME`
 replaces `~/.config`. Demo bookmarks last only for that run. `--no-config` disables
 saved configuration and bookmarks. You can provide separate paths explicitly:
@@ -69,6 +81,9 @@ saved configuration and bookmarks. You can provide separate paths explicitly:
 ```sh
 cargo run --locked -p myr-files -- . --config /tmp/files.myr --bookmarks /tmp/bookmarks.json
 ```
+
+UTF-8 bookmarks remain JSON strings. Other names use a platform-tagged native
+value that requires a compatible reader on the same platform.
 
 ## Configure
 

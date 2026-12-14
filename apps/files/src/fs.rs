@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
     time::SystemTime,
 };
 
@@ -24,9 +26,58 @@ impl Kind {
         }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileIdentity {
+    #[cfg(unix)]
+    device_inode: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
+    #[cfg(not(unix))]
+    created: Option<SystemTime>,
+}
+impl FileIdentity {
+    fn from_metadata(meta: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            #[cfg(unix)]
+            device_inode: (meta.dev(), meta.ino()),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            #[cfg(not(unix))]
+            created: meta.created().ok(),
+        }
+    }
+}
+
+// Entries share one directory. Native bytes distinguish its names without
+// repeatedly parsing the shared directory into path components during sorting.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FileId(Arc<OsStr>);
+
+impl From<PathBuf> for FileId {
+    fn from(path: PathBuf) -> Self {
+        Self(path.into_os_string().into())
+    }
+}
+
+impl AsRef<Path> for FileId {
+    fn as_ref(&self) -> &Path {
+        Path::new(self.0.as_ref())
+    }
+}
+
+impl std::ops::Deref for FileId {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_ref()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    pub path: PathBuf,
+    pub path: FileId,
     pub name: String,
     pub kind: Kind,
     pub bytes: u64,
@@ -34,25 +85,41 @@ pub struct Entry {
     pub readonly: bool,
     pub hidden: bool,
     pub link: Option<PathBuf>,
+    identity: FileIdentity,
+}
+impl Entry {
+    pub fn verify_edit_target(&self) -> io::Result<()> {
+        let meta = fs::symlink_metadata(&self.path)?;
+        if !meta.is_file() || self.identity != FileIdentity::from_metadata(&meta) {
+            return Err(io::Error::other("File changed since listing"));
+        }
+        #[cfg(not(unix))]
+        if self.identity.created.is_none()
+            || self.modified != meta.modified().ok()
+            || self.bytes != meta.len()
+        {
+            return Err(io::Error::other("Cannot verify the listed file"));
+        }
+        Ok(())
+    }
 }
 pub fn display(value: impl AsRef<str>) -> String {
-    value
-        .as_ref()
-        .chars()
-        .flat_map(|c| {
-            if c.is_control() {
-                c.escape_default().to_string().chars().collect::<Vec<_>>()
-            } else {
-                vec![c]
-            }
-        })
-        .collect()
+    let value = value.as_ref();
+    let mut text = String::with_capacity(value.len());
+    for c in value.chars() {
+        if c.is_control() {
+            text.extend(c.escape_default());
+        } else {
+            text.push(c);
+        }
+    }
+    text
 }
 pub fn path_label(path: &Path) -> String {
     display(path.to_string_lossy())
 }
 pub fn list(path: &Path) -> io::Result<Vec<Entry>> {
-    fs::read_dir(path)?
+    let mut entries = fs::read_dir(path)?
         .map(|item| {
             let item = item?;
             let path = item.path();
@@ -70,19 +137,22 @@ pub fn list(path: &Path) -> io::Result<Vec<Entry>> {
             Ok(Entry {
                 name: display(name.to_string_lossy()),
                 hidden: name.as_encoded_bytes().starts_with(b"."),
-                path: path.clone(),
+                identity: FileIdentity::from_metadata(&meta),
                 kind,
                 bytes: meta.len(),
                 modified: meta.modified().ok(),
                 readonly: meta.permissions().readonly(),
                 link: if kind == Kind::Link {
-                    fs::read_link(path).ok()
+                    fs::read_link(&path).ok()
                 } else {
                     None
                 },
+                path: path.into(),
             })
         })
-        .collect()
+        .collect::<io::Result<Vec<_>>>()?;
+    entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    Ok(entries)
 }
 pub fn preview(path: &Path) -> io::Result<String> {
     let meta = fs::symlink_metadata(path)?;
@@ -140,7 +210,42 @@ pub fn preview(path: &Path) -> io::Result<String> {
 }
 #[derive(Default, Serialize, Deserialize)]
 pub struct Bookmarks {
+    #[serde(with = "bookmark_paths")]
     pub paths: Vec<PathBuf>,
+}
+mod bookmark_paths {
+    use serde::{Deserialize, Deserializer, Serializer, ser::SerializeSeq};
+    use std::{ffi::OsString, path::PathBuf};
+
+    // Keep the existing JSON strings where possible. Serde tags other names by platform.
+    pub fn serialize<S: Serializer>(paths: &[PathBuf], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(paths.len()))?;
+        for path in paths {
+            match path.to_str() {
+                Some(text) => seq.serialize_element(text)?,
+                None => seq.serialize_element(path.as_os_str())?,
+            }
+        }
+        seq.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<PathBuf>, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Text(PathBuf),
+            Native(OsString),
+        }
+        Ok(Vec::<Saved>::deserialize(deserializer)?
+            .into_iter()
+            .map(|path| match path {
+                Saved::Text(path) => path,
+                Saved::Native(name) => name.into(),
+            })
+            .collect())
+    }
 }
 impl Bookmarks {
     pub fn read(path: &Path) -> io::Result<Self> {
