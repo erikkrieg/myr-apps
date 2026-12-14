@@ -71,25 +71,40 @@ impl Visit {
             body: Body::Reader(reader),
         }
     }
+    pub fn prepare_settings(
+        &self,
+        screen: &myr::layout::ResolvedScreen,
+    ) -> Result<impl FnOnce(&mut Self) + use<>, myr::layout::Error> {
+        enum BodySettings {
+            Library(TableOptions),
+            Reader(crate::reader::Settings),
+        }
+        let body = match &self.body {
+            Body::Library(table) => {
+                BodySettings::Library(*screen.prepare_widget(DOCUMENTS, table.as_ref())?)
+            }
+            Body::Reader(reader) => BodySettings::Reader(*screen.prepare_widget(PAGE, reader)?),
+        };
+        let contents = *screen.prepare_widget(CONTENTS, &self.contents)?;
+        Ok(move |visit: &mut Self| {
+            match (&mut visit.body, body) {
+                (Body::Library(table), BodySettings::Library(settings)) => {
+                    table.configure(&settings)
+                }
+                (Body::Reader(reader), BodySettings::Reader(settings)) => {
+                    reader.configure(&settings)
+                }
+                _ => unreachable!("Settings belong to the same retained visit"),
+            }
+            visit.contents.configure(&contents);
+        })
+    }
     pub fn configure(
         &mut self,
         screen: &myr::layout::ResolvedScreen,
     ) -> Result<(), myr::layout::Error> {
-        match &mut self.body {
-            Body::Library(table) => {
-                if let Some(settings) = screen.pane(DOCUMENTS) {
-                    settings.widget.configure(table.as_mut())?;
-                }
-            }
-            Body::Reader(reader) => {
-                if let Some(settings) = screen.pane(PAGE) {
-                    settings.widget.configure(reader)?;
-                }
-            }
-        }
-        if let Some(settings) = screen.pane(CONTENTS) {
-            settings.widget.configure(&mut self.contents)?;
-        }
+        let apply = self.prepare_settings(screen)?;
+        apply(self);
         Ok(())
     }
     pub fn page(&self) -> Option<&Reader> {

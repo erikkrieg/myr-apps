@@ -337,15 +337,23 @@ impl App {
                 return Err(format!("Missing {name} screen"));
             }
         }
+        let prepared = self
+            .router
+            .history()
+            .map(|visit| {
+                let screen = candidate
+                    .screen(visit.screen.route().screen_id().0)
+                    .expect("Registered screen");
+                visit.screen.state.prepare_settings(screen)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
         let has_config = self.configuration.path().is_some();
         self.screens.refresh(&self.router, &candidate, |route, _| {
             config::screen_setup(route, has_config)
         })?;
-        for visit in self.router.screens_mut() {
-            let screen = candidate
-                .screen(visit.route().screen_id().0)
-                .expect("Registered screen");
-            visit.state.configure(screen).map_err(|e| e.to_string())?;
+        for (visit, apply) in self.router.screens_mut().zip(prepared) {
+            apply(&mut visit.state);
         }
         self.configuration.publish(candidate);
         Ok(())

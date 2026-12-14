@@ -137,6 +137,50 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
     assert_eq!(app.active(), FILES);
 }
 #[test]
+fn invalid_bookmark_settings_leave_all_directory_visits_untouched() {
+    let demo = fs::demo().unwrap();
+    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    app.router
+        .goto(Directory(demo.path().join("notes")), &Catalog)
+        .unwrap();
+    assert!(app.router.back());
+    let current = app.router.current_id();
+    let focus = app.screens.focus.context();
+    let theme = app.configuration.session().theme();
+    let bookmarks = app.bookmark_table.options();
+    for (visit, query) in app.router.screens_mut().zip(["first", "second"]) {
+        visit.state.files.session.picker.query.set(query);
+    }
+
+    let mut definition = config::definition().unwrap();
+    let mut panes: Vec<_> = definition.panes.iter().cloned().collect();
+    let pane = panes.iter_mut().find(|p| p.id == BOOKMARKS).unwrap();
+    pane.widget = layout::WidgetSettings::open(layout::Options::default());
+    definition.panes = layout::PaneCatalog::new(panes).unwrap();
+    let changes = layout::parse(
+        "candidate.myr",
+        "app {theme:'paper'} pane files {filtering:false, sorting:false}
+         screen browser {title:'Changed'} [preview]",
+    )
+    .unwrap();
+    let candidate = definition.resolve(&changes.overrides).unwrap();
+    let error = app.apply_config(candidate).unwrap_err();
+    assert!(error.contains("different Rust type"), "{error}");
+    assert_eq!(app.router.current_id(), current);
+    assert!(app.router.can_go_forward());
+    assert_eq!(app.screens.focus.context(), focus);
+    assert_ne!(app.screens.screen.title().value, "Changed");
+    assert_eq!(app.configuration.session().theme(), theme);
+    assert_eq!(app.configuration.configuration().theme(theme.color), theme);
+    assert_eq!(app.bookmark_table.options(), bookmarks);
+    for (visit, query) in app.router.history().zip(["first", "second"]) {
+        let files = &visit.screen.state.files;
+        assert!(files.options().filtering && files.options().sorting);
+        assert_eq!(files.session.picker.query.value(), query);
+    }
+}
+
+#[test]
 fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_controls() {
     let demo = fs::demo().unwrap();
     let saved = tempfile::tempdir().unwrap();

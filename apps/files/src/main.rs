@@ -171,24 +171,40 @@ impl App {
         );
         self.screens.input.reset();
     }
-    fn configure_widgets(&mut self) -> Result<(), layout::Error> {
-        for visit in self.router.screens_mut() {
-            if let Some(settings) = self.screens.screen.pane(FILES) {
-                settings.widget.configure(&mut visit.state.files)?;
+    fn prepare_widgets(
+        &self,
+        screen: &layout::ResolvedScreen,
+    ) -> Result<impl FnOnce(&mut Self) + use<>, layout::Error> {
+        use myr::Widget;
+
+        let files = *screen.prepare_widget(FILES, &self.router.current().state.files)?;
+        for visit in self.router.history().filter(|visit| !visit.is_current) {
+            screen.prepare_widget(FILES, &visit.screen.state.files)?;
+        }
+        let bookmarks = *screen.prepare_widget(BOOKMARKS, &self.bookmark_table)?;
+        Ok(move |app: &mut Self| {
+            for visit in app.router.screens_mut() {
+                visit.state.files.configure(&files);
             }
-        }
-        if let Some(settings) = self.screens.screen.pane(BOOKMARKS) {
-            settings.widget.configure(&mut self.bookmark_table)?;
-        }
+            app.bookmark_table.configure(&bookmarks);
+        })
+    }
+    fn configure_widgets(&mut self) -> Result<(), layout::Error> {
+        let apply = self.prepare_widgets(&self.screens.screen)?;
+        apply(self);
         Ok(())
     }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
+        let screen = configuration
+            .screen("browser")
+            .ok_or("Missing browser screen")?;
+        let apply = self.prepare_widgets(screen).map_err(|e| e.to_string())?;
         let has_config = self.configuration.path().is_some();
         self.screens
             .refresh(&self.router, &configuration, |_, screen| {
                 config::screen_setup(screen, has_config)
             })?;
-        self.configure_widgets().map_err(|e| e.to_string())?;
+        apply(self);
         self.configuration.publish(configuration);
         Ok(())
     }

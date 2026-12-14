@@ -69,6 +69,103 @@ fn page_turns_are_screen_actions_and_never_create_history() {
 }
 
 #[test]
+fn invalid_second_visit_preserves_library_input_focus_and_publication() {
+    use myr::{
+        keys::{Binding, Key, Keymap},
+        layout::{Options, PaneCatalog, WidgetSettings, parse},
+    };
+    let mut app = App::new(Library::demo(), None, None).unwrap();
+    let library = app.router.current_id();
+    let book = Location::Document(Source::Demo("welcome.md".into()), String::new());
+    app.router.goto(book, &app.library).unwrap();
+    assert!(app.router.back());
+    let theme = app.theme();
+    let prefix = Action::Custom("libraryShortcut");
+    app.screens.input.set_keymap(
+        Keymap::new(vec![Binding::new(
+            vec![Key::char('z'), Key::char('z')],
+            prefix,
+            "Library shortcut",
+        )])
+        .unwrap(),
+    );
+    let Body::Library(table) = &mut app.router.current_mut().state.body else {
+        panic!("Expected library")
+    };
+    table.session.picker.query.set("welcome");
+    table.session.picker.refresh();
+    let options = table.options();
+    let selected = table.session.picker.rows.current().cloned();
+    app.screens
+        .input
+        .event(
+            &mut app.host,
+            &mut app.screens.focus,
+            table.as_mut(),
+            WidgetEvent::Key(KeyCode::Char('z').into()),
+            Instant::now(),
+        )
+        .unwrap();
+    let focus = app.screens.focus.context();
+    assert_eq!(app.screens.input.pending_label(), "z");
+
+    let mut definition = config::definition().unwrap();
+    let mut panes: Vec<_> = definition.panes.iter().cloned().collect();
+    let page = panes.iter_mut().find(|pane| pane.id == PAGE).unwrap();
+    page.widget = WidgetSettings::open(Options::default());
+    definition.panes = PaneCatalog::new(panes).unwrap();
+    let changes = parse(
+        "candidate.myr",
+        "app {theme:'paper', navigationKeys:'hl'}
+         pane documents {filtering:false, sorting:false}
+         screen library {title:'Changed'} [contents]",
+    )
+    .unwrap();
+    let candidate = definition.resolve(&changes.overrides).unwrap();
+    let error = app.apply_config(candidate).unwrap_err();
+    assert!(error.contains("different Rust type"), "{error}");
+    assert_eq!(app.router.current_id(), library);
+    assert!(app.router.can_go_forward());
+    assert_eq!(app.screens.focus.context(), focus);
+    assert_ne!(app.screens.screen.title().value, "Changed");
+    assert_eq!(app.theme(), theme);
+    assert_eq!(app.configuration.configuration().theme(theme.color), theme);
+    assert_eq!(app.screens.input.pending_label(), "z");
+    assert!(
+        app.screens
+            .input
+            .active(focus, vec![])
+            .unwrap()
+            .bindings()
+            .any(|binding| binding.action == prefix)
+    );
+    let Body::Library(table) = &app.router.current().state.body else {
+        panic!("Expected library")
+    };
+    assert_eq!(table.options(), options);
+    assert_eq!(table.session.picker.query.value(), "welcome");
+    assert_eq!(table.session.picker.rows.current(), selected.as_ref());
+
+    let valid = config::definition()
+        .unwrap()
+        .resolve(&changes.overrides)
+        .unwrap();
+    app.apply_config(valid).unwrap();
+    assert_eq!(app.router.current_id(), library);
+    assert!(app.router.can_go_forward());
+    assert_eq!(app.screens.screen.title().value, "Changed");
+    assert_eq!(
+        app.theme().palette(),
+        myr::theme::BuiltinTheme::Paper.palette()
+    );
+    let Body::Library(table) = &app.router.current().state.body else {
+        panic!("Expected library")
+    };
+    assert!(!table.options().filtering);
+    assert!(!table.options().sorting);
+}
+
+#[test]
 fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
     use myr::{
         layout,
