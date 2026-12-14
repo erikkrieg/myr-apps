@@ -183,6 +183,14 @@ impl Widget for CanvasWidget<'_> {
                         } else {
                             offset.saturating_sub(3)
                         };
+                        let cols = usize::from(self.state.area.width / 2);
+                        let rows = usize::from(self.state.area.height);
+                        if cols > 0 && rows > 0 {
+                            let (x, y) = self.state.cursor;
+                            let (left, top) = (self.state.left, self.state.top);
+                            self.state.cursor =
+                                (x.clamp(left, left + cols - 1), y.clamp(top, top + rows - 1));
+                        }
                         self.state.follow = false;
                         Outcome::Handled
                     }
@@ -198,6 +206,10 @@ impl Widget for CanvasWidget<'_> {
                     "undo" => return Outcome::Message(Message::Undo),
                     "redo" => return Outcome::Message(Message::Redo),
                     "dab" => {
+                        if self.state.area.is_empty() {
+                            return Outcome::Handled;
+                        }
+                        self.state.follow = true;
                         return Outcome::Message(Message::Stroke(
                             self.state.cursor,
                             self.state.cursor,

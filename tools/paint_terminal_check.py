@@ -1,6 +1,7 @@
 """Exercise Paint through a real PTY with a disposable configuration and drawing."""
 from pathlib import Path
 import tempfile
+import time
 from terminal_gate import arguments
 from terminal_check import Session as TerminalSession, capture
 
@@ -20,6 +21,17 @@ class Session(TerminalSession):
             super().close()
         finally:
             self.documents.cleanup()
+
+    def preview_latency_ms(self, keys, label):
+        # send() always reads for 150 ms, which would mask faster previews.
+        self._write(keys[:-1])
+        start = time.monotonic()
+        self._write(keys[-1])
+        while time.monotonic() - start < 10 and self.process.poll() is None:
+            self.read(0.01)
+            if label in self.text():
+                return (time.monotonic() - start) * 1000
+        raise AssertionError(f'Missing final preview {label!r}')
 
 
 def mouse(ui, code, x, y, release=False):
@@ -124,6 +136,102 @@ def check(binary, output):
     finally:
         close(demo)
     print('PASS: captured strokes, outside release, undo/redo, keyboard painting, tools/colors, interruption, help, themes, live config, narrow viewports and terminal restoration')
+
+
+def viewport_check(binary, output):
+    for tool in ('Pencil', 'Eraser'):
+        with tempfile.TemporaryDirectory(prefix='myr-paint-viewport-') as folder:
+            viewport_strokes(binary, output, Path(folder) / 'grid.myrpaint', tool)
+    print('PASS: focused wheel and Shift-wheel dabs, resize during capture, exact saves, PNG and single-step undo')
+
+
+def viewport_strokes(binary, output, path, tool):
+    import json
+    from PIL import Image
+
+    ink = [17, 34, 51]
+    row_start = 3 * 32
+    original = [None] * (32 * 48)
+    if tool == 'Eraser':
+        for index in (0, row_start, row_start + 3, -1):
+            original[index] = [9, 8, 7]
+    document = dict(version=1, width=32, height=48, pixels=original, custom_colors=[ink])
+    path.write_text(json.dumps(document))
+    first_dab = original.copy()
+    first_dab[row_start] = ink if tool == 'Pencil' else None
+    two_dabs = first_dab.copy()
+    two_dabs[row_start + 3] = first_dab[row_start]
+    marker, hint = ('[]', 'Space paint') if tool == 'Pencil' else ('{}', 'Space erase')
+    ui = Session(width=80, height=20, binary=binary, args=('--no-config', str(path)))
+
+    def focused(column, pixels):
+        ui.wait_for(f'col {column} · row 4 · view {column},4')
+        assert f'32 × 48 · {tool} · #112233 · Square 1' in ui.text()
+        assert ui.screen.display[y][x:x+2] == marker
+        rgb = pixels[row_start + column - 1]
+        background = bytes(rgb).hex() if rgb else ('d7dee7' if column == 1 else 'ebeff4')
+        assert all(ui.screen.buffer[y][i].bg == background for i in (x, x+1))
+
+    def save(column, pixels, undo, redo):
+        count = len(pixels) - pixels.count(None)
+        ui.wait_for(f'{count} painted · undo {undo} · redo {redo}')
+        assert 'grid.myrpaint *' in ui.screen.display[0]
+        ui.send(':w\r')
+        ui.wait_for('Saved ')
+        assert '*' not in ui.screen.display[0]
+        assert json.loads(path.read_text()) == dict(document, pixels=pixels)
+        focused(column, pixels)
+
+    try:
+        ui.wait_for('col 1 · row 1 · view 1,1')
+        x, y = cursor(ui)
+        ui.send('aG')
+        ui.wait_for('Pencil · #112233')
+        ui.send('\x1b')
+        if tool == 'Eraser':
+            ui.send('e')
+        mouse(ui, 65, x, y)
+        focused(1, original)
+        assert hint in ui.screen.display[-1]
+        ui.send(' ')
+        save(1, first_dab, 1, 0)
+        ui.send('u')
+        save(1, original, 0, 1)
+        before = path.read_bytes()
+
+        # Resize finishes the captured stroke. A late release must not extend it.
+        mouse(ui, 0, x, y)
+        ui.resize(48, 18)
+        ui.wait_for('undo 1 · redo 0')
+        x = ui.screen.display[y].index(marker)
+        focused(1, first_dab)
+        mouse(ui, 0, x+4, y, release=True)
+        mouse(ui, 69, x, y)  # Shift + wheel down
+        focused(4, first_dab)
+        assert hint in ui.screen.display[-1]
+        ui.send('\r')
+        ui.wait_for('undo 2 · redo 0')
+        focused(4, two_dabs)
+        if output:
+            capture(ui.screen, output / f'myr-paint-viewport-{tool.lower()}.png')
+        ui.send(':export\r')
+        ui.wait_for('file path')
+        ui.send('s')
+        ui.wait_for('Exported ')
+        focused(4, two_dabs)
+        assert path.read_bytes() == before
+        with Image.open(path.with_suffix('.png')) as png:
+            assert png.size == (32, 48) and png.mode == 'RGBA'
+            assert png.tobytes() == b''.join(bytes([*p, 255]) if p else bytes(4) for p in two_dabs)
+        save(4, two_dabs, 2, 0)
+        ui.send('u')
+        save(4, first_dab, 1, 1)
+        ui.send('u')
+        save(4, original, 0, 2)
+        ui.send('q')
+        ui.process.wait(timeout=4)
+    finally:
+        close(ui)
 
 
 def expanded_check(binary, output):
@@ -266,8 +374,9 @@ def persistence_check(binary, output):
 
 def browser_check(binary, output):
     import json
-    with tempfile.TemporaryDirectory(prefix='myr-paint-browser-') as folder:
-        folder = Path(folder)
+    with tempfile.TemporaryDirectory(prefix='myr-paint-browser-') as root:
+        folder = Path(root) / 'Summer illustration workshop and sketch practice' / 'Sketchbook'
+        folder.mkdir(parents=True)
         first = folder / 'current.myrpaint'
         first.write_text(json.dumps(dict(version=1, width=4, height=3, pixels=[None]*12)))
         landscape = folder / 'mountains.myrpaint'
@@ -287,6 +396,7 @@ def browser_check(binary, output):
             ui.send('Lo')
             ui.wait_for('mountains.myrpaint')
             assert 'ignored.png' not in ui.text()
+            assert '…/Sketchbook' in ui.text()
             row = next(y for y, line in enumerate(ui.screen.display) if 'mountains.myrpaint' in line and y > 6)
             column = ui.screen.display[row].index('mountains.myrpaint')
             mouse(ui, 35, column, row)
@@ -294,10 +404,13 @@ def browser_check(binary, output):
             assert '1 painted · undo 1' in ui.screen.display[1]
             assert 'current.myrpaint *' in ui.screen.display[0]
             assert ' preview ' not in ui.text()
+            selected = ui.screen.buffer[row][column]
+            assert selected.bg != ui.screen.buffer[row - 1][column].bg or selected.reverse, ui.text()
             if output:
                 capture(ui.screen, output / 'myr-paint-open-wide.png')
             ui.resize(48, 30)
             ui.wait_for('48 × 24 · 1152 painted')
+            assert ui.screen.display[-1].rstrip() == 'NORMAL · Enter open · Esc back · i path'
             if output:
                 capture(ui.screen, output / 'myr-paint-open-narrow.png')
             ui.send('/broken\r')
@@ -318,6 +431,64 @@ def browser_check(binary, output):
         finally:
             close(ui)
     print('PASS: saved-folder listing, main-canvas hover preview, name filtering, narrow layout, corrupt files and guarded open')
+
+
+def preview_check(binary, output):
+    import json
+    with tempfile.TemporaryDirectory(prefix='myr-paint-preview-') as folder:
+        folder = Path(folder)
+        current = folder / 'art.myrpaint'
+        original = json.dumps(dict(version=1, width=4, height=3, pixels=[None] * 12))
+        current.write_text(original)
+        large = json.dumps(dict(version=1, width=512, height=512, pixels=[[51, 68, 85]] * (512 * 512)))
+        (folder / 'big.myrpaint').write_text(large)
+        (folder / 'corrupt.myrpaint').write_text(large + '!')
+        latest = folder / 'dots.myrpaint'
+        pixels = [None] * (512 * 512)
+        pixels[0], pixels[-1] = [17, 34, 51], [119, 136, 153]
+        dots = dict(version=1, width=512, height=512, pixels=pixels, custom_colors=[])
+        latest.write_text(json.dumps(dots))
+        ui = Session(width=120, height=32, binary=binary, args=('--no-config', str(current)))
+        try:
+            ui.send('Leo')
+            ui.wait_for('art.myrpaint · 4 × 3 · 0 painted')
+            invalid_ms = ui.preview_latency_ms('jk' * 8 + 'jj', 'Cannot preview:')
+            ui.send('\r')
+            ui.wait_for('Cannot open ')
+            assert 'art.myrpaint *' in ui.screen.display[0]
+            assert 'Eraser · Coral · 1 painted · undo 1' in ui.screen.display[1]
+
+            # Cancel a pending open in the same burst, then use the original undo history.
+            ui.send('j\r\x1b')
+            ui.wait_for('Space erase')
+            assert 'col 2 · row 1 · view 1,1' in ui.text() and '{}' in ui.text()
+            ui.send('u')
+            ui.wait_for('0 painted · undo 0 · redo 1')
+            assert '*' not in ui.screen.display[0]
+            ui.send('o')
+            ui.wait_for('art.myrpaint · 4 × 3 · 0 painted')
+            valid_ms = ui.preview_latency_ms('j' + 'jk' * 8 + 'jj', 'dots.myrpaint · 512 × 512 · 2 painted')
+            ui.wait_for('Enter open')
+            assert 'Cannot preview:' not in ui.text()
+            colors = {cell.bg for row in ui.screen.buffer.values() for cell in row.values()}
+            assert {'112233', '778899'} <= colors and '334455' not in colors
+            if output:
+                capture(ui.screen, output / 'myr-paint-latest-preview.png')
+            ui.send('\r')
+            ui.wait_for('Pencil · Coral · 2 painted · undo 0 · redo 0')
+            assert 'dots.myrpaint' in ui.screen.display[0]
+            ui.send(':saveAs\r')
+            ui.wait_for('file path')
+            ui.send('i\x15copy\rs')
+            ui.wait_for('Saved ')
+            assert json.loads((folder / 'copy.myrpaint').read_text()) == dots
+            assert current.read_text() == original
+            ui.send('q')
+            ui.process.wait(timeout=4)
+        finally:
+            close(ui)
+    print(f'PASS: rapid previews, failed and cancelled opens, latest drawing saved '
+          f'(last key to preview: invalid {invalid_ms:.1f} ms, valid {valid_ms:.1f} ms)')
 
 
 def new_file_check(binary, output):
@@ -443,10 +614,11 @@ def form_editor_check(binary, output):
 
 
 if __name__ == '__main__':
-    args = arguments('myr-paint')
-    check(args.binaries['myr-paint'], args.capture)
-    expanded_check(args.binaries['myr-paint'], args.capture)
-    persistence_check(args.binaries['myr-paint'], args.capture)
-    browser_check(args.binaries['myr-paint'], args.capture)
-    new_file_check(args.binaries['myr-paint'], args.capture)
-    form_editor_check(args.binaries['myr-paint'], args.capture)
+    checks = {
+        'core': check, 'expanded': expanded_check, 'persistence': persistence_check,
+        'browser': browser_check, 'new-file': new_file_check, 'form-editor': form_editor_check,
+        'viewport': viewport_check, 'preview': preview_check,
+    }
+    args = arguments('myr-paint', checks=checks)
+    for name in args.only or checks:
+        checks[name](args.binaries['myr-paint'], args.capture)

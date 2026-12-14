@@ -2,6 +2,7 @@ mod config;
 mod editors;
 mod files;
 mod open;
+mod preview;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -12,7 +13,7 @@ use myr::{
     Widget,
     actions::ActionCatalog,
     crossterm::event::{Event, KeyEventKind, MouseButton},
-    focus::{Context, Focus, PaneId},
+    focus::{Context, Focus, Mode, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
     layout::{
@@ -188,6 +189,8 @@ struct App {
     canvas: Canvas,
     ink: Ink,
     files: FileState,
+    last_content: PaneId,
+    browser_origin: PaneId,
     terminal_size: Size,
     error: Option<String>,
     quit: bool,
@@ -265,6 +268,12 @@ impl App {
             canvas,
             files,
             ink,
+            last_content: if matches!(initial, UNSAVED | OVERWRITE) {
+                CANVAS
+            } else {
+                initial
+            },
+            browser_origin: CANVAS,
             terminal_size: Size::default(),
             error,
             quit: false,
@@ -292,9 +301,31 @@ impl App {
             .active(|id| self.widgets.select(id, &self.canvas, &self.ink))
             .expect("Valid paint bindings")
             .actions(&self.actions);
-        self.configuration.session().actions(actions)
+        let mut actions = self.configuration.session().actions(actions);
+        let id = self.active();
+        if matches!(id, UNSAVED | OVERWRITE) {
+            actions
+                .entries
+                .retain(|entry| !matches!(entry.action, Action::Save | Action::SaveClose));
+        } else if matches!(id, BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | EXPORT_FILE)
+            || (id == OPEN_FILE && self.widgets.open.path_focused())
+        {
+            for entry in &mut actions.entries {
+                entry.label = match (id, entry.action) {
+                    (OPEN_FILE, Action::Save | Action::SaveClose) => "Open file or folder".into(),
+                    (EXPORT_FILE, Action::Save) => "Export image".into(),
+                    (EXPORT_FILE, Action::SaveClose) => "Export image and close pane".into(),
+                    (SAVE_FILE, Action::SaveClose) => "Save document and close pane".into(),
+                    (SAVE_FILE, _) => continue,
+                    (_, Action::Save) => "Apply changes".into(),
+                    (_, Action::SaveClose) => "Apply changes and close pane".into(),
+                    _ => continue,
+                };
+            }
+        }
+        actions
     }
-    fn update_utilities(&mut self) {
+    fn update_utilities(&mut self) -> ActionCatalog {
         let source = self.active();
         let actions = self.current_actions();
         if let Err(error) = self.widgets.utilities.refresh(
@@ -304,6 +335,48 @@ impl App {
             self.configuration.session().theme(),
         ) {
             self.error = Some(error);
+        }
+        actions
+    }
+    fn hint(&self, mode: Mode, actions: &ActionCatalog) -> &'static str {
+        let bound = |action| {
+            actions
+                .entries
+                .iter()
+                .any(|entry| entry.action == action && !entry.shortcuts.is_empty())
+        };
+        match mode {
+            Mode::Pane => return "Select pane · Enter focus",
+            Mode::Filter => return "Enter accept · Esc cancel filter",
+            Mode::Insert => return "Edit field · Enter finish input",
+            Mode::Command => return "Enter run · Esc cancel",
+            _ => (),
+        }
+        match self.active() {
+            CANVAS if bound(Action::Custom("dab")) => match self.ink.tool {
+                Tool::Pencil => "Space paint · u undo · ? help",
+                Tool::Eraser => "Space erase · u undo · ? help",
+            },
+            OPEN_FILE if self.widgets.open.loader.loading() => "Loading document…",
+            OPEN_FILE if self.widgets.open.path_focused() => "Path · s open · Esc list",
+            OPEN_FILE if self.widgets.open.selected().is_none() => "i path · / filter · Esc back",
+            OPEN_FILE if bound(Action::Custom("editPath")) => {
+                "Enter open · Esc back · i path · / filter"
+            }
+            UNSAVED => "Unsaved · Enter choose · Esc cancel",
+            OVERWRITE => "Conflict · Enter choose · Esc cancel",
+            SAVE_FILE => "i edit · s save · Esc cancel",
+            EXPORT_FILE => "i edit · s export · Esc cancel",
+            BRUSH => "Brush · i edit · s apply · Esc cancel",
+            RESIZE => "Resize · i edit · s apply · Esc cancel",
+            COLOR_PICKER => "Color · i edit · s apply · Esc cancel",
+            TOOLS => "Tools · Enter select · Tab next",
+            PALETTE => "Colors · Enter select · Tab next",
+            PRESETS => "Palettes · Enter select · Tab next",
+            HELP => "/ filter · Esc back",
+            COMMANDS => "Enter run · Esc back",
+            _ if bound(Action::Filter) => "/ filter · Esc back",
+            _ => "? help",
         }
     }
     fn switch_screen(&mut self, name: &str, initial: PaneId) -> Result<(), String> {
@@ -331,10 +404,50 @@ impl App {
         self.screen = screen;
         self.actions = actions;
         self.input.set_keymap(keymap);
+        self.remember_focus();
         Ok(())
     }
-    fn focus_pane(&mut self, id: PaneId) {
+    fn remember_focus(&mut self) {
+        let id = self.active();
+        if id != OPEN_FILE {
+            self.widgets.open.loader.cancel_open();
+        }
+        if !ConfigSession::owns_pane(id) && !matches!(id, HELP | COMMANDS | UNSAVED | OVERWRITE) {
+            self.files.enter_content(id);
+            self.last_content = id;
+        }
+    }
+    fn reconcile_focus(&mut self) -> bool {
+        // The framework chooser can move the host without dispatching FocusPane.
+        let id = self.active();
+        if !self.files.available(id) {
+            self.open_pane(self.last_content);
+            return false;
+        }
         if id == OPEN_FILE && self.screen.name() != "documents" {
+            self.focus_pane(OPEN_FILE);
+            return false;
+        }
+        self.remember_focus();
+        true
+    }
+    fn leave_browser(&mut self, pane: PaneId) {
+        self.widgets.open.clear_preview();
+        self.error = self.switch_screen("paint", pane).err();
+    }
+    fn return_from_prompt(&mut self) {
+        if self.last_content == OPEN_FILE {
+            self.leave_browser(self.browser_origin);
+        } else {
+            self.open_pane(self.last_content);
+        }
+    }
+    fn focus_pane(&mut self, id: PaneId) {
+        if !self.files.available(id) {
+            return;
+        }
+        if id == OPEN_FILE && self.screen.name() != "documents" {
+            self.browser_origin = self.last_content;
             match self.switch_screen("documents", OPEN_FILE) {
                 Ok(()) => self.prepare_file_pane(OPEN_FILE),
                 Err(error) => self.error = Some(error),
@@ -342,7 +455,7 @@ impl App {
             return;
         }
         if id == CANVAS && self.screen.name() == "documents" {
-            self.error = self.switch_screen("paint", CANVAS).err();
+            self.leave_browser(CANVAS);
             return;
         }
         let preparing = self.active() != id && self.input.editor_owner() != Some(id);
@@ -373,6 +486,9 @@ impl App {
             editor.session.open();
         }
         self.update_utilities();
+        self.open_pane(id);
+    }
+    fn open_pane(&mut self, id: PaneId) {
         self.host.open(
             id,
             self.screen.layout(),
@@ -380,6 +496,7 @@ impl App {
             &mut self.focus,
         );
         self.input.reset();
+        self.remember_focus();
     }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
         let screen = configuration
@@ -410,6 +527,15 @@ impl App {
         Ok(())
     }
     fn action(&mut self, action: Action) {
+        if matches!(action, Action::FocusPane(UNSAVED | OVERWRITE)) {
+            return;
+        }
+        if matches!(action, Action::Escape | Action::Parent)
+            && matches!(self.active(), UNSAVED | OVERWRITE)
+        {
+            self.decide(self.active(), Decision::Cancel);
+            return;
+        }
         if matches!(action, Action::Escape | Action::Parent)
             && matches!(self.active(), SAVE_FILE | OPEN_FILE | EXPORT_FILE)
         {
@@ -419,12 +545,13 @@ impl App {
             && self.active() == OPEN_FILE
             && self.screen.name() == "documents"
         {
-            self.focus_pane(CANVAS);
+            self.leave_browser(self.browser_origin);
             return;
         }
         if self.configuration.session_mut().action(action)
             || self.host.navigate(&mut self.focus, action)
         {
+            self.reconcile_focus();
             return;
         }
         let active = self.active();
@@ -432,7 +559,7 @@ impl App {
             action,
             Action::Save | Action::SaveClose | Action::Custom("submit")
         ) {
-            if active == OVERWRITE {
+            if matches!(active, UNSAVED | OVERWRITE) {
                 return;
             }
             if (active != OPEN_FILE || self.widgets.open.path_focused())
@@ -471,6 +598,12 @@ impl App {
         (self.ink.tool == Tool::Pencil).then_some(self.ink.rgb())
     }
     fn message(&mut self, message: Message) {
+        if matches!(
+            message,
+            Message::Begin(_) | Message::Stroke(..) | Message::Undo | Message::Redo
+        ) {
+            self.files.notice = None;
+        }
         match message {
             Message::Action(action) => self.action(action),
             Message::Begin(point) => self.canvas.begin_brush(point, self.paint(), self.ink.brush),
@@ -640,6 +773,7 @@ impl App {
             Ok(()) => {
                 editor.error = None;
                 editor.session.form.mark_saved();
+                self.files.notice = None;
                 self.clamp_cursor();
                 if matches!(action, Action::SaveClose | Action::Custom("submit")) {
                     self.focus_pane(CANVAS);
@@ -648,6 +782,9 @@ impl App {
         }
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
+        if !self.reconcile_focus() {
+            return true;
+        }
         let result = self
             .configuration
             .session_mut()
@@ -655,6 +792,9 @@ impl App {
             .event(event, Instant::now(), |id| {
                 self.widgets.select(id, &self.canvas, &self.ink)
             });
+        if !self.reconcile_focus() {
+            return true;
+        }
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled) => (),
@@ -662,7 +802,9 @@ impl App {
             Ok(InputResult::Action(action, _)) => self.action(action),
             Ok(InputResult::Focus(id, mouse)) => {
                 self.focus_pane(id);
-                self.widget_event(WidgetEvent::Mouse(mouse));
+                if self.active() == id && self.files.available(id) {
+                    self.widget_event(WidgetEvent::Mouse(mouse));
+                }
             }
             Err(error) => self.error = Some(error),
         }
@@ -670,6 +812,9 @@ impl App {
     }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
+        if !self.files.available(id) {
+            return;
+        }
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
@@ -723,6 +868,7 @@ impl Application for App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.terminal_size = area.as_size();
+        self.reconcile_focus();
         let rows = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(0),
@@ -766,39 +912,47 @@ impl Application for App {
             ]),
             rows[0],
         );
-        self.update_utilities();
         let panes = self
             .host
             .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
+        let actions = self.update_utilities();
+        self.widgets.canvas.area = Default::default();
         if panes.error().is_some() {
-            frame.render_widget(Paragraph::new("Enlarge the terminal to draw."), rows[1]);
+            let hint = if self.screen.name() == "documents" {
+                "Open needs 24×9 or larger."
+            } else {
+                "Enlarge the terminal to draw."
+            };
+            frame.render_widget(Paragraph::new(hint), rows[1]);
         }
-        let entered = self.context().mode != myr::focus::Mode::Pane;
+        let entered = self.context().mode != Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
         let context = self.context();
         let mode = self.input.mode_label(context);
-        let footer = match &self.error {
-            Some(error) => theme.line(format!("{mode} · {error}"), Role::Negative),
-            None if self.files.notice.is_some() => theme.line(
-                format!("{mode} · {}", self.files.notice.as_deref().unwrap()),
-                Role::Muted,
-            ),
-            None if self.screen.name() == "documents" && self.active() == OPEN_FILE => theme.line(
-                format!("{mode} · j/k browse · Enter open · Esc cancel"),
-                Role::Muted,
-            ),
-            None => theme.line(
-                if area.width < 70 {
-                    format!("{mode} · HJKL paint · u undo · ? help")
-                } else {
-                    format!("{mode} · drag / HJKL paint · u undo · ? help · :theme")
-                },
-                Role::Muted,
-            ),
+        let notice = self
+            .files
+            .notice
+            .as_deref()
+            .filter(|_| self.active() == CANVAS && context.mode == Mode::Normal);
+        let width = usize::from(rows[2].width);
+        let footer = match (&self.error, notice) {
+            (Some(error), _) => theme.line(format!("{mode} · {error}"), Role::Negative),
+            (None, Some(notice)) => theme.line(format!("{mode} · {notice}"), Role::Muted),
+            (None, None) => {
+                let hint = self.hint(context.mode, &actions);
+                let mut line = theme.line(mode, Role::Muted);
+                for command in hint.split(" · ") {
+                    let span = theme.span(format!(" · {command}"), Role::Muted);
+                    if line.width() + span.width() <= width {
+                        line.spans.push(span);
+                    }
+                }
+                line
+            }
         };
-        frame.render_widget(Paragraph::new(footer), rows[2]);
+        frame.render_widget(Paragraph::new(myr::table::clip(&footer, width)), rows[2]);
     }
     fn event(&mut self, event: Event) -> bool {
         let event = match event {
@@ -806,6 +960,7 @@ impl Application for App {
             Event::Paste(text) => WidgetEvent::Paste(text),
             Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
             Event::Resize(_, _) => {
+                self.widgets.canvas.area = Default::default();
                 self.widgets.canvas.follow = true;
                 return true;
             }
@@ -814,7 +969,7 @@ impl Application for App {
         self.widget_event(event)
     }
     fn tick(&mut self, _: Instant) -> bool {
-        let mut changed = false;
+        let mut changed = self.poll_document();
         let ready = !self.context().mode.is_text();
         if let Some(result) = self.configuration.poll(ready) {
             self.error = result

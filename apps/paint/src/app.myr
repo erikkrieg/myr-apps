@@ -26,8 +26,9 @@ screen paint { floating: ['saveFile', 'openFile', 'exportFile', 'unsaved', 'over
 
 screen documents { panes: { canvas: { focusable: false } }, floating: ['saveFile', 'unsaved', 'overwrite', 'help', 'commands'] } [
   canvas canvas canvas openFile openFile
+] rows < 19 [
+  openFile
 ] cols < 85 [
-  canvas
   canvas
   openFile
 ]

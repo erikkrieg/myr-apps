@@ -30,20 +30,39 @@ impl Revision {
             identity: (_metadata.dev(), _metadata.ino()),
         }
     }
-    fn read(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
+    fn read(file: File, cancelled: impl Fn() -> bool) -> io::Result<Self> {
         let metadata = file.metadata()?;
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_BYTES {
+        if !metadata.is_file() {
+            return Err(invalid("Choose a regular file"));
+        }
+        if metadata.len() > MAX_BYTES {
             return Err(invalid("File exceeds 16 MiB"));
+        }
+        let mut file = file.take(MAX_BYTES + 1);
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        let mut chunk = [0; 64 * 1024];
+        loop {
+            if cancelled() {
+                return Err(io::Error::other("Read cancelled"));
+            }
+            let count = match file.read(&mut chunk) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if count == 0 {
+                break;
+            }
+            if bytes.len() + count > MAX_BYTES as usize {
+                return Err(invalid("File exceeds 16 MiB"));
+            }
+            bytes.extend_from_slice(&chunk[..count]);
         }
         Ok(Self::new(bytes, metadata))
     }
     pub fn destination(path: &Path) -> io::Result<Option<Self>> {
         match fs::symlink_metadata(path) {
             Ok(meta) if !meta.is_file() => Err(invalid("Choose a regular file for saving")),
-            Ok(_) => Self::read(path).map(Some),
+            Ok(_) => Self::read(File::open(path)?, || false).map(Some),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
@@ -97,7 +116,16 @@ impl Document {
         Self::load_with_revision(path).map(|(document, _)| document)
     }
     pub fn load_with_revision(path: &Path) -> io::Result<(Self, Revision)> {
-        let revision = Revision::read(path)?;
+        Self::read_cancellable(File::open(path)?, || false)
+    }
+    pub fn read_cancellable(
+        file: File,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<(Self, Revision)> {
+        let revision = Revision::read(file, &cancelled)?;
+        if cancelled() {
+            return Err(io::Error::other("Read cancelled"));
+        }
         let document: Self = serde_json::from_slice(&revision.bytes).map_err(invalid)?;
         document.validate()?;
         Ok((document, revision))
@@ -227,6 +255,19 @@ pub fn export_checked(canvas: &Canvas, path: &Path, expected: Option<&Revision>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn obsolete_reads_stop_between_chunks_before_json_validation() {
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(256 * 1024).unwrap();
+        let checks = std::cell::Cell::new(0);
+        let result = Document::read_cancellable(file, || {
+            checks.set(checks.get() + 1);
+            checks.get() == 2
+        });
+        assert_eq!(result.unwrap_err().to_string(), "Read cancelled");
+        assert_eq!(checks.get(), 2);
+    }
+
     #[test]
     fn editable_roundtrip_and_validation_do_not_lose_pixels_or_custom_colors() {
         let dir = tempfile::tempdir().unwrap();

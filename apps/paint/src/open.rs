@@ -1,4 +1,9 @@
-use crate::{editors::Editor, files::file_editor, views::OPEN_FILE};
+use crate::{
+    editors::Editor,
+    files::file_editor,
+    preview::{Drawing, Loader},
+    views::OPEN_FILE,
+};
 use myr::{
     Widget,
     crossterm::event::{KeyCode, MouseButton, MouseEventKind},
@@ -33,6 +38,8 @@ pub struct OpenBrowser {
     pub editor: Editor,
     pub directory: PathBuf,
     pub table: SelectionTable<PathBuf>,
+    pub loader: Loader,
+    pub loaded: Option<Drawing>,
     pub preview: Option<Canvas>,
     pub preview_error: Option<String>,
     settings: myr::form::FormSettings,
@@ -46,6 +53,8 @@ impl OpenBrowser {
             editor: file_editor(OPEN_FILE, ""),
             directory: PathBuf::from("."),
             table: Self::table(Vec::new()),
+            loader: Loader::default(),
+            loaded: None,
             preview: None,
             preview_error: None,
             settings: Default::default(),
@@ -97,6 +106,11 @@ impl OpenBrowser {
                 .select(&selected.to_path_buf());
         }
         self.path_focused = false;
+        self.clear_preview();
+    }
+    pub fn clear_preview(&mut self) {
+        self.loader.cancel();
+        self.loaded = None;
         self.preview = None;
         self.preview_error = None;
     }
@@ -185,6 +199,11 @@ impl Widget for OpenBrowser {
         bindings
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<OpenMessage> {
+        let clicked = matches!(&event, Event::Mouse(m)
+            if m.kind == MouseEventKind::Down(MouseButton::Left));
+        if clicked || matches!(event, Event::Key(_) | Event::Paste(_) | Event::Action(..)) {
+            self.loader.cancel_open();
+        }
         match event {
             Event::Action(Action::Custom("editPath"), _) => {
                 self.edit_path(now);
@@ -239,7 +258,11 @@ impl Widget for OpenBrowser {
         }
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
-        let header_height = if self.path_focused { 7 } else { 3 }.min(view.area.height);
+        let header_height = if self.path_focused {
+            view.area.height.min(7)
+        } else {
+            view.area.height.saturating_sub(3).min(3)
+        };
         self.path_area = Rect::new(view.area.x, view.area.y, view.area.width, header_height);
         if self.path_focused {
             self.editor.render(
@@ -249,25 +272,32 @@ impl Widget for OpenBrowser {
                     ..view
                 },
             );
-        } else {
-            frame.render_widget(
-                Paragraph::new(vec![
+        } else if header_height > 0 {
+            let mut lines = Vec::new();
+            let error = self.editor.error.as_ref().or(self.preview_error.as_ref());
+            if header_height > 1 || error.is_none() {
+                let mut path = view
+                    .theme
+                    .line(self.directory.to_string_lossy(), Role::Text);
+                let width = usize::from(self.path_area.width);
+                if path.width() > width
+                    && let Some(name) = self.directory.file_name()
+                {
+                    path = view
+                        .theme
+                        .line(format!("…/{}", name.to_string_lossy()), Role::Text);
+                }
+                lines.push(myr::table::clip(&path, width));
+            }
+            if let Some(error) = error {
+                lines.push(view.theme.line(error, Role::Negative));
+            } else if header_height > 1 {
+                lines.push(
                     view.theme
-                        .line(self.directory.to_string_lossy(), Role::Text),
-                    view.theme.line(
-                        self.editor.error.as_deref().unwrap_or(
-                            "i file path · Enter open · Backspace parent · Ctrl-r refresh",
-                        ),
-                        if self.editor.error.is_some() {
-                            Role::Negative
-                        } else {
-                            Role::Muted
-                        },
-                    ),
-                ])
-                .wrap(Wrap { trim: false }),
-                self.path_area,
-            );
+                        .line("Backspace parent · Ctrl-r refresh", Role::Muted),
+                );
+            }
+            frame.render_widget(Paragraph::new(lines), self.path_area);
         }
         let body = Rect::new(
             view.area.x,
@@ -302,7 +332,12 @@ impl Widget for CanvasPreview<'_> {
     type Message = crate::Message;
     fn configure(&mut self, _: &()) {}
     fn render(&mut self, frame: &mut Frame, view: View) {
-        if let Some(error) = &self.0.preview_error {
+        if self.0.loader.loading() {
+            frame.render_widget(
+                Paragraph::new(view.theme.line("Loading document…", Role::Muted)),
+                view.area,
+            );
+        } else if let Some(error) = &self.0.preview_error {
             frame.render_widget(
                 Paragraph::new(view.theme.line(error, Role::Negative)).wrap(Wrap { trim: false }),
                 view.area,

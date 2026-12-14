@@ -63,6 +63,11 @@ on the canvas. Your working document and undo history stay intact until you pres
 `Enter`. If it has unsaved changes, the same **Save work / Discard changes / Cancel**
 pane used for quitting appears before the selected document opens.
 
+Paint reads previews in the background. When you move quickly, the last selection
+wins. Opening a file can reuse its preview if the file is still current. A failed
+open leaves the original document and its undo history intact. For the full path
+of an abbreviated folder, press `i`.
+
 Use `/` to filter names, `Backspace` to go up a folder, and `Ctrl-r` to refresh.
 `i` lets you enter another file or folder path. After leaving input mode, `Esc`
 returns from the path form to the list; another `Esc` restores your working canvas.
@@ -203,7 +208,7 @@ Canvas controls apply while the canvas is focused:
 | `u` / `Ctrl-r` | Undo / redo a complete stroke or canvas resize |
 | `[` / `]` | Shrink / grow the brush |
 | A count before movement, such as `8L` | Paint eight cells as one undoable edit |
-| Wheel / `Shift` + wheel | Pan vertically / horizontally |
+| Wheel / `Shift` + wheel | Pan vertically / horizontally and keep the cursor within the visible canvas |
 
 Click a tool or color to select it immediately. In those panes, `j/k` changes the
 selection and `Enter` accepts it. The header always shows the current tool and color.

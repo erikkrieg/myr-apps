@@ -1,4 +1,6 @@
+mod interaction;
 mod preservation;
+mod preview_reads;
 
 use super::*;
 use myr::{
@@ -426,10 +428,19 @@ fn form_drafts_survive_help_and_theme_focus_and_allow_global_quit() {
     assert_eq!(app.canvas.painted(), 0);
 }
 
+fn finish_read(app: &mut App) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while app.widgets.open.loader.loading() {
+        assert!(Instant::now() < deadline, "Document read did not finish");
+        app.tick(Instant::now());
+        std::thread::yield_now();
+    }
+}
 fn submit_path(app: &mut App, path: &std::path::Path) {
     draw(app, 140, 36);
     edit_text(app, &path.to_string_lossy());
     keys(app, "s");
+    finish_read(app);
 }
 #[test]
 fn quit_offers_save_discard_cancel_and_force_quit_always_exits() {
@@ -744,17 +755,20 @@ fn document_browser_previews_keyboard_and_hover_selection_without_replacing_work
         app.widgets.open.directory,
         std::fs::canonicalize(dir.path()).unwrap()
     );
+    finish_read(&mut app);
     assert_eq!(app.widgets.open.preview.as_ref().unwrap().width(), 3);
     let rendered = draw(&mut app, 140, 36);
     assert!(rendered.contains("alpha.myrpaint"));
     assert!(rendered.contains("beta.myrpaint"));
     assert!(!rendered.contains("ignore.png"));
     keys(&mut app, "j");
+    finish_read(&mut app);
     assert_eq!(
         app.widgets.open.preview.as_ref().unwrap().pixels(),
         blue.pixels()
     );
     keys(&mut app, "k");
+    finish_read(&mut app);
     let rendered = draw(&mut app, 140, 36);
     let index = rendered[..rendered.find("beta.myrpaint").unwrap()]
         .chars()
@@ -765,6 +779,7 @@ fn document_browser_previews_keyboard_and_hover_selection_without_replacing_work
         (index % 140) as u16,
         (index / 140) as u16,
     );
+    finish_read(&mut app);
     assert_eq!(
         app.widgets.open.preview.as_ref().unwrap().pixels(),
         blue.pixels()
@@ -777,6 +792,7 @@ fn document_browser_previews_keyboard_and_hover_selection_without_replacing_work
     assert!(draw(&mut app, 140, 36).contains("Enter a file or folder path"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Enter);
+    finish_read(&mut app);
     assert_eq!(app.active(), UNSAVED);
     key(&mut app, KeyCode::Esc);
     assert!(current.matches(&app.canvas, &app.ink.custom));
@@ -805,6 +821,7 @@ fn document_browser_filters_navigates_and_handles_invalid_previews() {
         app.widgets.open.directory,
         std::fs::canonicalize(&nested).unwrap()
     );
+    finish_read(&mut app);
     assert_eq!(app.widgets.open.preview.as_ref().unwrap().height(), 4);
     key(&mut app, KeyCode::Backspace);
     assert_eq!(
@@ -817,9 +834,11 @@ fn document_browser_filters_navigates_and_handles_invalid_previews() {
         &mut *app,
         Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
     );
+    finish_read(&mut app);
     assert!(app.widgets.open.preview_error.is_some());
     assert!(app.widgets.open.preview.is_none());
     key(&mut app, KeyCode::Enter);
+    finish_read(&mut app);
     assert!(app.widgets.open.editor.error.is_some());
     assert_eq!(app.canvas.width(), 48);
     keys(&mut app, "/nothing-matches");
@@ -853,6 +872,7 @@ fn document_defaults_and_relative_names_use_the_document_folder() {
         std::fs::canonicalize(&directory).unwrap()
     );
     assert!(draw(&mut reopened, 140, 36).contains("drawing.myrpaint"));
+    finish_read(&mut reopened);
     assert_eq!(reopened.widgets.open.preview.as_ref().unwrap().painted(), 1);
     assert_eq!(reopened.canvas.painted(), 0);
     key(&mut reopened, KeyCode::Esc);

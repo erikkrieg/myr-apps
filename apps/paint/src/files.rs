@@ -1,4 +1,4 @@
-use crate::{App, Editor, Ink, views::*};
+use crate::{App, Editor, Ink, preview::Drawing, views::*};
 use myr::{confirmation::Confirmation, focus::PaneId, form::Field, keys::Action};
 use myr_paint::{
     Canvas, color,
@@ -7,11 +7,10 @@ use myr_paint::{
 use std::path::{Path, PathBuf};
 
 pub const PATH: PaneId = PaneId("path");
-#[derive(Clone)]
 pub enum Intent {
     Quit,
     New,
-    Open(PathBuf),
+    Open(Box<Drawing>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Decision {
@@ -45,6 +44,7 @@ pub struct FileState {
     pub saved: Option<Document>,
     revision: Option<Revision>,
     pending: Option<Intent>,
+    confirming: bool,
     replace: Option<PendingWrite>,
     pub notice: Option<String>,
     close_after_write: bool,
@@ -57,6 +57,7 @@ impl FileState {
             saved: (!demo).then(|| Document::capture(canvas, &[])),
             revision: None,
             pending: None,
+            confirming: false,
             replace: None,
             notice: None,
             close_after_write: true,
@@ -69,7 +70,20 @@ impl FileState {
     }
     pub fn cancel(&mut self) {
         self.pending = None;
+        self.confirming = false;
         self.replace = None;
+    }
+    pub fn available(&self, id: PaneId) -> bool {
+        match id {
+            UNSAVED => self.confirming && self.pending.is_some(),
+            OVERWRITE => self.replace.is_some(),
+            _ => true,
+        }
+    }
+    pub fn enter_content(&mut self, pane: PaneId) {
+        if pane != SAVE_FILE || self.confirming || self.replace.is_some() {
+            self.cancel();
+        }
     }
 }
 
@@ -190,11 +204,13 @@ impl App {
     }
     fn request_transition(&mut self, intent: Intent) {
         self.canvas.finish();
+        self.files.cancel();
         if self.files.dirty(&self.canvas, &self.ink) {
             if self.active() == SAVE_FILE && !self.widgets.save.prepare_submission() {
                 return;
             }
             self.files.pending = Some(intent);
+            self.files.confirming = true;
             self.widgets.unsaved = unsaved_prompt();
             self.focus_pane(UNSAVED);
         } else {
@@ -231,6 +247,7 @@ impl App {
             SAVE_FILE => self.widgets.save = file_editor(id, &current),
             OPEN_FILE => {
                 self.files.cancel();
+                self.widgets.open.clear_preview();
                 let directory = self
                     .files
                     .path
@@ -357,27 +374,70 @@ impl App {
         }
     }
     pub fn preview_document(&mut self, path: Option<PathBuf>) {
-        self.widgets.open.preview = None;
-        self.widgets.open.preview_error = None;
-        if let Some(path) = path.filter(|p| p.is_file()) {
-            match Document::load(&path) {
-                Ok(document) => self.widgets.open.preview = Some(document.restore().0),
-                Err(error) => {
-                    self.widgets.open.preview_error = Some(format!("Cannot preview: {error}"))
-                }
-            }
+        let browser = &mut self.widgets.open;
+        browser.clear_preview();
+        browser.editor.error = None;
+        if let Some(path) = path {
+            browser.loader.request(path, false);
         }
     }
     pub fn visit_document(&mut self, path: PathBuf) {
         if path.is_dir() {
+            self.widgets.open.clear_preview();
             self.browse_documents(path);
             return;
         }
-        if let Err(e) = Document::load(&path) {
-            self.file_error(OPEN_FILE, format!("Cannot open {}: {e}", path.display()));
+        let browser = &mut self.widgets.open;
+        browser.editor.error = None;
+        if let Some(drawing) = browser.loaded.take()
+            && cfg!(unix)
+            && drawing.path == path
+            && drawing.current()
+        {
+            self.request_transition(Intent::Open(Box::new(drawing)));
             return;
         }
-        self.request_transition(Intent::Open(path));
+        browser.preview = None;
+        browser.preview_error = None;
+        browser.loader.request(path, true);
+    }
+    pub fn poll_document(&mut self) -> bool {
+        let active = self.active();
+        let browser = &mut self.widgets.open;
+        let Some((request, result)) = browser.loader.poll() else {
+            return false;
+        };
+        if self.screen.name() != "documents"
+            || (request.open && active != OPEN_FILE)
+            || (!request.open && browser.selected().as_ref() != Some(&request.path))
+        {
+            return false;
+        }
+        let result = result.and_then(|drawing| {
+            if drawing.current() {
+                Ok(drawing)
+            } else {
+                Err(std::io::Error::other("File changed while reading. Retry."))
+            }
+        });
+        match result {
+            Ok(drawing) if request.open => {
+                self.request_transition(Intent::Open(Box::new(drawing)));
+            }
+            Ok(drawing) => {
+                browser.preview = Some(drawing.document.restore().0);
+                browser.loaded = Some(drawing);
+            }
+            Err(error) if !request.open && error.kind() == std::io::ErrorKind::IsADirectory => (),
+            Err(error) => {
+                browser.preview_error = Some(format!("Cannot preview: {error}"));
+                if request.open {
+                    browser.editor.error =
+                        Some(format!("Cannot open {}: {error}", request.path.display()));
+                }
+            }
+        }
+        true
     }
     fn file_error(&mut self, id: PaneId, error: String) {
         match id {
@@ -417,7 +477,8 @@ impl App {
                     if id == SAVE_FILE { "Saved" } else { "Exported" },
                     path.display()
                 ));
-                if self.files.close_after_write || self.files.pending.is_some() {
+                let pending = self.files.pending.take();
+                if self.files.close_after_write || pending.is_some() {
                     self.focus_pane(CANVAS);
                 } else {
                     self.focus_pane(id);
@@ -431,7 +492,7 @@ impl App {
                     editor.session.form.mark_saved();
                 }
                 if id == SAVE_FILE
-                    && let Some(intent) = self.files.pending.take()
+                    && let Some(intent) = pending
                 {
                     self.continue_with(intent);
                 }
@@ -474,6 +535,9 @@ impl App {
         }
     }
     pub fn decide(&mut self, id: PaneId, decision: Decision) {
+        if id != self.active() || !self.files.available(id) || !matches!(id, UNSAVED | OVERWRITE) {
+            return;
+        }
         if id == OVERWRITE {
             let Some(PendingWrite {
                 pane,
@@ -495,24 +559,24 @@ impl App {
                 }
                 _ if self.current_document(pane, &path) => {
                     self.files.cancel();
-                    self.focus_pane(CANVAS);
+                    self.return_from_prompt();
                 }
+                _ if self.last_content == pane => self.open_pane(pane),
                 _ => self.return_to_file(pane, &path),
             }
             return;
         }
+        self.files.confirming = false;
         match decision {
             Decision::Save => self.save_current(),
             Decision::Discard => {
                 if let Some(intent) = self.files.pending.take() {
                     self.continue_with(intent);
-                } else {
-                    self.focus_pane(CANVAS);
                 }
             }
             _ => {
                 self.files.cancel();
-                self.focus_pane(CANVAS);
+                self.return_from_prompt();
             }
         }
     }
@@ -524,17 +588,16 @@ impl App {
                 self.replace_document(document, None);
                 self.focus_pane(CANVAS);
             }
-            Intent::Open(path) => match self.load_document(path.clone()) {
-                Ok(()) => self.focus_pane(CANVAS),
-                Err(error) => {
+            Intent::Open(drawing) => {
+                if drawing.current() {
+                    self.replace_document(drawing.document, Some((drawing.path, drawing.revision)));
+                    self.focus_pane(CANVAS);
+                } else {
                     self.focus_pane(OPEN_FILE);
-                    self.widgets
-                        .open
-                        .editor
-                        .set(PATH, path.to_string_lossy().into_owned());
-                    self.widgets.open.editor.error = Some(error);
+                    self.widgets.open.clear_preview();
+                    self.widgets.open.editor.error = Some("File changed. Select it again.".into());
                 }
-            },
+            }
         }
     }
 }
