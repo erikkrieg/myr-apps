@@ -2,7 +2,7 @@ use crate::{App, Editor, Ink, views::*};
 use myr::{confirmation::Confirmation, focus::PaneId, form::Field, keys::Action};
 use myr_paint::{
     Canvas, color,
-    document::{self, Document},
+    document::{self, Document, Revision},
 };
 use std::path::{Path, PathBuf};
 
@@ -19,6 +19,8 @@ pub enum Decision {
     Discard,
     Cancel,
     Replace,
+    SaveAs,
+    Reload,
 }
 
 pub fn default_directory() -> Result<PathBuf, String> {
@@ -31,12 +33,19 @@ pub fn default_directory() -> Result<PathBuf, String> {
         .join("Myr Paint"))
 }
 
+struct PendingWrite {
+    pane: PaneId,
+    path: PathBuf,
+    revision: Option<Revision>,
+}
+
 pub struct FileState {
     pub directory: PathBuf,
     pub path: Option<PathBuf>,
     pub saved: Option<Document>,
+    revision: Option<Revision>,
     pending: Option<Intent>,
-    replace: Option<(PaneId, PathBuf)>,
+    replace: Option<PendingWrite>,
     pub notice: Option<String>,
     close_after_write: bool,
 }
@@ -46,6 +55,7 @@ impl FileState {
             directory,
             path: None,
             saved: (!demo).then(|| Document::capture(canvas, &[])),
+            revision: None,
             pending: None,
             replace: None,
             notice: None,
@@ -107,6 +117,26 @@ pub fn overwrite_prompt(path: &Path) -> Prompt {
     )
     .unwrap()
 }
+fn conflict_prompt(path: &Path, missing: bool) -> Prompt {
+    let mut choices = vec![
+        (Decision::Cancel, "Cancel".into()),
+        (Decision::SaveAs, "Save As".into()),
+    ];
+    let change = if missing {
+        choices.push((Decision::Replace, "Recreate file".into()));
+        "File deleted"
+    } else {
+        choices.push((Decision::Reload, "Reload and discard local edits".into()));
+        choices.push((Decision::Replace, "Replace file on disk".into()));
+        "File changed on disk"
+    };
+    Confirmation::new(
+        format!("{change}: {}", path.display()),
+        choices,
+        Decision::Cancel,
+    )
+    .unwrap()
+}
 fn path(value: &str, native: bool, base: &Path) -> Result<PathBuf, String> {
     let value = value.trim();
     if value.is_empty() {
@@ -128,12 +158,12 @@ fn path(value: &str, native: bool, base: &Path) -> Result<PathBuf, String> {
 impl App {
     pub fn load_document(&mut self, path: PathBuf) -> Result<(), String> {
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-        let document =
-            Document::load(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
-        self.replace_document(document, Some(path));
+        let (document, revision) = Document::load_with_revision(&path)
+            .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+        self.replace_document(document, Some((path, revision)));
         Ok(())
     }
-    fn replace_document(&mut self, document: Document, path: Option<PathBuf>) {
+    fn replace_document(&mut self, document: Document, source: Option<(PathBuf, Revision)>) {
         let (canvas, custom) = document.restore();
         self.canvas = canvas;
         self.ink = Ink::new();
@@ -143,7 +173,7 @@ impl App {
                 self.ink.colors.push((color::hex(*rgb), *rgb));
             }
         }
-        self.files.path = path;
+        (self.files.path, self.files.revision) = source.unzip();
         self.files.saved = Some(document);
         self.files.notice = None;
         self.widgets.canvas = Default::default();
@@ -161,6 +191,9 @@ impl App {
     fn request_transition(&mut self, intent: Intent) {
         self.canvas.finish();
         if self.files.dirty(&self.canvas, &self.ink) {
+            if self.active() == SAVE_FILE && !self.widgets.save.prepare_submission() {
+                return;
+            }
             self.files.pending = Some(intent);
             self.widgets.unsaved = unsaved_prompt();
             self.focus_pane(UNSAVED);
@@ -176,7 +209,7 @@ impl App {
         self.files.close_after_write = true;
         self.canvas.finish();
         if let Some(path) = self.files.path.clone() {
-            self.write_file(SAVE_FILE, path, true);
+            self.write_file(SAVE_FILE, path, self.files.revision.clone());
         } else {
             self.focus_pane(SAVE_FILE);
         }
@@ -228,12 +261,14 @@ impl App {
         }
     }
     pub fn submit_file(&mut self, id: PaneId, action: Action) {
-        self.files.close_after_write = action != Action::Save;
-        let value = match id {
-            SAVE_FILE => self.widgets.save.value(PATH),
-            OPEN_FILE => self.widgets.open.editor.value(PATH),
-            _ => self.widgets.export.value(PATH),
+        let Some(editor) = self.widgets.editor(id) else {
+            return;
         };
+        if !editor.prepare_submission() {
+            return;
+        }
+        let value = editor.value(PATH).to_owned();
+        self.files.close_after_write = action != Action::Save;
         let base = if id == OPEN_FILE {
             self.widgets.open.directory.as_path()
         } else {
@@ -243,7 +278,7 @@ impl App {
                 .and_then(Path::parent)
                 .unwrap_or(&self.files.directory)
         };
-        let path = match path(value, id != EXPORT_FILE, base) {
+        let path = match path(&value, id != EXPORT_FILE, base) {
             Ok(path) => path,
             Err(e) => {
                 self.file_error(id, e);
@@ -253,8 +288,12 @@ impl App {
         if id == OPEN_FILE {
             self.visit_document(path);
         } else {
-            let replace = id == SAVE_FILE && self.files.path.as_ref() == Some(&path);
-            self.write_file(id, path, replace);
+            let expected = if self.current_document(id, &path) {
+                self.files.revision.clone()
+            } else {
+                None
+            };
+            self.write_file(id, path, expected);
         }
     }
     pub fn browse_documents(&mut self, directory: PathBuf) {
@@ -347,23 +386,27 @@ impl App {
             _ => self.widgets.export.error = Some(error),
         }
     }
-    fn write_file(&mut self, id: PaneId, path: PathBuf, replace: bool) {
+    fn current_document(&self, id: PaneId, path: &Path) -> bool {
+        id == SAVE_FILE && self.files.path.as_deref() == Some(path)
+    }
+    fn write_file(&mut self, id: PaneId, path: PathBuf, expected: Option<Revision>) {
         let document = Document::capture(&self.canvas, &self.ink.custom);
         let result = (|| {
             if path.parent() == Some(self.files.directory.as_path()) {
                 std::fs::create_dir_all(&self.files.directory)?;
             }
             if id == SAVE_FILE {
-                document.save(&path, replace)
+                document.save_checked(&path, expected.as_ref()).map(Some)
             } else {
-                document::export(&self.canvas, &path, replace)
+                document::export_checked(&self.canvas, &path, expected.as_ref()).map(|()| None)
             }
         })();
         match result {
-            Ok(()) => {
+            Ok(revision) => {
                 self.files.replace = None;
                 if id == SAVE_FILE {
                     self.files.path = Some(path.clone());
+                    self.files.revision = revision;
                     self.files.saved = Some(document);
                     self.widgets.save.session.form.mark_saved();
                 } else {
@@ -394,40 +437,67 @@ impl App {
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                self.widgets.overwrite = overwrite_prompt(&path);
-                self.files.replace = Some((id, path));
+                let revision = match Revision::destination(&path) {
+                    Ok(revision) => revision,
+                    Err(error) => {
+                        self.write_error(id, &path, error);
+                        return;
+                    }
+                };
+                self.widgets.overwrite = if self.current_document(id, &path) {
+                    conflict_prompt(&path, revision.is_none())
+                } else {
+                    overwrite_prompt(&path)
+                };
+                self.files.notice = None;
+                self.files.replace = Some(PendingWrite {
+                    pane: id,
+                    path,
+                    revision,
+                });
                 self.focus_pane(OVERWRITE);
             }
-            Err(e) => {
-                let pending = self.files.pending.take();
-                self.focus_pane(id);
-                self.files.pending = pending;
-                let editor = if id == SAVE_FILE {
-                    &mut self.widgets.save
-                } else {
-                    &mut self.widgets.export
-                };
-                editor.set(PATH, path.to_string_lossy().into_owned());
-                editor.error = Some(format!("Cannot write {}: {e}", path.display()));
-            }
+            Err(error) => self.write_error(id, &path, error),
+        }
+    }
+    fn write_error(&mut self, id: PaneId, path: &Path, error: std::io::Error) {
+        self.files.notice = None;
+        self.return_to_file(id, path);
+        self.file_error(id, format!("Cannot write {}: {error}", path.display()));
+    }
+    fn return_to_file(&mut self, id: PaneId, path: &Path) {
+        let pending = self.files.pending.take();
+        self.focus_pane(id);
+        self.files.pending = pending;
+        if let Some(editor) = self.widgets.editor(id) {
+            editor.set(PATH, path.to_string_lossy().into_owned());
         }
     }
     pub fn decide(&mut self, id: PaneId, decision: Decision) {
         if id == OVERWRITE {
-            if let Some((pane, path)) = self.files.replace.take() {
-                if decision == Decision::Replace {
-                    self.write_file(pane, path, true);
-                } else {
-                    let pending = self.files.pending.take();
-                    self.focus_pane(pane);
-                    self.files.pending = pending;
-                    let editor = if pane == SAVE_FILE {
-                        &mut self.widgets.save
-                    } else {
-                        &mut self.widgets.export
-                    };
-                    editor.set(PATH, path.to_string_lossy().into_owned());
+            let Some(PendingWrite {
+                pane,
+                path,
+                revision,
+            }) = self.files.replace.take()
+            else {
+                return;
+            };
+            match decision {
+                Decision::Replace => self.write_file(pane, path, revision),
+                Decision::SaveAs => self.focus_pane(SAVE_FILE),
+                Decision::Reload => {
+                    self.files.cancel();
+                    self.focus_pane(CANVAS);
+                    if let Err(error) = self.load_document(path) {
+                        self.files.notice = Some(error);
+                    }
                 }
+                _ if self.current_document(pane, &path) => {
+                    self.files.cancel();
+                    self.focus_pane(CANVAS);
+                }
+                _ => self.return_to_file(pane, &path),
             }
             return;
         }

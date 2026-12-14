@@ -1,3 +1,5 @@
+mod preservation;
+
 use super::*;
 use myr::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind},

@@ -76,7 +76,16 @@ button or press `s` to finish. `:w` saves without closing a save/export pane;
 document folder or the default document folder; in Open they use the folder being
 browsed. `~/` expands to your home directory. Explicit command-line paths remain
 relative to your shell. Saving without an extension adds `.myrpaint`.
-Existing destinations require confirmation, except when saving the current document.
+Paint asks before replacing an existing file. You can save the current document
+directly while it matches the version Paint opened or last saved.
+
+If another writer changes or deletes the current file, Paint pauses the save,
+including a save before New, Open or Quit. **Cancel** keeps your canvas and undo
+history and stops the pending action. **Save As** lets you keep both versions by
+choosing a different name. **Reload** discards local work only after the file
+loads successfully and cancels the pending action. **Replace file on disk** saves
+your canvas over the changed file. For a deleted file, choose **Recreate file**.
+If the destination changes again before you confirm, Paint asks again.
 
 Reopen a document directly:
 
@@ -113,8 +122,21 @@ empty cell. For example, a two-cell canvas with one red pixel:
 ```
 
 Loading validates the version, dimensions, RGB channels and pixel count. Files are
-limited to 16 MiB and 4096 custom colors. Saving writes a temporary sibling file
-before replacing the destination, so a failed write does not truncate existing work.
+limited to 16 MiB and 4096 custom colors. At the limit you can select existing
+colors and keep drawing. Paint refuses a new custom color before changing the
+palette.
+
+Paint syncs a temporary sibling before committing a save or export. It creates
+new files without overwriting a competing file. Before replacement it checks
+the exact destination bytes and, on Unix, file identity. Unix Paint instances
+lock the parent directory for this final check and rename. Other writers can
+still race the rename if they ignore the lock. On other systems the check runs
+without a lock. Paint can open a symbolic link but refuses to replace one.
+For a link or an existing destination over 16 MiB, choose a different path.
+
+Ordinary quit offers to save dirty work. Forced quit and interruptions can lose
+unsaved edits. Paint has no crash recovery and does not sync the directory after
+renaming, so a power failure can also lose the latest save.
 
 </details>
 
@@ -135,8 +157,9 @@ then closes the pane without applying pending edits.
 
 Set `$EDITOR` to your terminal editor, then press `e` or run `:edit` in a form
 to edit its fields as JSON. Returning updates the draft; Apply, `:w`, or `:wq`
-still validates and applies it. Invalid JSON stays recoverable with `:edit`;
-`:discardEdit` discards the editor draft.
+still validates and applies it. If the JSON is invalid, Paint blocks every
+submit action, including saving to the previous path. Reopen the draft with
+`:edit` to correct it or use `:discardEdit` to discard the editor draft.
 
 User configuration can open a form directly in the editor:
 

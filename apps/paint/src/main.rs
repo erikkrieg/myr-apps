@@ -28,7 +28,7 @@ use myr::{
     theme::{Role, Theme},
     widget::{Event as WidgetEvent, WidgetRef},
 };
-use myr_paint::{Brush, COLORS, Canvas, Point, Rgb, Tool, color};
+use myr_paint::{Brush, COLORS, Canvas, Point, Rgb, Tool, color, document::MAX_CUSTOM_COLORS};
 use open::{OpenBrowser, OpenMessage};
 use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
@@ -79,6 +79,21 @@ impl Ink {
     fn name(&self) -> &str {
         &self.colors[self.color].0
     }
+    fn select_color(&mut self, rgb: Rgb) -> Result<(), String> {
+        if let Some(index) = self.colors.iter().position(|(_, color)| *color == rgb) {
+            self.color = index;
+            return Ok(());
+        }
+        if self.custom.len() >= MAX_CUSTOM_COLORS {
+            return Err(format!(
+                "Limit of {MAX_CUSTOM_COLORS} custom colors reached. Choose an existing color."
+            ));
+        }
+        self.custom.push(rgb);
+        self.colors.push((color::hex(rgb), rgb));
+        self.color = self.colors.len() - 1;
+        Ok(())
+    }
 }
 struct Widgets {
     canvas: CanvasView,
@@ -96,13 +111,14 @@ struct Widgets {
     utilities: UtilityPanes,
 }
 impl Widgets {
-    fn form(&mut self, id: PaneId) -> Option<&mut myr::form::FormSession> {
+    fn editor(&mut self, id: PaneId) -> Option<&mut Editor> {
         Some(match id {
-            BRUSH => &mut self.brush.session,
-            RESIZE => &mut self.resize.session,
-            COLOR_PICKER => &mut self.color.editor.session,
-            SAVE_FILE => &mut self.save.session,
-            EXPORT_FILE => &mut self.export.session,
+            BRUSH => &mut self.brush,
+            RESIZE => &mut self.resize,
+            COLOR_PICKER => &mut self.color.editor,
+            SAVE_FILE => &mut self.save,
+            OPEN_FILE => &mut self.open.editor,
+            EXPORT_FILE => &mut self.export,
             _ => return None,
         })
     }
@@ -350,8 +366,11 @@ impl App {
             self.error = Some(error.to_string());
             return;
         }
-        if preparing && let Some(form) = self.widgets.form(id) {
-            form.open();
+        if preparing
+            && id != OPEN_FILE
+            && let Some(editor) = self.widgets.editor(id)
+        {
+            editor.session.open();
         }
         self.update_utilities();
         self.host.open(
@@ -407,6 +426,21 @@ impl App {
             || self.host.navigate(&mut self.focus, action)
         {
             return;
+        }
+        let active = self.active();
+        if matches!(
+            action,
+            Action::Save | Action::SaveClose | Action::Custom("submit")
+        ) {
+            if active == OVERWRITE {
+                return;
+            }
+            if (active != OPEN_FILE || self.widgets.open.path_focused())
+                && self.widgets.editor(active).is_some()
+            {
+                self.editor_action(active, action);
+                return;
+            }
         }
         match action {
             Action::Custom("quit") => self.request_quit(),
@@ -570,6 +604,13 @@ impl App {
             self.submit_file(id, action);
             return;
         }
+        if !self
+            .widgets
+            .editor(id)
+            .is_some_and(Editor::prepare_submission)
+        {
+            return;
+        }
         let result: Result<(), String> = match id {
             BRUSH => self
                 .widgets
@@ -582,19 +623,10 @@ impl App {
                 .number(editors::WIDTH)
                 .and_then(|w| self.widgets.resize.number(editors::HEIGHT).map(|h| (w, h)))
                 .and_then(|(w, h)| self.canvas.resize(w, h).map_err(str::to_string)),
-            COLOR_PICKER => self.widgets.color.value().map(|rgb| {
-                let index = self
-                    .ink
-                    .colors
-                    .iter()
-                    .position(|(_, c)| *c == rgb)
-                    .unwrap_or_else(|| {
-                        self.ink.custom.push(rgb);
-                        self.ink.colors.push((color::hex(rgb), rgb));
-                        self.ink.colors.len() - 1
-                    });
-                self.ink.color = index;
+            COLOR_PICKER => self.widgets.color.value().and_then(|rgb| {
+                self.ink.select_color(rgb)?;
                 self.refresh_palette();
+                Ok(())
             }),
             _ => return,
         };

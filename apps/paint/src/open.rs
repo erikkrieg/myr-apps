@@ -103,6 +103,9 @@ impl OpenBrowser {
     pub fn selected(&self) -> Option<PathBuf> {
         self.table.session.picker.rows.current().cloned()
     }
+    pub fn path_focused(&self) -> bool {
+        self.path_focused
+    }
     fn edit_path(&mut self, now: Instant) {
         self.path_focused = true;
         if self.settings.open == myr::form::FormOpen::Editor && self.settings.editor_enabled {

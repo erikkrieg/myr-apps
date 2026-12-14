@@ -3,7 +3,7 @@ use myr::{
     button::Button,
     crossterm::event::{MouseButton, MouseEventKind},
     focus::{Context, Mode, PaneId},
-    form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption},
+    form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption, SubmissionMode},
     keys::{Action, Binding},
     ratatui::{
         Frame,
@@ -107,6 +107,14 @@ impl Editor {
         };
         Brush::new(size, shape).map_err(str::to_string)
     }
+    pub fn prepare_submission(&mut self) -> bool {
+        self.error = self
+            .session
+            .prepare_submission(SubmissionMode::All)
+            .err()
+            .map(|error| error.to_string());
+        self.error.is_none()
+    }
     pub fn number(&self, id: PaneId) -> Result<usize, String> {
         self.value(id)
             .trim()
@@ -133,6 +141,7 @@ impl Widget for Editor {
         &mut self,
         result: std::io::Result<std::process::ExitStatus>,
     ) -> Outcome<Action> {
+        self.error = None;
         self.session.editor_finished(result)
     }
     fn context(&self, pane: PaneId) -> Option<Context> {

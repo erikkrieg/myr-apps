@@ -5,12 +5,50 @@ use image::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::File,
+    fs::{self, File, Metadata},
     io::{self, Read, Write},
     path::Path,
+    sync::Arc,
 };
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_CUSTOM_COLORS: usize = 4096;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revision {
+    bytes: Arc<[u8]>,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
+impl Revision {
+    fn new(bytes: Vec<u8>, _metadata: Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            bytes: bytes.into(),
+            #[cfg(unix)]
+            identity: (_metadata.dev(), _metadata.ino()),
+        }
+    }
+    fn read(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(invalid("File exceeds 16 MiB"));
+        }
+        Ok(Self::new(bytes, metadata))
+    }
+    pub fn destination(path: &Path) -> io::Result<Option<Self>> {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if !meta.is_file() => Err(invalid("Choose a regular file for saving")),
+            Ok(_) => Self::read(path).map(Some),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,32 +86,39 @@ impl Document {
         if self.pixels.len() != self.width * self.height {
             return Err(invalid("Pixel count does not match canvas dimensions"));
         }
-        if self.custom_colors.len() > 4096 {
-            return Err(invalid("Too many custom colors (maximum 4096)"));
+        if self.custom_colors.len() > MAX_CUSTOM_COLORS {
+            return Err(invalid(format!(
+                "Too many custom colors (maximum {MAX_CUSTOM_COLORS})"
+            )));
         }
         Ok(())
     }
     pub fn load(path: &Path) -> io::Result<Self> {
-        let mut bytes = Vec::new();
-        File::open(path)?
-            .take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(invalid("Document exceeds 16 MiB"));
-        }
-        let document: Self = serde_json::from_slice(&bytes).map_err(invalid)?;
+        Self::load_with_revision(path).map(|(document, _)| document)
+    }
+    pub fn load_with_revision(path: &Path) -> io::Result<(Self, Revision)> {
+        let revision = Revision::read(path)?;
+        let document: Self = serde_json::from_slice(&revision.bytes).map_err(invalid)?;
         document.validate()?;
-        Ok(document)
+        Ok((document, revision))
     }
     pub fn save(&self, path: &Path, replace: bool) -> io::Result<()> {
+        let expected = if replace {
+            Revision::destination(path)?
+        } else {
+            None
+        };
+        self.save_checked(path, expected.as_ref()).map(drop)
+    }
+    pub fn save_checked(&self, path: &Path, expected: Option<&Revision>) -> io::Result<Revision> {
         self.validate()?;
         if extension(path) != "myrpaint" {
             return Err(invalid("Use .myrpaint for editable documents"));
         }
-        atomic_write(path, replace, |file| {
-            serde_json::to_writer(&mut *file, self).map_err(io::Error::other)?;
-            file.write_all(b"\n")
-        })
+        let mut bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
+        bytes.push(b'\n');
+        let metadata = atomic_write(path, expected, |file| file.write_all(&bytes))?;
+        Ok(Revision::new(bytes, metadata))
     }
     pub fn restore(&self) -> (Canvas, Vec<Rgb>) {
         let mut canvas = Canvas::new(self.width, self.height);
@@ -92,9 +137,9 @@ fn extension(path: &Path) -> String {
 }
 fn atomic_write(
     path: &Path,
-    replace: bool,
+    expected: Option<&Revision>,
     write: impl FnOnce(&mut File) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Metadata> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -102,21 +147,37 @@ fn atomic_write(
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     write(temporary.as_file_mut())?;
     temporary.as_file_mut().sync_all()?;
-    // A failed encode/write never truncates an existing document or export.
-    if replace {
+    let metadata = temporary.as_file().metadata()?;
+    if let Some(expected) = expected {
+        // Lock a stable directory across the check and rename. The file inode changes on save.
+        #[cfg(unix)]
+        let directory = File::open(parent)?;
+        #[cfg(unix)]
+        directory.lock()?;
+        if Revision::destination(path)?.as_ref() != Some(expected) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
         temporary.persist(path)
     } else {
         temporary.persist_noclobber(path)
     }
     .map_err(|error| error.error)?;
-    Ok(())
+    Ok(metadata)
 }
 pub fn export(canvas: &Canvas, path: &Path, replace: bool) -> io::Result<()> {
+    let expected = if replace {
+        Revision::destination(path)?
+    } else {
+        None
+    };
+    export_checked(canvas, path, expected.as_ref())
+}
+pub fn export_checked(canvas: &Canvas, path: &Path, expected: Option<&Revision>) -> io::Result<()> {
     let format = extension(path);
     if !matches!(format.as_str(), "png" | "jpg" | "jpeg" | "svg") {
         return Err(invalid("Choose a .png, .jpg, .jpeg or .svg filename"));
     }
-    atomic_write(path, replace, |file| {
+    atomic_write(path, expected, |file| {
         let width = canvas.width() as u32;
         let height = canvas.height() as u32;
         match format.as_str() {
@@ -160,6 +221,7 @@ pub fn export(canvas: &Canvas, path: &Path, replace: bool) -> io::Result<()> {
             }
         }
     })
+    .map(drop)
 }
 
 #[cfg(test)]
@@ -204,8 +266,9 @@ mod tests {
             document.save(&path, false).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
+        let expected = Revision::destination(&path).unwrap();
         assert!(
-            atomic_write(&path, true, |file| {
+            atomic_write(&path, expected.as_ref(), |file| {
                 file.write_all(b"partial")?;
                 Err(io::Error::other("disk failure"))
             })
@@ -214,6 +277,55 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
         document.save(&path, true).unwrap();
         assert_eq!(Document::load(&path).unwrap(), document);
+    }
+    #[test]
+    fn intervening_writer_wins_during_both_creation_and_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("work.myrpaint");
+        for existing in [false, true] {
+            if existing {
+                fs::write(&path, b"original").unwrap();
+            }
+            let expected = Revision::destination(&path).unwrap();
+            let result = atomic_write(&path, expected.as_ref(), |file| {
+                file.write_all(b"ours")?;
+                fs::write(&path, b"theirs")
+            });
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&path).unwrap(), b"theirs");
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn identical_bytes_at_a_new_inode_still_require_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("work.myrpaint");
+        let document = Document::capture(&Canvas::new(1, 1), &[]);
+        let original = document.save_checked(&path, None).unwrap();
+        document.save(&path, true).unwrap();
+        let after = Revision::destination(&path).unwrap().unwrap();
+        assert_eq!(after.bytes, original.bytes);
+        assert_ne!(after.identity, original.identity);
+        let error = document.save_checked(&path, Some(&original)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(Revision::destination(&path).unwrap(), Some(after));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn replacement_preserves_symlink_and_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("work.myrpaint");
+        let target = dir.path().join("other.myrpaint");
+        let document = Document::capture(&Canvas::new(1, 1), &[]);
+        document.save(&target, false).unwrap();
+        let original = fs::read(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let (_, revision) = Document::load_with_revision(&path).unwrap();
+        let edited = Document::capture(&Canvas::new(2, 1), &[]);
+        assert!(edited.save_checked(&path, Some(&revision)).is_err());
+        assert!(edited.save(&path, true).is_err());
+        assert_eq!(fs::read_link(&path).unwrap(), target);
+        assert_eq!(fs::read(&target).unwrap(), original);
     }
     #[test]
     fn exports_have_expected_dimensions_pixels_and_transparency() {
