@@ -139,9 +139,9 @@ pub struct Editor {
     pub active: bool,
 }
 impl Editor {
-    pub fn new(tasks: &[Task]) -> Self {
+    pub fn new(tasks: &[&Task]) -> Self {
         let blank = Task::blank(0);
-        let first = tasks.first().unwrap_or(&blank);
+        let first = tasks.first().copied().unwrap_or(&blank);
         let batch = tasks.len() > 1;
         let mut fields = vec![];
         if !batch {

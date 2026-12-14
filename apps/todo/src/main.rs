@@ -262,10 +262,7 @@ impl App {
                     self.editor_origin = self.last_content;
                 }
                 let tasks = match intent {
-                    Intent::Edit(ids) => ids
-                        .iter()
-                        .filter_map(|id| self.store.tasks.iter().find(|t| t.id == *id).cloned())
-                        .collect::<Vec<_>>(),
+                    Intent::Edit(ids) => self.store.tasks_for_edit(&ids),
                     _ => vec![],
                 };
                 self.widgets.editor = Editor::new(&tasks);

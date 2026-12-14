@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
@@ -254,6 +254,25 @@ impl Store {
             before_commit: None,
         })
     }
+    fn target_positions(&self, targets: &[u64]) -> impl Iterator<Item = Option<usize>> {
+        let positions = (targets.len() > 1).then(|| {
+            let mut positions = HashMap::with_capacity(self.tasks.len());
+            for (index, task) in self.tasks.iter().enumerate() {
+                positions.entry(task.id).or_insert(index);
+            }
+            positions
+        });
+        targets.iter().map(move |id| match &positions {
+            Some(index) => index.get(id).copied(),
+            None => self.tasks.iter().position(|task| task.id == *id),
+        })
+    }
+    pub fn tasks_for_edit(&self, targets: &[u64]) -> Vec<&Task> {
+        self.target_positions(targets)
+            .flatten()
+            .map(|index| &self.tasks[index])
+            .collect()
+    }
     pub fn save(&mut self, targets: &[u64], patch: &Patch) -> Result<Vec<u64>, String> {
         let mut next = self.tasks.clone();
         let ids = if targets.is_empty() {
@@ -269,11 +288,9 @@ impl Store {
             next.push(task);
             vec![id]
         } else {
-            for id in targets {
-                next.iter_mut()
-                    .find(|t| t.id == *id)
-                    .ok_or("A selected task no longer exists")?
-                    .apply(patch)?;
+            for position in self.target_positions(targets) {
+                let index = position.ok_or("A selected task no longer exists")?;
+                next[index].apply(patch)?;
             }
             targets.to_vec()
         };
@@ -315,6 +332,8 @@ impl Store {
         Ok(ids)
     }
 }
+#[cfg(test)]
+mod batch_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
