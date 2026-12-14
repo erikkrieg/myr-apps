@@ -56,6 +56,7 @@ struct App {
     pending_file: Option<fs::Entry>,
     editor_owner: Option<EditorOwner>,
     error: Option<String>,
+    hint: Option<&'static str>,
     quit: bool,
     demo_root: Option<PathBuf>,
 }
@@ -107,6 +108,7 @@ impl App {
             pending_file: None,
             editor_owner: None,
             error,
+            hint: None,
             quit: false,
             demo_root: None,
         };
@@ -303,7 +305,7 @@ impl App {
             return;
         };
         if entry.kind != fs::Kind::File {
-            self.error = Some("Select a regular file to open in $EDITOR".into());
+            self.hint = Some("Select a regular file to open in $EDITOR");
             return;
         }
         self.pending_file = Some(entry.clone());
@@ -424,6 +426,9 @@ impl App {
                     &mut self.utilities,
                 )
             });
+        if !matches!(result, Ok(InputResult::Ignored)) {
+            self.hint = None;
+        }
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled) => (),
@@ -567,11 +572,21 @@ impl Application for App {
             .and_then(|root| path.0.strip_prefix(root).ok())
             .map(|relative| format!("demo / {}", fs::path_label(relative)))
             .unwrap_or_else(|| self.router.title(&Catalog));
-        let title = format!("myr files · {label}");
-        frame.render_widget(
-            Paragraph::new(self.theme().line(title, Role::Strong)),
-            rows[0],
-        );
+        let mut title = self
+            .theme()
+            .line(format!("myr files · {label}"), Role::Strong);
+        if title.width() > usize::from(area.width)
+            && let Some((_, leaf)) = label.rsplit_once(std::path::MAIN_SEPARATOR)
+        {
+            title = self
+                .theme()
+                .line(format!("myr files · …/{leaf}"), Role::Strong);
+        }
+        let mut header = vec![myr::table::clip(&title, usize::from(area.width))];
+        if let Some(message) = self.error.as_deref().or(self.hint) {
+            header.push(self.theme().line(message.to_owned(), Role::Negative));
+        }
+        frame.render_widget(Paragraph::new(header), rows[0]);
         self.update_utilities();
         let panes = self.host.prepare(
             &self.screens.screen,
@@ -579,16 +594,18 @@ impl Application for App {
             rows[1],
             &mut self.screens.focus,
         );
-        if panes.error().is_some() {
-            frame.render_widget(Paragraph::new("Resize to at least 26 × 12."), rows[1]);
+        if let Some(error) = panes.error() {
+            frame.render_widget(
+                Paragraph::new(format!("Resize: {error}"))
+                    .wrap(myr::ratatui::widgets::Wrap { trim: true }),
+                rows[1],
+            );
         }
         let entered = self.context().mode != myr::focus::Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
-        let status = if let Some(error) = &self.error {
-            self.theme().line(error.clone(), Role::Negative)
-        } else {
+        let status = {
             let state = &self.router.current().state;
             let entries = state
                 .listing

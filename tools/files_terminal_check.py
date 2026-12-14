@@ -10,7 +10,7 @@ from terminal_gate import arguments
 from terminal_check import Session, capture, wait_background
 
 def browser(binary, root, config, **kwargs):
-    return Session(binary=binary, args=(str(root), '--no-config', '--config', str(config), '--bookmarks', str(config.parent / 'bookmarks.json')), **kwargs)
+    return Session(binary=binary, args=(str(root), '--config', str(config), '--bookmarks', str(config.parent / 'bookmarks.json')), **kwargs)
 
 def run(binary, output):
     with tempfile.TemporaryDirectory(prefix='myr-files-check-') as folder:
@@ -153,7 +153,46 @@ def selection(binary, output):
     print('PASS: default file-table marks, hidden marks, visual range, yank and unchanged files')
 
 
+
+def layouts(binary, output):
+    with tempfile.TemporaryDirectory(prefix='myr-files-layouts-') as folder:
+        base = Path(folder).resolve()
+        root = base / 'workspace'
+        root.mkdir()
+        (root / 'docs').mkdir()
+        (root / 'report.txt').write_text('a short preview')
+        config = base / 'ui.myr'
+        config.write_bytes((Path(__file__).resolve().parents[1] / 'examples/files.myr').read_bytes())
+        ui = browser(binary, root, config, width=80, height=20)
+        try:
+            ui.wait_for('docs/')
+            ui.send('e')
+            ui.wait_for('Select a regular file')
+            ui.send('j/')
+            ui.wait_for('FILTER')
+            assert 'Select a regular file' not in ui.text()
+            ui.send('report')
+            ui.wait_for('Filter: report')
+            for width, height in [(79, 20), (80, 19), (80, 20), (109, 21), (110, 20), (80, 20)]:
+                ui.resize(width, height)
+                ui.read()
+                state = ui.text()
+                assert all(label in state for label in ('workspace', 'report.txt', 'FILTER', 'Filter: report')), state
+                assert ('bookmarks' in state) == (width >= 80 and height >= 20), state
+                assert 'Resize' not in state, state
+            if output:
+                capture(ui.screen, output / 'myr-files-override-80.png')
+            ui.send('\x1b')
+            ui.send('?')
+            ui.wait_for('Focused pane')
+            ui.send('\x1b')
+            ui.wait_for('report.txt')
+        finally:
+            ui.close()
+    print('PASS: Files override boundaries, mode visibility, resize, help and return')
+
 if __name__ == '__main__':
-    args = arguments('myr-files')
-    run(args.binaries['myr-files'], args.capture)
-    selection(args.binaries['myr-files'], args.capture)
+    checks = {'browser': run, 'selection': selection, 'layouts': layouts}
+    args = arguments('myr-files', checks=checks)
+    for name in args.only or checks:
+        checks[name](args.binaries['myr-files'], args.capture)

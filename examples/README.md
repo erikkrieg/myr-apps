@@ -14,7 +14,7 @@ filtering but disables sorting; the files table still supports both.
 ```sh
 sample_config=$(mktemp -d)
 cp examples/files.myr "$sample_config/ui.myr"
-cargo run --locked -p myr-files -- --demo --no-config --config "$sample_config/ui.myr"
+cargo run --locked -p myr-files -- --demo --config "$sample_config/ui.myr"
 ```
 
 Try `b` for bookmarks, `v` for preview, and `?` for the current pane's controls.
@@ -40,7 +40,7 @@ in logs. Restore `1000` to resume valid configuration. `/config` filters the log
 - `:theme` previews the whole app and saves the accepted theme to your copy.
 - `:editPaneConfig` opens the focused pane's effective settings in `$EDITOR`.
 - `:editScreenConfig` edits the active screen layout and settings.
-- `:editConfig` edits application-wide configuration.
+- `:editAppConfig` edits application-wide configuration.
 
 All layouts use equal cells, repeated names for rectangular spans, and
 terminal-size conditions. The `floating` list declares optional panes outside the

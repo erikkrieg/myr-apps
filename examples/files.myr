@@ -7,4 +7,7 @@ screen browser { floating: ['help', 'commands'] } [
   bookmarks files files details details
 ] cols < 80 || rows < 20 [
   files
+] cols < 110 [
+  bookmarks files preview
+  bookmarks files details
 ]

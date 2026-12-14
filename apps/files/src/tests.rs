@@ -18,7 +18,10 @@ fn settle(app: &mut App) {
     }
 }
 fn draw(app: &mut App, width: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, 32)).unwrap();
+    draw_at(app, width, 32)
+}
+fn draw_at(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| app.draw(f)).unwrap();
     terminal
         .backend()
@@ -707,4 +710,61 @@ fn documented_browser_layout_preserves_preview_and_bookmark_widgets() {
     app.focus_pane(PREVIEW);
     assert_eq!(app.host.floating(), Some(PREVIEW));
     assert!(draw(&mut app, 45).contains("preview"));
+}
+
+#[test]
+fn files_layout_fits_each_boundary_and_recovers_after_resize() {
+    let root = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let custom = config.path().join("ui.myr");
+    stdfs::write(root.path().join("report.txt"), "unique preview").unwrap();
+    stdfs::write(&custom, include_str!("../../../examples/files.myr")).unwrap();
+    for path in [None, Some(custom)] {
+        let mut app = App::new(root.path().to_owned(), path.clone(), None).unwrap();
+        settle(&mut app);
+        let compact_at = if path.is_some() { 80 } else { 65 };
+        for width in [22, 64, 65, 66, 79, 80, 81, 99, 100, 101, 109, 110, 111] {
+            for height in [9, 19, 20, 21, 22] {
+                let text = draw_at(&mut app, width, height);
+                assert!(
+                    text.contains("report.txt"),
+                    "{width}x{height} {path:?}: {text}"
+                );
+                assert_eq!(
+                    text.contains("preview"),
+                    width >= compact_at && height >= 20,
+                    "{width}x{height} {path:?}: {text}"
+                );
+                assert_eq!(
+                    text.contains("bookmarks"),
+                    path.is_some() && width >= 80 && height >= 20,
+                    "{width}x{height} {path:?}: {text}"
+                );
+            }
+        }
+        for (width, height) in [(21, 9), (22, 8)] {
+            assert!(draw_at(&mut app, width, height).contains("Resize"));
+            assert!(draw_at(&mut app, 22, 9).contains("report.txt"));
+        }
+    }
+}
+
+#[test]
+fn files_mode_stays_visible_after_an_unavailable_editor_action() {
+    let root = tempfile::tempdir().unwrap();
+    stdfs::create_dir(root.path().join("docs")).unwrap();
+    stdfs::write(root.path().join("report.txt"), "example").unwrap();
+    let mut app = App::new(root.path().to_owned(), None, None).unwrap();
+    settle(&mut app);
+    draw(&mut app, 120);
+    let key = |c| WidgetEvent::Key(KeyCode::Char(c).into());
+    app.widget_event(key('e'));
+    assert!(draw(&mut app, 120).contains("Select a regular file"));
+    app.widget_event(key('j'));
+    assert!(!draw(&mut app, 120).contains("Select a regular file"));
+    app.widget_event(key('/'));
+    app.error = Some("Configuration draft retained".into());
+    let display = draw(&mut app, 120);
+    assert!(display.contains("FILTER"), "{display}");
+    assert!(display.contains("Configuration draft retained"));
 }
