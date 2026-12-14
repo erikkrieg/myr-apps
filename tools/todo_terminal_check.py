@@ -178,6 +178,78 @@ def run(output=None):
         assert saved_project=="Edited JSONX",saved_project
     print("PASS: batch patches, create/validate/save, JSON editing, unsaved save/cancel/discard, Ctrl-c in Insert, reload, empty reopened commands, pane-footer command overlay, help, narrow layout")
 
+def confirmations(output=None):
+    with tempfile.TemporaryDirectory(prefix="myr-todo-decisions-") as folder:
+        data = Path(folder) / "tasks.json"
+        expected = fixture()
+        original = json.dumps(expected)
+        data.write_text(original)
+        ui = legacy_session(width=120, height=38, binary=BINARY,
+                            args=("--data", str(data), "--no-config"))
+        prompt = "Save this task draft"
+
+        def click(label):
+            y, row = next((i, line) for i, line in enumerate(ui.screen.display) if label in line)
+            x = row.index(label) + 1
+            ui.send(f"\x1b[<0;{x+1};{y+1}M\x1b[<0;{x+1};{y+1}m")
+
+        def choose(label):
+            click(label)
+            if prompt in ui.text():
+                ui.send("\r")
+            assert prompt not in ui.text(), ui.text()
+
+        def edit(suffix):
+            ui.send("\r")
+            ui.wait_for("1 task selected")
+            ui.send("i\x05" + suffix)
+            ui.send("\x1b")
+            ui.wait_for("Alpha task" + suffix)
+
+        try:
+            for name, pointer in [("unsaved", False), ("unsaved", True), ("edit tasks", False)]:
+                command(ui, "panes")
+                if name == "unsaved" and not pointer:
+                    ui.wait_for("In layout")
+                ui.send("/\x15" + name + "\r")
+                if pointer and "unsaved changes" in ui.text():
+                    click("unsaved changes")
+                    assert prompt not in ui.text(), ui.text()
+                if not pointer or "unsaved changes" in ui.text():
+                    ui.send("\r")
+                assert prompt not in ui.text(), ui.text()
+                assert "Select tasks and press" not in ui.text(), ui.text()
+                ui.send("\x1b")
+                assert prompt not in ui.text(), ui.text()
+                assert "edit tasks" not in ui.text(), ui.text()
+                assert data.read_text() == original
+
+            edit(" temporary")
+            ui.send("q")
+            ui.wait_for(prompt)
+            ui.send("j")
+            choose("Keep editing")
+            ui.wait_for("Alpha task temporary")
+            ui.send("\x1b")
+            ui.wait_for(prompt)
+            choose("Discard changes")
+            assert "1 task selected" not in ui.text(), ui.text()
+            assert data.read_text() == original
+
+            edit(" retained")
+            ui.send("q")
+            ui.wait_for(prompt)
+            if output:
+                capture(ui.screen, output / "todo-reopened-confirmation.png")
+            ui.send("\r")
+            ui.process.wait(timeout=3)
+            expected["tasks"][0]["title"] = "Alpha task retained"
+            assert json.loads(data.read_text()) == expected
+            ui.close()
+        finally:
+            ui.cleanup()
+    print("PASS: guarded chooser, pointer cancel/discard, fresh save selection and persisted tasks")
+
 def marked_rows(output=None):
     for monochrome in [False, True]:
         with tempfile.TemporaryDirectory(prefix="myr-todo-selection-") as folder:
@@ -591,7 +663,7 @@ def navigation(output=None):
     print("PASS: screen/pane navigation, enter versus activation, retained marks, direct mouse, float return, draft guard, deferred reload, persisted switching and narrow sort")
 
 if __name__=="__main__":
-    checks = dict(navigation=navigation, workflow=run, multiline=multiline_notes,
+    checks = dict(navigation=navigation, workflow=run, confirmations=confirmations, multiline=multiline_notes,
         clipboard=clipboard, selection=marked_rows, yank=yank_highlight, overlay=floating_overlay, sort=sort_overlay)
     parser=argparse.ArgumentParser()
     parser.add_argument("--capture",type=Path)

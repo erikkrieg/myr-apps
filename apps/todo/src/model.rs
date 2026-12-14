@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
-    io::Write,
-    path::PathBuf,
+    io::{ErrorKind, Read, Write},
+    path::{Path, PathBuf},
 };
 
 pub type Patch = BTreeMap<String, String>;
@@ -84,11 +84,71 @@ impl Document {
         Ok(())
     }
 }
+const CONFLICT: &str = "Tasks changed on disk. Copy your draft before reopening.";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    #[cfg(unix)]
+    device_inode: (u64, u64),
+}
+impl FileId {
+    fn checked(metadata: fs::Metadata) -> Result<Self, String> {
+        if !metadata.is_file() {
+            return Err("Use a regular file for tasks and lock files. Links are refused.".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.nlink() != 1 {
+                return Err("Use a task file and lock file without hard links.".into());
+            }
+            Ok(Self {
+                device_inode: (metadata.dev(), metadata.ino()),
+            })
+        }
+        #[cfg(not(unix))]
+        Ok(Self {})
+    }
+    fn at(path: &Path) -> Result<Option<Self>, String> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) => Self::checked(metadata).map(Some),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    fn of(file: &File) -> Result<Self, String> {
+        Self::checked(file.metadata().map_err(|e| e.to_string())?)
+    }
+}
+#[derive(PartialEq, Eq)]
+struct Revision {
+    id: FileId,
+    bytes: Vec<u8>,
+}
+impl Revision {
+    fn read(path: &Path) -> Result<Option<Self>, String> {
+        let Some(id) = FileId::at(path)? else {
+            return Ok(None);
+        };
+        let mut file = File::open(path).map_err(|e| e.to_string())?;
+        if FileId::of(&file)? != id {
+            return Err(CONFLICT.into());
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if FileId::at(path)? != Some(id) {
+            return Err(CONFLICT.into());
+        }
+        Ok(Some(Self { id, bytes }))
+    }
+}
 pub struct Store {
     pub tasks: Vec<Task>,
     pub path: Option<PathBuf>,
-    baseline: Option<Vec<u8>>,
+    baseline: Option<Revision>,
     _lock: Option<File>,
+    #[cfg(test)]
+    pub(super) before_commit: Option<fn(&Path)>,
 }
 impl Store {
     pub fn demo() -> Self {
@@ -152,6 +212,8 @@ impl Store {
             path: None,
             baseline: None,
             _lock: None,
+            #[cfg(test)]
+            before_commit: None,
         }
     }
     pub fn load(path: PathBuf) -> Result<Self, String> {
@@ -160,20 +222,23 @@ impl Store {
             .map_err(|e| e.to_string())?;
         let mut lock_path = path.as_os_str().to_os_string();
         lock_path.push(".lock");
+        let lock_path = Path::new(&lock_path);
+        let create_lock = FileId::at(lock_path)?.is_none();
         let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
+            .create_new(create_lock)
             .read(true)
             .write(true)
             .open(lock_path)
             .map_err(|e| e.to_string())?;
         lock.try_lock()
             .map_err(|e| format!("Cannot lock task file (it may already be open): {e}"))?;
-        let baseline = Self::read(&path)?;
+        if FileId::at(lock_path)? != Some(FileId::of(&lock)?) {
+            return Err("Task lock changed while opening.".into());
+        }
+        let baseline = Revision::read(&path)?;
         let document: Document = match &baseline {
-            Some(bytes) => {
-                serde_json::from_slice(bytes).map_err(|e| format!("Cannot read tasks: {e}"))?
-            }
+            Some(saved) => serde_json::from_slice(&saved.bytes)
+                .map_err(|e| format!("Cannot read tasks: {e}"))?,
             None => Document {
                 version: 1,
                 tasks: vec![],
@@ -185,14 +250,9 @@ impl Store {
             path: Some(path),
             baseline,
             _lock: Some(lock),
+            #[cfg(test)]
+            before_commit: None,
         })
-    }
-    fn read(path: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
-        match fs::read(path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
     }
     pub fn save(&mut self, targets: &[u64], patch: &Patch) -> Result<Vec<u64>, String> {
         let mut next = self.tasks.clone();
@@ -223,9 +283,6 @@ impl Store {
         };
         document.validate()?;
         if let Some(path) = &self.path {
-            if Self::read(path)? != self.baseline {
-                return Err("Tasks changed on disk; reopen before saving".into());
-            }
             let mut bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
             bytes.push(b'\n');
             let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())
@@ -233,8 +290,26 @@ impl Store {
             file.write_all(&bytes)
                 .and_then(|()| file.as_file().sync_all())
                 .map_err(|e| e.to_string())?;
-            file.persist(path).map_err(|e| e.to_string())?;
-            self.baseline = Some(bytes);
+            let id = FileId::of(file.as_file())?;
+            #[cfg(test)]
+            if let Some(intervene) = self.before_commit.take() {
+                intervene(path);
+            }
+            if self.baseline.is_some() {
+                if Revision::read(path)? != self.baseline {
+                    return Err(CONFLICT.into());
+                }
+                file.persist(path).map_err(|e| e.to_string())?;
+            } else {
+                file.persist_noclobber(path).map_err(|e| {
+                    if e.error.kind() == ErrorKind::AlreadyExists {
+                        CONFLICT.into()
+                    } else {
+                        e.to_string()
+                    }
+                })?;
+            }
+            self.baseline = Some(Revision { id, bytes });
         }
         self.tasks = document.tasks;
         Ok(ids)
@@ -298,6 +373,98 @@ mod tests {
         assert!(store.save(&[1], &patch(&[("title", "Changed")])).is_err());
         assert_eq!(store.tasks, before);
         assert_eq!(fs::read(&path).unwrap(), b"external change");
+    }
+    #[test]
+    fn deletion_during_save_does_not_recreate_tasks() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tasks.json");
+        let mut store = Store::load(path.clone()).unwrap();
+        store.save(&[], &patch(&[("title", "Original")])).unwrap();
+        let before = store.tasks.clone();
+        store.before_commit = Some(|path| fs::remove_file(path).unwrap());
+        assert!(store.save(&[1], &patch(&[("title", "Draft")])).is_err());
+        assert!(!path.try_exists().unwrap());
+        assert_eq!(store.tasks, before);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn links_at_load_or_commit_leave_both_names_intact() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        for hard in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("tasks.json");
+            let other = folder.path().join("other.json");
+            let mut store = Store::load(path.clone()).unwrap();
+            store.save(&[], &patch(&[("title", "Original")])).unwrap();
+            let before = fs::read(&path).unwrap();
+            store.before_commit = Some(if hard {
+                |path: &Path| fs::hard_link(path, path.with_file_name("other.json")).unwrap()
+            } else {
+                |path: &Path| {
+                    let other = path.with_file_name("other.json");
+                    fs::rename(path, &other).unwrap();
+                    symlink(other, path).unwrap();
+                }
+            });
+            assert!(store.save(&[1], &patch(&[("title", "Draft")])).is_err());
+            assert_eq!(store.tasks[0].title, "Original");
+            drop(store);
+            assert!(Store::load(path.clone()).is_err());
+            assert_eq!(fs::read(&path).unwrap(), before);
+            assert_eq!(fs::read(&other).unwrap(), before);
+            if hard {
+                assert_eq!(
+                    fs::metadata(&path).unwrap().ino(),
+                    fs::metadata(&other).unwrap().ino()
+                );
+            } else {
+                assert_eq!(fs::read_link(path).unwrap(), other);
+            }
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn dangling_task_and_lock_links_are_never_created_through() {
+        use std::os::unix::fs::symlink;
+        for name in ["tasks.json", "tasks.json.lock"] {
+            let folder = tempfile::tempdir().unwrap();
+            let link = folder.path().join(name);
+            let other = folder.path().join("missing");
+            symlink(&other, &link).unwrap();
+            assert!(Store::load(folder.path().join("tasks.json")).is_err());
+            assert_eq!(fs::read_link(link).unwrap(), other);
+            assert!(!other.try_exists().unwrap());
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn first_save_preserves_a_dangling_link_created_during_commit() {
+        use std::os::unix::fs::symlink;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tasks.json");
+        let mut store = Store::load(path.clone()).unwrap();
+        store.before_commit = Some(|path| symlink("missing", path).unwrap());
+        assert!(store.save(&[], &patch(&[("title", "Draft")])).is_err());
+        assert_eq!(fs::read_link(path).unwrap(), Path::new("missing"));
+        assert!(!folder.path().join("missing").try_exists().unwrap());
+        assert!(store.tasks.is_empty());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn same_bytes_replaced_during_save_are_a_new_revision() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tasks.json");
+        let mut store = Store::load(path.clone()).unwrap();
+        store.save(&[], &patch(&[("title", "Original")])).unwrap();
+        let before = fs::read(&path).unwrap();
+        store.before_commit = Some(|path| {
+            let other = path.with_file_name("replacement");
+            fs::copy(path, &other).unwrap();
+            fs::rename(other, path).unwrap();
+        });
+        assert!(store.save(&[1], &patch(&[("title", "Draft")])).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(store.tasks[0].title, "Original");
     }
     #[test]
     fn malformed_data_is_never_replaced_with_an_empty_store() {

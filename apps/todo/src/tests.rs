@@ -107,6 +107,96 @@ fn unsaved_quit_cancel_and_discard_preserve_saved_records() {
     assert_eq!(app.store.tasks, before);
 }
 #[test]
+fn fresh_confirmation_saves_after_escape_and_after_discard() {
+    use myr::crossterm::event::KeyCode::{Char, Enter, Esc};
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("tasks.json");
+    let config = folder.path().join("ui.myr");
+    std::fs::write(&config, "app {navigationKeys:'hl'}").unwrap();
+    let mut store = Store::load(path.clone()).unwrap();
+    store
+        .save(&[], &Patch::from([("title".into(), "Original".into())]))
+        .unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let mut app = App::new(store, Some(config)).unwrap();
+    draw(&mut app, 120, 40);
+    let press = |app: &mut App, key: myr::crossterm::event::KeyCode| {
+        app.widget_event(WidgetEvent::Key(key.into()));
+        draw(app, 120, 40);
+    };
+    for (title, leave) in [("Discard me", Esc), ("Keep me", Char('q'))] {
+        press(&mut app, Enter);
+        assert_eq!(app.active(), EDITOR);
+        app.widgets
+            .editor
+            .session
+            .form
+            .set_value(TITLE, title)
+            .unwrap();
+        press(&mut app, leave);
+        assert_eq!(app.active(), UNSAVED);
+        if leave == Esc {
+            press(&mut app, Char('j'));
+            press(&mut app, Enter);
+            assert_eq!(app.active(), TASKS);
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+    }
+    press(&mut app, Char('j'));
+    press(&mut app, Esc);
+    assert_eq!(app.active(), EDITOR);
+    assert!(app.widgets.editor.session.is_dirty());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    press(&mut app, Char('q'));
+    press(&mut app, Enter);
+    assert!(app.quit);
+    drop(app);
+    let saved = Store::load(path).unwrap();
+    assert_eq!(saved.tasks.len(), 1);
+    assert_eq!(saved.tasks[0].title, "Keep me");
+}
+#[test]
+fn inactive_dialogs_refuse_direct_and_host_focus_and_stale_decisions() {
+    let mut app = app();
+    draw(&mut app, 120, 40);
+    app.focus_pane(DETAILS);
+    let before = app.store.tasks.clone();
+    for id in [UNSAVED, EDITOR] {
+        app.action(Action::FocusPane(id));
+        app.focus_pane(id);
+        assert_eq!(app.active(), DETAILS);
+        app.host
+            .open(id, app.screen.layout(), app.terminal_size, &mut app.focus);
+        let text = draw(&mut app, 120, 40);
+        assert!(!text.contains("Save this task draft"));
+        assert_eq!(app.active(), DETAILS);
+    }
+    app.request(Intent::Edit(vec![1]));
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(TITLE, "Draft")
+        .unwrap();
+    app.action(Action::FocusPane(UNSAVED));
+    assert_eq!(app.active(), EDITOR);
+    app.request(Intent::Quit);
+    app.message(Message::Decide(Decision::Cancel));
+    for choice in [Decision::Save, Decision::Discard, Decision::Cancel] {
+        app.message(Message::Decide(choice));
+        assert_eq!(app.active(), EDITOR);
+        assert!(app.widgets.editor.session.is_dirty());
+        assert!(!app.quit);
+        assert_eq!(app.store.tasks, before);
+    }
+    app.request(Intent::Close);
+    app.message(Message::Decide(Decision::Discard));
+    assert_eq!(app.active(), DETAILS);
+    app.message(Message::Decide(Decision::Cancel));
+    assert_eq!(app.active(), DETAILS);
+    assert!(!app.widgets.editor.active);
+}
+#[test]
 fn configuration_reload_preserves_draft_and_selection() {
     let mut app = app();
     draw(&mut app, 120, 40);
@@ -284,4 +374,58 @@ fn failed_save_keeps_the_prepared_draft_dirty_for_retry() {
     let store = Store::load(path).unwrap();
     assert_eq!(store.tasks[0].title, "Retry task");
     assert_eq!(store.tasks[0].notes, "First\n\nSecond");
+}
+
+#[test]
+fn intervening_writer_wins_first_and_existing_saves_and_draft_can_retry() {
+    use std::fs;
+    for existing in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tasks.json");
+        let mut store = Store::load(path.clone()).unwrap();
+        if existing {
+            store
+                .save(&[], &Patch::from([("title".into(), "Original".into())]))
+                .unwrap();
+        }
+        let before = store.tasks.clone();
+        let mut app = App::new(store, None).unwrap();
+        draw(&mut app, 120, 40);
+        app.request(if existing {
+            Intent::Edit(vec![1])
+        } else {
+            Intent::New
+        });
+        app.widgets
+            .editor
+            .session
+            .form
+            .set_value(TITLE, "Draft")
+            .unwrap();
+        app.store.before_commit = Some(|path| {
+            if path.exists() {
+                fs::copy(path, path.with_extension("original")).unwrap();
+            }
+            fs::write(path, b"independent edit\n").unwrap();
+        });
+        app.request(Intent::Quit);
+        app.message(Message::Decide(Decision::Save));
+        assert!(!app.quit);
+        assert!(app.pending.is_none());
+        assert_eq!(app.active(), EDITOR);
+        assert!(app.widgets.editor.session.is_dirty());
+        assert_eq!(app.widgets.editor.session.form.value(TITLE), Some("Draft"));
+        assert_eq!(app.store.tasks, before);
+        assert_eq!(fs::read(&path).unwrap(), b"independent edit\n");
+        if existing {
+            fs::write(&path, fs::read(path.with_extension("original")).unwrap()).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        assert!(app.save(true));
+        drop(app);
+        let saved = Store::load(path).unwrap();
+        assert_eq!(saved.tasks.len(), 1);
+        assert_eq!(saved.tasks[0].title, "Draft");
+    }
 }

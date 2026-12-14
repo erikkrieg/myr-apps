@@ -88,6 +88,8 @@ struct App {
     widgets: Widgets,
     store: Store,
     pending: Option<Intent>,
+    last_content: PaneId,
+    editor_origin: PaneId,
     terminal_size: Size,
     error: Option<String>,
     quit: bool,
@@ -116,7 +118,7 @@ impl App {
         let initial = targets
             .iter()
             .find(|p| p.id == TASKS)
-            .or(targets.first())
+            .or_else(|| targets.iter().find(|p| !matches!(p.id, EDITOR | UNSAVED)))
             .ok_or("No task panes")?
             .id;
         let mut editor = Editor::new(&[]);
@@ -139,6 +141,8 @@ impl App {
             widgets,
             store,
             pending: None,
+            last_content: initial,
+            editor_origin: TASKS,
             terminal_size: Size::default(),
             error,
             quit: false,
@@ -176,7 +180,39 @@ impl App {
             self.error = Some(error);
         }
     }
+    fn dirty_draft(&self) -> bool {
+        self.widgets.editor.active && self.widgets.editor.session.is_dirty()
+    }
+    fn available(&self, id: PaneId) -> bool {
+        match id {
+            UNSAVED => self.pending.is_some() && self.dirty_draft(),
+            EDITOR => self.widgets.editor.active,
+            _ => true,
+        }
+    }
+    fn remember_focus(&mut self) {
+        let active = self.active();
+        if active != UNSAVED {
+            self.pending = None;
+        }
+        if matches!(active, TASKS | DETAILS | EDITOR) {
+            self.last_content = active;
+        }
+    }
+    fn reconcile_focus(&mut self) -> bool {
+        // The framework chooser can change the host directly, bypassing FocusPane.
+        if !self.available(self.active()) {
+            self.pending = None;
+            self.focus_pane(self.last_content);
+            return false;
+        }
+        self.remember_focus();
+        true
+    }
     fn focus_pane(&mut self, id: PaneId) {
+        if !self.available(id) {
+            return;
+        }
         self.update_utilities();
         self.host.open(
             id,
@@ -185,6 +221,7 @@ impl App {
             &mut self.focus,
         );
         self.input.reset();
+        self.remember_focus();
     }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
         let screen = configuration
@@ -204,7 +241,8 @@ impl App {
         Ok(())
     }
     fn request(&mut self, intent: Intent) {
-        if self.widgets.editor.active && self.widgets.editor.session.is_dirty() {
+        if self.dirty_draft() {
+            self.widgets.unsaved = unsaved();
             self.pending = Some(intent);
             self.focus_pane(UNSAVED);
         } else {
@@ -217,9 +255,12 @@ impl App {
             Intent::Quit => self.quit = true,
             Intent::Close => {
                 self.widgets.editor.active = false;
-                self.focus_pane(TASKS);
+                self.focus_pane(self.editor_origin);
             }
             Intent::New | Intent::Edit(_) => {
+                if matches!(self.last_content, TASKS | DETAILS) {
+                    self.editor_origin = self.last_content;
+                }
                 let tasks = match intent {
                     Intent::Edit(ids) => ids
                         .iter()
@@ -293,12 +334,17 @@ impl App {
     }
     fn action(&mut self, action: Action) {
         match action {
+            Action::FocusPane(id) if !self.available(id) => return,
             Action::Custom("quit") => {
                 self.request(Intent::Quit);
                 return;
             }
             Action::Custom("forceQuit") => {
                 self.quit = true;
+                return;
+            }
+            Action::Escape if self.active() == UNSAVED => {
+                self.message(Message::Decide(Decision::Cancel));
                 return;
             }
             Action::Escape if self.active() == EDITOR => {
@@ -335,6 +381,7 @@ impl App {
         if self.configuration.session_mut().action(action)
             || self.host.navigate(&mut self.focus, action)
         {
+            self.reconcile_focus();
             return;
         }
         match action {
@@ -368,14 +415,16 @@ impl App {
                 _ => self.action(action),
             },
             Message::Decide(choice) => {
+                if self.active() != UNSAVED || !self.dirty_draft() {
+                    return;
+                }
+                let Some(intent) = self.pending.take() else {
+                    return;
+                };
                 if choice == Decision::Cancel {
-                    self.pending = None;
-                    self.focus_pane(EDITOR);
-                } else {
-                    let intent = self.pending.take().unwrap_or(Intent::Close);
-                    if choice == Decision::Discard || self.save(false) {
-                        self.finish(intent);
-                    }
+                    self.focus_pane(self.last_content);
+                } else if choice == Decision::Discard || self.save(false) {
+                    self.finish(intent);
                 }
             }
             Message::Utility(message) => {
@@ -404,11 +453,17 @@ impl App {
         }
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
+        if !self.reconcile_focus() {
+            return true;
+        }
         let result = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
             .event(event, Instant::now(), |id| self.widgets.select(id));
+        if !self.reconcile_focus() {
+            return true;
+        }
         match result {
             Ok(InputResult::Ignored) => return false,
             Ok(InputResult::Handled) => (),
@@ -416,7 +471,9 @@ impl App {
             Ok(InputResult::Action(action, _)) => self.action(action),
             Ok(InputResult::Focus(id, mouse)) => {
                 self.focus_pane(id);
-                self.widget_event(WidgetEvent::Mouse(mouse));
+                if self.available(id) && self.active() == id {
+                    self.widget_event(WidgetEvent::Mouse(mouse));
+                }
             }
             Err(error) => self.error = Some(error),
         }
@@ -424,6 +481,9 @@ impl App {
     }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
+        if !self.available(id) {
+            return;
+        }
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
@@ -472,6 +532,7 @@ impl Application for App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.terminal_size = area.as_size();
+        self.reconcile_focus();
         let rows = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(0),

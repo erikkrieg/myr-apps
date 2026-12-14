@@ -234,10 +234,13 @@ impl Widget for Editor {
         self.session.editor_finished(r)
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Action> {
-        if self.active {
-            self.session.event(event, now)
-        } else {
-            Outcome::Ignored
+        if !self.active {
+            return Outcome::Ignored;
+        }
+        let leave = matches!(event, Event::Action(Action::Escape | Action::Parent, _));
+        match self.session.event(event, now) {
+            Outcome::Ignored if leave => Outcome::Message(Action::Escape),
+            outcome => outcome,
         }
     }
     fn render(&mut self, frame: &mut Frame, view: View) {

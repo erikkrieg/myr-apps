@@ -99,10 +99,32 @@ the draft available for correction. No records change until a successful save.
 | Linux | `$XDG_DATA_HOME/myr-todo/tasks.json`, or `~/.local/share/myr-todo/tasks.json` |
 
 Choose another file with `--data PATH`. `--help` prints the resolved default on
-your host. Saving replaces the versioned JSON file atomically. A second instance
-cannot open the same task file for editing; changes made by another program are
-reported instead of overwritten. Failed validation or saving leaves the original
-records intact. The JSON file contains plain-text task data.
+your host. Use a trusted directory and a regular file. Todo refuses symbolic
+links, including dangling links, at the task file and its sibling `.lock` file.
+On macOS and Linux it also refuses files with multiple hard links. Parent
+directories are resolved normally. The JSON contains plain-text task data.
+
+Todo holds the sibling lock until exit. Leave that file in place. A second
+Todo using the same lock cannot edit concurrently. After validating a change,
+Todo writes and syncs a temporary sibling. A first save cannot overwrite a file
+that appeared in the meantime. For an existing file, Todo checks its bytes
+and, on Unix, file identity again just before atomic replacement. Other writers
+can ignore the lock and race the final check and rename. Avoid editing the file
+in another program while Todo is open.
+
+If saving fails, the editor keeps the draft and the saved task list stays
+unchanged. Before quitting, copy the changed fields and target IDs or titles
+somewhere safe. With JSON editing enabled, press `e` and save a separate copy
+from your editor. Reopen the current task file and reapply the changes you want
+to keep. Batch JSON contains shared fields, so record the selected tasks too.
+
+The editor needs an active draft. The confirmation only opens for a pending
+action on a changed draft, even through the pane chooser. Each prompt starts
+on **Save changes**. On ordinary quit, save to finish, discard to abandon the
+draft, or keep editing to cancel. A forced quit or interruption loses unsaved
+edits. There is no draft recovery. An interruption may leave a temporary sibling.
+Todo does not sync the containing directory, so a power loss can undo a recent
+save even after a successful rename.
 
 ## Configure
 
@@ -154,6 +176,7 @@ cargo test --locked -p myr-todo
 cargo clippy --locked -p myr-todo --all-targets -- -D warnings
 cargo build --locked -p myr-todo
 python -B tools/todo_terminal_check.py
+python -B tools/todo_terminal_check.py --only confirmations
 ```
 
 Tests use synthetic records and temporary files. The terminal workflow exercises
