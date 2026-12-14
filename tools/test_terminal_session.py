@@ -8,21 +8,97 @@ import subprocess
 import sys
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import terminal_check
 from terminal_check import Session, signal_group
 
 
+class TerminalReaping(unittest.TestCase):
+    def setUp(self):
+        system = patch("terminal_check.os")
+        self.addCleanup(system.stop)
+        self.system = system.start()
+        self.system.getpgid.side_effect = ProcessLookupError
+        self.process = Mock(pid=123, returncode=None)
+        self.process.poll.return_value = 0
+
+    def close_during_assertion(self):
+        ui = Session.__new__(Session)
+        ui.process = self.process
+        ui.master, ui.slave = 101, 102
+        ui.binary = Path("synthetic")
+        ui.text = Mock(return_value="last frame")
+        ui._reaped = ui.private = False
+        ui.received = 0
+        ui.home = Mock()
+        failure = AssertionError("missing row")
+        with patch("sys.stderr"), self.assertRaises(AssertionError) as raised:
+            try:
+                raise failure
+            finally:
+                ui.close()
+        self.assertIs(raised.exception, failure)
+        ui.home.cleanup.assert_called_once()
+        return failure
+
+    def test_exited_leader_is_reaped_before_empty_group_check(self):
+        def group(pid, sig):
+            if not self.process.poll.called:
+                raise PermissionError
+            raise ProcessLookupError
+
+        self.system.killpg.side_effect = group
+        with patch("sys.platform", "darwin"), patch("time.sleep"):
+            failure = self.close_during_assertion()
+        self.assertIsNone(failure.__cause__)
+        self.system.killpg.assert_called_once_with(123, 0)
+        self.process.wait.assert_called_once()
+
+    def test_darwin_reaps_exit_between_signal_attempts(self):
+        self.process.poll.side_effect = [None, 0]
+        self.system.killpg.side_effect = [PermissionError, ProcessLookupError]
+        with patch("sys.platform", "darwin"), patch("time.sleep"):
+            signal_group(self.process, signal.SIGKILL)
+        self.assertEqual(self.system.killpg.call_args_list, [call(123, signal.SIGKILL), call(123, 0)])
+
+    def test_reaped_leader_with_surviving_group_still_signals_descendants(self):
+        with patch("sys.platform", "linux"):
+            failure = self.close_during_assertion()
+        self.assertIsNone(failure.__cause__)
+        self.assertEqual(self.system.killpg.call_args_list, [call(123, 0), call(123, signal.SIGKILL)])
+
+    def test_reused_leader_pid_is_never_signalled(self):
+        self.system.getpgid.side_effect = None
+        self.system.getpgid.return_value = 123
+        signal_group(self.process, signal.SIGKILL)
+        self.system.killpg.assert_not_called()
+
+    def test_real_permission_failure_remains_visible_during_assertion(self):
+        self.system.killpg.side_effect = PermissionError("group inaccessible")
+        with patch("sys.platform", "darwin"), patch("time.sleep"):
+            failure = self.close_during_assertion()
+        self.assertIsInstance(failure.__cause__, PermissionError)
+
+    def test_linux_permission_denied_is_not_retried(self):
+        self.process.poll.return_value = None
+        self.system.killpg.side_effect = PermissionError
+        with patch("sys.platform", "linux"), self.assertRaises(PermissionError):
+            signal_group(self.process, signal.SIGKILL)
+        self.system.killpg.assert_called_once_with(123, signal.SIGKILL)
+
+
 class TerminalPolicy(unittest.TestCase):
     def test_darwin_cleanup_tolerates_only_a_transient_race(self):
+        process = Mock(pid=123)
+        process.poll.return_value = None
         with patch("sys.platform", "darwin"), patch("time.sleep"), patch("os.killpg") as send:
             send.side_effect = [PermissionError(), ProcessLookupError()]
-            signal_group(123, signal.SIGKILL)
+            signal_group(process, signal.SIGKILL)
             self.assertEqual(send.call_count, 2)
             send.side_effect = PermissionError()
             with self.assertRaises(PermissionError):
-                signal_group(123, signal.SIGKILL)
+                signal_group(process, signal.SIGKILL)
 
     def test_monitor_defaults_to_demo_without_capture_or_live_sampling(self):
         args = Mock(binaries={"myr-monitor": Path("monitor")}, capture=None, live=False)
@@ -70,6 +146,7 @@ class TerminalPolicy(unittest.TestCase):
                     patch("subprocess.Popen") as spawn, patch("termios.tcgetattr", side_effect=["normal", "raw"]), \
                     contextlib.redirect_stderr(io.StringIO()) as log:
                 spawn.return_value.poll.return_value = spawn.return_value.returncode = 0
+                system.getpgid.side_effect = system.killpg.side_effect = ProcessLookupError
                 ui = Session(binary=sys.executable, private=private)
                 ui.screen.display = ["a" * 10000 + "screen-end"]
                 with self.assertRaisesRegex(AssertionError, "Terminal mode not restored"):
@@ -77,7 +154,7 @@ class TerminalPolicy(unittest.TestCase):
                 ui.cleanup()
                 self.assertEqual("screen-end" in log.getvalue(), not private)
                 self.assertLess(len(log.getvalue()), 9000)
-                system.killpg.assert_called_once_with(ui.process.pid, signal.SIGKILL)
+                system.killpg.assert_called_once_with(ui.process.pid, 0)
                 system.close.assert_any_call(101)
                 system.close.assert_any_call(102)
                 options = spawn.call_args.kwargs

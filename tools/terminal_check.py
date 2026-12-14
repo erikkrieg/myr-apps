@@ -60,18 +60,34 @@ class Screen(pyte.Screen):
         self.cursor.attrs = StyledChar(**values)
 
 
-def signal_group(pid, sig):
-    # A Darwin group exiting with its PTY can briefly report EPERM before ESRCH.
+def _owns_group(process):
+    # Darwin can report EPERM while our exited leader is still a zombie.
+    if process.poll() is None:
+        return True
+    # Surviving descendants keep the group ID reserved. A new process at
+    # the reaped leader's PID means the original group is gone.
+    try:
+        os.getpgid(process.pid)
+    except ProcessLookupError:
+        os.killpg(process.pid, 0)
+        return True
+    return False
+
+
+def signal_group(process, sig):
     for delay in (0.01, 0.04, None):
         try:
-            os.killpg(pid, sig)
-            return
+            if not _owns_group(process):
+                return False
+            os.killpg(process.pid, sig)
+            return True
         except ProcessLookupError:
-            return
+            return False
         except PermissionError:
             if delay is None or sys.platform != "darwin":
                 raise
             time.sleep(delay)
+
 
 class Session:
     def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None, *, binary, private=False):
@@ -167,6 +183,7 @@ class Session:
             self.cleanup()
 
     def cleanup(self):
+        failure = sys.exc_info()[1]
         try:
             for name in ("master", "slave"):
                 fd = getattr(self, name)
@@ -174,11 +191,15 @@ class Session:
                     os.close(fd)
                     setattr(self, name, None)
             if self.process is not None and not self._reaped:
-                signal_group(self.process.pid, signal.SIGKILL)
+                signal_group(self.process, signal.SIGKILL)
                 self.process.wait(timeout=3)
                 self._reaped = True
                 if sys.exc_info()[0] is not None and not self.private:
                     print(f"Last screen for {self.binary} ({self.received} bytes)\n{self.text()[-8192:]}", file=sys.stderr)
+        except PermissionError as error:
+            if failure is not None:
+                raise failure from error
+            raise
         finally:
             self.home.cleanup()
 
