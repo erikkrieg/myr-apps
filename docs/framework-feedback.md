@@ -17,22 +17,45 @@ This is an independent consumer exercise: one screen with CPU, memory, disk, and
 
 ## Composition now shared
 
-| Earlier app wiring | Shared interface now used |
+### Input and focus
+
+Contextual help used to omit bindings for Myr's pickers.
+`ConfigSession::input(...).active(...)` combines the active Myr widget
+with the host dispatcher so help includes those bindings.
+`Application::action` receives any app actions left unhandled.
+
+| Earlier app code | Shared Myr interface |
 | --- | --- |
-| Chooser overlay, input adapters, placement and accepted focus | `ConfigSession` owns the registered `panes` pane; the app uses its ordinary pane draw/input path. |
-| Framework-picker bindings missing from contextual help | `ConfigSession::input(...).active(...)` composes the actual framework widget with the host dispatcher; `Application::action` receives unconsumed app intent. |
-| Manual framework-or-app dispatch and impossible message conversion | `ConfiguredInput` selects the focused framework pane or lazily borrows an app widget for context, discovery and events. |
-| Hard-coded error overlay and special quit handling | `LogPane` supplies scrolling, filtering and normal fixed/floating placement. The app supplies a bounded session log. |
-| Dummy route and empty screen catalog for commands | `CommandDialog::from_commands` provides a command-only widget. Routed apps can still supply destination completion. |
-| Separate shortcut, command and help definitions | `ActionCatalog` combines app actions with the active widget bindings. Config editing retains its pane/screen/application scopes. |
-| Hard-coded command overlay and duplicated pane keys | Commands use `spec`/`draw` and `.myr` placement. `PaneSet` supplies keys and title mnemonics; help labels follow configured titles. |
-| Key decoding and active-binding merging in the event loop | `InputDispatcher` applies the same binding precedence for dispatch and discovery, using `PaneHost` for navigation. |
-| Rebuilding help/commands from effective shortcuts | `ActiveInput::actions` attaches app metadata while preserving resolved shortcuts and command-only actions. |
-| Repeating host/widget mode precedence | `context_for` and `active_for` share the dispatch rule. `WidgetRef` borrows the selected widget and maps its messages without repeating context, binding and event matches. |
-| Downcasting settings during rendering and configuring tables separately | Display/table schemas decode to the metric widget's settings contract; `ResolvedSettings::configure` applies presentation changes to retained views. |
-| Tracking help/command origins and resetting accepted drafts | `UtilityPanes` retains the source context, restores fixed/floating focus and clears accepted command input. Cancellation keeps the draft. |
-| Startup loading, watcher/editor polling and pending configuration | `ConfigRuntime` stages complete candidates; the app chooses when to validate and publish them. |
-| Filtering the complete default keymap with a list of unsupported actions | `Keymap::defaults` selects common controls and pane navigation; widgets contribute their own interaction. |
+| Manual dispatch to Myr or the app, including conversions for messages that could never arrive | `ConfiguredInput` selects the focused Myr pane or borrows an app widget on demand for context, action discovery and events. |
+| Decoding keys and merging active bindings in the event loop | `InputDispatcher` applies the same binding precedence to dispatch and discovery. `PaneHost` handles navigation. |
+| Repeating host and widget mode precedence rules | `context_for` and `active_for` follow the dispatch rule. `WidgetRef` borrows the selected widget and maps its messages without repeating matches for context, bindings and events. |
+| Removing unsupported actions from the full default keymap | `Keymap::defaults` selects common controls and pane navigation. Widgets supply their own interactions. |
+
+### Commands and help
+
+The monitor previously needed a dummy route and an empty screen catalog.
+`CommandDialog::from_commands` creates a command-only widget.
+Routed apps can still supply destination completion.
+
+| Earlier app code | Shared Myr interface |
+| --- | --- |
+| Defining shortcuts, commands and help separately | `ActionCatalog` combines app actions with active widget bindings. Config editing keeps its pane, screen and application scopes. |
+| Hard-coded command overlay and duplicate pane keys | Commands use `spec` and `draw` with placement in `.myr`. `PaneSet` supplies keys and title mnemonics. Help labels follow configured titles. |
+| Rebuilding help and commands from active shortcuts | `ActiveInput::actions` adds app metadata and preserves resolved shortcuts and command-only actions. |
+| Tracking help and command origins and clearing accepted drafts | `UtilityPanes` retains the source context and restores focus for fixed and floating panes. It clears accepted command input and keeps the draft on cancellation. |
+
+### Panes and settings
+
+Display and table schemas decode settings into the types the metric widgets
+expect. `ResolvedSettings::configure` applies presentation changes to retained
+views. The monitor no longer needs to downcast settings while drawing or
+configure tables separately.
+
+| Earlier app code | Shared Myr interface |
+| --- | --- |
+| Chooser overlay, input adapters, placement and focus on acceptance | `ConfigSession` owns the registered `panes` pane. The app draws it and handles input like any other pane. |
+| Hard-coded error overlay and special handling for quit | `LogPane` provides scrolling, filtering and standard fixed or floating placement. The app supplies a bounded session log. |
+| Startup loading, polling the watcher and editor, and tracking pending changes | `ConfigRuntime` stages complete configuration candidates. The app chooses when to validate and publish them. |
 
 The monitor retains `TableWidget<String>` for disks and network. Myr owns filter
 controls, input placement, sort choices, keyboard/mouse interaction and contextual

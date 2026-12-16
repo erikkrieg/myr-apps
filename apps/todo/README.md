@@ -55,32 +55,48 @@ its status becomes **PANE · NORMAL**, **PANE · INSERT**, or the active input m
 Escape leaves the input before leaving the pane. The root tasks screen stays put
 when Escape is pressed again. Clicking a pane enters it directly.
 
-| Where | Input | Action |
-| --- | --- | --- |
-| Screen navigation | `hjkl` / arrows | Select a pane |
-| Screen navigation | Enter | Enter the pane without activating its item |
-| Entered pane | Escape | Return to screen navigation; dialogs use their close/draft policy |
-| Outside forms | `:navigationKeys` | Toggle Escape/Enter and the existing h/l controls |
-| Tasks | `n` / `:new` | Create a task |
-| Tasks | Enter | Edit the current task |
-| Tasks | `e` / `:edit` | Edit marked tasks or the visual range; otherwise the current task |
-| Tasks | Space / `V` | Toggle a mark / begin a range |
-| Tasks | `/` / `s` | Filter / choose sort |
-| Form | `j/k`, Tab / Shift-Tab | Move between fields |
-| Form | `i` / Enter | Edit the field; select choices use `j/k` |
-| Form | `:` | Open form commands at the bottom of this pane |
-| Form | `:clear` / `:resetField` | Clear the current field / restore its opening value |
-| Form | `s` / `:wq` | Save and close |
-| Form | `:w` | Save and keep the form open |
-| Form | `e` / `:edit` | Edit the same draft as JSON in `$EDITOR` |
-| Form | Escape | Leave Insert mode, then close the form; ask about unsaved edits |
-| Anywhere | `t` / `d` | Focus tasks / details in Normal mode |
-| Normal / Visual | `y` / `:yank` | Copy selected rows or the focused row; other panes copy their content |
-| Anywhere | `?` | Contextual help |
-| Outside forms | `:` | Application commands |
-| Outside forms | `:theme` / `:panes` | Theme picker / pane chooser |
-| Anywhere | `q`, `Ctrl-c` | Quit with a draft prompt |
-| Outside forms | `:q!` or `:forceQuit` | Discard the draft and quit. A partial search needs Tab to complete the name first. |
+| Input | Pane navigation |
+| --- | --- |
+| `hjkl` or arrows | Select a pane in screen navigation |
+| Enter | From screen navigation, enter the selected pane without activating its item |
+| Escape | Return to screen navigation. Dialogs follow their own rules for closing and handling drafts. |
+| `t` / `d` | From anywhere in Normal mode, focus tasks with `t` or details with `d` |
+
+| Input | Tasks pane |
+| --- | --- |
+| `n` or `:new` | Create a task |
+| Enter | Edit the current task |
+| `e` or `:edit` | Edit marked tasks or the visual range. With no selection, edit the current task. |
+| Space | Toggle a mark |
+| `V` | Start a range |
+| `/` | Filter tasks |
+| `s` | Choose the sort order |
+
+| Input | Task form |
+| --- | --- |
+| `j/k`, Tab or Shift-Tab | Move between fields |
+| `i` or Enter | Edit the field. Use `j/k` to move through choices. |
+| `:` | Open form commands at the bottom of the pane |
+| `:clear` | Clear the current field |
+| `:resetField` | Restore the value the field had when the form opened |
+| `s` or `:wq` | Save and close |
+| `:w` | Save and keep the form open |
+| `e` or `:edit` | Edit the same draft as JSON in `$EDITOR` |
+| Escape | Leave Insert mode, then close the form. Todo prompts you about unsaved edits. |
+
+| Input | Outside forms |
+| --- | --- |
+| `:navigationKeys` | Switch between the Escape/Enter and `h`/`l` controls |
+| `:` | Open application commands |
+| `:theme` | Open the theme picker |
+| `:panes` | Open the pane chooser |
+| `:q!` or `:forceQuit` | Discard the draft and quit. For a partial search, press Tab to complete the name first. |
+
+| Input | General controls |
+| --- | --- |
+| `?` | Show contextual help anywhere |
+| `q` or `Ctrl-c` | Quit from any pane with a prompt for unsaved drafts |
+| `y` or `:yank` | In Normal or Visual mode, copy selected rows or the focused row. Other panes copy their content. |
 
 Copying uses the terminal's OSC 52 clipboard support. With no table marks, `y`
 copies the focused row; hidden marks are included when copying selected rows.

@@ -123,15 +123,23 @@ and footer. Both the built-in and sample layouts start at 30×12.
 The sample with logs stacks CPU and memory from 21 rows and shows all five
 panes at 90×30. Narrow tables hide optional columns first.
 
-| Setting | Default | Accepted values |
-| --- | --- | --- |
-| `app.theme` | `'lavender'` | `terminal`, `lavender`, `slate`, `paper`, `catppuccin-mocha`, `catppuccin-latte`, `dracula`, or a configured custom theme |
-| `app.intervalMs` | `1000` | `500`–`10000` milliseconds |
-| `app.historySeconds` | `60` | `10`–`300` seconds |
-| Disk/network `filtering` | `true` | Show filter controls and enable `/` |
-| Disk/network `sorting` | `true` | Show sort controls and enable `s`; preserves the current order when disabled |
-| `pane.showHistory` | `true` | Show the CPU, memory, or network history chart |
-| Pane `title`, `border`, `floating` | [Built-in configuration](../src/app.myr) | Myr pane presentation settings |
+| Defaults in `app` | Accepted values |
+| --- | --- |
+| `theme: 'lavender'` | Any built-in theme or configured custom theme |
+| `intervalMs: 1000` | `500` to `10000` milliseconds between samples |
+| `historySeconds: 60` | `10` to `300` seconds of history |
+
+The built-in themes are `terminal`, `lavender`, `slate`, `paper`,
+`catppuccin-mocha`, `catppuccin-latte` and `dracula`.
+
+| Pane defaults | Effect |
+| --- | --- |
+| `filtering: true` | Show filter controls and enable `/` in the disk and network panes. |
+| `sorting: true` | Show sort controls and enable `s` in the disk and network panes. Disabling sorting keeps the current order. |
+| `showHistory: true` | Show the history chart in the CPU, memory or network pane. |
+
+Myr's `title`, `border` and `floating` settings control pane presentation.
+See the [built-in configuration](../src/app.myr) for each pane's defaults.
 
 Try the [tested configuration example](../examples/README.md#system-monitor) for
 a layout with logs in the main grid.
