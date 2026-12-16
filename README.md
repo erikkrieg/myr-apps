@@ -144,7 +144,8 @@ Each app reads an optional `ui.myr` from `~/.config/<package>/`, where
 Try the [example layouts](examples/README.md) to put bookmarks beside files
 or logs beside network readings. Both examples use `--config` with a temporary
 copy so you can try live reload and `:editPaneConfig` without changing your
-usual settings.
+usual settings. To get editor completions for both applications in the same
+checkout, [export separate catalogs](docs/catalogs.md).
 
 ## Development
 
