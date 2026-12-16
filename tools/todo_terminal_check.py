@@ -444,13 +444,14 @@ def floating_overlay(binary, output):
             dimmed = cells()
             if output: capture(ui.screen, output / f"todo-overlay-{name}.png")
             config.write_text("app {navigationKeys: 'hl', floatingOverlay: false}")
-            ui.read(0.6)
             if deferred:
+                ui.read(0.6)
                 assert cells() == dimmed, "Theme preview must defer configuration reload"
                 ui.send("\x1b")
                 ui.read(0.3)
                 command(ui, "theme")
                 ui.wait_for(title)
+            ui.wait_for_frame("undimmed floating backdrop", lambda _: cells() != dimmed)
             plain = cells()
             changed = set()
             for y, row in enumerate(dimmed):
@@ -463,14 +464,14 @@ def floating_overlay(binary, output):
             assert changed, "Missing floating overlay"
             assert any(y < top for x,y in changed), "Screen header was not dimmed"
             config.write_text("app {navigationKeys: 'hl', floatingOverlay: true}")
-            ui.read(0.6)
             if deferred:
+                ui.read(0.6)
                 assert cells() == plain, "Theme preview must defer configuration reload"
                 ui.send("\x1b")
                 ui.read(0.3)
                 command(ui, "theme")
                 ui.wait_for(title)
-            assert cells() == dimmed, "Reload accumulated dimming or changed float state"
+            ui.wait_for_frame("original floating backdrop and pane", lambda _: cells() == dimmed)
         try:
             ui.wait_for("Alpha task")
             normal = cells()
@@ -520,7 +521,7 @@ def sort_overlay(binary, output):
             dimmed = cells()
             if output: capture(ui.screen, output / "todo-sort-overlay.png")
             config.write_text("app {navigationKeys: 'hl', floatingOverlay:false}")
-            ui.read(0.6)
+            ui.wait_for_frame("undimmed sort backdrop", lambda _: cells() != dimmed)
             plain = cells()
             changed = set()
             for y, row in enumerate(dimmed):
@@ -533,8 +534,7 @@ def sort_overlay(binary, output):
             assert any(x > right for x,y in changed), "Details pane was not dimmed"
             assert any(y < top for x,y in changed), "Header was not dimmed"
             config.write_text("app {navigationKeys: 'hl', floatingOverlay:true}")
-            ui.read(0.6)
-            assert cells() == dimmed, "Repeated draw accumulated dimming"
+            ui.wait_for_frame("original sort backdrop and picker", lambda _: cells() == dimmed)
             # Parent buttons, pane switching, and background clicks stay beneath the picker.
             click(100, 5)
             ui.send("\tn")
