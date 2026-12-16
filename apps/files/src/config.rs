@@ -57,6 +57,30 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             .application(&PaneCatalog::new(panes)?)?,
     )
 }
+
+pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>> {
+    use layout::catalog::{Kind, Setting};
+
+    let mut catalog = definition()?.tooling_catalog("Myr Files")?;
+    let boolean = |key: &str, description: &str| Setting {
+        path: vec![key.into()],
+        kind: Some(Kind::Boolean),
+        description: description.into(),
+        choices: vec![],
+    };
+    for pane in &mut catalog.panes {
+        match pane.definition.name.value.as_str() {
+            "files" | "bookmarks" => pane.settings.extend([
+                boolean("filtering", "Allow filtering rows"),
+                boolean("sorting", "Allow sorting rows"),
+            ]),
+            "preview" | "details" => pane.settings.push(boolean("wrap", "Wrap long lines")),
+            _ => {}
+        }
+    }
+    Ok(catalog)
+}
+
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut result = ActionCatalog::default();
     result.define(

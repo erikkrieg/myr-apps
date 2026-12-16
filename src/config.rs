@@ -110,3 +110,41 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             },
         )))
 }
+
+pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>> {
+    use layout::catalog::{Kind, Setting};
+
+    let mut catalog = definition()?.tooling_catalog("Myr Monitor")?;
+    let setting = |key: &str, kind, description: &str| Setting {
+        path: vec![key.into()],
+        kind: Some(kind),
+        description: description.into(),
+        choices: vec![],
+    };
+    catalog.app_settings = vec![
+        setting(
+            "intervalMs",
+            Kind::Number,
+            "Sampling interval in milliseconds (500 to 10000)",
+        ),
+        setting(
+            "historySeconds",
+            Kind::Number,
+            "History length in seconds (10 to 300)",
+        ),
+    ];
+    for pane in &mut catalog.panes {
+        let name = pane.definition.name.value.as_str();
+        if matches!(name, "cpu" | "memory" | "disks" | "network") {
+            let history = setting("showHistory", Kind::Boolean, "Show the history chart");
+            pane.settings.push(history);
+        }
+        if matches!(name, "disks" | "network") {
+            pane.settings.extend([
+                setting("filtering", Kind::Boolean, "Allow filtering rows"),
+                setting("sorting", Kind::Boolean, "Allow sorting rows"),
+            ]);
+        }
+    }
+    Ok(catalog)
+}

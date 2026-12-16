@@ -717,11 +717,22 @@ fn config_dir() -> Option<PathBuf> {
         .map(|p| p.join("myr-files"))
 }
 fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.next_if(|arg| arg == "--export-catalog").is_some() {
+        use std::io::Write;
+
+        let path = args.next().ok_or("--export-catalog requires a path")?;
+        if path.as_encoded_bytes().starts_with(b"-") || args.next().is_some() {
+            return Err("Expected --export-catalog PATH alone".into());
+        }
+        let json = config::catalog()?.to_json()?;
+        std::fs::File::create_new(path)?.write_all(json.as_bytes())?;
+        return Ok(());
+    }
     let mut directory = None;
     let mut demo = false;
     let mut config = config_dir().map(|p| p.join("ui.myr"));
     let mut bookmarks = config_dir().map(|p| p.join("bookmarks.json"));
-    let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--demo") => demo = true,
@@ -737,7 +748,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "myr-files [DIRECTORY] [--demo] [--config PATH | --no-config] [--bookmarks PATH]\n\nBrowse directories, inspect files and open regular files in $EDITOR.\n--demo creates a disposable workspace; --no-config disables saved settings/bookmarks.\nUser files: $XDG_CONFIG_HOME/myr-files/ or ~/.config/myr-files/\nPress ? for help; q quits."
+                    "myr-files [DIRECTORY] [--demo] [--config PATH | --no-config] [--bookmarks PATH]\nmyr-files --export-catalog PATH (create a new file and exit)\n\nBrowse directories, inspect files and open regular files in $EDITOR.\n--demo creates a disposable workspace; --no-config disables saved settings/bookmarks.\nUser files: $XDG_CONFIG_HOME/myr-files/ or ~/.config/myr-files/\nPress ? for help; q quits."
                 );
                 return Ok(());
             }

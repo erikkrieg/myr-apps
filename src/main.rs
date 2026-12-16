@@ -589,14 +589,25 @@ impl Application for App {
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.next_if(|arg| arg == "--export-catalog").is_some() {
+        use std::io::Write;
+
+        let path = args.next().ok_or("--export-catalog requires a path")?;
+        if path.as_encoded_bytes().starts_with(b"-") || args.next().is_some() {
+            return Err("Expected --export-catalog PATH alone".into());
+        }
+        let json = config::catalog()?.to_json()?;
+        std::fs::File::create_new(path)?.write_all(json.as_bytes())?;
+        return Ok(());
+    }
     let mut demo = false;
     let mut config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .map(|p| p.join("myr-monitor/ui.myr"));
-    let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        match arg.as_str() {
+        match arg.to_str().ok_or("Expected a UTF-8 option")? {
             "--demo" => demo = true,
             "--config" => {
                 config = Some(PathBuf::from(
@@ -606,11 +617,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--no-config" => config = None,
             "--help" | "-h" => {
                 println!(
-                    "myr-monitor [--demo] [--config PATH | --no-config]\n\nCPU, memory, disk and network monitor built with Myr.\nDefault: live read-only metrics; --demo uses synthetic data.\nUser configuration: $XDG_CONFIG_HOME/myr-monitor/ui.myr or ~/.config/myr-monitor/ui.myr\nPress ? for help; q quits."
+                    "myr-monitor [--demo] [--config PATH | --no-config]\nmyr-monitor --export-catalog PATH (create a new file and exit)\n\nCPU, memory, disk and network monitor built with Myr.\nDefault: live read-only metrics; --demo uses synthetic data.\nUser configuration: $XDG_CONFIG_HOME/myr-monitor/ui.myr or ~/.config/myr-monitor/ui.myr\nPress ? for help; q quits."
                 );
                 return Ok(());
             }
-            _ => return Err(format!("Unknown argument: {arg}").into()),
+            flag => return Err(format!("Unknown argument: {flag}").into()),
         }
     }
     let mut app = App::new(demo, config, true)?;
