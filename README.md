@@ -176,7 +176,12 @@ The development shell sets `CARGO_HOME` to `.cargo-home` and
 
 See the [Monitor framework assessment](docs/framework-feedback.md),
 [Files integration notes](apps/files/README.md#framework-integration),
-[dependency checks](docs/dependencies.md) and [contribution guide](CONTRIBUTING.md).
+[dependency checks](docs/dependencies.md), [terminal measurements](docs/terminal-measurements.md)
+and [capture instructions](docs/assets/README.md).
+
+Start with [Contributing](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
+For questions, see [Support](SUPPORT.md). Follow the [security policy](SECURITY.md)
+to report a vulnerability privately.
 
 ## License
 

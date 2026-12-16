@@ -1,11 +1,50 @@
-# Contributing to Myr applications
+# Contributing to Myr apps
 
-Use a synthetic reproduction. Include the affected app, terminal dimensions,
-steps, expected behavior and what actually happened. Keep account files,
-settings, internal identifiers and generated test output out of the repository.
+Pick one workflow from the [six apps](README.md) and make it easy to
+reproduce. For questions, see [Support](SUPPORT.md). Follow the
+[code of conduct](CODE_OF_CONDUCT.md) and keep
+[security reports private](SECURITY.md).
 
-[Prepare a change for main](docs/commits.md) covers conventional pull request
-titles, the local Git hook, review, rollback and release signing.
+## Choose the right repository
+
+Keep sampling, files, data models, save decisions and app defaults here.
+[Myr](https://github.com/erikkrieg/myr) owns reusable widgets, input, panes,
+`.myr`, the CLI, language server and Neovim runtime. For example, preserving
+marks across a filter belongs in the table. Deciding whether a bulk edit
+may change the marked tasks belongs in Todo.
+
+If an app needs a framework change, describe the limitation with a small
+fictional example. Review the reusable behavior in Myr first. Link related
+public changes in the body of the app proposal. Use the public API through
+the Git dependency. Avoid path overrides and imports from a sibling checkout.
+Test the [two lockfiles together](docs/release-policy.md#update-the-myr-dependency)
+when adopting a new revision.
+
+## Check a change
+
+1. From the checkout root, enter `nix develop` once. The shell uses local
+   Cargo caches and targets. Run commands serially with at most two Cargo jobs.
+2. Start with the affected package. For a Todo edit, run
+   `cargo test --locked -p myr-todo`. For terminal behavior, build the
+   affected app and run a [focused terminal check](docs/testing.md#repeat-a-focused-check)
+   against that binary. Inspect the changed screen. Compare with the
+   [CI checks](docs/ci.md).
+3. Use synthetic files and demo readings. For a save change, check failure
+   and reopen as well as success. Leave live sampling, personal paths,
+   documents, logs and recordings out of the submission.
+4. Update the app guide and [changelog](CHANGELOG.md). Use a
+   [squash title](docs/commits.md) such as `fix(todo): keep the draft after a failed save`.
+   Describe impact, checks and gaps, compatibility, migration and rollback.
+   Reference public issues in the body. Omit private identifiers throughout.
+
+## Review and handoff
+
+The repository owner decides app scope, resolves disagreements about where
+changes belong and owns [release decisions](docs/release-policy.md). If
+you step away, leave the last working step, remaining checks and open
+questions on the change. The owner can invite a successor or close inactive
+work. Credit prior contributions and recheck the current pins when resuming.
+Silence does not transfer ownership or grant approval.
 
 ## Contributions and licensing
 
@@ -14,3 +53,4 @@ By submitting a contribution for inclusion, you offer it under both the
 so recipients can choose either. You keep your copyright. Submit only material
 you have the right to share. Identify any third-party material, its source
 and its license in your pull request and keep its attribution intact.
+See [third-party notices](THIRD_PARTY.md).
