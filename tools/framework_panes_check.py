@@ -278,12 +278,14 @@ def check_paint(binary, output):
 
 
 def wait_for_interval_error(ui):
-    ui.wait_for('intervalMs must be between')
-    # The logs pane is the rightmost column of this fixture. Long diagnostic
-    # paths move the message off the footer and can wrap it inside that pane.
-    log = " ".join(row.rsplit('│', 2)[-2].strip()
-                   for row in ui.screen.display if row.count('│') >= 2)
-    assert 'intervalMs must be between 500 and 10000' in " ".join(log.split()), ui.text()
+    # The footer clears on recovery. Only the rightmost pane keeps the wrapped log.
+    expected = 'intervalMs must be between 500 and 10000'
+
+    def visible(frame):
+        log = ' '.join(row.rsplit('│', 2)[-2] for row in frame.splitlines() if row.count('│') >= 2)
+        return expected in ' '.join(log.split())
+
+    ui.wait_for_frame(f'{expected!r} in the logs pane', visible)
 
 
 def check_logs(binary, output):
@@ -310,6 +312,7 @@ def check_logs(binary, output):
             if output:
                 capture(ui.screen, output / 'myr-monitor-logs-fixed.png')
             ui.send('/\x15config')
+            ui.wait_for('FILTER')
         finally:
             ui.close()
     print('PASS: normal logs pane, operation filtering, history after recovery, help, and global quit')

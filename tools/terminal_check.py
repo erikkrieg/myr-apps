@@ -149,14 +149,18 @@ class Session:
         return "\n".join(self.screen.display)
 
     def wait_for(self, text, timeout=4):
+        self.wait_for_frame(repr(text), lambda frame: text in frame, timeout)
+
+    def wait_for_frame(self, description, matches, timeout=4):
+        # One terminal repaint can span several reads, especially after a layout change.
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             self.read()
-            if text in self.text():
+            if matches(self.text()):
                 return
             if self.process.poll() is not None:
                 break
-        raise AssertionError(f"Missing {text!r} in {self.binary} within {timeout}s")
+        raise AssertionError(f"Missing {description} in {self.binary} within {timeout}s")
 
     def _write(self, keys):
         data = keys.encode()

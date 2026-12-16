@@ -164,11 +164,15 @@ def plain(binary, output):
             if output:
                 capture(ui.screen, output / "monitor-plain-reload-80.png")
             config.write_text("screen monitor [ cpu ]\n")
-            ui.wait_for("12 logical cores")
-            assert reason not in ui.text() and "utun0" not in ui.text()
+            ui.wait_for_frame(
+                "CPU layout after recovery",
+                lambda frame: "12 logical cores" in frame and reason not in frame and "utun0" not in frame,
+            )
             config.write_text(network)
-            ui.wait_for("utun0  ↓")
-            assert "1 marked" in ui.screen.display[-1]
+            ui.wait_for_frame(
+                "network layout with retained focus and mark",
+                lambda frame: "utun0  ↓" in frame and "1 marked" in frame.splitlines()[-1],
+            )
             ui.send("k")
             ui.wait_for("en1  ↓")
         with closing(Session(**options)) as ui:
@@ -199,8 +203,10 @@ def layouts(binary, output):
             if output:
                 capture(ui.screen, output / "monitor-example-90.png")
             ui.resize(80, 20)
-            ui.wait_for("12 logical cores")
-            assert "en1" not in ui.text()
+            ui.wait_for_frame(
+                "compact CPU layout",
+                lambda frame: "12 logical cores" in frame and "en1" not in frame,
+            )
             ui.send("n")
             ui.wait_for("en1  ↓")
             check_yanks(ui, EN1)

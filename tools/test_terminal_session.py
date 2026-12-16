@@ -14,6 +14,17 @@ import terminal_check
 from terminal_check import Session, signal_group
 
 
+class TerminalFrames(unittest.TestCase):
+    def test_reload_waits_for_heading_and_footer_in_the_same_frame(self):
+        session = Session.__new__(Session)
+        session.process = Mock()
+        session.process.poll.return_value = None
+        session.read = Mock()
+        session.text = Mock(side_effect=["CPU\nError", "Network\nLive", "CPU\nLive"])
+        session.wait_for_frame("CPU after reload", lambda frame: "CPU" in frame and "Error" not in frame)
+        self.assertEqual(session.read.call_count, 3)
+
+
 class TerminalReaping(unittest.TestCase):
     def setUp(self):
         system = patch("terminal_check.os")
