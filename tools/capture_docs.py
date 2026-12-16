@@ -74,6 +74,10 @@ def paint(binary, output):
             ui.wait_for("myr paint · mountains.myrpaint")
             assert (folder / "mountains.myrpaint").is_file()
             ui.resize(120, 36)
+            ui.wait_for_frame(
+                "tools pane at the resized right edge",
+                lambda text: any("┌ tools " in line and line.endswith("┐") for line in text.splitlines()),
+            )
             ui.send("o")
             ui.wait_for("48 × 24 · 1152 painted")
             assert Path(root).name not in ui.text()
