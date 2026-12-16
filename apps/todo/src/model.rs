@@ -489,9 +489,11 @@ mod tests {
     fn malformed_data_is_never_replaced_with_an_empty_store() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("tasks.json");
-        fs::write(&path, b"not json").unwrap();
-        assert!(Store::load(path.clone()).is_err());
-        assert_eq!(fs::read(path).unwrap(), b"not json");
+        for source in ["not json", r#"{"version":2,"tasks":[]}"#] {
+            fs::write(&path, source).unwrap();
+            assert!(Store::load(path.clone()).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        }
     }
     #[test]
     fn write_failure_leaves_all_records_unchanged() {

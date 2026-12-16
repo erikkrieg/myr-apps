@@ -295,6 +295,7 @@ mod tests {
         ] {
             std::fs::write(&path, source).unwrap();
             assert!(Document::load(&path).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
         }
     }
     #[test]
