@@ -610,9 +610,10 @@ impl Application for App {
         let status = {
             let state = &self.router.current().state;
             let listing = state.listing.value();
+            let files = &state.files.session.picker;
             let mut text = self.screens.input.mode_label(context).to_string();
-            if let Some(listing) = listing {
-                let count = listing.entries.len();
+            if listing.is_some() {
+                let count = files.rows.ids().len();
                 let dotfiles = if state.show_hidden { "shown" } else { "hidden" };
                 let noun = if count == 1 { "entry" } else { "entries" };
                 text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
@@ -624,7 +625,6 @@ impl Application for App {
                 }
             };
             hint(Action::Help, "help");
-            let files = &state.files.session.picker;
             if context.pane == BOOKMARKS && self.bookmarks.paths.is_empty() {
                 hint(Action::Custom("bookmark"), "bookmark directory");
             } else if context.pane == FILES

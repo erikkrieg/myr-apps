@@ -11,7 +11,11 @@ fn filter_takes_text_keys_without_advertising_help_or_hiding_editor_errors() {
     stdfs::write(root.path().join(".hidden"), "example").unwrap();
     let mut app = App::new(root.path().to_owned(), None, None).unwrap();
     settle(&mut app);
-    assert!(draw(&mut app, 120).contains("? help"));
+    let initial = draw(&mut app, 120);
+    assert!(
+        initial.contains("1 entry · dotfiles hidden · ? help"),
+        "{initial}"
+    );
     press(&mut app, KeyCode::Char('e'));
     assert!(
         app.next_editor_request(|| Err(std::io::Error::other("Editor unavailable")))
@@ -31,6 +35,10 @@ fn filter_takes_text_keys_without_advertising_help_or_hiding_editor_errors() {
         "{small}"
     );
     let filtered = draw(&mut app, 120);
+    assert!(
+        filtered.contains("0 entries · dotfiles hidden"),
+        "{filtered}"
+    );
     assert!(!filtered.contains("? help"), "{filtered}");
     assert!(!filtered.contains("Use H") && !filtered.contains("H show dotfiles"));
 
@@ -127,5 +135,7 @@ fn loading_and_failed_listings_do_not_claim_an_empty_directory() {
     settle(&mut app);
     assert!(draw(&mut app, 120).contains("H show dotfiles"));
     press(&mut app, KeyCode::Char('H'));
-    assert!(draw(&mut app, 120).contains(".hidden"));
+    let revealed = draw(&mut app, 120);
+    assert!(revealed.contains(".hidden"));
+    assert!(revealed.contains("1 entry · dotfiles shown"));
 }

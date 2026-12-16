@@ -35,8 +35,10 @@ def run(binary, output):
                      env_overrides={'EDITOR': command, 'TUI_EDITOR_MODE': 'suspend'})
         try:
             ui.wait_for('notes/')
+            ui.wait_for('4 entries · dotfiles hidden')
             ui.send('/document\r')
             ui.wait_for('Preview line 000')
+            ui.wait_for('1 entry · dotfiles hidden')
             ui.send('\rvG')
             ui.wait_for('Preview line 119')
             ui.send('fe')
@@ -51,8 +53,9 @@ def run(binary, output):
             ui.send('\x0f')
             ui.wait_for('Filter: notes')
             ui.send('H')
-            ui.wait_for('dotfiles shown')
+            ui.wait_for('1 entry · dotfiles shown')
             ui.send('/\x15\rB')
+            ui.wait_for('5 entries · dotfiles shown')
             assert json.loads((base / 'bookmarks.json').read_text())['paths'] == [str(root)]
             ui.send('b')
             ui.wait_for('bookmarks')
