@@ -2,6 +2,7 @@
 import codecs
 from collections import namedtuple
 import fcntl
+from io import BytesIO
 import os
 from pathlib import Path
 import pty
@@ -225,16 +226,38 @@ def color(value, default):
     return PALETTE.get(value, "#" + value if len(value) == 6 else default)
 
 
+def capture_fonts(size):
+    from PIL import ImageFont
+
+    directory = os.environ.get("MYR_CAPTURE_FONT_DIR")
+    if directory is not None:
+        if not directory:
+            raise ValueError("MYR_CAPTURE_FONT_DIR must name a font directory")
+        fonts = []
+        for suffix in ("", "-Bold", "-Oblique", "-BoldOblique"):
+            path = Path(directory) / f"DejaVuSansMono{suffix}.ttf"
+            # Open the exact file so Pillow cannot search system font directories.
+            data = path.read_bytes()
+            if "Version 2.37".encode("utf-16-be") not in data:
+                raise ValueError(f"Expected DejaVu Sans Mono 2.37 in {path}")
+            face = ImageFont.truetype(BytesIO(data), size, layout_engine=ImageFont.Layout.BASIC)
+            family, style = face.getname()
+            if family != "DejaVu Sans Mono" or style.replace(" ", "") != (suffix[1:] or "Book"):
+                raise ValueError(f"Unexpected font face in {path}: {family} {style}")
+            fonts.append(face)
+        return fonts
+    font = Path("/System/Library/Fonts/Menlo.ttc")
+    if font.is_file():
+        return [ImageFont.truetype(str(font), size, index=i) for i in range(4)]
+    return [ImageFont.load_default(size=size)] * 4
+
+
 def capture(screen, path):
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
 
     scale = 2
     cw, ch, margin = 10 * scale, 20 * scale, 12 * scale
-    font = Path("/System/Library/Fonts/Menlo.ttc")
-    if font.is_file():
-        fonts = [ImageFont.truetype(str(font), 15 * scale, index=i) for i in range(4)]
-    else:
-        fonts = [ImageFont.load_default(size=15 * scale)] * 4
+    fonts = capture_fonts(15 * scale)
     image = Image.new("RGB", (screen.columns * cw + 2 * margin, screen.lines * ch + 2 * margin), "#12141e")
     draw = ImageDraw.Draw(image)
     cells = []
@@ -276,7 +299,10 @@ def capture(screen, path):
                     px, py = x + cw * (0.25 + 0.5 * dx), y + ch * (0.125 + 0.25 * dy)
                     draw.ellipse((px - 1, py - 1, px + 1, py + 1), fill=fg)
         else:
-            draw.text((x, y + 15 * scale), c.data, font=fonts[int(c.bold) + 2 * int(c.italics)], fill=fg, anchor="ls")
+            baseline = y + 15 * scale
+            draw.text((x, baseline), c.data, font=fonts[int(c.bold) + 2 * int(c.italics)], fill=fg, anchor="ls")
+            if c.underscore:
+                draw.line((x, baseline + scale, x + cw - 1, baseline + scale), fill=fg, width=scale)
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path)
 
