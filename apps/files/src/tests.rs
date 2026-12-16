@@ -72,7 +72,14 @@ fn listings_sort_by_values_and_preserve_non_utf8_identities() {
     let demo = fs::demo().unwrap();
     stdfs::write(demo.path().join("large"), vec![b'x'; 1000]).unwrap();
     stdfs::write(demo.path().join("small"), [b'x'; 2]).unwrap();
+    stdfs::write(demo.path().join("empty"), []).unwrap();
     let mut entries = fs::list(demo.path()).unwrap();
+    // Directory metadata can be larger than the listed files on Linux.
+    for entry in &mut entries {
+        if entry.kind == fs::Kind::Directory {
+            entry.bytes = 4096;
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
@@ -100,6 +107,15 @@ fn listings_sort_by_values_and_preserve_non_utf8_identities() {
         table.session.picker.rows.ids()[0].file_name().unwrap(),
         "large"
     );
+    let sorted = table.session.picker.rows.ids();
+    let position = |name: &str| {
+        sorted
+            .iter()
+            .position(|path| path.file_name().unwrap() == name)
+            .unwrap()
+    };
+    assert!(position("small") < position("empty"));
+    assert!(position("empty") < position("notes"));
     #[cfg(unix)]
     for entry in &entries[entries.len() - 2..] {
         assert!(table.session.picker.rows.select(&entry.path));

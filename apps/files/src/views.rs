@@ -83,12 +83,11 @@ fn name_key(entry: &Entry) -> (bool, Option<String>, FileId) {
         entry.path.clone(),
     )
 }
+fn file_size(entry: &Entry) -> Option<u64> {
+    (entry.kind == Kind::File).then_some(entry.bytes)
+}
 fn size_label(entry: &Entry) -> String {
-    if entry.kind == Kind::File {
-        bytes(entry.bytes)
-    } else {
-        "—".into()
-    }
+    file_size(entry).map_or_else(|| "—".into(), bytes)
 }
 fn file_columns<'a>(now: SystemTime) -> Vec<Column<'a, &'a Entry>> {
     vec![
@@ -104,7 +103,7 @@ fn file_columns<'a>(now: SystemTime) -> Vec<Column<'a, &'a Entry>> {
             .role(Role::Muted)
             .sort_by(|e| e.kind)
             .optional(),
-        Column::value("Size", |e: &&Entry| size_label(e).into()).sort_by(|e| e.bytes),
+        Column::value("Size", |e: &&Entry| size_label(e).into()).sort_by(|e| file_size(e)),
         Column::content("Modified", move |e: &&Entry| age(e.modified, now).into())
             .role(Role::Muted)
             .sort_by(|e| e.modified)
