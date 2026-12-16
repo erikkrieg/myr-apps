@@ -1,0 +1,90 @@
+name: Project checks
+'on':
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_TEST_THREADS: '2'
+  GIT_TERMINAL_PROMPT: '0'
+
+jobs:
+  check:
+    name: ${{ matrix.suite }} / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: rust, os: ubuntu-24.04 }
+          - { suite: terminal, os: ubuntu-24.04 }
+          - { suite: terminal, os: macos-15 }
+          - { suite: advisories, os: ubuntu-24.04 }
+          - { suite: pair, os: ubuntu-24.04 }
+          - { suite: proposed, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
+        with:
+          enable_kvm: false
+          set_as_trusted_user: false
+      - name: Remove the installer's API token before checkout
+        shell: bash
+        run: |
+          if [[ -f /etc/nix/nix.conf ]]; then
+            sudo /usr/bin/perl -ni -e 'print unless /^\s*(extra-)?access-tokens\s*=/' /etc/nix/nix.conf
+          fi
+          tokens=$(nix config show access-tokens)
+          test -z "$tokens"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the isolated check
+        env:
+          SUITE: ${{ matrix.suite }}
+        shell: bash
+        run: |
+          develop=(nix develop --no-update-lock-file --no-write-lock-file --command)
+          if [[ "$SUITE" == proposed ]]; then
+            copy="$RUNNER_TEMP/proposed"
+            "${develop[@]}" python3 -B tools/propose_pair.py "$copy"
+            cd "$copy"
+            git diff --stat -- Cargo.lock flake.lock
+            git add -- Cargo.lock flake.lock
+            SUITE=pair
+          fi
+          git diff --quiet
+          test -z "$(git ls-files --others --exclude-standard)"
+          expected_tree=$(git write-tree)
+          "${develop[@]}" bash tools/ci.sh "$SUITE"
+          test "$expected_tree" = "$(git write-tree)"
+          git diff --quiet
+          test -z "$(git ls-files --others --exclude-standard)"
+
+  stable:
+    name: stable / ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the locked workspace on current stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup run stable bash tools/ci.sh stable
+          test -z "$(git status --porcelain)"

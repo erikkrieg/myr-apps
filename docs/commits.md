@@ -53,7 +53,7 @@ The push audit reports violations after landing.
 ## Release tags
 
 Tag a tested commit on `main` with a signed, annotated `vX.Y.Z` tag. Keep the
-signing key outside the repository. A second maintainer verifies `git verify-tag`
-against an independently trusted signer and checks the target commit and
-artifact digests before publication. Never move a published tag. Withdraw a bad
+signing key outside the repository. Run `git verify-tag` against an
+independently trusted key. Recheck the target commit and artifact digests
+in a separate checkout. Invite a second reviewer when available. Never move a published tag. Withdraw a bad
 release and publish a corrected version with a new tag.

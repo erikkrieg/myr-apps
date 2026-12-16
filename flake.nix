@@ -11,6 +11,7 @@
       in {
         default = myr.devShells.${system}.app.overrideAttrs (old: {
           nativeBuildInputs = (old.nativeBuildInputs or []) ++ [
+            pkgs.cargo-deny
             (pkgs.python3.withPackages (p: [ p.pyte p.pillow ]))
           ];
           shellHook = ''
