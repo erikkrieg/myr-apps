@@ -157,7 +157,7 @@ impl App {
             .actions(&self.screens.actions);
         self.configuration.session().actions(actions)
     }
-    fn update_utilities(&mut self) {
+    fn update_utilities(&mut self) -> ActionCatalog {
         let source = self.active();
         let actions = self.current_actions();
         if let Err(error) = self.utilities.refresh(
@@ -168,6 +168,7 @@ impl App {
         ) {
             self.error = Some(error);
         }
+        actions
     }
     fn focus_pane(&mut self, id: PaneId) {
         self.update_utilities();
@@ -587,7 +588,6 @@ impl Application for App {
             header.push(self.theme().line(message.to_owned(), Role::Negative));
         }
         frame.render_widget(Paragraph::new(header), rows[0]);
-        self.update_utilities();
         let panes = self.host.prepare(
             &self.screens.screen,
             self.terminal_size,
@@ -601,23 +601,39 @@ impl Application for App {
                 rows[1],
             );
         }
-        let entered = self.context().mode != myr::focus::Mode::Pane;
+        let actions = self.update_utilities();
+        let context = self.context();
+        let entered = context.mode != myr::focus::Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
         let status = {
             let state = &self.router.current().state;
-            let entries = state
-                .listing
-                .value()
-                .map_or(0, |listing| listing.entries.len());
-            let flags = format!(
-                " · {entries} entries · dotfiles {} · ? help",
-                if state.show_hidden { "shown" } else { "hidden" }
-            );
-            let context = self.context();
-            let mode = self.screens.input.mode_label(context);
-            self.theme().line(format!("{mode}{flags}"), Role::Muted)
+            let listing = state.listing.value();
+            let mut text = self.screens.input.mode_label(context).to_string();
+            if let Some(listing) = listing {
+                let count = listing.entries.len();
+                let dotfiles = if state.show_hidden { "shown" } else { "hidden" };
+                let noun = if count == 1 { "entry" } else { "entries" };
+                text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
+            }
+            let bindings = actions.bindings();
+            let mut hint = |action, label: &str| {
+                if let Some(binding) = bindings.iter().find(|b| b.action == action) {
+                    text.push_str(&format!(" · {} {label}", binding.key_label()));
+                }
+            };
+            hint(Action::Help, "help");
+            let files = &state.files.session.picker;
+            if context.pane == BOOKMARKS && self.bookmarks.paths.is_empty() {
+                hint(Action::Custom("bookmark"), "bookmark directory");
+            } else if context.pane == FILES
+                && files.rows.ids().is_empty()
+                && listing.is_some_and(|l| l.entries.len() > files.items().len())
+            {
+                hint(Action::Custom("hidden"), "show dotfiles");
+            }
+            self.theme().line(text, Role::Muted)
         };
         frame.render_widget(Paragraph::new(status), rows[2]);
     }

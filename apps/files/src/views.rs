@@ -153,7 +153,7 @@ pub fn bookmarks(paths: &[PathBuf]) -> TableWidget<PathBuf> {
             .map(|p| Item::new(p.clone(), fs::path_label(p), "Bookmarked directory"))
             .collect(),
     )
-    .with_empty_message("No bookmarks. Press B to bookmark the current directory.")
+    .with_empty_message("No bookmarks shown.")
 }
 pub struct Listing {
     pub entries: Vec<Entry>,
@@ -222,7 +222,7 @@ impl Default for DirectoryView {
         Self {
             listing: Resource::default(),
             files: table_widget(file_table(&[], SystemTime::now()), vec![])
-                .with_empty_message("No files match. Use H to toggle hidden files."),
+                .with_empty_message("No files shown."),
             preview: Resource::default(),
             previewed: None,
             preview_scroll: ScrollState::default(),

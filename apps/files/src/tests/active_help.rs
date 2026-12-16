@@ -1,0 +1,131 @@
+use super::*;
+
+fn press(app: &mut App, code: KeyCode) {
+    terminal::dispatch(app, Event::Key(code.into()));
+}
+
+#[test]
+fn filter_takes_text_keys_without_advertising_help_or_hiding_editor_errors() {
+    let root = tempfile::tempdir().unwrap();
+    stdfs::write(root.path().join("report.txt"), "example").unwrap();
+    stdfs::write(root.path().join(".hidden"), "example").unwrap();
+    let mut app = App::new(root.path().to_owned(), None, None).unwrap();
+    settle(&mut app);
+    assert!(draw(&mut app, 120).contains("? help"));
+    press(&mut app, KeyCode::Char('e'));
+    assert!(
+        app.next_editor_request(|| Err(std::io::Error::other("Editor unavailable")))
+            .is_none()
+    );
+    press(&mut app, KeyCode::Char('/'));
+    for c in ['?', 's', 'H'] {
+        press(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(app.active(), FILES);
+    let state = &app.router.current().state;
+    assert_eq!(state.files.session.picker.query.value(), "?sH");
+    assert!(!state.show_hidden);
+    let small = draw_at(&mut app, 22, 9);
+    assert!(
+        small.contains("Editor unavailable") && small.contains("FILTER"),
+        "{small}"
+    );
+    let filtered = draw(&mut app, 120);
+    assert!(!filtered.contains("? help"), "{filtered}");
+    assert!(!filtered.contains("Use H") && !filtered.contains("H show dotfiles"));
+
+    press(&mut app, KeyCode::Esc);
+    let normal = draw(&mut app, 120);
+    assert!(
+        normal.contains("report.txt") && normal.contains("? help"),
+        "{normal}"
+    );
+    press(&mut app, KeyCode::Char('?'));
+    assert_eq!(app.active(), HELP);
+    assert!(draw(&mut app, 120).contains("Sort by column"));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.active(), FILES);
+}
+
+#[test]
+fn help_and_sort_follow_the_entered_pane_after_a_profile_switch() {
+    let root = tempfile::tempdir().unwrap();
+    stdfs::write(root.path().join("report.txt"), "example").unwrap();
+    let config = root.path().join(".ui.myr");
+    let mut app = App::new(root.path().to_owned(), Some(config.clone()), None).unwrap();
+    settle(&mut app);
+    draw(&mut app, 120);
+    press(&mut app, KeyCode::Char(':'));
+    terminal::dispatch(&mut app, Event::Paste("navigationKeys escapeEnter".into()));
+    press(&mut app, KeyCode::Enter);
+    assert!(app.tick(Instant::now()));
+    assert!(
+        stdfs::read_to_string(config)
+            .unwrap()
+            .contains("escapeEnter")
+    );
+    let screen = draw(&mut app, 120);
+    assert!(screen.contains("SCREEN · NORMAL · 1 entry ·"), "{screen}");
+    let offers_sort = |app: &mut App| {
+        app.current_actions()
+            .entries
+            .iter()
+            .any(|entry| entry.action == Action::Sort)
+    };
+    assert!(!offers_sort(&mut app));
+    press(&mut app, KeyCode::Enter);
+    let entered = draw(&mut app, 120);
+    assert!(entered.contains("PANE · NORMAL") && entered.contains("? help"));
+    assert!(offers_sort(&mut app));
+    press(&mut app, KeyCode::Char('?'));
+    assert!(draw(&mut app, 120).contains("Sort by column"));
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char(':'));
+    terminal::dispatch(&mut app, Event::Paste("sort".into()));
+    assert!(!draw(&mut app, 120).contains("? help"));
+    press(&mut app, KeyCode::Enter);
+    assert!(draw(&mut app, 120).contains("ascending"));
+    press(&mut app, KeyCode::Esc);
+    assert!(draw(&mut app, 120).contains("PANE · NORMAL"));
+}
+
+#[test]
+fn empty_bookmarks_do_not_offer_a_bookmark_key_while_filtering() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(root.path().to_owned(), None, None).unwrap();
+    settle(&mut app);
+    draw(&mut app, 120);
+    press(&mut app, KeyCode::Char('b'));
+    assert_eq!(app.active(), BOOKMARKS);
+    draw(&mut app, 120);
+    press(&mut app, KeyCode::Char('/'));
+    press(&mut app, KeyCode::Char('B'));
+    assert_eq!(app.bookmark_table.session.picker.query.value(), "B");
+    assert!(app.bookmarks.paths.is_empty());
+    let filtered = draw(&mut app, 120);
+    assert!(!filtered.contains("Press B") && !filtered.contains("B bookmark directory"));
+    assert!(!filtered.contains("? help"));
+    press(&mut app, KeyCode::Esc);
+    assert!(draw(&mut app, 120).contains("B bookmark directory"));
+    press(&mut app, KeyCode::Char('B'));
+    assert_eq!(app.bookmarks.paths, vec![root.path()]);
+}
+
+#[test]
+fn loading_and_failed_listings_do_not_claim_an_empty_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = App::new(root.path().join("missing"), None, None).unwrap();
+    assert!(!draw(&mut app, 120).contains("0 entries"));
+    settle(&mut app);
+    let failed = draw(&mut app, 120);
+    assert!(failed.contains("Failed") && !failed.contains("0 entries"));
+    press(&mut app, KeyCode::Char('h'));
+    settle(&mut app);
+    assert!(draw(&mut app, 120).contains("0 entries"));
+    stdfs::write(root.path().join(".hidden"), "example").unwrap();
+    press(&mut app, KeyCode::Char('r'));
+    settle(&mut app);
+    assert!(draw(&mut app, 120).contains("H show dotfiles"));
+    press(&mut app, KeyCode::Char('H'));
+    assert!(draw(&mut app, 120).contains(".hidden"));
+}

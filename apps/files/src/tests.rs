@@ -1,3 +1,5 @@
+mod active_help;
+
 use super::*;
 use myr::crossterm::event::KeyCode;
 use myr::keys::Action;
@@ -22,7 +24,7 @@ fn draw(app: &mut App, width: u16) -> String {
 }
 fn draw_at(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| app.draw(f)).unwrap();
+    terminal.draw(|f| terminal::draw(app, f)).unwrap();
     terminal
         .backend()
         .buffer()
