@@ -22,6 +22,13 @@ class Session(TerminalSession):
         finally:
             self.documents.cleanup()
 
+    def resize_canvas(self, width, height):
+        self.resize(width, height)
+        self.wait_for_frame(
+            'canvas layout spanning the resized terminal',
+            lambda text: any(line.startswith('┌ canvas ') and line.endswith('┐') for line in text.splitlines()),
+        )
+
     def preview_latency_ms(self, keys, label):
         # send() always reads for 150 ms, which would mask faster previews.
         self._write(keys[:-1])
@@ -279,7 +286,7 @@ def expanded_check(binary, output):
         assert 'saturation →' not in ui.text()
         ui.send('s')
         ui.wait_for('Pencil · #8b5cf6')
-        ui.resize(48, 28)
+        ui.resize_canvas(48, 28)
         ui.send(':palette\r')
         ui.wait_for('Dracula')
         ui.send('jjj\x1b')
@@ -288,8 +295,9 @@ def expanded_check(binary, output):
         ui.send('G')
         ui.wait_for('#8b5cf6')
         ui.send('\x1b')
-        ui.resize(140, 36)
+        ui.resize_canvas(140, 36)
         ui.send('b')
+        ui.wait_for('size (1–64 cells)')
         ui.wait_for('Circle')
         if output:
             capture(ui.screen, output / 'myr-paint-brush.png')
@@ -504,7 +512,7 @@ def new_file_check(binary, output):
         ui.wait_for('{    }')
         if output:
             capture(ui.screen, output / 'myr-paint-eraser-cursor.png')
-        ui.resize(48, 24)
+        ui.resize_canvas(48, 24)
         ui.wait_for('{    }')
         if output:
             capture(ui.screen, output / 'myr-paint-eraser-narrow.png')
@@ -512,7 +520,7 @@ def new_file_check(binary, output):
         ui.wait_for('Save work')
         ui.send('\x1b')
         ui.wait_for('9 painted · undo 1')
-        ui.resize(140, 36)
+        ui.resize_canvas(140, 36)
         ui.send(':new\r\r')
         ui.wait_for('save document')
         ui.send('i\x15before-new\rs')
