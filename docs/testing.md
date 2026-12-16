@@ -20,7 +20,7 @@ cargo build --locked --workspace &&
 ```
 
 The [test runner](../tools/check_terminal.py) starts with the session tests,
-then runs all eight drivers against the same build. The tests cover startup
+then runs all nine drivers against the same build. The tests cover startup
 failure, timeouts, child cleanup, output limits and terminal restoration.
 Navigation checks switch keyboard profiles in Monitor, Files, myrsweeper
 and Paint. The myread and Todo drivers include their own navigation checks.
@@ -30,7 +30,9 @@ pane navigation or the selection retained across a switch.
 Each driver prints the resolved executable paths and SHA-256 digests. Each
 child gets a disposable home and working directory. Sessions fail after
 120 seconds or 16 MiB of output. A failed synthetic session prints the
-last screen on stderr. Use `-B` to keep Python bytecode out of the checkout.
+last screen on stderr. On Ctrl+C or SIGTERM, the runner gives the driver
+up to eight seconds to reap its process group and remove the temporary
+home. Use `-B` to keep Python bytecode out of the checkout.
 
 ## Repeat a focused check
 

@@ -1,6 +1,7 @@
 """Check cleanup without launching a TUI or touching user state."""
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import signal
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 import terminal_check
+from terminal_gate import ROOT, run_driver
 from terminal_check import Session, signal_group
 
 
@@ -23,6 +25,71 @@ class TerminalFrames(unittest.TestCase):
         session.text = Mock(side_effect=["CPU\nError", "Network\nLive", "CPU\nLive"])
         session.wait_for_frame("CPU after reload", lambda frame: "CPU" in frame and "Error" not in frame)
         self.assertEqual(session.read.call_count, 3)
+
+
+class TerminalCancellation(unittest.TestCase):
+    def test_termination_releases_the_child_and_disposable_home(self):
+        driver = """
+import json, signal, sys
+from contextlib import closing
+from terminal_check import Session
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+with closing(Session(binary=sys.executable, args=("-I", "-B", "-c",
+        "import time; print('NORMAL', flush=True); time.sleep(5)"))) as ui:
+    print(json.dumps([ui.process.pid, ui.home.name]), flush=True)
+    signal.raise_signal(signal.SIGTERM)
+"""
+        run = subprocess.run(
+            [sys.executable, "-B", "-c", driver], cwd=ROOT / "tools",
+            capture_output=True, text=True, timeout=12,
+        )
+        self.assertEqual(run.returncode, 128 + signal.SIGTERM, run.stderr[-1024:])
+        pid, home = json.loads(run.stdout)
+        self.assertFalse(Path(home).exists())
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.01)
+        else:
+            self.fail("The terminal process group survived cancellation")
+
+    def test_termination_during_startup_waits_until_the_driver_can_be_reaped(self):
+        with patch("terminal_gate.subprocess.Popen") as spawn:
+            original = signal.getsignal(signal.SIGTERM)
+            self.addCleanup(signal.signal, signal.SIGTERM, original)
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            worker = Mock()
+
+            def start():
+                request = signal.getsignal(signal.SIGTERM)
+                self.assertTrue(callable(request))
+                request(signal.SIGTERM, None)
+                return worker
+
+            spawn.return_value.__enter__.side_effect = start
+            with self.assertRaises(SystemExit) as caught:
+                run_driver(["fixture.py"])
+            self.assertEqual(caught.exception.code, 128 + signal.SIGTERM)
+            worker.terminate.assert_called_once()
+            worker.wait.assert_called_once_with(timeout=8)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+
+    def test_driver_cancels_the_worker_and_preserves_the_callers_policy(self):
+        original = signal.getsignal(signal.SIGTERM)
+        self.addCleanup(signal.signal, signal.SIGTERM, original)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        with patch("terminal_gate.subprocess.Popen") as spawn:
+            worker = spawn.return_value.__enter__.return_value
+            worker.wait.side_effect = [KeyboardInterrupt, 0]
+            with self.assertRaises(KeyboardInterrupt):
+                run_driver(["fixture.py"])
+            self.assertTrue(spawn.call_args.kwargs["start_new_session"])
+            worker.terminate.assert_called_once()
+            self.assertEqual(worker.wait.call_count, 2)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
 
 
 class TerminalReaping(unittest.TestCase):
@@ -42,6 +109,7 @@ class TerminalReaping(unittest.TestCase):
         ui.text = Mock(return_value="last frame")
         ui._reaped = ui.private = False
         ui.received = 0
+        ui._termination = Mock()
         ui.home = Mock()
         failure = AssertionError("missing row")
         with patch("sys.stderr"), self.assertRaises(AssertionError) as raised:

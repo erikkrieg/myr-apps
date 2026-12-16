@@ -2,8 +2,7 @@
 import argparse
 import os
 from pathlib import Path
-import subprocess
-import sys
+from terminal_gate import run_driver
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,11 +19,9 @@ def main():
     args = parser.parse_args()
     if not __debug__:
         parser.error("Enable Python assertions for the terminal tests")
-    subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools",
-                    "-p", "test_terminal*.py"], cwd=ROOT, check=True)
+    run_driver(["-m", "unittest", "discover", "-s", "tools", "-p", "test_terminal*.py"])
     for driver in DRIVERS:
-        subprocess.run([sys.executable, "-B", ROOT / "tools" / (driver + ".py"),
-                        "--binary-dir", args.binary_dir.resolve()], cwd=ROOT, check=True)
+        run_driver([ROOT / "tools" / (driver + ".py"), "--binary-dir", args.binary_dir.resolve()])
 
 
 if __name__ == "__main__":

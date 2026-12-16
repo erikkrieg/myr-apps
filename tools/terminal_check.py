@@ -17,7 +17,7 @@ import termios
 import time
 
 import pyte
-from terminal_gate import arguments
+from terminal_gate import Termination, arguments
 
 MAX_OUTPUT = 16 * 1024 * 1024
 SESSION_SECONDS = 120
@@ -100,6 +100,7 @@ class Session:
         self.process = None
         self._reaped = False
         self.home = tempfile.TemporaryDirectory(prefix="myr-app-pty-")
+        self._termination = Termination()
         try:
             self.master, self.slave = pty.openpty()
             os.set_blocking(self.master, False)
@@ -117,6 +118,7 @@ class Session:
                 [str(self.binary), *args], stdin=self.slave, stdout=self.slave, stderr=self.slave,
                 cwd=self.home.name, env=env, start_new_session=True,
             )
+            self._termination.activate()
             self.wait_for("NORMAL")
         except BaseException:
             self.cleanup()
@@ -188,6 +190,7 @@ class Session:
             self.cleanup()
 
     def cleanup(self):
+        self._termination.defer()
         failure = sys.exc_info()[1]
         try:
             for name in ("master", "slave"):
@@ -206,7 +209,10 @@ class Session:
                 raise failure from error
             raise
         finally:
-            self.home.cleanup()
+            try:
+                self.home.cleanup()
+            finally:
+                self._termination.close()
 
 
 PALETTE = dict(default="#d9e0ed", black="#12141e", white="#d9e0ed", brightwhite="#ffffff", red="#ff6f80", green="#6eed98", brown="#e9c178", yellow="#e9c178", blue="#bea3f5", magenta="#ee77cc", cyan="#70d4e0", brightblack="#555363")
