@@ -15,7 +15,7 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
     for (id, kind, minimum) in [
         (BOARD, Kind::Display, Size::new(18, 9)),
         (STATUS, Kind::Display, Size::new(20, 8)),
-        (NEW_GAME, Kind::Rows, Size::new(26, 8)),
+        (NEW_GAME, Kind::Rows, Size::new(18, 8)),
     ] {
         panes.push(PaneSpec {
             name: id.0.to_owned().into(),

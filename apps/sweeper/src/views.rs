@@ -360,16 +360,18 @@ impl Widget for Status<'_> {
 pub fn difficulties() -> TableWidget<Difficulty> {
     let table = Table::new(
         vec![
-            Column::text("Difficulty", |d: &Difficulty| d.label().into()).unsortable(),
+            Column::content("Difficulty", |d: &Difficulty| d.label().into()).unsortable(),
             Column::content("Board", |d: &Difficulty| {
                 let (w, h, _) = d.dimensions();
                 format!("{w} × {h}").into()
             })
-            .unsortable(),
+            .unsortable()
+            .optional(),
             Column::value("Mines", |d: &Difficulty| {
                 d.dimensions().2.to_string().into()
             })
-            .unsortable(),
+            .unsortable()
+            .optional(),
         ],
         Difficulty::ALL.into_iter().map(|d| (d, d)).collect(),
         None,

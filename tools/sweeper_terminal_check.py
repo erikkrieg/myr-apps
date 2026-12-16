@@ -87,8 +87,36 @@ def check(binary, output):
 
 
 def compact(binary, output):
-    ui = Session(width=24, height=16, binary=binary, args=('--seed', '42', '--no-config'),
-                 env_overrides={'NO_COLOR': '1'})
+    options = dict(width=24, height=16, binary=binary, args=('--seed', '42', '--no-config'),
+                   env_overrides={'NO_COLOR': '1'})
+    ui = Session(**options)
+    try:
+        ui.wait_for('[■]')
+        ui.send('fl h')
+        ui.wait_for('Playing')
+        ui.wait_for('[F]')
+        ui.send('n')
+        ui.wait_for('Difficulty')
+        assert any('▐' in line and 'Beginner' in line for line in ui.screen.display), ui.text()
+        assert 'Expert' in ui.text() and 'Enter start' in ui.screen.display[-1], ui.text()
+        ui.send('j')
+        assert any('▐' in line and 'Intermediate' in line for line in ui.screen.display), ui.text()
+        if output:
+            capture(ui.screen, output / 'myrsweeper-compact-difficulty.png')
+        ui.send('\x1b')
+        ui.wait_for('[F]')
+        assert 'Playing' in ui.screen.display[0] and '1 / 10 flags' in ui.screen.display[1], ui.text()
+        ui.send('n')
+        ui.wait_for('Difficulty')
+        assert any('▐' in line and 'Intermediate' in line for line in ui.screen.display), ui.text()
+        ui.send('\r')
+        ui.wait_for('[■]')
+        assert 'Ready' in ui.screen.display[0] and 'Intermediate' in ui.text(), ui.text()
+        assert ui.screen.display[1].strip() == '000s · 0 / 40 flags', ui.text()
+    finally:
+        ui.close()
+
+    ui = Session(**options)
     try:
         ui.wait_for('[■]')
         assert 'Ready' in ui.screen.display[0], ui.text()
@@ -136,7 +164,7 @@ def compact(binary, output):
         assert re.fullmatch(r'\d+s · 0 / 10 flags', ui.screen.display[1].strip()), ui.text()
     finally:
         ui.close()
-    print('PASS: compact monochrome status, keyboard flag and reveal, help, commands and profile switch')
+    print('PASS: compact difficulty cancel/accept, monochrome status, keyboard flag and reveal, help, commands and profile switch')
 
 
 if __name__ == '__main__':

@@ -114,6 +114,51 @@ fn difficulty_selection_resets_only_on_acceptance() {
     assert_eq!(app.game.phase(), Phase::Ready);
     assert_eq!(app.active(), BOARD);
 }
+
+#[test]
+fn compact_difficulty_picker_preserves_play_until_enter() {
+    let mut app = app();
+    draw(&mut app, 24, 16);
+    key(&mut app, KeyCode::Char('f'));
+    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.game.phase(), Phase::Playing);
+    let cells = app.game.cells().to_vec();
+
+    key(&mut app, KeyCode::Char('n'));
+    let choices = draw(&mut app, 24, 16);
+    assert_eq!(app.active(), NEW_GAME);
+    for label in ["Difficulty", "Beginner", "Intermediate", "Expert"] {
+        assert!(choices.contains(label), "{choices}");
+    }
+    key(&mut app, KeyCode::Char('j'));
+    let wide = draw(&mut app, 100, 30);
+    assert!(wide.contains("16 × 16"), "{wide}");
+    assert!(wide.contains("Mines"), "{wide}");
+    assert!(draw(&mut app, 24, 16).contains("Intermediate"));
+    assert_eq!(
+        app.widgets.choices.session.picker.rows.current(),
+        Some(&Difficulty::Intermediate)
+    );
+    key(&mut app, KeyCode::Esc);
+    let board = draw(&mut app, 24, 16);
+    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.game.cells(), cells);
+    assert_eq!(app.widgets.board.cursor, 1);
+    assert!(board.contains("Playing"), "{board}");
+    assert!(board.contains("1 / 10 flags"), "{board}");
+
+    key(&mut app, KeyCode::Char('n'));
+    assert!(draw(&mut app, 24, 16).contains("Intermediate"));
+    key(&mut app, KeyCode::Enter);
+    let board = draw(&mut app, 24, 16);
+    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.game.difficulty, Difficulty::Intermediate);
+    assert!(board.contains("Ready"), "{board}");
+    assert!(board.contains("0 / 40 flags"), "{board}");
+    assert!(board.contains("[■]"), "{board}");
+}
+
 #[test]
 fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
     let mut app = App::new(Difficulty::Expert, 42, None).unwrap();
@@ -210,6 +255,8 @@ fn finished_games_render_the_result_and_ignore_further_play() {
         } else {
             "incorrect flag"
         }));
+        let compact = draw(&mut app, 24, 16);
+        assert!(compact.contains(expected.label()), "{compact}");
         let cells = app.game.cells().to_vec();
         key(&mut app, KeyCode::Char('f'));
         key(&mut app, KeyCode::Char('c'));
