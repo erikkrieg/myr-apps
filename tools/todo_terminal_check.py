@@ -343,7 +343,7 @@ def yank_highlight(binary, output):
     import copy
     import os
     import re
-    import time
+    import pyte
     with tempfile.TemporaryDirectory(prefix="myr-todo-highlight-") as folder:
         root = Path(folder)
         data, config = root / "tasks.json", root / "ui.myr"
@@ -357,10 +357,10 @@ def yank_highlight(binary, output):
             chunks.append(value)
             feed(value)
         ui.stream.feed = record
-        def cells():
-            return tuple(tuple(ui.screen.buffer[y][x] for x in range(ui.screen.columns)) for y in range(ui.screen.lines))
+        def cells(screen):
+            return tuple(tuple(screen.buffer[y][x] for x in range(screen.columns)) for y in range(screen.lines))
         def highlight(ids, name):
-            baseline = cells()
+            baseline = cells(ui.screen)
             expected = set()
             right = next(x for x, cell in enumerate(baseline[2]) if cell.data == "┐")
             for task in fixture()["tasks"]:
@@ -371,25 +371,32 @@ def yank_highlight(binary, output):
                 for key in ["title", "status", "priority", "project"]:
                     left = line.index(task[key])
                     expected.update((x, y) for x in range(left, left + len(task[key])))
-            os.write(ui.master, b"y")
-            start = time.monotonic()
-            visible = None
-            while time.monotonic() - start < 0.05:
-                ui.read(0.01)
-                current = cells()
-                changed = {(x,y) for y, row in enumerate(current) for x, cell in enumerate(row) if cell != baseline[y][x]}
-                assert all(cell.data == baseline[y][x].data for y,row in enumerate(current) for x,cell in enumerate(row)), "Yank changed text or borders"
-                if changed:
-                    assert changed == expected, (changed - expected, expected - changed)
-                    assert all(current[y][x].fg != baseline[y][x].fg and current[y][x].bg != baseline[y][x].bg for x,y in changed)
-                    visible = copy.deepcopy(ui.screen)
-            assert bool(visible) == bool(expected), "Missing or unexpected yank highlight"
+            # A slow reader can receive the highlight and its expiry in one PTY read.
+            visible = copy.deepcopy(ui.screen)
             chunks.clear()
-            ui.read(0.02)
-            assert not chunks, "Static highlight is continuously redrawing"
-            ui.read(0.1)
-            assert cells() == baseline, "Yank left styling artifacts"
-            if output and visible:
+            ui.send("y")
+            end = "\x1b[?2026l"
+            expected_frames = 2 if expected else 1
+            deadline = time.monotonic() + 3
+            while "".join(chunks).count(end) < expected_frames and time.monotonic() < deadline:
+                ui.read(0.05)
+            ui.read(0.15)
+            raw = "".join(chunks)
+            starts, ends = raw.count("\x1b[?2026h"), raw.count(end)
+            assert starts == ends == expected_frames, (name, "unexpected yank frame count", starts, ends, expected_frames)
+            pyte.Stream(visible).feed(raw.partition(end)[0])
+            current = cells(visible)
+            changed = {
+                (x, y) for y, row in enumerate(current)
+                for x, cell in enumerate(row) if cell != baseline[y][x]
+            }
+            assert changed == expected, (changed - expected, expected - changed)
+            for x, y in changed:
+                before, after = baseline[y][x], current[y][x]
+                assert after.data == before.data, "Yank changed text or borders"
+                assert after.fg != before.fg and after.bg != before.bg
+            assert cells(ui.screen) == baseline, "Yank left styling artifacts"
+            if output and expected:
                 capture(visible, output / f"todo-yank-{name}.png")
         try:
             ui.wait_for("Alpha task")
