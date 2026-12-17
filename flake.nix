@@ -1,6 +1,6 @@
 {
   description = "Independent Myr sample applications";
-  inputs.myr.url = "git+https://github.com/erikkrieg/myr.git?ref=main";
+  inputs.myr.url = "git+https://github.com/erikkrieg/myr.git?ref=codex/kitty-graphics";
   outputs = { myr, ... }:
     let
       systems = [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ];

@@ -37,7 +37,7 @@ case "${1:-}" in
     revision=$(python3 -I -B tools/check_pair.py --print-revision)
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
-    git clone --single-branch --branch main --no-tags --no-checkout \
+    git clone --single-branch --branch codex/kitty-graphics --no-tags --no-checkout \
       https://github.com/erikkrieg/myr.git "$work/myr"
     git -C "$work/myr" checkout --quiet --detach "$revision"
     python3 -I -B tools/check_pair.py --source "$work/myr"
