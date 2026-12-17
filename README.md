@@ -75,7 +75,7 @@ Files creates a temporary directory and keeps demo bookmarks in memory.
 cargo run --locked -p myr-todo -- --demo --no-config
 ```
 
-Press Enter to focus the task list, then `V`, `j` and `e` to edit two
+The task list starts focused. Press `V`, `j` and `e` to edit two
 tasks together. Look for **Mixed values** in the form. Esc closes the
 untouched form. Only `--demo` keeps tasks in memory. With just
 `--no-config`, Todo still opens your task file.
@@ -88,9 +88,9 @@ untouched form. Only `--demo` keeps tasks in memory. With just
 cargo run --locked -p myread -- --demo --no-config
 ```
 
-Press Enter to focus the library list. Type `/welcome`, press Enter to
+In the library list, type `/welcome` and press Enter to
 apply the filter, then Enter again to open the bundled Markdown document.
-Press Enter to focus links. Use Tab to pick a link, Enter to follow it and
+Use Tab to pick a link, Enter to follow it and
 Ctrl-o to return to your reading position.
 
 [myread guide](apps/read/README.md)
@@ -103,7 +103,7 @@ art=$(mktemp -d) &&
     --documents-dir "$art"
 ```
 
-Drag across the sample landscape or press `L` to paint one cell to the
+Drag across the sample landscape or press `P` then `l` to paint one cell to the
 right. Press `u` to undo. The sample starts unsaved. Press `q` and choose
 **Discard changes** to leave without saving. Paint uses the temporary
 directory for relative saves and exports. Files saved there remain after exit.
@@ -127,10 +127,14 @@ initial board.
 - Press `?` for help in the focused pane or `:` to browse commands.
   Type `:panes` and press Enter to choose a pane that no longer fits
   after a resize.
-- In Monitor, Files, Paint and myrsweeper, press `p` then `h`, `j`, `k` or
-  `l` to move between panes. Esc leaves pane navigation.
-- In Todo and myread, select a pane, press Enter to use it and Esc to
-  leave it. Use `:navigationKeys` to switch profiles.
+- Each app starts in its primary pane. Shift+H/J/K/L moves focus left,
+  down, up or right. Enter activates the current item. Escape cancels the
+  active interaction before going back.
+- Press `q` or Ctrl-C to request a normal exit. Todo and Paint let you
+  review unsaved work. In a text field, `q` types a letter.
+- Use `:navigationKeys escapeEnter` for separate screen and pane modes,
+  `:navigationKeys hl` for parent and open, or `:navigationKeys shiftHjkl`
+  to restore the default.
 - Run `:theme` and move with `j` or `k` to preview a theme. Esc cancels the
   preview. With `--no-config`, accepted themes last for this session.
 - In Monitor, open `:logs` and press `/` to search session errors.

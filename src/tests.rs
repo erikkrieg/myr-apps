@@ -223,11 +223,16 @@ fn mouse_focus_and_core_scroll_work_in_the_display_widget() {
     terminal::dispatch(&mut app, event(MouseEventKind::ScrollDown, 8, 5));
     render(&mut app, 120, 40);
     assert_eq!(app.views.core_offset, 3);
+    key(&mut app, KeyCode::Char('L'));
+    assert_eq!(app.active(), MEMORY);
+    assert_eq!(app.context().mode, Mode::Normal);
+    key(&mut app, KeyCode::Char('H'));
+    assert_eq!(app.active(), CPU);
     key(&mut app, KeyCode::Char('p'));
     assert_eq!(app.context().mode, Mode::Pane);
     key(&mut app, KeyCode::Char('l'));
     assert_eq!(app.active(), MEMORY);
-    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Enter);
     assert_eq!(app.context().mode, Mode::Normal);
 }
 
@@ -282,7 +287,9 @@ fn floating_table_handles_cancel_before_close_and_keeps_sort_state() {
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.access.floating(), Some(NETWORK));
     key(&mut app, KeyCode::Char('p'));
-    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.context().mode, Mode::Pane);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.context().mode, Mode::Normal);
     assert_eq!(app.access.floating(), Some(NETWORK));
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.access.floating(), None);

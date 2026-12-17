@@ -28,7 +28,7 @@ fn only_the_latest_preview_can_open_and_escape_cancels_reads() {
     assert_eq!(app.widgets.open.loader.dropped, 2);
     assert!(app.widgets.open.preview_error.is_none());
 
-    keys(&mut app, "Lo");
+    keys(&mut app, "Plo");
     draw(&mut app, 80, 20);
     keys(&mut app, "k");
     key(&mut app, KeyCode::Enter);
@@ -60,7 +60,7 @@ fn cached_open_preserves_revision_and_rechecks_after_confirmation() {
     #[cfg(unix)]
     assert_eq!(app.widgets.open.loader.reads, 1);
 
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     fs::write(&path, b"other writer").unwrap();
     app.start_save(false);
     assert_eq!(app.active(), OVERWRITE);
@@ -92,7 +92,7 @@ fn replaced_or_invalid_preview_is_never_installed_from_cache() {
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("drawing.myrpaint");
     drawing(&path, 2);
-    keys(&mut app, "Lo");
+    keys(&mut app, "Plo");
     finish_read(&mut app);
     assert_eq!(app.widgets.open.preview.as_ref().unwrap().width(), 2);
     let mut replacement = fs::read(&path).unwrap();

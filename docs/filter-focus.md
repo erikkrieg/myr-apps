@@ -12,8 +12,7 @@ sample. Hidden marks still count when copying.
 | Monitor | Click CPU, press `Tab` or use `Ctrl-P` to choose CPU | Click Network, press `Shift-Tab` or choose Network in `:panes` |
 
 Files and Todo have no dedicated pane switch or chooser key in the filter.
-Typing `:panes` there would edit the query. Todo starts in screen navigation,
-so press `Enter` to enter Tasks before filtering.
+Typing `:panes` there would edit the query. Todo starts with Tasks focused. Press `/` to filter immediately.
 
 ## Run the opt-in terminal check
 

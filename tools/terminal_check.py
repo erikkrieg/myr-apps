@@ -91,7 +91,7 @@ def signal_group(process, sig):
 
 
 class Session:
-    def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None, *, binary, private=False):
+    def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None, *, binary, private=False, ready="NORMAL"):
         self.binary = Path(binary).resolve()
         self.private = private
         self.deadline = time.monotonic() + SESSION_SECONDS
@@ -119,7 +119,7 @@ class Session:
                 cwd=self.home.name, env=env, start_new_session=True,
             )
             self._termination.activate()
-            self.wait_for("NORMAL")
+            self.wait_for(ready)
         except BaseException:
             self.cleanup()
             raise

@@ -73,7 +73,11 @@ def check(binary, output):
             ui.wait_for('row 16 · col 16')
             if output:
                 capture(ui.screen, output / 'myrsweeper-narrow.png')
-            ui.send('t\t\x1b[Zpl\x1b')
+            ui.send('t\t\x1b[Zp')
+            ui.wait_for('SCREEN · NORMAL')
+            assert '[■]' not in ui.text()
+            ui.send(' ')
+            ui.wait_for('PANE · NORMAL')
             ui.wait_for('1 / 40 flags')
             assert '[■]' in ui.text()
             ui.send(':panes\r')
@@ -87,7 +91,8 @@ def check(binary, output):
 
 
 def compact(binary, output):
-    options = dict(width=24, height=16, binary=binary, args=('--seed', '42', '--no-config'),
+    options = dict(width=24, height=16, binary=binary, ready="PANE · n new · ? help",
+                   args=('--seed', '42', '--no-config'),
                    env_overrides={'NO_COLOR': '1'})
     ui = Session(**options)
     try:
@@ -121,7 +126,7 @@ def compact(binary, output):
         ui.wait_for('[■]')
         assert 'Ready' in ui.screen.display[0], ui.text()
         assert ui.screen.display[1].strip() == '000s · 0 / 10 flags', ui.text()
-        assert 'n new' in ui.screen.display[-1] and '? help' in ui.screen.display[-1], ui.text()
+        assert ui.screen.display[-1].startswith('PANE · n new · ? help'), ui.text()
         ui.send('f')
         ui.wait_for('[F]')
         assert ui.screen.display[1].strip() == '000s · 1 / 10 flags', ui.text()

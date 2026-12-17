@@ -39,7 +39,7 @@ With Rust 1.90 or newer already installed, the same Cargo commands work without 
 | Key | Action |
 | --- | --- |
 | `c` / `m` / `d` / `n` | Focus CPU / memory / disks / network |
-| `p`, then `h` `j` `k` `l` | Move between panes; `Esc` returns to normal mode |
+| Shift+H/J/K/L | Move focus left, down, up or right |
 | `Tab` / `Shift-Tab` | Next / previous visible pane, including while editing a device filter |
 | `j` / `k`, arrows, mouse wheel | Navigate a table; `j` / `k` and wheel scroll CPU cores |
 | `/` | Filter the focused table; `Enter` accepts, `Esc` cancels |
@@ -58,7 +58,7 @@ With Rust 1.90 or newer already installed, the same Cargo commands work without 
 The table describes the default navigation profile. Use `:navigationKeys escapeEnter`
 to select panes with the arrow keys and enter them with `Enter`. The footer
 distinguishes screen navigation from interaction inside the pane.
-`:navigationKeys hl` restores the default.
+`:navigationKeys shiftHjkl` restores the default.
 
 Click a pane to focus it. On smaller terminals, use its letter or `:panes` to
 open a pane omitted by the current size variant. Switching focus by mouse,

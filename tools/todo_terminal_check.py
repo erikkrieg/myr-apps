@@ -583,6 +583,12 @@ def hints(binary, output):
                 assert "Space mark" not in line and "e edit selected" not in line, ui.text()
 
         try:
+            footer("PANE · NORMAL", "Space mark", "e edit selected", "n new")
+            ui.send("L")
+            footer("PANE · NORMAL", "y copy details", "t tasks")
+            ui.send("H")
+            footer("PANE · NORMAL", "Space mark", "e edit selected")
+            command(ui, "navigationKeys escapeEnter")
             footer("SCREEN · NORMAL", "Enter use pane")
             assert ui.screen.display[2].startswith("╔"), ui.text()
             assert not any("▐" in line and "Alpha task" in line for line in ui.screen.display)
@@ -656,6 +662,8 @@ def navigation(binary, output):
         args = ("--data", str(data), "--config", str(config))
         ui = Session(width=120, height=38, args=args, binary=binary)
         try:
+            wait_mode(ui, "PANE · NORMAL")
+            command(ui, "navigationKeys escapeEnter")
             wait_mode(ui, "SCREEN · NORMAL")
             if output: capture(ui.screen, output / "todo-navigation-screen.png")
             ui.send("\x1b")

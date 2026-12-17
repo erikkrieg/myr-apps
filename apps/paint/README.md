@@ -202,12 +202,12 @@ Canvas controls apply while the canvas is focused:
 | --- | --- |
 | Left-click and drag | Draw with the selected tool and color |
 | `hjkl` / arrows | Move the cursor without drawing |
-| `HJKL` | Move and paint the next cell |
+| `P` then `h`, `j`, `k` or `l` | Move and paint the next cell |
 | `Space` / `Enter` | Paint the current cell |
 | `d` / `e` | Pencil / eraser |
 | `u` / `Ctrl-r` | Undo / redo a complete stroke or canvas resize |
 | `[` / `]` | Shrink / grow the brush |
-| A count before movement, such as `8L` | Paint eight cells as one undoable edit |
+| A count before movement, such as `8Pl` | Paint eight cells as one undoable edit |
 | Wheel / `Shift` + wheel | Pan vertically / horizontally and keep the cursor within the visible canvas |
 
 Click a tool or color to select it immediately. In those panes, `j/k` changes the
@@ -217,7 +217,7 @@ selection and `Enter` accepts it. The header always shows the current tool and c
 | --- | --- |
 | `c` / `t` / `a` | Focus canvas / tools / palette |
 | `b` / `r` / `n` | Brush / resize / new color form |
-| `p`, then `hjkl`; `Esc` to finish | Modal pane navigation |
+| Shift+H/J/K/L | Move between panes without painting |
 | `Tab` / `Shift-Tab` | Cycle panes |
 | `?` / `:` | Contextual help / commands |
 | `:theme` | Preview and choose a UI theme |

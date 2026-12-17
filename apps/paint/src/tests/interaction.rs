@@ -19,7 +19,7 @@ fn choose_pane(app: &mut App, filter: &str) {
 #[test]
 fn chooser_and_direct_focus_require_a_live_decision() {
     let mut app = app();
-    keys(&mut app, "Lt");
+    keys(&mut app, "Plt");
     for (id, filter) in [(OVERWRITE, "replace"), (UNSAVED, "unsaved")] {
         choose_pane(&mut app, filter);
         assert_eq!(app.active(), TOOLS);
@@ -69,7 +69,7 @@ fn chooser_and_direct_focus_require_a_live_decision() {
 #[test]
 fn chooser_leaving_save_cannot_quit_on_a_later_write() {
     let mut app = app();
-    keys(&mut app, "Lq");
+    keys(&mut app, "Plq");
     draw(&mut app, 140, 36);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.active(), SAVE_FILE);
@@ -174,11 +174,11 @@ fn wheel_keeps_pencil_and_eraser_dabs_visible_and_undoable() {
 #[test]
 fn footer_and_discovery_follow_the_focused_task() {
     let mut app = app();
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     command(&mut app, "saveAs");
     submit_path(&mut app, std::path::Path::new("work"));
     assert!(draw(&mut app, 80, 20).contains("Saved "));
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     let text = draw(&mut app, 80, 20);
     assert!(!text.contains("Saved "));
     assert!(text.contains("Space paint"));

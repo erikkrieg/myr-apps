@@ -11,7 +11,7 @@ def run():
         root = Path(folder)
         workspace = root / "workspace"
         workspace.mkdir()
-        (workspace / "notes.txt").write_text("Synthetic preview\n")
+        (workspace / ".notes.txt").write_text("Synthetic preview\n")
         samples = {
             "myr-monitor": ("--demo",),
             "myr-files": (str(workspace), "--bookmarks", str(root / "bookmarks.json")),
@@ -24,7 +24,22 @@ def run():
             ui = Session(width=120, height=38, binary=args.binaries[name],
                 args=(*options, "--config", str(config)))
             try:
-                wait_mode(ui, "NORMAL")
+                wait_mode(ui, "PANE · NORMAL")
+                if name in ("myr-files", "myr-paint"):
+                    hint = ". show dotfiles" if name == "myr-files" else "Space paint"
+                    ui.wait_for(hint)
+                    if name == "myr-paint":
+                        paint_status = ui.screen.display[1]
+                        assert "painted · undo 0" in paint_status
+                    ui.send("L")
+                    ui.wait_for_frame("focus leaves the primary pane",
+                                      lambda _: hint not in ui.screen.display[-1])
+                    ui.send("H")
+                    ui.wait_for(hint)
+                    if name == "myr-files":
+                        assert "dotfiles hidden" in ui.screen.display[-1]
+                    else:
+                        assert ui.screen.display[1] == paint_status
                 command(ui, "navigationKeys escapeEnter")
                 wait_mode(ui, "SCREEN · NORMAL")
                 assert '"escapeEnter"' in config.read_text()

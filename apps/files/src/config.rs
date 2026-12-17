@@ -83,12 +83,9 @@ pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>>
 
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut result = ActionCatalog::default();
-    result.define(
-        ActionDefinition::from(
-            Command::new("quit", "Quit file browser", Action::Custom("quit")).aliases(&["q", "q!"]),
-        )
-        .shortcut(Shortcut::new(vec![Key::char('q')])),
-    );
+    result.define(ActionDefinition::from(
+        Command::quit().aliases(&["q", "q!"]),
+    ));
     for (action, label, command, key) in [
         (Action::Parent, "Open parent directory", "parent", 'h'),
         (
@@ -101,7 +98,7 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
             Action::Custom("hidden"),
             "Toggle hidden files",
             "hidden",
-            'H',
+            '.',
         ),
         (
             Action::Custom("bookmark"),
@@ -153,19 +150,8 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     result
 }
 pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
-    let mut bindings = Keymap::defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation]);
-    bindings.extend(actions.bindings());
-    bindings.push(
-        myr::keys::Binding::new(vec![Key::ctrl('c')], Action::Custom("quit"), "Quit").modes(&[
-            myr::focus::Mode::Normal,
-            myr::focus::Mode::Visual,
-            myr::focus::Mode::Filter,
-            myr::focus::Mode::Insert,
-            myr::focus::Mode::Command,
-            myr::focus::Mode::Pane,
-        ]),
-    );
-    Keymap::new(bindings)
+    Keymap::application(actions.bindings())?
+        .with_defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation])
 }
 
 pub fn screen_setup(

@@ -12,7 +12,7 @@ fn control(app: &mut App, key: char) {
 fn drawing(path: &Path) -> TestApp {
     let mut app = app();
     app.load_document(path.into()).unwrap();
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     app
 }
 
@@ -59,7 +59,7 @@ fn competing_saves_and_deletion_guard_every_document_route() {
             } else {
                 let mut peer = app();
                 peer.load_document(path.clone()).unwrap();
-                keys(&mut peer, "J");
+                keys(&mut peer, "Pj");
                 control(&mut peer, 's');
                 assert!(!peer.files.dirty(&peer.canvas, &peer.ink));
                 let bytes = fs::read(&path).unwrap();
@@ -141,9 +141,9 @@ fn reload_requires_valid_disk_contents_and_cancels_pending_new() {
     assert_eq!(local.active(), CANVAS);
     assert!(latest.matches(&local.canvas, &local.ink.custom));
     assert_eq!(local.canvas.undo_count(), 0);
-    keys(&mut local, "L");
+    keys(&mut local, "Pl");
     control(&mut local, 's');
-    keys(&mut local, "L");
+    keys(&mut local, "Pl");
     control(&mut local, 's');
     assert_eq!(local.active(), CANVAS);
     assert_eq!(Document::load(&path).unwrap().restore().0.painted(), 2);

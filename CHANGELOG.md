@@ -7,10 +7,13 @@ to reproduce a build or update the locked Myr revision.
 
 ### Navigation and selection
 
-- [Todo](apps/todo/README.md#controls) and [myread](apps/read/README.md)
-  start with `escapeEnter`. Press Enter to enter the selected pane and Esc
-  to leave it. Monitor, Files, Paint and myrsweeper default to `hl`. Use
-  `:navigationKeys hl` to select that profile explicitly.
+- All six apps now start in their primary pane. Shift+H/J/K/L moves
+  between panes. Use `:navigationKeys escapeEnter` for the previous Todo
+  and myread controls or `:navigationKeys hl` for the other apps' previous
+  navigation. Existing user settings take precedence.
+- Files uses `.` to toggle dotfiles. In Paint, press `P` then a direction
+  to paint while moving. For example, `8Pl` paints eight cells to the right.
+- Myr supplies `q`, Ctrl-C and `:q`. Ordinary quit still checks unsaved work.
 - [Monitor](docs/monitor.md) accepts `:errors` as an alias for `:logs`.
   In [Paint](apps/paint/README.md), `:save` aliases `:w`. Use ordinary quit
   to review unsaved work. In Todo and Paint, `:q!` discards unsaved edits.

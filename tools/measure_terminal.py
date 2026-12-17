@@ -15,7 +15,7 @@ import time
 
 APPS = ("myr-todo", "myread")
 WIDTH, HEIGHT = 120, 38
-SCREEN, PANE = "SCREEN · NORMAL", "PANE · NORMAL"
+PANE = "PANE · NORMAL"
 
 
 def distribution(values):
@@ -85,7 +85,7 @@ def start_session(binary, args, content):
 
         def wait_for(self, text, timeout=10):
             # Session waits for NORMAL inside construction. Capture that same first frame.
-            self.startup = observe(self, "startup", (text, SCREEN, content), started, timeout)
+            self.startup = observe(self, "startup", (text, PANE, content), started, timeout)
 
     started = time.monotonic_ns()
     return MeasuredSession(binary=binary, width=WIDTH, height=HEIGHT, args=args, private=True)
@@ -114,7 +114,6 @@ class Trial:
 
 
 def todo(trial, steps):
-    trial.key("enter_tasks", "\r", PANE, "First record")
     trial.key("mark", " ", "1 marked", "First record")
     trial.sample(marked=1, round_trips=0)
     for i in range(1, steps + 1):
@@ -128,8 +127,10 @@ def todo(trial, steps):
 def reader(trial, steps):
     trial.sample(document=0, links_followed=0)
     for i in range(1, steps + 1):
-        trial.key("focus_link", "\r", PANE, f"page 1 / 1 · [1/1] {i:03}.md")
-        trial.key("follow_link", "\r", SCREEN, f"Field note {i:03}")
+        link = f"page 1 / 1 · [1/1] {i:03}.md"
+        if link not in trial.ui.text():
+            raise RuntimeError(f"Missing active link before opening document {i}")
+        trial.key("follow_link", "\r", PANE, f"Field note {i:03}")
         if i in (steps // 2, steps):
             trial.sample(document=i, links_followed=i)
     for i in reversed(range(steps)):

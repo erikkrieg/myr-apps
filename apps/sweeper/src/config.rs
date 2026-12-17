@@ -1,11 +1,11 @@
 use crate::views::*;
 use myr::{
-    actions::{ActionCatalog, ActionDefinition, Shortcut},
+    actions::{ActionCatalog, ActionDefinition},
     commands::Command,
-    focus::{Kind, Mode},
+    focus::Kind,
     help::HelpPane,
     interaction::CommandDialog,
-    keys::{Action, Binding, DefaultBindings, Key, Keymap},
+    keys::{Action, DefaultBindings, Keymap},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
     ratatui::layout::Size,
 };
@@ -35,12 +35,9 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
 }
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
-    actions.define(
-        ActionDefinition::from(
-            Command::new("quit", "Quit myrsweeper", Action::Custom("quit")).aliases(&["q", "q!"]),
-        )
-        .shortcut(Shortcut::new(vec![Key::char('q')])),
-    );
+    actions.define(ActionDefinition::from(
+        Command::quit().aliases(&["q", "q!"]),
+    ));
     actions.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
     actions.define(
         ActionDefinition::new(
@@ -68,17 +65,6 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     actions
 }
 pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
-    let mut bindings = Keymap::defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation]);
-    bindings.extend(actions.bindings());
-    bindings.push(
-        Binding::new(vec![Key::ctrl('c')], Action::Custom("quit"), "Quit").modes(&[
-            Mode::Normal,
-            Mode::Visual,
-            Mode::Insert,
-            Mode::Filter,
-            Mode::Command,
-            Mode::Pane,
-        ]),
-    );
-    Keymap::new(bindings)
+    Keymap::application(actions.bindings())?
+        .with_defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation])
 }

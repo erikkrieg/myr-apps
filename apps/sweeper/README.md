@@ -58,7 +58,7 @@ new seeds. Games are kept in memory for the current session.
 | `c` / middle-click | Clear neighbors of a revealed number when adjacent flags match |
 | `n` / `:newGame` | Open the difficulty selector; `j/k` chooses, `Enter` starts, `Esc` cancels |
 | `b` | Focus board |
-| `p`, then `hjkl` | Move pane focus; `Esc` leaves Pane mode |
+| Shift+H/J/K/L | Move focus between interactive panes when several are visible |
 | `Tab` / `Shift-Tab` | Cycle visible interactive panes |
 | `?` / `:` | Contextual help / commands |
 | `:theme` / `:panes` | Preview themes / choose a pane |

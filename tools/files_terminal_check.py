@@ -52,7 +52,7 @@ def run(binary, output):
             ui.wait_for('ideas.txt')
             ui.send('\x0f')
             ui.wait_for('Filter: notes')
-            ui.send('H')
+            ui.send('.')
             ui.wait_for('1 entry · dotfiles shown')
             ui.send('/\x15\rB')
             ui.wait_for('5 entries · dotfiles shown')
@@ -83,7 +83,7 @@ def run(binary, output):
             ui.send('\x1b')
             ui.send(':cd missing\r')
             ui.wait_for('Failed')
-            ui.send('h')
+            ui.send('\x1b')
             ui.wait_for('palette.json5')
         finally:
             ui.close()

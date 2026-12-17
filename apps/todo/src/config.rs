@@ -1,6 +1,6 @@
 use crate::views::*;
 use myr::{
-    actions::{ActionCatalog, ActionDefinition, Shortcut},
+    actions::{ActionCatalog, ActionDefinition},
     commands::Command,
     focus::{Kind, Mode},
     help::HelpPane,
@@ -69,15 +69,6 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
 }
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
-    actions.define(
-        ActionDefinition::from(
-            Command::new("quit", "Quit todo manager", Action::Custom("quit")).aliases(&["q"]),
-        )
-        .shortcut(Shortcut {
-            modes: vec![Mode::Normal, Mode::Pane],
-            ..Shortcut::new(vec![Key::char('q')])
-        }),
-    );
     actions.define(ActionDefinition::from(
         Command::new(
             "forceQuit",
@@ -125,17 +116,6 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     actions
 }
 pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
-    let mut bindings = Keymap::defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation]);
-    bindings.extend(actions.bindings());
-    bindings.push(
-        Binding::new(vec![Key::ctrl('c')], Action::Custom("quit"), "Quit").modes(&[
-            Mode::Normal,
-            Mode::Visual,
-            Mode::Insert,
-            Mode::Filter,
-            Mode::Command,
-            Mode::Pane,
-        ]),
-    );
-    Keymap::new(bindings)
+    Keymap::application(actions.bindings())?
+        .with_defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation])
 }

@@ -21,7 +21,8 @@ def run(binaries, output):
                 if output:
                     capture(ui.screen, output / f'{binary}-chooser-floating.png')
                 ui.send('?')
-                ui.wait_for('Cancel filter / close choices')
+                ui.wait_for('Cancel / go back')
+                ui.wait_for('Filter rows')
                 assert 'Sort by column' not in ui.text()
                 ui.send('\x1b')
                 ui.wait_for('switch pane')
@@ -214,7 +215,7 @@ def check_paint(binary, output):
             ui.send('\x1b')
             ui.wait_for('Tools · Enter select')
 
-            ui.send('cL')
+            ui.send('cPl')
             ui.wait_for('1 painted · undo 1')
             reject_partial_quit(ui, 'unsaved', '1 painted · undo 1')
             command(ui, 'saveAs')
@@ -240,7 +241,7 @@ def check_paint(binary, output):
             assert json.loads(saved) == dict(version=1, width=48, height=24, pixels=pixels, custom_colors=[])
             reject_pane(ui, 'replace', click_target='replace file')
 
-            ui.send('Lt')
+            ui.send('Plt')
             ui.wait_for('2 painted · undo 2')
             for route in ('command', 'button', 'chooser'):
                 if route == 'command':

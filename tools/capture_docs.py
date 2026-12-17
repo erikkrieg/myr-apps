@@ -89,9 +89,8 @@ def paint(binary, output):
 def read(binary, output):
     with closing(Session(binary=binary, width=110, height=32, args=DEMO)) as ui:
         ui.wait_for("myread / library")
-        ui.send("\r/welcome\r\r")
+        ui.send("/welcome\r\r")
         ui.wait_for("myread / A small library of journeys")
-        ui.send("\r")
         ui.wait_for("field-guide.md")
         frame(ui, output, "read", "page 1 /", "field guide", "PANE · NORMAL",
               footer="Enter follow · Tab next")
@@ -118,8 +117,8 @@ def todo(binary, output):
         data.write_text(json.dumps(sample), encoding="utf-8")
         args = ("--data", str(data), "--no-config")
         with closing(Session(binary=binary, width=80, height=24, args=args)) as ui:
-            ui.wait_for("Enter use pane")
-            ui.send("\rVje")
+            ui.wait_for("PANE · NORMAL")
+            ui.send("Vje")
             ui.wait_for("2 tasks selected")
             frame(ui, output, "todo", "Only changed fields apply", "done", "priority",
                   "Mixed values", "project", "[ save changes ]",

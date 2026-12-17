@@ -16,14 +16,14 @@ fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
     reader.reflow(40, 8);
     reader.turn(true, 1);
     let position = reader.anchor;
-    app.screens.focus.set_mode(Mode::Normal);
+    assert_eq!(app.context().mode, Mode::Normal);
     app.follow("field-guide.md#on-the-ridge".into());
     assert_eq!(
         app.router.current().state.page().unwrap().document.title,
         "The field guide"
     );
     terminal::dispatch(&mut app, Event::Resize(80, 24));
-    assert_eq!(app.context().mode, Mode::Pane);
+    assert_eq!(app.context().mode, Mode::Normal);
     let count = app.router.history().count();
     app.follow("missing.md".into());
     assert!(app.error.is_some());
@@ -52,18 +52,17 @@ fn page_turns_are_screen_actions_and_never_create_history() {
         .page_mut()
         .unwrap()
         .reflow(40, 8);
-    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::PageDown);
     assert_eq!(app.router.current().state.page().unwrap().page, 1);
     assert_eq!(app.router.history().count(), 1);
-    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.context().mode, Mode::Normal);
     let page = app.router.current().state.page().unwrap().page;
     key(&mut app, KeyCode::Char('l'));
     assert_eq!(app.router.current().state.page().unwrap().page, page);
     key(&mut app, KeyCode::Esc);
-    key(&mut app, KeyCode::Esc);
     assert_eq!(app.router.current().route(), &Location::Library);
     terminal::dispatch(&mut app, Event::Resize(80, 24));
-    assert_eq!(app.context().mode, Mode::Pane);
+    assert_eq!(app.context().mode, Mode::Normal);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.router.current().route(), &Location::Library);
 }
@@ -259,8 +258,7 @@ fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
     .unwrap();
     let mut terminal = Terminal::new(TestBackend::new(110, 32)).unwrap();
     terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
-    key(&mut app, KeyCode::Enter);
-    terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
+    assert_eq!(app.context().mode, Mode::Normal);
     let visit = app.router.current_id();
     let page = app.router.current().state.page().unwrap().page;
     key(&mut app, KeyCode::Char('y'));

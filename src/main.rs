@@ -267,7 +267,7 @@ impl App {
             return;
         }
         match action {
-            Action::Custom("quit") => self.quit = true,
+            Action::QUIT => self.quit = true,
             Action::Custom("pause") => {
                 self.paused = !self.paused;
                 if let Some(sampler) = &self.sampler {

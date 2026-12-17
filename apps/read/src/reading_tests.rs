@@ -51,7 +51,7 @@ fn resize_and_back_follow_the_chosen_occurrence_by_keyboard_and_mouse() {
     fs::write(dir.path().join("Upper.md"), "# Upper").unwrap();
     fs::write(dir.path().join("Lower.md"), "# Lower").unwrap();
     draw(&mut app, 110, 36);
-    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.context().mode, Mode::Normal);
     key(&mut app, KeyCode::Tab);
     assert!(text(&draw(&mut app, 110, 36)).contains("[2/2] Lower.md"));
     assert!(text(&draw(&mut app, 66, 15)).contains("Lower.md"));
@@ -111,7 +111,7 @@ fn repeated_anchor_visits_restore_both_pages_and_links_in_order() {
         for _ in 0..turns {
             key(&mut app, KeyCode::PageDown);
         }
-        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.context().mode, Mode::Normal);
         key(&mut app, KeyCode::Enter);
         assert!(app.error.is_some());
         key(&mut app, KeyCode::Tab);
@@ -177,7 +177,7 @@ fn controls_follow_the_active_profile_and_contents_filter() {
     let (_dir, mut app) = chapter("# Book\n\n[Bad](missing.md) [Go](#book)");
     let screen = text(&draw(&mut app, 100, 30));
     assert!(screen.contains("PgUp/PgDn pages"));
-    assert!(!screen.contains("Enter follow"));
+    assert!(screen.contains("Enter follow") && screen.contains("PANE · NORMAL"));
     key(&mut app, KeyCode::Char('?'));
     assert!(text(&draw(&mut app, 100, 30)).contains("Next page"));
     key(&mut app, KeyCode::Esc);

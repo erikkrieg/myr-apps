@@ -2,10 +2,10 @@ use crate::views::*;
 use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
-    focus::{Kind, Mode},
+    focus::Kind,
     help::HelpPane,
     interaction::CommandDialog,
-    keys::{Action, Binding, DefaultBindings, Key, Keymap, KeymapOptions},
+    keys::{Action, DefaultBindings, Key, Keymap, KeymapOptions},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
     ratatui::layout::Size,
 };
@@ -51,12 +51,6 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
 }
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
-    actions.define(
-        ActionDefinition::from(
-            Command::new("quit", "Quit Myr Paint", Action::Custom("quit")).aliases(&["q"]),
-        )
-        .shortcut(Shortcut::new(vec![Key::char('q')])),
-    );
     actions.define(ActionDefinition::from(
         Command::new(
             "forceQuit",
@@ -108,22 +102,11 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     actions
 }
 pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
-    let mut bindings = Keymap::defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation]);
-    bindings.extend(actions.bindings());
-    bindings.push(
-        Binding::new(vec![Key::ctrl('c')], Action::Custom("quit"), "Quit").modes(&[
-            Mode::Normal,
-            Mode::Visual,
-            Mode::Insert,
-            Mode::Filter,
-            Mode::Command,
-            Mode::Pane,
-        ]),
-    );
-    Keymap::with_options(
-        bindings,
+    Keymap::application_with_options(
+        actions.bindings(),
         KeymapOptions {
             counted_motions: true,
         },
-    )
+    )?
+    .with_defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation])
 }

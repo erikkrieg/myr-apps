@@ -37,12 +37,12 @@ class TerminalMeasurements(unittest.TestCase):
                              decoder=codecs.getincrementaldecoder("utf-8")(),
                              stream=SimpleNamespace(feed=pieces.append),
                              text=lambda: "".join(pieces))
-        chunks = [b"SCREEN \xc2", b"\xb7 NORMAL", b" First record"]
+        chunks = [b"PANE \xc2", b"\xb7 NORMAL", b" First record"]
         with patch("time.monotonic", return_value=0), \
                 patch("time.monotonic_ns", side_effect=[n * 10**6 for n in (1, 2, 4, 5, 8, 10)]), \
                 patch("select.select", return_value=([7], [], [])), \
                 patch("os.read", side_effect=chunks):
-            result = measure.observe(ui, "startup", (measure.SCREEN, "First record"), 0)
+            result = measure.observe(ui, "startup", (measure.PANE, "First record"), 0)
         self.assertEqual(result, dict(action="startup", first_output_ms=1, paint_ms=10,
                                       decode_check_ms=4, bytes=len(b"".join(chunks))))
 

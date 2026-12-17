@@ -125,18 +125,25 @@ fn cancelled_drag_closes_one_edit_and_floating_help_isolates_canvas() {
 #[test]
 fn keyboard_painting_tools_and_palette_use_the_same_document() {
     let mut app = app();
-    keys(&mut app, "3L");
+    draw(&mut app, 140, 36);
+    keys(&mut app, "L");
+    assert_ne!(app.active(), CANVAS);
+    keys(&mut app, "H");
+    assert_eq!(app.active(), CANVAS);
+    assert_eq!(app.canvas.painted(), 0);
+    assert_eq!(app.canvas.undo_count(), 0);
+    keys(&mut app, "3Pl");
     assert_eq!(app.widgets.canvas.cursor, (3, 0));
     assert_eq!(app.canvas.painted(), 3);
     assert_eq!(app.canvas.undo_count(), 1);
-    keys(&mut app, "eH");
+    keys(&mut app, "ePh");
     assert_eq!(app.canvas.pixels()[2], None);
     keys(&mut app, "u");
     assert_eq!(app.canvas.painted(), 3);
     keys(&mut app, "d");
     keys(&mut app, "aj");
     assert_eq!(app.ink.color, 3);
-    keys(&mut app, "cJ");
+    keys(&mut app, "cPj");
     assert_eq!(app.canvas.pixels()[48 + 2], Some([244, 196, 73]));
     keys(&mut app, "tj");
     assert_eq!(app.ink.tool, Tool::Eraser);
@@ -173,7 +180,7 @@ fn wheel_pans_without_edits_and_cursor_movement_follows_small_viewport() {
 #[test]
 fn theme_preview_and_configuration_preserve_pixels_and_history() {
     let mut app = app();
-    keys(&mut app, "4L");
+    keys(&mut app, "4Pl");
     let pixels = app.canvas.pixels().to_vec();
     let theme = app.theme().palette();
     app.action(Action::Custom("theme"));
@@ -299,7 +306,7 @@ fn brush_form_validation_shape_and_save_commands_route_to_active_editor() {
 #[test]
 fn resize_form_keeps_pixels_and_crop_is_undoable_with_cursor_clamping() {
     let mut app = app();
-    keys(&mut app, "8L");
+    keys(&mut app, "8Pl");
     let original = app.canvas.pixels().to_vec();
     keys(&mut app, "r");
     draw(&mut app, 140, 36);
@@ -445,7 +452,7 @@ fn submit_path(app: &mut App, path: &std::path::Path) {
 #[test]
 fn quit_offers_save_discard_cancel_and_force_quit_always_exits() {
     let mut app = app();
-    keys(&mut app, "Lq");
+    keys(&mut app, "Plq");
     assert!(!app.quit);
     assert_eq!(app.active(), UNSAVED);
     assert!(draw(&mut app, 140, 36).contains("Save work"));
@@ -467,7 +474,7 @@ fn quit_offers_save_discard_cancel_and_force_quit_always_exits() {
 fn save_before_quitting_waits_for_success_and_can_recover_from_io_failure() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = app();
-    keys(&mut app, "Lq");
+    keys(&mut app, "Plq");
     draw(&mut app, 140, 36);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.active(), SAVE_FILE);
@@ -500,7 +507,7 @@ fn open_guards_unsaved_work_and_invalid_documents_never_replace_the_canvas() {
         .save(&target, false)
         .unwrap();
     let mut app = app();
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     command(&mut app, "openFile");
     submit_path(&mut app, &target);
     assert_eq!(app.active(), UNSAVED);
@@ -532,7 +539,7 @@ fn saving_before_open_reopens_requested_work_after_saving_current_work() {
         .save(&target, false)
         .unwrap();
     let mut app = app();
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     command(&mut app, "openFile");
     submit_path(&mut app, &target);
     draw(&mut app, 140, 36);
@@ -553,7 +560,7 @@ fn save_as_and_export_confirm_overwrites_and_export_does_not_clear_dirty_state()
     let target = dir.path().join("work.myrpaint");
     std::fs::write(&target, b"previous").unwrap();
     let mut app = app();
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     command(&mut app, "saveAs");
     submit_path(&mut app, &target);
     assert_eq!(app.active(), OVERWRITE);
@@ -566,7 +573,7 @@ fn save_as_and_export_confirm_overwrites_and_export_does_not_clear_dirty_state()
     keys(&mut app, "j");
     key(&mut app, KeyCode::Enter);
     assert!(!app.files.dirty(&app.canvas, &app.ink));
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     let output = dir.path().join("image.png");
     command(&mut app, "export");
     submit_path(&mut app, &output);
@@ -583,7 +590,7 @@ fn cancelling_or_leaving_save_clears_quit_intent() {
     for leave in [KeyCode::Esc, KeyCode::Char('c')] {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app();
-        keys(&mut app, "Lq");
+        keys(&mut app, "Plq");
         draw(&mut app, 140, 36);
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.active(), SAVE_FILE);
@@ -600,7 +607,7 @@ fn write_in_save_form_keeps_it_open_and_control_s_resaves_known_document() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("work.myrpaint");
     let mut app = app();
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     command(&mut app, "saveAs");
     draw(&mut app, 140, 36);
     edit_text(&mut app, &path.to_string_lossy());
@@ -608,7 +615,7 @@ fn write_in_save_form_keeps_it_open_and_control_s_resaves_known_document() {
     assert_eq!(app.active(), SAVE_FILE);
     assert!(!app.files.dirty(&app.canvas, &app.ink));
     key(&mut app, KeyCode::Esc);
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     terminal::dispatch(
         &mut *app,
         Event::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
@@ -748,7 +755,7 @@ fn document_browser_previews_keyboard_and_hover_selection_without_replacing_work
     std::fs::write(dir.path().join("ignore.png"), b"not a document").unwrap();
     let mut app = app();
     app.load_document(first.clone()).unwrap();
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     let current = myr_paint::document::Document::capture(&app.canvas, &app.ink.custom);
     keys(&mut app, "o");
     assert_eq!(
@@ -852,7 +859,7 @@ fn document_defaults_and_relative_names_use_the_document_folder() {
     let mut app = app();
     let directory = app.files.directory.clone();
     assert!(!directory.exists());
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     command(&mut app, "saveAs");
     assert_eq!(
         app.widgets.save.value(files::PATH),
@@ -978,7 +985,7 @@ fn new_file_resets_a_clean_document_without_touching_the_saved_file() {
 #[test]
 fn new_file_tool_and_help_share_the_guarded_command() {
     let mut app = app();
-    keys(&mut app, "3L");
+    keys(&mut app, "3Pl");
     let original = myr_paint::document::Document::capture(&app.canvas, &app.ink.custom);
     keys(&mut app, "?");
     keys(&mut app, "/new");
@@ -1028,7 +1035,7 @@ fn new_file_tool_and_help_share_the_guarded_command() {
 #[test]
 fn new_file_waits_for_save_success_and_keeps_saved_content() {
     let mut app = app();
-    keys(&mut app, "3L");
+    keys(&mut app, "3Pl");
     let original = myr_paint::document::Document::capture(&app.canvas, &app.ink.custom);
     command(&mut app, "new");
     draw(&mut app, 140, 36);
@@ -1048,7 +1055,7 @@ fn new_file_waits_for_save_success_and_keeps_saved_content() {
         .restore();
     assert!(original.matches(&saved, &custom));
     app.load_document(path.clone()).unwrap();
-    keys(&mut app, "5L");
+    keys(&mut app, "5Pl");
     command(&mut app, "new");
     draw(&mut app, 140, 36);
     key(&mut app, KeyCode::Enter);
@@ -1068,7 +1075,7 @@ fn new_file_waits_for_save_success_and_keeps_saved_content() {
 #[test]
 fn cancelling_save_for_new_file_does_not_leave_a_pending_reset() {
     let mut app = app();
-    keys(&mut app, "L");
+    keys(&mut app, "Pl");
     command(&mut app, "new");
     draw(&mut app, 140, 36);
     key(&mut app, KeyCode::Enter);
@@ -1108,7 +1115,7 @@ fn canvas_save_commands_remain_available_alongside_control_s() {
 #[test]
 fn tools_buttons_can_be_reached_and_activated_by_keyboard() {
     let mut app = app();
-    keys(&mut app, "3Lt");
+    keys(&mut app, "3Plt");
     draw(&mut app, 85, 28);
     key(&mut app, KeyCode::Tab);
     keys(&mut app, "jj");
@@ -1184,7 +1191,7 @@ fn user_form_editor_settings_override_defaults_without_discarding_form_values() 
 #[test]
 fn configuration_reaches_omitted_forms_through_the_input_widget_selector() {
     let mut app = app();
-    keys(&mut app, "3L");
+    keys(&mut app, "3Pl");
     app.widgets.brush.set(editors::SIZE, "7");
     app.widgets.resize.set(editors::WIDTH, "32");
     app.widgets.save.set(files::PATH, "unfinished.myrpaint");
