@@ -331,7 +331,7 @@ fn app_prefers_kitty_and_accepts_a_live_text_override_in_any_build() {
 #[cfg(feature = "kitty")]
 #[test]
 fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
-    use myr::kitty::Mode as Graphics;
+    use myr::graphics::Mode as Graphics;
     let mut app = app();
     let mode = |app: &App| app.configuration.session().graphics();
     let screen = draw(&mut app, 100, 30);

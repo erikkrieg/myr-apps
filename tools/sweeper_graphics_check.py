@@ -97,6 +97,7 @@ def check(binary, output):
             (x + 3 * col, y + row, 3, 1) for row in range(9) for col in range(9)
         }
         assert board(x, y)[0].startswith("[■]")
+        assert all(image.size == (48, 32) for image in graphics.images.values())
         save("covered")
         visible = set(graphics.images)
         count = graphics.commands
@@ -108,6 +109,13 @@ def check(binary, output):
         cells = board(x, y)
         assert cells[0].startswith(" F [·]")
         assert len(graphics.images) == 7, "Expected closed, flag, cursor, empty and three numbers"
+
+        def check_flag(background, warning):
+            tile = dict(graphics.tiles())[x, y, 3, 1]
+            assert tile.getpixel((0, 0)) == background
+            assert tile.getpixel((21, 11)) == warning
+
+        check_flag((30, 30, 46), (249, 226, 175))
         save("graphics")
         count = graphics.commands
         clock = re.compile(r"(\d+) seconds")
@@ -126,6 +134,7 @@ def check(binary, output):
         ui.wait_for("v text")
         assert len(graphics.placements) == 81 and board(x, y) == cells
         assert all(image.tobytes() not in old_colors for image in graphics.images.values())
+        check_flag((239, 241, 245), (137, 87, 18))
         save("light")
         mouse(ui, 2, x + 1, y)
         ui.wait_for("0 / 10 flags")

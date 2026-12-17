@@ -1,9 +1,5 @@
 use crate::views::Face;
-use myr::{
-    kitty::Image,
-    ratatui::{Frame, layout::Rect},
-    theme::{Palette, Theme, ThemeColor},
-};
+use myr::{graphics::Image, theme::Palette};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -13,24 +9,15 @@ pub struct BoardArt {
 }
 
 impl BoardArt {
-    pub fn draw(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        theme: Theme,
-        face: Face,
-        selected: bool,
-    ) {
-        let palette = theme.palette();
+    pub fn image(&mut self, palette: Palette, face: Face, selected: bool) -> Image {
         if self.palette != Some(palette) {
             self.tiles.clear();
             self.palette = Some(palette);
         }
-        let image = self
-            .tiles
+        self.tiles
             .entry((face, selected))
-            .or_insert_with(|| tile(palette, face, selected));
-        frame.render_widget(&*image, area);
+            .or_insert_with(|| tile(palette, face, selected))
+            .clone()
     }
 }
 
@@ -40,13 +27,6 @@ const WIDTH: i32 = 48;
 const HEIGHT: i32 = 32;
 type Rgb = [u8; 3];
 
-fn rgb(color: ThemeColor, fallback: Rgb) -> Rgb {
-    match color {
-        ThemeColor::Rgb(r, g, b) => [r, g, b],
-        _ => fallback,
-    }
-}
-
 fn mix(a: Rgb, b: Rgb, percent: i32) -> Rgb {
     std::array::from_fn(|i| {
         ((i32::from(a[i]) * (100 - percent) + i32::from(b[i]) * percent + 50) / 100) as u8
@@ -54,60 +34,57 @@ fn mix(a: Rgb, b: Rgb, percent: i32) -> Rgb {
 }
 
 fn tile(palette: Palette, face: Face, selected: bool) -> Image {
-    let bg = rgb(palette.background, [24, 26, 39]);
-    let ink = rgb(palette.text, [219, 225, 243]);
-    let accent = rgb(palette.accent, [178, 153, 250]);
-    let flag = rgb(palette.warning, [255, 197, 83]);
-    let danger = rgb(palette.negative, [253, 112, 133]);
+    let bg = palette.background.rgb_or([24, 26, 39]);
+    let ink = palette.text.rgb_or([219, 225, 243]);
+    let accent = palette.accent.rgb_or([178, 153, 250]);
+    let flag = palette.warning.rgb_or([255, 197, 83]);
+    let danger = palette.negative.rgb_or([253, 112, 133]);
     let highlight = mix(bg, ink, 58);
     let key = mix(mix(bg, accent, 23), ink, 9);
     let flat = mix(bg, ink, 6);
-    let mut pixels = Vec::with_capacity((WIDTH * HEIGHT * 3) as usize);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            let dx = x.min(WIDTH - 1 - x);
-            let dy = y.min(HEIGHT - 1 - y);
-            let edge = dx.min(dy);
-            let mut fill = match face {
-                Face::Covered | Face::Flag if y >= HEIGHT - 5 => mix(key, bg, 50),
-                Face::Covered | Face::Flag if y < 3 => mix(key, highlight, 68),
-                Face::Covered | Face::Flag => mix(key, bg, y / 2),
-                Face::Mine | Face::WrongFlag => mix(bg, danger, 26),
-                Face::Open(_) => flat,
-            };
-            if selected {
-                fill = mix(fill, accent, 16);
-            }
-            let pixel = if edge < 1 || dx + dy < 5 {
-                bg
-            } else if selected && (edge <= 3 || dx + dy < 9) {
-                accent
-            } else {
-                match face {
-                    Face::Open(0) if dx >= 22 && dy >= 14 => mix(fill, ink, 18),
-                    Face::Open(n @ 1..=8) if digit(n, x, y) => number_color(palette, n),
-                    Face::Flag => pennant(x, y, fill, ink, flag),
-                    Face::WrongFlag if cross(x - 24, y - 16) => danger,
-                    Face::Mine => mine(x - 24, y - 16, fill, danger, bg),
-                    _ => fill,
-                }
-            };
-            pixels.extend(pixel);
+    Image::from_fn(WIDTH as u32, HEIGHT as u32, |x, y| {
+        let (x, y) = (x as i32, y as i32);
+        let dx = x.min(WIDTH - 1 - x);
+        let dy = y.min(HEIGHT - 1 - y);
+        let edge = dx.min(dy);
+        let mut fill = match face {
+            Face::Covered | Face::Flag if y >= HEIGHT - 5 => mix(key, bg, 50),
+            Face::Covered | Face::Flag if y < 3 => mix(key, highlight, 68),
+            Face::Covered | Face::Flag => mix(key, bg, y / 2),
+            Face::Mine | Face::WrongFlag => mix(bg, danger, 26),
+            Face::Open(_) => flat,
+        };
+        if selected {
+            fill = mix(fill, accent, 16);
         }
-    }
-    Image::rgb(WIDTH as u32, HEIGHT as u32, pixels).expect("one RGB triplet per tile pixel")
+        if edge < 1 || dx + dy < 5 {
+            bg
+        } else if selected && (edge <= 3 || dx + dy < 9) {
+            accent
+        } else {
+            match face {
+                Face::Open(0) if dx >= 22 && dy >= 14 => mix(fill, ink, 18),
+                Face::Open(n @ 1..=8) if digit(n, x, y) => number_color(palette, n),
+                Face::Flag => pennant(x, y, fill, ink, flag),
+                Face::WrongFlag if cross(x - 24, y - 16) => danger,
+                Face::Mine => mine(x - 24, y - 16, fill, danger, bg),
+                _ => fill,
+            }
+        }
+    })
+    .expect("fixed tile dimensions fit in an RGB image")
 }
 
 fn number_color(palette: Palette, n: u8) -> Rgb {
     match n {
-        1 => rgb(palette.accent2, [116, 189, 255]),
-        2 => rgb(palette.positive, [134, 232, 163]),
-        3 => rgb(palette.negative, [251, 135, 149]),
-        4 => rgb(palette.accent, [198, 159, 255]),
-        5 => rgb(palette.accent4, [254, 169, 102]),
-        6 => rgb(palette.accent3, [84, 226, 213]),
-        7 => rgb(palette.warning, [255, 197, 83]),
-        _ => rgb(palette.text, [231, 225, 248]),
+        1 => palette.accent2.rgb_or([116, 189, 255]),
+        2 => palette.positive.rgb_or([134, 232, 163]),
+        3 => palette.negative.rgb_or([251, 135, 149]),
+        4 => palette.accent.rgb_or([198, 159, 255]),
+        5 => palette.accent4.rgb_or([254, 169, 102]),
+        6 => palette.accent3.rgb_or([84, 226, 213]),
+        7 => palette.warning.rgb_or([255, 197, 83]),
+        _ => palette.text.rgb_or([231, 225, 248]),
     }
 }
 

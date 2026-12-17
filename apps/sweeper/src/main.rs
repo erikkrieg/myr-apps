@@ -45,13 +45,13 @@ pub enum Message {
 struct ViewState {
     now: Duration,
     #[cfg(feature = "kitty")]
-    graphics: myr::kitty::Mode,
+    graphics: myr::graphics::Mode,
 }
 
 struct Widgets {
     board: BoardView,
     #[cfg(feature = "kitty")]
-    graphics: graphics::BoardArt,
+    art: graphics::BoardArt,
     status: ScrollState,
     choices: TableWidget<Difficulty>,
     utilities: UtilityPanes,
@@ -83,7 +83,7 @@ impl Widgets {
                     #[cfg(feature = "kitty")]
                     graphics: view.graphics,
                     #[cfg(feature = "kitty")]
-                    art: &mut self.graphics,
+                    art: &mut self.art,
                 },
                 |m| m,
             ),
@@ -149,7 +149,7 @@ impl App {
             widgets: Widgets {
                 board: BoardView::default(),
                 #[cfg(feature = "kitty")]
-                graphics: graphics::BoardArt::default(),
+                art: graphics::BoardArt::default(),
                 status: ScrollState::default(),
                 choices,
                 utilities: UtilityPanes::new(HELP, COMMANDS, BOARD, theme)?,
@@ -218,7 +218,7 @@ impl App {
                 #[cfg(feature = "kitty")]
                 (
                     Action::Custom("graphics"),
-                    if self.configuration.session().graphics() == myr::kitty::Mode::Graphics {
+                    if self.configuration.session().graphics() == myr::graphics::Mode::Graphics {
                         "text"
                     } else {
                         "graphics"

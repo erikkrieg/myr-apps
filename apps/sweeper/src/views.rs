@@ -3,6 +3,7 @@ use myr::{
     Widget,
     crossterm::event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Kind, PaneId},
+    graphics::Graphic,
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
     picker::{Item, Picker},
     ratatui::{
@@ -111,7 +112,7 @@ pub struct Board<'a> {
     pub game: &'a Game,
     pub state: &'a mut BoardView,
     #[cfg(feature = "kitty")]
-    pub graphics: myr::kitty::Mode,
+    pub graphics: myr::graphics::Mode,
     #[cfg(feature = "kitty")]
     pub art: &'a mut crate::graphics::BoardArt,
 }
@@ -153,7 +154,7 @@ impl Widget for Board<'_> {
             );
         }
         #[cfg(feature = "kitty")]
-        if self.graphics != myr::kitty::Mode::Unavailable {
+        if self.graphics != myr::graphics::Mode::Unavailable {
             bindings.push(
                 Binding::new(
                     vec![Key::char('v')],
@@ -260,7 +261,7 @@ impl Widget for Board<'_> {
             Role::Accent,
         );
         #[cfg(feature = "kitty")]
-        if self.graphics == myr::kitty::Mode::Graphics
+        if self.graphics == myr::graphics::Mode::Graphics
             && title.width() + " · Kitty".chars().count() <= usize::from(area.width)
         {
             title.spans.push(theme.span(" · Kitty", Role::Muted));
@@ -309,11 +310,10 @@ impl Widget for Board<'_> {
                     theme.style(role)
                 };
                 let area = Rect::new(grid.x + col as u16 * 3, grid.y + row as u16, 3, 1);
-                frame.render_widget(Paragraph::new(text).style(style), area);
+                let tile = Graphic::new(Paragraph::new(text).style(style));
                 #[cfg(feature = "kitty")]
-                if self.graphics == myr::kitty::Mode::Graphics {
-                    self.art.draw(frame, area, theme, face, selected);
-                }
+                let tile = tile.image(|| self.art.image(theme.palette(), face, selected));
+                frame.render_widget(tile, area);
             }
         }
         let mut position = theme.line(format!("row {} · col {}", y + 1, x + 1), Role::Muted);

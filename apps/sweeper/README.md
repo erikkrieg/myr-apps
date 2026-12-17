@@ -138,9 +138,14 @@ keep difficulty choices visible. A selection starts a new game only when accepte
 | --- | --- |
 | Mine generation, flags, flood fill, adjacent-cell clearing, win/loss and clock | Terminal lifecycle and event delivery |
 | Board coordinate mapping, cursor and viewport | Widget input composition and modal pane navigation |
-| [Tile artwork](src/graphics.rs) and visible cell state | Optional Kitty uploads, placement and cleanup |
+| [Tile artwork](src/graphics.rs) and visible cell state | `Graphic` pairs each text cell with an optional image and handles placement and cleanup |
 | New-game semantics | Table selection, contextual help and commands |
 | Game state shared by board and status widgets | Responsive layouts, floating panes, themes and live configuration |
+
+The board gives `Graphic` a text cell and a closure that fetches its cached
+artwork. Myr calls the closure only on graphics frames. On a cache miss,
+`Image::from_fn` builds the tile in pixel order. The game uses the active
+palette's `rgb_or` colors and drops cached tiles when the palette changes.
 
 The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
 borrows it for rendering and emits domain messages for reveals, flags and clearing.
