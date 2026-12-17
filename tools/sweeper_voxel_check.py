@@ -43,10 +43,11 @@ def check_dialog(ui, area, title):
         x, y, w, h = bounds
         return {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
 
-    ui.wait_for(title)
+    heading = "┌ " + title + " "
+    ui.wait_for(heading)
     screen = ui.screen.display
-    y, line = next((j, s) for j, s in enumerate(screen) if title in s)
-    x = line.rindex("┌", 0, line.index(title))
+    y, line = next((j, s) for j, s in enumerate(screen) if heading in s)
+    x = line.index(heading)
     w = line.index("┐", x) - x + 1
     h = next(i for i, row in enumerate(screen[y:]) if row[x] == "└") + 1
     assert abs(2*x + w - (2*area[0] + area[2])) <= 2, "dialog not centered over board"
@@ -150,8 +151,10 @@ def controls(binary, output):
         ui.wait_for_frame("new island is animated", lambda _: g.frames >= count + 2)
         assert "1 / 10 flags" not in ui.text() and "row 1 · col 1" in ui.text()
         save(ui, output, "new-island")
+        ui.resize(166, 58)
+        area, _ = island(ui)
         ui.send("n")
-        ui.wait_for("Intermediate")
+        check_dialog(ui, area, "new game")
         ui.resize(94, 32)
         ui.wait_for_frame("resized picker", lambda text: "Click a row to start" in text and "Board controls" in text)
         click_hint(ui, "Intermediate")
