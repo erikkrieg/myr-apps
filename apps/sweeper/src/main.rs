@@ -1,4 +1,6 @@
 mod config;
+#[cfg(feature = "kitty")]
+mod graphics;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -42,6 +44,8 @@ pub enum Message {
 }
 struct Widgets {
     board: BoardView,
+    #[cfg(feature = "kitty")]
+    graphics: graphics::BoardArt,
     status: ScrollState,
     choices: TableWidget<Difficulty>,
     utilities: UtilityPanes,
@@ -70,6 +74,8 @@ impl Widgets {
                 Board {
                     game,
                     state: &mut self.board,
+                    #[cfg(feature = "kitty")]
+                    graphics: &mut self.graphics,
                 },
                 |m| m,
             ),
@@ -134,6 +140,8 @@ impl App {
             actions,
             widgets: Widgets {
                 board: BoardView::default(),
+                #[cfg(feature = "kitty")]
+                graphics: graphics::BoardArt::detect(),
                 status: ScrollState::default(),
                 choices,
                 utilities: UtilityPanes::new(HELP, COMMANDS, BOARD, theme)?,
@@ -192,6 +200,11 @@ impl App {
             (_, NEW_GAME) => &[(Action::Accept, "start"), (Action::Escape, "cancel")],
             (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
             (_, BOARD | STATUS) => &[
+                #[cfg(feature = "kitty")]
+                (
+                    Action::Custom("graphics"),
+                    self.widgets.graphics.toggle_hint(),
+                ),
                 (Action::FocusPane(NEW_GAME), "new"),
                 (Action::Help, "help"),
                 (Action::Commands, "commands"),
@@ -491,6 +504,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--help" | "-h" => {
                 println!(
                     "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
+                );
+                #[cfg(feature = "kitty")]
+                println!(
+                    "Press v or use :graphics on the board to switch between text and Kitty graphics in a compatible terminal."
                 );
                 return Ok(());
             }

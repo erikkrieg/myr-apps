@@ -7,6 +7,10 @@ edition = "2024"
 rust-version = "1.90"
 publish = false
 
+[features]
+default = []
+kitty = ["myr/kitty"]
+
 [dependencies]
 myr.workspace = true
 fastrand = "2"

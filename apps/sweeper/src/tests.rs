@@ -265,6 +265,88 @@ fn finished_games_render_the_result_and_ignore_further_play() {
 }
 
 #[test]
+fn both_presentations_show_only_visible_cell_information() {
+    use myrsweeper::Cell;
+    let hidden = Cell {
+        mine: true,
+        adjacent: 3,
+        ..Cell::default()
+    };
+    let marked = Cell {
+        flagged: true,
+        ..hidden
+    };
+    let incorrect = Cell {
+        mine: false,
+        ..marked
+    };
+    for phase in [Phase::Ready, Phase::Playing] {
+        assert_eq!(Face::visible(hidden, phase), Face::Covered);
+        assert_eq!(Face::visible(Cell::default(), phase), Face::Covered);
+        assert_eq!(Face::visible(marked, phase), Face::Flag);
+        assert_eq!(Face::visible(incorrect, phase), Face::Flag);
+    }
+    assert_eq!(Face::visible(incorrect, Phase::Lost), Face::WrongFlag);
+    assert_eq!(Face::visible(marked, Phase::Lost), Face::Flag);
+    assert_eq!(Face::visible(hidden, Phase::Lost), Face::Mine);
+    assert_eq!(Face::visible(hidden, Phase::Won), Face::Mine);
+    for adjacent in 0..=8 {
+        let open = Cell {
+            revealed: true,
+            adjacent,
+            ..Cell::default()
+        };
+        assert_eq!(Face::visible(open, Phase::Playing), Face::Open(adjacent));
+    }
+}
+
+#[cfg(feature = "kitty")]
+#[test]
+fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
+    use myr::kitty::Mode as Graphics;
+    let mut app = app();
+    app.widgets.graphics.mode = Graphics::Unavailable;
+    assert!(!draw(&mut app, 100, 30).contains("v graphics"));
+    key(&mut app, KeyCode::Char('v'));
+    assert_eq!(app.widgets.graphics.mode, Graphics::Unavailable);
+
+    app.widgets.graphics.mode = Graphics::Text;
+    assert!(draw(&mut app, 100, 30).contains("v graphics"));
+    for ch in "fl ".chars() {
+        key(&mut app, KeyCode::Char(ch));
+    }
+    let cursor = app.widgets.board.cursor;
+    let cells = app.game.cells().to_vec();
+    let grid = app.widgets.board.area;
+    key(&mut app, KeyCode::Char('v'));
+    let screen = draw(&mut app, 100, 30);
+    assert!(screen.contains("v text") && screen.contains("Playing · Kitty"));
+    assert_eq!(app.widgets.graphics.mode, Graphics::Graphics);
+    assert_eq!(grid, app.widgets.board.area);
+    key(&mut app, KeyCode::Char('?'));
+    draw(&mut app, 100, 30);
+    key(&mut app, KeyCode::Char('v'));
+    assert_eq!(app.widgets.graphics.mode, Graphics::Graphics);
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('p'));
+    key(&mut app, KeyCode::Char('v'));
+    assert_eq!(app.widgets.graphics.mode, Graphics::Graphics);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char(':'));
+    key(&mut app, KeyCode::Char('v'));
+    assert_eq!(app.context().mode, Mode::Command);
+    assert_eq!(app.widgets.graphics.mode, Graphics::Graphics);
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char(':'));
+    terminal::dispatch(&mut app, Event::Paste("graphics".into()));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.widgets.graphics.mode, Graphics::Text);
+    assert_eq!(app.widgets.board.cursor, cursor);
+    assert_eq!(app.game.cells(), cells);
+    assert_eq!(app.game.phase(), Phase::Playing);
+}
+
+#[test]
 fn status_focus_is_a_live_user_setting() {
     let mut app = app();
     draw(&mut app, 100, 30);

@@ -8,6 +8,7 @@ Reveal the safe cells, flag the mines, and keep the same game while rearranging 
 
 - [Play](#play)
 - [Controls](#controls)
+- [Optional graphics](#optional-graphics)
 - [Configure](#configure)
 - [Inside the sample](#inside-the-sample)
 - [Checks](#checks)
@@ -71,6 +72,23 @@ when the status pane is omitted. Status is display-only: clicks leave keyboard
 focus unchanged, and pane navigation skips it. The visible brackets mark the cursor
 even without color.
 
+## Optional graphics
+
+Build the board with the `kitty` feature to try pixel tiles in Rex or Kitty.
+
+```sh
+cargo run --locked -p myrsweeper --features kitty -- --seed 42 --no-config
+```
+
+The board starts in text. With the board focused, press `v` or run `:graphics`
+to switch views. The footer shows the view you can switch to. The cursor, flags,
+opened cells and clock stay in place. A new game keeps the current view.
+
+Myr recognizes Rex and Kitty from the terminal environment. For another terminal
+with compatible graphics, set `MYR_KITTY=1` for the command above. Set
+`MYR_KITTY=0` to hide the toggle. Without the feature or in `NO_COLOR`, dumb,
+screen or tmux sessions, the board stays in text.
+
 ## Configure
 
 Myr reads optional overrides from `~/.config/myrsweeper/ui.myr` (or
@@ -109,6 +127,7 @@ keep difficulty choices visible. A selection starts a new game only when accepte
 | --- | --- |
 | Mine generation, flags, flood fill, adjacent-cell clearing, win/loss and clock | Terminal lifecycle and event delivery |
 | Board coordinate mapping, cursor and viewport | Widget input composition and modal pane navigation |
+| [Tile artwork](src/graphics.rs) and visible cell state | Optional Kitty uploads, placement and cleanup |
 | New-game semantics | Table selection, contextual help and commands |
 | Game state shared by board and status widgets | Responsive layouts, floating panes, themes and live configuration |
 
@@ -130,6 +149,15 @@ cargo test --locked -p myrsweeper
 cargo clippy --locked -p myrsweeper --all-targets -- -D warnings
 cargo build --locked -p myrsweeper
 python3 -B tools/sweeper_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
+```
+
+For the optional board, run the [graphics check](../../tools/sweeper_graphics_check.py)
+against the feature-enabled build.
+
+```sh
+cargo test --locked -p myrsweeper --features kitty
+cargo build --locked -p myrsweeper --features kitty
+python3 -B tools/sweeper_graphics_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
 Tests use fixed board fixtures and seeded generation. The terminal check covers

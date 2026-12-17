@@ -6,7 +6,7 @@
 Work from the root of a clean checkout in the
 [development shell](../README.md#development). The drivers use pyte to check
 visible cells and terminal restoration without a desktop, a font or a
-screenshot. Pillow also decodes Paint's test exports.
+screenshot. Pillow also decodes Paint's test exports and the optional board graphics.
 
 ## Run the synthetic gate
 
@@ -26,6 +26,12 @@ Navigation checks switch keyboard profiles in Monitor, Files, myrsweeper
 and Paint. The myread and Todo drivers include their own navigation checks.
 Use the [filter and focus check](filter-focus.md) for a change to filter editing,
 pane navigation or the selection retained across a switch.
+
+The terminal CI job then builds [myrsweeper with Kitty graphics](../apps/sweeper/README.md#checks)
+and runs one additional driver. It decodes image commands alongside the terminal
+cells, checks tile reuse, interaction and cleanup, and verifies text fallback.
+It runs on a PTY without a graphical terminal. Its optional captures reconstruct
+the placements from the emitted bytes.
 
 Each driver prints the resolved executable paths and SHA-256 digests. Each
 child gets a disposable home and working directory. Sessions fail after

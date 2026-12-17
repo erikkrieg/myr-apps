@@ -18,7 +18,7 @@ use myr::{
     theme::Role,
     widget::{Event, Outcome, View},
 };
-use myrsweeper::{Difficulty, Game, Phase};
+use myrsweeper::{Cell, Difficulty, Game, Phase};
 use std::time::{Duration, Instant};
 
 pub const BOARD: PaneId = PaneId("board");
@@ -61,9 +61,57 @@ impl BoardView {
         })
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Face {
+    Covered,
+    Flag,
+    WrongFlag,
+    Mine,
+    Open(u8),
+}
+
+impl Face {
+    pub(crate) fn visible(cell: Cell, phase: Phase) -> Self {
+        let ended = matches!(phase, Phase::Lost | Phase::Won);
+        if ended && cell.flagged && !cell.mine {
+            Self::WrongFlag
+        } else if cell.flagged {
+            Self::Flag
+        } else if cell.mine && ended {
+            Self::Mine
+        } else if cell.revealed {
+            Self::Open(cell.adjacent)
+        } else {
+            Self::Covered
+        }
+    }
+
+    fn text(self) -> (char, Role) {
+        match self {
+            Self::WrongFlag => ('x', Role::Negative),
+            Self::Flag => ('F', Role::Warning),
+            Self::Mine => ('*', Role::Negative),
+            Self::Covered => ('■', Role::Muted),
+            Self::Open(0) => ('·', Role::Muted),
+            Self::Open(count) => (
+                char::from(b'0' + count),
+                match count {
+                    1 => Role::Accent,
+                    2 => Role::Accent2,
+                    3 => Role::Accent3,
+                    4 => Role::Accent4,
+                    _ => Role::Strong,
+                },
+            ),
+        }
+    }
+}
+
 pub struct Board<'a> {
     pub game: &'a Game,
     pub state: &'a mut BoardView,
+    #[cfg(feature = "kitty")]
+    pub graphics: &'a mut crate::graphics::BoardArt,
 }
 impl Widget for Board<'_> {
     type Settings = ();
@@ -102,6 +150,21 @@ impl Widget for Board<'_> {
                     .group(BindingGroup::Custom("Game")),
             );
         }
+        #[cfg(feature = "kitty")]
+        if self.graphics.available() {
+            bindings.push(
+                Binding::new(
+                    vec![Key::char('v')],
+                    Action::Custom("graphics"),
+                    "Toggle text / Kitty graphics",
+                )
+                .command("graphics")
+                .pane(pane)
+                .kind(Kind::Display)
+                .command_scope(CommandScope::Pane)
+                .group(BindingGroup::Custom("Game")),
+            );
+        }
         bindings
     }
     fn event(&mut self, event: Event, _: Instant) -> Outcome<Message> {
@@ -110,6 +173,11 @@ impl Widget for Board<'_> {
             Event::Action(Action::Custom(action), count) => {
                 let (x, y) = (self.state.cursor % width, self.state.cursor / width);
                 self.state.cursor = match action {
+                    #[cfg(feature = "kitty")]
+                    "graphics" if self.graphics.available() => {
+                        self.graphics.toggle();
+                        return Outcome::Handled;
+                    }
                     "left" => y * width + x.saturating_sub(count),
                     "right" => y * width + x.saturating_add(count).min(width - 1),
                     "up" => y.saturating_sub(count) * width + x,
@@ -195,6 +263,12 @@ impl Widget for Board<'_> {
             ),
             Role::Accent,
         );
+        #[cfg(feature = "kitty")]
+        if self.graphics.mode == myr::kitty::Mode::Graphics
+            && title.width() + " · Kitty".chars().count() <= usize::from(area.width)
+        {
+            title.spans.push(theme.span(" · Kitty", Role::Muted));
+        }
         if title.width() > usize::from(area.width) {
             title = theme.line(difficulty, Role::Accent);
         }
@@ -218,29 +292,8 @@ impl Widget for Board<'_> {
             for col in 0..cols {
                 let index = (self.state.top + row) * self.game.width() + self.state.left + col;
                 let cell = self.game.cells()[index];
-                let ended = matches!(self.game.phase(), Phase::Lost | Phase::Won);
-                let (symbol, role) = if ended && cell.flagged && !cell.mine {
-                    ('x', Role::Negative)
-                } else if cell.flagged {
-                    ('F', Role::Warning)
-                } else if cell.mine && ended {
-                    ('*', Role::Negative)
-                } else if !cell.revealed {
-                    ('■', Role::Muted)
-                } else if cell.adjacent == 0 {
-                    ('·', Role::Muted)
-                } else {
-                    (
-                        char::from(b'0' + cell.adjacent),
-                        match cell.adjacent {
-                            1 => Role::Accent,
-                            2 => Role::Accent2,
-                            3 => Role::Accent3,
-                            4 => Role::Accent4,
-                            _ => Role::Strong,
-                        },
-                    )
-                };
+                let face = Face::visible(cell, self.game.phase());
+                let (symbol, role) = face.text();
                 let selected = index == self.state.cursor && view.focused;
                 let text = if selected {
                     format!("[{symbol}]")
@@ -259,10 +312,10 @@ impl Widget for Board<'_> {
                 } else {
                     theme.style(role)
                 };
-                frame.render_widget(
-                    Paragraph::new(text).style(style),
-                    Rect::new(grid.x + col as u16 * 3, grid.y + row as u16, 3, 1),
-                );
+                let area = Rect::new(grid.x + col as u16 * 3, grid.y + row as u16, 3, 1);
+                frame.render_widget(Paragraph::new(text).style(style), area);
+                #[cfg(feature = "kitty")]
+                self.graphics.draw(frame, area, theme, face, selected);
             }
         }
         let mut position = theme.line(format!("row {} · col {}", y + 1, x + 1), Role::Muted);

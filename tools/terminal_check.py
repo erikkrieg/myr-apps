@@ -262,7 +262,7 @@ def capture_fonts(size):
     return [ImageFont.load_default(size=size)] * 4
 
 
-def capture(screen, path):
+def capture(screen, path, *, images=()):
     from PIL import Image, ImageDraw
 
     scale = 2
@@ -313,6 +313,8 @@ def capture(screen, path):
             draw.text((x, baseline), c.data, font=fonts[int(c.bold) + 2 * int(c.italics)], fill=fg, anchor="ls")
             if c.underscore:
                 draw.line((x, baseline + scale, x + cw - 1, baseline + scale), fill=fg, width=scale)
+    for (x, y, width, height), pixels in images:
+        image.paste(pixels.resize((width * cw, height * ch)), (margin + x * cw, margin + y * ch))
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path)
 
