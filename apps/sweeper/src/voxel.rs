@@ -4,6 +4,7 @@ mod landscape;
 mod paint;
 mod projection;
 mod relief;
+mod stream;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -124,6 +125,7 @@ impl Island {
             .map(|(i, &cell)| Tile {
                 face: Face::visible(cell, game.phase()),
                 elevation: land.elevation(i),
+                channel: land.stream.bed[i].is_some(),
                 depth: self.blast.as_ref().map_or(0, |blast| blast.depth()[i]),
             })
             .collect()
@@ -147,6 +149,7 @@ impl Island {
             let mut scene = Scene::new(Canvas::new(width, height, background)?, p.camera())?;
             land.draw(&mut scene);
             let motion = tiles::terrain(&mut scene, land, tiles, game.width());
+            land.stream.draw(&mut scene, tiles);
             self.ground = Some(Ground {
                 projection: p,
                 background,
@@ -159,6 +162,7 @@ impl Island {
         let mut scene = ground.scene.clone();
         let t = self.elapsed.as_secs_f32();
         land.animate(&mut scene, t);
+        land.stream.animate(&mut scene, tiles, t);
         for part in &ground.motion {
             part.draw(&mut scene, t);
         }

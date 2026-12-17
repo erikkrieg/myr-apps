@@ -13,6 +13,7 @@ pub(super) struct Tile {
     pub face: Face,
     pub depth: u8,
     pub elevation: u8,
+    pub channel: bool,
 }
 
 impl Tile {
@@ -25,7 +26,7 @@ impl Tile {
     pub fn level(self) -> f32 {
         self.height()
             + match self.depth {
-                0 if matches!(self.face, Face::Open(_)) => -Self::OPEN_DEPTH,
+                0 if !self.channel && matches!(self.face, Face::Open(_)) => -Self::OPEN_DEPTH,
                 0 => 0.,
                 _ => -0.51 * f32::from(self.depth),
             }
@@ -204,7 +205,7 @@ fn meadow(
         );
         motion.push(Motion::Plant(Growth {
             point: [x + 0.48, y + 0.661, z + 0.013],
-            size: 0.405 + rng.f32() * 0.093,
+            size: 0.428 + rng.f32() * 0.184,
             kind: land.tree(rng),
         }));
     }
@@ -297,6 +298,27 @@ fn meadow(
     }
 }
 
+fn bridge(scene: &mut Scene, [x, y, z]: [f32; 3], wood: Rgb) {
+    for k in 0..4 {
+        let y = y + 0.149 + k as f32 * 0.177;
+        block(
+            scene,
+            [x + 0.047, y, z + 0.022],
+            [0.906, 0.17, 0.044],
+            tint(wood, k * 3 - 6),
+        );
+        for x in [x + 0.101, x + 0.871] {
+            square(
+                scene,
+                [x, y + 0.084, z + 0.067],
+                0.051,
+                0.009,
+                [113, 78, 61],
+            );
+        }
+    }
+}
+
 pub(super) fn terrain(
     scene: &mut Scene,
     land: &Landscape,
@@ -310,6 +332,18 @@ pub(super) fn terrain(
         let y = (i / width) as f32;
         let z = tile.level();
         let turf = land.turf([x, y, z], rng.f32());
+        let shade = |neighbor: Tile| i32::from(neighbor.elevation.saturating_sub(tile.elevation));
+        let west = if i % width != 0 {
+            shade(tiles[i - 1])
+        } else {
+            0
+        };
+        let north = if i >= width {
+            shade(tiles[i - width])
+        } else {
+            0
+        };
+        let turf = tint(turf, -(west * 4 + north * 3).min(29));
         let color = match tile.depth {
             0 if matches!(tile.face, Face::Open(_)) => {
                 crate::graphics::mix([221, 186, 131], [242, 220, 169], rng.i32(29..75))
@@ -353,6 +387,13 @@ pub(super) fn terrain(
                 }
             }
         }
+        if tile.channel
+            && tile.depth == 0
+            && matches!(tile.face, Face::Open(1..))
+            && land.stream.crosses_center(x, y)
+        {
+            bridge(scene, [x, y, z], color);
+        }
         if tile.depth > 0 {
             for j in 0..8 {
                 let u = rng.f32() * 0.76 + 0.11;
@@ -385,7 +426,25 @@ pub(super) fn terrain(
             continue;
         }
         match tile.face {
-            Face::Covered => meadow(scene, land, [x, y, z], turf, &mut rng, &mut motion),
+            Face::Covered if !tile.channel => {
+                meadow(scene, land, [x, y, z], turf, &mut rng, &mut motion)
+            }
+            Face::Covered => {
+                for u in [0.19, 0.81] {
+                    let v = 0.51 + rng.f32() * 0.25;
+                    if land
+                        .stream
+                        .shore(((y + v) * 4.) as i32, x + u)
+                        .is_some_and(|(d, _)| d > 0.13)
+                    {
+                        motion.push(Motion::Plant(Growth {
+                            point: [x + u, y + v, z + 0.017],
+                            size: 0.334 + rng.f32() * 0.14,
+                            kind: Plant::Grass(false),
+                        }));
+                    }
+                }
+            }
             Face::Flag => motion.push(Motion::Flag([x, y, z])),
             Face::WrongFlag | Face::Open(_) => {}
             Face::Mine => {

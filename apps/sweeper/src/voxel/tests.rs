@@ -150,14 +150,20 @@ fn hills_are_seeded_and_revealing_a_tile_only_cuts_its_surface() {
     game.reveal(40, Duration::ZERO);
     let revealed = island.tiles(&game);
     assert_eq!(hills, elevation(&game));
-    assert!(revealed[40].level() < covered[40].level());
+    for (before, after) in covered.iter().zip(&revealed) {
+        if matches!(after.face, Face::Open(_)) && !before.channel {
+            assert!(after.level() < before.level());
+        } else {
+            assert_eq!(after.level(), before.level());
+        }
+    }
     for difficulty in Difficulty::ALL {
         for seed in 0..32 {
             let game = Game::new(difficulty, seed);
             let field = elevation(&game);
             assert!(field.windows(2).any(|w| w[0] != w[1]));
             for (&a, &b) in field.iter().zip(field.iter().skip(game.width())) {
-                assert!(b <= a + 1 && a <= b + 3);
+                assert!(b <= a + 2 && a <= b + 5);
             }
         }
     }
@@ -193,4 +199,42 @@ fn a_terrace_meets_the_next_tiles_recessed_rim_without_exposing_the_background()
             }
         }
     }
+}
+
+#[test]
+fn forests_grow_in_stands_and_leave_open_meadows_on_variable_terraces() {
+    let mut trees = 0;
+    let mut adjacent = 0;
+    let mut steep = 0;
+    for seed in 0..32 {
+        let game = Game::new(Difficulty::Beginner, seed);
+        let land = Landscape::new(&game);
+        let mut low = 255;
+        let mut high = 0;
+        let mut count = 0;
+        for i in 0..81 {
+            let z = land.elevation(i);
+            low = low.min(z);
+            high = high.max(z);
+            if i < 72 && z >= land.elevation(i + 9) + 4 {
+                steep += 1;
+            }
+            let (x, y) = (i % 9, i / 9);
+            if land.has_tree(x, y) {
+                count += 1;
+                if (x > 0 && land.has_tree(x - 1, y))
+                    || (x < 8 && land.has_tree(x + 1, y))
+                    || (y > 0 && land.has_tree(x, y - 1))
+                    || (y < 8 && land.has_tree(x, y + 1))
+                {
+                    adjacent += 1;
+                }
+            }
+        }
+        trees += count;
+        assert!((5..=20).contains(&count));
+        assert!(high - low >= 6, "too flat on seed {seed}");
+    }
+    assert!(adjacent * 4 > trees * 3);
+    assert!(steep >= 32);
 }
