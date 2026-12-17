@@ -82,15 +82,9 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
 }
 pub fn actions(reader: bool, has_config: bool) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
-    actions.define(
-        ActionDefinition::from(
-            Command::new("quit", "Quit myread", Action::Custom("quit")).aliases(&["q", "q!"]),
-        )
-        .shortcut(Shortcut {
-            modes: vec![Mode::Normal, Mode::Pane],
-            ..Shortcut::new(vec![Key::char('q')])
-        }),
-    );
+    actions.define(ActionDefinition::from(
+        Command::quit().aliases(&["q", "q!"]),
+    ));
     for (action, label, command, key) in [
         (Action::Back, "Previous visit", "back", Key::ctrl('o')),
         (Action::Forward, "Next visit", "forward", Key::ctrl('f')),
@@ -159,18 +153,7 @@ pub fn actions(reader: bool, has_config: bool) -> ActionCatalog {
     actions
 }
 pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
-    let mut bindings = actions.bindings();
-    bindings.push(
-        myr::keys::Binding::new(vec![Key::ctrl('c')], Action::Custom("quit"), "Quit").modes(&[
-            Mode::Normal,
-            Mode::Pane,
-            Mode::Insert,
-            Mode::Filter,
-            Mode::Visual,
-            Mode::Command,
-        ]),
-    );
-    Keymap::new(bindings)?.with_defaults([
+    Keymap::application(actions.bindings())?.with_defaults([
         DefaultBindings::Common,
         DefaultBindings::PaneNavigation,
         DefaultBindings::ScreenNavigation,

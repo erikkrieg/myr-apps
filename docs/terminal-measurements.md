@@ -42,12 +42,12 @@ PTY transcript. The 120-second session, 16 MiB output and 10-second marker
 limits bound stalled or broken workflows. A missing transition fails the run.
 
 - **Todo** opens the [three-task fixture](../tools/todo_terminal_check.py)
-  and waits for the first record's notes. Enter focuses the table and Space
+  and waits for the first record's notes. The table starts focused. Space
   marks the first task. Each step moves down and back with `j` and `k`,
   checking the changed details and the surviving mark. Space clears it.
 - **Reader** opens the first of `steps + 1` generated, one-page Markdown
-  documents. Each step focuses the link and follows it with separate Enter
-  presses. Ctrl-o then walks all the way back. Every return checks the exact
+  documents. Each document starts with its first link focused. Enter follows
+  that link. Ctrl-o then walks all the way back. Every return checks the exact
   document body, pane mode and selected link destination.
 
 ## Interpret the JSON

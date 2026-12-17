@@ -238,7 +238,7 @@ impl App {
         }
         self.error = None;
         match action {
-            Action::Custom("quit") => self.quit = true,
+            Action::QUIT => self.quit = true,
             Action::FocusPane(id) => self.focus_pane(id),
             Action::Help => self.focus_pane(HELP),
             Action::Commands => self.focus_pane(COMMANDS),
@@ -550,7 +550,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Some("--config") => config = Some(args.next().ok_or("--config needs a path")?.into()),
             Some("--help" | "-h") => {
                 println!(
-                    "myread [PATH | --demo] [--config PATH | --no-config]\n\nRead a local Markdown file or browse a directory. No path opens the demo library.\nPgUp/PgDn pages · b library · ? current controls\nDefault profile: Enter links · Esc page turning · Esc again for library\nLinks: Tab/Shift-Tab select · Enter follow\nCtrl-o back · Ctrl-f forward · c contents · :navigationKeys · :theme · q quit\nConfig: ~/.config/myread/ui.myr (or XDG_CONFIG_HOME/myread/ui.myr)"
+                    "myread [PATH | --demo] [--config PATH | --no-config]\n\nRead a local Markdown file or browse a directory. No path opens the demo library.\nPgUp/PgDn pages · b library · ? current controls\nShift+H/J/K/L switch panes · Esc returns to the library\nLinks: Tab/Shift-Tab select · Enter follow\nCtrl-o back · Ctrl-f forward · c contents · :navigationKeys · :theme · q quit\nConfig: ~/.config/myread/ui.myr (or XDG_CONFIG_HOME/myread/ui.myr)"
                 );
                 return Ok(());
             }

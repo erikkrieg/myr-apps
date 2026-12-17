@@ -11,12 +11,9 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     let mut catalog = ActionCatalog::default();
     let targets = screen.layout().panes();
     let available = |id| targets.iter().any(|p| p.id == id && p.focusable);
-    catalog.define(
-        ActionDefinition::from(
-            Command::new("quit", "Quit monitor", Action::Custom("quit")).aliases(&["q", "q!"]),
-        )
-        .shortcut(Shortcut::new(vec![Key::char('q')])),
-    );
+    catalog.define(ActionDefinition::from(
+        Command::quit().aliases(&["q", "q!"]),
+    ));
     let mut pause = Shortcut::new(vec![Key::char(' ')]);
     pause.modes.push(Mode::Visual);
     catalog.define(
@@ -97,15 +94,5 @@ pub fn keymap(actions: &ActionCatalog, screen: &layout::ResolvedScreen) -> Resul
         }
     }
     bindings.extend(actions.bindings());
-    bindings.push(
-        myr::keys::Binding::new(vec![Key::ctrl('c')], Action::Custom("quit"), "Quit").modes(&[
-            myr::focus::Mode::Normal,
-            myr::focus::Mode::Visual,
-            myr::focus::Mode::Filter,
-            myr::focus::Mode::Insert,
-            myr::focus::Mode::Command,
-            myr::focus::Mode::Pane,
-        ]),
-    );
-    Keymap::new(bindings)
+    Keymap::application(bindings)
 }

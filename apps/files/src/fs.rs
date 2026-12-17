@@ -163,7 +163,7 @@ pub fn preview(path: &Path) -> io::Result<String> {
         ));
     }
     if meta.is_dir() {
-        return Ok("Directory\n\nPress Enter or l in files to open it.".into());
+        return Ok("Directory\n\nPress Enter in files to open it.".into());
     }
     if !meta.is_file() {
         return Ok("Special file\n\nOnly regular files are read for preview.".into());
@@ -309,7 +309,7 @@ pub fn demo() -> io::Result<tempfile::TempDir> {
     )?;
     fs::write(
         root.path().join(".hidden-note"),
-        "Toggle hidden files with H.\n",
+        "Press the period key to toggle hidden files.\n",
     )?;
     fs::write(root.path().join("image.bin"), [0, 1, 2, 3])?;
     Ok(root)

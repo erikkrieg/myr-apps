@@ -20,6 +20,8 @@ def run(binary, output):
         ui = Session(binary=binary, width=110, height=32, args=("--demo", "--config", str(config)))
         try:
             ui.wait_for("myread / library")
+            wait_mode(ui, "PANE · NORMAL")
+            command(ui, "navigationKeys escapeEnter")
             wait_mode(ui, "SCREEN · NORMAL")
             if output:
                 capture(ui.screen, output / "library.png")
@@ -97,7 +99,8 @@ def run(binary, output):
         ui = Session(binary=binary, width=90, height=25, args=(str(first), "--no-config"))
         try:
             ui.wait_for("myread / First")
-            ui.send("\r\r")
+            wait_mode(ui, "PANE · NORMAL")
+            ui.send("\r")
             ui.wait_for("A local heading target.")
             ui.send("\x0f")
             ui.wait_for("myread / First")
@@ -117,7 +120,7 @@ def run(binary, output):
         finally:
             ui.cleanup()
         assert first.read_text() == original
-    print("PASS: library/reader screens, page turns, links/anchors, retained history, resize, contents, themes, help, both profiles, local files, errors, mouse and clean exit")
+    print("PASS: library/reader screens, page turns, links/anchors, retained history, resize, contents, themes, help, all three profiles, local files, errors, mouse and clean exit")
 
 
 if __name__ == "__main__":

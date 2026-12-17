@@ -80,9 +80,9 @@ def check(binary, output):
             ui.wait_for('0 painted · undo 0 · redo 1')
             ui.send('\x12')
             ui.wait_for('7 painted · undo 1')
-            ui.send('eH')
+            ui.send('ePh')
             ui.wait_for('6 painted · undo 2')
-            ui.send('udajcJ')
+            ui.send('udajcPj')
             ui.wait_for('Gold')
             ui.wait_for('8 painted · undo 2')
             for label, expected in [('Eraser', 'Eraser · Gold'), ('Pencil', 'Pencil · Gold'), ('Mint', 'Pencil · Mint')]:
@@ -317,7 +317,7 @@ def persistence_check(binary, output):
         document = folder / 'painting.myrpaint'
         ui = Session(width=120, height=32, binary=binary, args=('--no-config',))
         try:
-            ui.send('ni\x15#123abc\rs3Lq')
+            ui.send('ni\x15#123abc\rs3Plq')
             ui.wait_for('Save work')
             ui.wait_for('Discard changes')
             if output:
@@ -359,7 +359,7 @@ def persistence_check(binary, output):
         ui = Session(width=120, height=32, binary=binary, args=('--no-config', str(document)))
         try:
             ui.wait_for('3 painted · undo 0')
-            ui.send('3lL')
+            ui.send('3lPl')
             ui.wait_for('4 painted')
             for cancel in [True, False]:
                 ui.send('o')
@@ -401,7 +401,7 @@ def browser_check(binary, output):
         ui = Session(width=120, height=36, binary=binary, args=('--no-config', str(first)))
         try:
             assert 1003 << 5 in ui.screen.mode, 'Hover reporting was not enabled'
-            ui.send('Lo')
+            ui.send('Plo')
             ui.wait_for('mountains.myrpaint')
             assert 'ignored.png' not in ui.text()
             assert '…/Sketchbook' in ui.text()
@@ -418,7 +418,7 @@ def browser_check(binary, output):
                 capture(ui.screen, output / 'myr-paint-open-wide.png')
             ui.resize(48, 30)
             ui.wait_for('48 × 24 · 1152 painted')
-            assert ui.screen.display[-1].rstrip() == 'NORMAL · Enter open · Esc back · i path'
+            assert ui.screen.display[-1].rstrip() == 'PANE · NORMAL · Enter open · Esc back · i path'
             if output:
                 capture(ui.screen, output / 'myr-paint-open-narrow.png')
             ui.send('/broken\r')
@@ -458,7 +458,7 @@ def preview_check(binary, output):
         latest.write_text(json.dumps(dots))
         ui = Session(width=120, height=32, binary=binary, args=('--no-config', str(current)))
         try:
-            ui.send('Leo')
+            ui.send('Pleo')
             ui.wait_for('art.myrpaint · 4 × 3 · 0 painted')
             invalid_ms = ui.preview_latency_ms('jk' * 8 + 'jj', 'Cannot preview:')
             ui.send('\r')
@@ -528,7 +528,7 @@ def new_file_check(binary, output):
         ui.wait_for('0 painted · undo 0')
         saved = json.loads((Path(ui.documents.name) / 'before-new.myrpaint').read_text())
         assert sum(pixel is not None for pixel in saved['pixels']) == 9
-        ui.send('Lt')
+        ui.send('Plt')
         ui.wait_for('new file')
         row = next(y for y, line in enumerate(ui.screen.display) if '[ new file ]' in line)
         column = ui.screen.display[row].index('[ new file ]') + 2

@@ -198,6 +198,12 @@ impl App {
             ],
             _ => &[(Action::Accept, "choose"), (Action::Escape, "cancel")],
         };
+        // Keep the scope and primary shortcuts visible on a compact board.
+        let mode = if width < 30 {
+            mode.strip_suffix(" · NORMAL").unwrap_or(mode)
+        } else {
+            mode
+        };
         let mut line = theme.line(mode, Role::Muted);
         for &(action, label) in hints {
             if let Some(binding) = active.bindings().find(|b| b.action == action) {
@@ -243,7 +249,7 @@ impl App {
             return;
         }
         match action {
-            Action::Custom("quit") => self.quit = true,
+            Action::QUIT => self.quit = true,
             Action::FocusPane(id) => self.focus_pane(id),
             Action::Help => self.focus_pane(HELP),
             Action::Commands => self.focus_pane(COMMANDS),

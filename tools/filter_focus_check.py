@@ -45,14 +45,14 @@ def expect(ui, description, matches):
         ui.read(0.05)
 
 
-def mode(ui, app, name):
-    label = "PANE · " + name if app == "todo" else name
+def mode(ui, name):
+    label = "PANE · " + name
     return ui.screen.display[-1].lstrip().startswith(label + " ")
 
 
 def table(ui, app, phase, expected_mode, query, row):
     cursor = f"{row}  ↓" if app == "monitor" else f"Row {row}"
-    expect(ui, f"{phase} {expected_mode} mode", lambda: mode(ui, app, expected_mode))
+    expect(ui, f"{phase} {expected_mode} mode", lambda: mode(ui, expected_mode))
     expect(ui, f"{phase} query {query}", lambda: re.search(rf"Filter: {query}\b", ui.text()))
     expect(ui, f"{phase} cursor on {row}", lambda: cursor in ui.text())
     # Keep file paths and the selected row's preview out of the row check.
@@ -93,7 +93,7 @@ def change_focus(ui, app, route):
         choose(ui, "\x10", "cpu")
     else:
         click(ui, 6, 6)
-    expect(ui, "normal mode away from the table", lambda: mode(ui, app, "NORMAL"))
+    expect(ui, "normal mode away from the table", lambda: mode(ui, "NORMAL"))
 
     if app == "monitor":
         expect(ui, "CPU focus", lambda: "Scroll cores down" in ui.screen.display[-1])
@@ -116,10 +116,8 @@ def change_focus(ui, app, route):
 
 def exercise(ui, app, route, accept):
     expect(ui, "all three rows", lambda: all(name in ui.text() for name in ROWS))
-    if app == "todo":
-        expect(ui, "Todo screen navigation", lambda: "SCREEN · NORMAL" in ui.screen.display[-1])
-        ui.send("\r")
-    elif app == "monitor":
+    expect(ui, "primary pane active at launch", lambda: mode(ui, "NORMAL"))
+    if app == "monitor":
         ui.send("n")
     yank = clipboard_reader(ui)
     ui.send("/en\rgg j")

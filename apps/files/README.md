@@ -47,17 +47,17 @@ can still affect what it opens.
 | Key or command | Action |
 | --- | --- |
 | `j` / `k`, arrows, wheel | Move through files; scroll preview/details when focused |
-| `Enter` / `l` in files | Open a directory or focus the selected file's preview |
-| `h` | Visit the parent directory |
+| `Enter` in files | Open a directory or focus the selected file's preview |
+| `Esc` | Cancel an interaction or visit the parent directory |
 | `Ctrl-o` / `:back` | Restore the previous directory visit, including its filter and selection |
 | `:forward` | Restore the next visit |
 | `:cd PATH` | Open an absolute path or a path relative to the current directory; spaces are accepted without quotes; `.` and `..` are resolved logically |
 | `f` / `v` / `d` / `b` | Focus files / preview / details / bookmarks |
 | `Tab` / `Shift-Tab` | Cycle visible panes |
-| `p`, then `h` / `j` / `k` / `l` | Move focus spatially; `Esc` leaves Pane mode |
+| Shift+H/J/K/L | Move focus left, down, up or right |
 | `/` | Filter files or bookmarks; `Enter` accepts, `Esc` cancels |
 | `s` | Pick the sort column and direction |
-| `H` | Show/hide dotfiles |
+| `.` | Show/hide dotfiles |
 | `B` | Bookmark/unbookmark the current directory |
 | `r` | Refresh the directory and preview |
 | `e` | Open the selected regular file in `$EDITOR` |

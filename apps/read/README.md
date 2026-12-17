@@ -26,11 +26,10 @@ to open the bundled library.
 cargo run --locked -p myread -- --demo --no-config
 ```
 
-1. Press Enter to enter **documents**.
-2. Type `/welcome`, press Enter to apply the filter, then Enter to open the document.
-3. Use `h/l` to turn pages. Press Enter to focus links.
-4. Use `h/l` to select a link, then Enter to follow it.
-5. Press Ctrl-o to return to the previous document and reading position.
+1. In **documents**, type `/welcome` and press Enter to apply the filter.
+2. Press Enter to open the document. Page Down and Page Up turn pages.
+3. Use `h/l` to select a link, then Enter to follow it.
+4. Press Ctrl-o to return to the previous document and reading position.
 
 ## Read and follow links
 
@@ -39,12 +38,10 @@ switching [navigation profiles](#configuration).
 
 | Context | Input | Action |
 | --- | --- | --- |
-| Screen | `h/l` | Previous / next page |
-| Screen | Enter | Enter the page's links |
+| Any screen | Shift+H/J/K/L | Move focus left, down, up or right |
 | Links | `h/l` or Shift-Tab / Tab | Previous / next link in reading order |
 | Links | `j/k` or up / down | Nearest link on a line below / above |
 | Links | Enter or click | Follow a link |
-| Links | Escape | Return to page turning |
 | Reader screen | Escape | Return to the library |
 | Reader | Page Up / Page Down | Turn pages without changing interaction scope |
 | Reader | `c` / `:contents` | Find a heading and jump to it |
@@ -111,7 +108,9 @@ screen library { backToParent: false }
 Smaller terminals still wrap to the available width. Layout and theme edits reload
 live without reopening the document.
 
-`:navigationKeys` toggles between Myr's Escape/Enter and h/l navigation profiles.
+With `:navigationKeys escapeEnter`, use `h/l` at screen level to turn pages,
+Enter to focus links and Escape to leave them. Use `:navigationKeys shiftHjkl`
+to restore the default or `:navigationKeys hl` to select parent and open.
 In the h/l profile, use `p` to enter pane/page navigation and Escape to leave it.
 Page Up / Page Down remain available while using links. `:editConfig`,
 `:editScreenConfig` and `:editPaneConfig` open scoped configuration drafts in your
@@ -148,5 +147,5 @@ python3 -B tools/read_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target
 
 The terminal workflow uses synthetic documents and temporary configuration. It
 checks links, history, pagination, resizing, contents, themes, mouse interaction,
-both navigation profiles and terminal restoration. Captures default to
+all three navigation profiles and terminal restoration. Captures default to
 `/tmp/myread-captures`.

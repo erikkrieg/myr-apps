@@ -38,7 +38,7 @@ If you already have Rust 1.90 or later, you can skip `nix develop`.
 
 ## Try a batch edit
 
-1. Press Enter to enter the tasks pane, then `V`, `j`, and `e` to edit two tasks.
+1. In the tasks pane, press `V`, `j`, and `e` to edit two tasks.
 2. The editor shows the number of selected tasks. Shared values appear in their
    inputs; different values show **Mixed values — unchanged**.
 3. Press `i` on status, choose with `j/k`, and press Enter.
@@ -50,16 +50,13 @@ count as targets. The header shows how many marks are hidden.
 
 ## Controls
 
-Todo starts in **SCREEN · NORMAL**. Enter a pane to use its widget controls;
-its status becomes **PANE · NORMAL**, **PANE · INSERT**, or the active input mode.
-Escape leaves the input before leaving the pane. The root tasks screen stays put
-when Escape is pressed again. Clicking a pane enters it directly.
+Todo starts in **PANE · NORMAL** with the task list active. Click a pane to
+focus it. Input modes such as **PANE · INSERT** keep text editing local.
 
 | Input | Pane navigation |
 | --- | --- |
-| `hjkl` or arrows | Select a pane in screen navigation |
-| Enter | From screen navigation, enter the selected pane without activating its item |
-| Escape | Return to screen navigation. Dialogs follow their own rules for closing and handling drafts. |
+| Shift+H/J/K/L | Move focus left, down, up or right |
+| Escape | Cancel the current interaction. A changed draft opens a confirmation. |
 | `t` / `d` | From anywhere in Normal mode, focus tasks with `t` or details with `d` |
 
 | Input | Tasks pane |
@@ -86,7 +83,7 @@ when Escape is pressed again. Clicking a pane enters it directly.
 
 | Input | Outside forms |
 | --- | --- |
-| `:navigationKeys` | Switch between the Escape/Enter and `h`/`l` controls |
+| `:navigationKeys` | Change the navigation profile |
 | `:` | Open application commands |
 | `:theme` | Open the theme picker |
 | `:panes` | Open the pane chooser |
@@ -154,8 +151,9 @@ pane editor { editor: { enabled: true, open: 'editor', mode: 'auto' } }
 pane tasks { sorting: true, filtering: true }
 ```
 
-Use `:navigationKeys hl` to restore the existing controls, or
-`:navigationKeys escapeEnter` to return to the experiment. The choice is saved in
+Use `:navigationKeys escapeEnter` to select a pane before entering it with
+Enter or Space. Escape leaves the pane. Use `:navigationKeys hl` for parent
+and open, or `:navigationKeys shiftHjkl` for the default. The choice is saved in
 your user configuration; `--no-config` makes it session-only. The same setting can
 be edited live. A change waits for an active text field or floating editor to finish.
 

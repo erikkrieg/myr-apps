@@ -442,7 +442,7 @@ impl App {
     fn action(&mut self, action: Action) {
         match action {
             Action::FocusPane(id) if !self.available(id) => return,
-            Action::Custom("quit") => {
+            Action::QUIT => {
                 self.request(Intent::Quit);
                 return;
             }
@@ -800,7 +800,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--data" => data = Some(PathBuf::from(args.next().ok_or("--data requires a path")?)),
             "--help" | "-h" => {
                 println!(
-                    "myr-todo [--demo | --data PATH] [--config PATH | --no-config]\n\nhjkl select pane · Enter enters · Esc leaves · :navigationKeys toggles controls\nn new task · e edit selected · Space mark · V select range · / filter · s sort\ni / Enter edit a field · s save and close · :w save · :wq save and close\n:clear clears a field · :resetField restores it · e / :edit edits form JSON\nq quits, asking about unsaved drafts; :q! discards and quits\nDefault task file: {}\nConfig: ~/.config/myr-todo/ui.myr (or XDG_CONFIG_HOME/myr-todo/ui.myr)\n--demo uses synthetic data and never saves tasks to disk",
+                    "myr-todo [--demo | --data PATH] [--config PATH | --no-config]\n\nShift+H/J/K/L switch panes · Esc cancels or goes back · :navigationKeys selects controls\nn new task · e edit selected · Space mark · V select range · / filter · s sort\ni / Enter edit a field · s save and close · :w save · :wq save and close\n:clear clears a field · :resetField restores it · e / :edit edits form JSON\nq quits, asking about unsaved drafts; :q! discards and quits\nDefault task file: {}\nConfig: ~/.config/myr-todo/ui.myr (or XDG_CONFIG_HOME/myr-todo/ui.myr)\n--demo uses synthetic data and never saves tasks to disk",
                     dirs.data_dir().join("tasks.json").display()
                 );
                 return Ok(());

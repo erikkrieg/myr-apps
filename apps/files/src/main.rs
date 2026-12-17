@@ -379,7 +379,7 @@ impl App {
             return;
         }
         match action {
-            Action::Custom("quit") => self.quit = true,
+            Action::QUIT => self.quit = true,
             Action::FocusPane(id) => self.focus_pane(id),
             Action::Help => self.focus_pane(HELP),
             Action::Commands => self.focus_pane(COMMANDS),

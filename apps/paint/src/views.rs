@@ -102,14 +102,23 @@ impl Widget for CanvasWidget<'_> {
             ('l', KeyCode::Right, "right", "Move right"),
         ] {
             for key in [Key::char(key), Key::code(arrow)] {
-                bindings.push(binding(pane, key, name, label));
+                bindings.push(binding(pane, vec![key], name, label));
             }
         }
         for (key, name, label) in [
-            (Key::char('H'), "paintLeft", "Paint left"),
-            (Key::char('J'), "paintDown", "Paint down"),
-            (Key::char('K'), "paintUp", "Paint up"),
-            (Key::char('L'), "paintRight", "Paint right"),
+            ('h', "paintLeft", "Paint left"),
+            ('j', "paintDown", "Paint down"),
+            ('k', "paintUp", "Paint up"),
+            ('l', "paintRight", "Paint right"),
+        ] {
+            bindings.push(binding(
+                pane,
+                vec![Key::char('P'), Key::char(key)],
+                name,
+                label,
+            ));
+        }
+        for (key, name, label) in [
             (Key::char(' '), "dab", "Paint current cell"),
             (Key::code(KeyCode::Enter), "dab", "Paint current cell"),
             (Key::char('d'), "pencil", "Select pencil"),
@@ -119,7 +128,7 @@ impl Widget for CanvasWidget<'_> {
             (Key::char('['), "smallerBrush", "Smaller brush"),
             (Key::char(']'), "largerBrush", "Larger brush"),
         ] {
-            bindings.push(binding(pane, key, name, label));
+            bindings.push(binding(pane, vec![key], name, label));
         }
         bindings
     }
@@ -351,8 +360,8 @@ impl Widget for CanvasWidget<'_> {
         );
     }
 }
-fn binding(pane: PaneId, key: Key, name: &'static str, label: &'static str) -> Binding {
-    Binding::new(vec![key], Action::Custom(name), label)
+fn binding(pane: PaneId, keys: Vec<Key>, name: &'static str, label: &'static str) -> Binding {
+    Binding::new(keys, Action::Custom(name), label)
         .command(name)
         .pane(pane)
         .kind(Kind::Display)
