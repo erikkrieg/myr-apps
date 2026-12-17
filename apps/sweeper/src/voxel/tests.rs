@@ -1,10 +1,16 @@
 use super::*;
 use myrsweeper::Difficulty;
 
+fn display() -> CellPixels {
+    CellPixels::measure(800, 800, 100, 50).unwrap()
+}
+
 fn frame(game: &Game, island: &mut Island, cursor: usize) -> Image {
-    let projection = Projection::fit(game, Rect::new(0, 0, 54, 20), 2., cursor, None).unwrap();
+    let projection =
+        Projection::fit(game, Rect::new(0, 0, 54, 20), display(), cursor, None).unwrap();
+    let tiles = island.tiles(game);
     island
-        .render_image(game, projection, Some(cursor), [30, 30, 46])
+        .render_image(game, projection, &tiles, Some(cursor), [30, 30, 46])
         .unwrap()
 }
 
@@ -30,7 +36,7 @@ fn same_seed_reproduces_the_landscape_new_games_vary_and_wind_preserves_the_boar
 #[test]
 fn the_flag_flutters_in_projection_and_its_pole_stays_planted() {
     let game = Game::new(Difficulty::Beginner, 42);
-    let p = Projection::fit(&game, Rect::new(0, 0, 100, 50), 2., 0, None).unwrap();
+    let p = Projection::fit(&game, Rect::new(0, 0, 100, 50), display(), 0, None).unwrap();
     let [w, h] = p.size;
     let silhouettes = [0., 0.25, 0.5, 0.75].map(|time| {
         let mut scene = Scene::new(Canvas::new(w, h, [0; 3]).unwrap(), p.camera()).unwrap();
@@ -67,8 +73,9 @@ fn cursor_only_paints_four_corners_and_moving_it_does_not_rebuild_terrain() {
     let p = ground.projection;
     let base = ground.tiles.as_ptr();
     let mut overlay = Canvas::new(p.size[0], p.size[1], [0; 3]).unwrap();
-    tiles::cursor(&mut overlay, p, 40, 9);
-    let [cx, cy, _] = p.camera().project([4.5, 4.5, 0.]);
+    tiles::cursor(&mut overlay, p, &ground.tiles, 40);
+    let [left, top, right, bottom] = p.surface(&ground.tiles, 40);
+    let (cx, cy) = ((left + right) * 0.5, (top + bottom) * 0.5);
     let mut corners = [0; 4];
     for (i, color) in overlay.pixels_mut().iter().enumerate() {
         if *color == [0; 3] {
@@ -76,8 +83,10 @@ fn cursor_only_paints_four_corners_and_moving_it_does_not_rebuild_terrain() {
         }
         let x = (i % p.size[0] as usize) as f32 + 0.5 - cx;
         let y = (i / p.size[0] as usize) as f32 + 0.5 - cy;
-        assert!(x.abs() <= p.unit * 0.5 && y.abs() <= p.unit * 0.45);
-        assert!(x.abs() > p.unit * 0.32 || y.abs() > p.unit * 0.30);
+        let dx = x.abs() / (right - left);
+        let dy = y.abs() / (bottom - top);
+        assert!(dx <= 0.5 && dy <= 0.5);
+        assert!(dx > 0.32 || dy > 0.34);
         corners[usize::from(x > 0.) + 2 * usize::from(y > 0.)] += 1;
     }
     assert!(corners.iter().all(|&n| n > 3));
@@ -119,4 +128,68 @@ fn paused_loss_skips_motion_and_replay_rebuilds_the_same_craters_without_touchin
         Duration::from_secs(1)
     );
     assert_eq!(game.flags(), 1);
+}
+
+#[test]
+fn hills_are_seeded_and_revealing_a_tile_only_cuts_its_surface() {
+    let mut game = Game::new(Difficulty::Beginner, 42);
+    let elevation = |game: &Game| {
+        Island::default()
+            .tiles(game)
+            .iter()
+            .map(|tile| tile.elevation)
+            .collect::<Vec<_>>()
+    };
+    let hills = elevation(&game);
+    assert_eq!(hills, elevation(&game));
+    assert_ne!(hills, elevation(&Game::new(Difficulty::Beginner, 43)));
+    assert!(hills.iter().max().unwrap() - hills.iter().min().unwrap() >= 5);
+    let mut island = Island::default();
+    let covered = island.tiles(&game);
+    game.reveal(40, Duration::ZERO);
+    let revealed = island.tiles(&game);
+    assert_eq!(hills, elevation(&game));
+    assert!(revealed[40].level() < covered[40].level());
+    for difficulty in Difficulty::ALL {
+        for seed in 0..32 {
+            let game = Game::new(difficulty, seed);
+            let field = elevation(&game);
+            assert!(field.windows(2).any(|w| w[0] != w[1]));
+            for (&a, &b) in field.iter().zip(field.iter().skip(game.width())) {
+                assert!(b <= a + 1 && a <= b + 3);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_terrace_meets_the_next_tiles_recessed_rim_without_exposing_the_background() {
+    let mut game = Game::new(Difficulty::Beginner, 42);
+    let mut island = Island::default();
+    game.toggle_flag(0);
+    game.reveal(1, Duration::ZERO);
+    for cell in [1, 56] {
+        if cell == 56 {
+            game.reveal(cell, Duration::from_secs(1));
+            island.options.paused = true;
+            island.advance(&game, Instant::now(), true);
+        }
+        frame(&game, &mut island, cell);
+        let ground = island.ground.as_ref().unwrap();
+        let p = ground.projection;
+        let mut canvas = ground.scene.clone().into_canvas();
+        let width = p.size[0] as usize;
+        for col in 0..game.width() {
+            let [left, top, right, _] = p.surface(&ground.tiles, col);
+            let bottom = p.surface(&ground.tiles, col + game.cells().len() - game.width())[3];
+            for row in top.ceil() as usize + 1..bottom.floor() as usize - 1 {
+                let start = row * width + left.ceil() as usize;
+                let end = row * width + right.floor() as usize;
+                assert!(
+                    !canvas.pixels_mut()[start..end].contains(&ground.background),
+                    "gap at {col} y={row}"
+                );
+            }
+        }
+    }
 }

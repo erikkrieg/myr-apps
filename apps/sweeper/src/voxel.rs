@@ -3,6 +3,7 @@ mod foliage;
 mod landscape;
 mod paint;
 mod projection;
+mod relief;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -10,7 +11,7 @@ mod tiles;
 use self::{
     blast::Blast,
     landscape::Landscape,
-    projection::Projection,
+    projection::{CellPixels, Projection},
     tiles::{Motion, Tile},
 };
 use crate::views::Face;
@@ -52,34 +53,23 @@ pub struct Island {
     last: Option<Instant>,
     elapsed: Duration,
     projection: Option<Projection>,
-    aspect: Option<f32>,
+    cell_pixels: Option<CellPixels>,
+    targets: Vec<Rect>,
     land: Option<Landscape>,
     ground: Option<Ground>,
     blast: Option<Blast>,
 }
 
-fn cell_aspect() -> f32 {
-    let Ok(size) = myr::crossterm::terminal::window_size() else {
-        return 2.;
-    };
-    let aspect = (f32::from(size.height) * f32::from(size.columns))
-        / (f32::from(size.width) * f32::from(size.rows));
-    if (1.2..=3.).contains(&aspect) {
-        aspect
-    } else {
-        2.
-    }
-}
-
 impl Island {
     pub fn resize(&mut self) {
-        self.aspect = None;
+        self.cell_pixels = None;
+        self.targets.clear();
         self.projection = None;
         self.controls.clear();
     }
 
     pub fn cell_at(&self, pos: Position) -> Option<usize> {
-        self.projection?.cell_at(pos)
+        self.targets.iter().position(|r| r.contains(pos))
     }
 
     pub fn control_at(&self, pos: Position) -> Option<&'static str> {
@@ -133,23 +123,28 @@ impl Island {
         self.deadline = running.then_some(now + period);
     }
 
-    fn render_image(
-        &mut self,
-        game: &Game,
-        p: Projection,
-        selected: Option<usize>,
-        background: Rgb,
-    ) -> Option<Image> {
+    fn tiles(&mut self, game: &Game) -> Vec<Tile> {
         let land = self.land.get_or_insert_with(|| Landscape::new(game));
-        let tiles: Vec<Tile> = game
-            .cells()
+        game.cells()
             .iter()
             .enumerate()
             .map(|(i, &cell)| Tile {
                 face: Face::visible(cell, game.phase()),
+                elevation: land.elevation(i),
                 depth: self.blast.as_ref().map_or(0, |blast| blast.depth()[i]),
             })
-            .collect();
+            .collect()
+    }
+
+    fn render_image(
+        &mut self,
+        game: &Game,
+        p: Projection,
+        tiles: &[Tile],
+        selected: Option<usize>,
+        background: Rgb,
+    ) -> Option<Image> {
+        let land = self.land.as_ref()?;
         if self
             .ground
             .as_ref()
@@ -158,11 +153,11 @@ impl Island {
             let [width, height] = p.size;
             let mut scene = Scene::new(Canvas::new(width, height, background)?, p.camera())?;
             land.draw(&mut scene);
-            let motion = tiles::terrain(&mut scene, land, &tiles, game.width());
+            let motion = tiles::terrain(&mut scene, land, tiles, game.width());
             self.ground = Some(Ground {
                 projection: p,
                 background,
-                tiles,
+                tiles: tiles.to_vec(),
                 scene,
                 motion,
             });
@@ -175,18 +170,12 @@ impl Island {
             part.draw(&mut scene, t);
         }
         if let Some(blast) = &self.blast {
-            blast.draw(&mut scene, self.elapsed);
+            blast.draw(&mut scene, land, self.elapsed);
         }
         let mut image = scene.into_canvas();
-        tiles::labels(
-            &mut image,
-            p,
-            &ground.tiles,
-            game.width(),
-            self.options.dots,
-        );
+        tiles::labels(&mut image, p, &ground.tiles, self.options.dots);
         if let Some(i) = selected {
-            tiles::cursor(&mut image, p, i, game.width());
+            tiles::cursor(&mut image, p, &ground.tiles, i);
         }
         Some(image.into_image())
     }
@@ -201,9 +190,10 @@ impl Island {
             area.width,
             area.height.saturating_sub(2),
         );
-        let aspect = *self.aspect.get_or_insert_with(cell_aspect);
-        self.projection = Projection::fit(game, body, aspect, cursor, self.projection);
+        let pixels = *self.cell_pixels.get_or_insert_with(CellPixels::terminal);
+        self.projection = Projection::fit(game, body, pixels, cursor, self.projection);
         let Some(p) = self.projection else {
+            self.targets.clear();
             self.idle();
             frame.render_widget(Paragraph::new("Enlarge the board pane to play."), area);
             return Rect::default();
@@ -244,15 +234,18 @@ impl Island {
         );
         let selected = view.focused.then_some(cursor);
         let background = theme.palette().background.rgb_or([24, 26, 39]);
+        let tiles = self.tiles(game);
+        let targets = p.hit_boxes(&tiles);
         let fallback = BoardText {
             game,
-            projection: p,
+            targets: &targets,
             selected,
             theme,
         };
-        let layer =
-            Graphic::new(fallback).image(|| self.render_image(game, p, selected, background));
+        let layer = Graphic::new(fallback)
+            .image(|| self.render_image(game, p, &tiles, selected, background));
         frame.render_widget(layer, p.area);
+        self.targets = targets;
         let mut position = theme.line(
             format!(
                 "row {} · col {}",
@@ -308,7 +301,7 @@ impl Island {
 
 struct BoardText<'a> {
     game: &'a Game,
-    projection: Projection,
+    targets: &'a [Rect],
     selected: Option<usize>,
     theme: Theme,
 }
@@ -316,9 +309,11 @@ struct BoardText<'a> {
 impl Widget for BoardText<'_> {
     fn render(self, _: Rect, buf: &mut Buffer) {
         for (i, &cell) in self.game.cells().iter().enumerate() {
-            let Some(pos) = self.projection.text_center(i) else {
+            let target = self.targets[i];
+            if target.is_empty() {
                 continue;
-            };
+            }
+            let pos = Position::new(target.x + target.width / 2, target.y + target.height / 2);
             let (symbol, role) = Face::visible(cell, self.game.phase()).text();
             let style = if self.selected == Some(i) {
                 self.theme.cursor()

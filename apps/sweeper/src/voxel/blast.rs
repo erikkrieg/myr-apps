@@ -1,4 +1,8 @@
-use super::paint::{square, tint};
+use super::{
+    landscape::Landscape,
+    paint::{square, tint},
+    relief,
+};
 use myr::graphics::Scene;
 use myrsweeper::Game;
 use std::{f32::consts::TAU, time::Duration};
@@ -49,7 +53,7 @@ impl Blast {
         self.age(clock) < WAVE * self.waves.len().saturating_sub(1) as f32 + LIFETIME
     }
 
-    pub fn draw(&self, scene: &mut Scene, clock: Duration) {
+    pub fn draw(&self, scene: &mut Scene, land: &Landscape, clock: Duration) {
         if !self.active(clock) {
             return;
         }
@@ -65,6 +69,7 @@ impl Blast {
                     [
                         (mine % self.width) as f32 + 0.5,
                         (mine / self.width) as f32 + 0.5,
+                        f32::from(land.elevation(mine)) * relief::STEP,
                     ],
                     age,
                     mine as u64,
@@ -84,7 +89,7 @@ fn excavate(depth: &mut [u8], width: usize, mine: usize) {
     }
 }
 
-fn eruption(scene: &mut Scene, [x, y]: [f32; 2], age: f32, seed: u64) {
+fn eruption(scene: &mut Scene, [x, y, surface]: [f32; 3], age: f32, seed: u64) {
     let mut random = fastrand::Rng::with_seed(899_823 ^ seed);
     let mut unit = || random.f32();
     if age < 0.31 {
@@ -99,7 +104,7 @@ fn eruption(scene: &mut Scene, [x, y]: [f32; 2], age: f32, seed: u64) {
         .into_iter()
         .enumerate()
         {
-            let z = (i as f32) * 0.225 - 0.28 + t * 0.56;
+            let z = surface + (i as f32) * 0.225 - 0.28 + t * 0.56;
             square(scene, [x, y, z], size * (1. - i as f32 * 0.2), 0.32, c);
         }
     }
@@ -117,7 +122,7 @@ fn eruption(scene: &mut Scene, [x, y]: [f32; 2], age: f32, seed: u64) {
         let pos = [
             x + r * a.cos(),
             y + r * a.sin(),
-            (4. * peak * t * (1. - t) - 0.07).max(0.02),
+            surface + (4. * peak * t * (1. - t) - 0.07).max(0.02),
         ];
         let c = match i % 6 {
             0 | 1 if t < 0.55 => [255, 238, 103],
@@ -142,7 +147,7 @@ fn eruption(scene: &mut Scene, [x, y]: [f32; 2], age: f32, seed: u64) {
         let pos = [
             x + radius * angle.cos() + stride * t,
             y + radius * angle.sin(),
-            t * height,
+            surface + t * height,
         ];
         square(scene, pos, size, size, tint([72, 63, 67], (t * 41.) as i32));
     }

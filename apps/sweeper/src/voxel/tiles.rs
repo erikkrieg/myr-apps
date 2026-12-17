@@ -1,7 +1,7 @@
 use super::{
     foliage::{Growth, Plant, flag},
     landscape::Landscape,
-    paint::{block, patch, square, tint},
+    paint::{block, cliff, patch, shadow, square, tint},
     projection::Projection,
 };
 use crate::{graphics::DIGITS, views::Face};
@@ -12,15 +12,23 @@ use myr::graphics::{Canvas, Rgb, Scene};
 pub(super) struct Tile {
     pub face: Face,
     pub depth: u8,
+    pub elevation: u8,
 }
 
 impl Tile {
+    pub const OPEN_DEPTH: f32 = 0.115;
+
+    pub fn height(self) -> f32 {
+        f32::from(self.elevation) * super::relief::STEP
+    }
+
     pub fn level(self) -> f32 {
-        match self.depth {
-            0 if matches!(self.face, Face::Open(_)) => -0.19,
-            0 => 0.,
-            _ => -0.51 * f32::from(self.depth),
-        }
+        self.height()
+            + match self.depth {
+                0 if matches!(self.face, Face::Open(_)) => -Self::OPEN_DEPTH,
+                0 => 0.,
+                _ => -0.51 * f32::from(self.depth),
+            }
     }
 }
 
@@ -48,114 +56,160 @@ impl Motion {
     }
 }
 
-fn column(scene: &mut Scene, [x, y, z]: [f32; 3], cap: Rgb, front: bool, rng: &mut Rng) {
-    let floor = -1.73;
-    block(
-        scene,
-        [x, y, floor],
-        [1., 1., z - floor - 0.05],
-        [122, 85, 55],
+fn column(
+    scene: &mut Scene,
+    [x, y, z]: [f32; 3],
+    cap: Rgb,
+    tile: Tile,
+    neighbor: Option<&Tile>,
+    rng: &mut Rng,
+) {
+    let meadow = tile.depth == 0 && !matches!(tile.face, Face::Open(_));
+    const SOIL_DEPTH: f32 = 0.14;
+    let floor = neighbor.map_or_else(
+        || -0.97 - rng.f32() * 0.32,
+        |tile| tile.level() - SOIL_DEPTH,
     );
-    if front {
-        for k in 0..9 {
-            let bottom = floor + 0.185 * k as f32;
-            if bottom >= z - 0.066 {
-                break;
-            }
-            let h = 0.187_f32.min(z - 0.064 - bottom);
-            for n in 0..4 {
-                let shade = match k {
-                    0..=3 => [87, 83, 95],
-                    4 => [99, 79, 76],
-                    _ => [149, 91, 59],
-                };
-                let x = x + 0.25 * n as f32;
-                block(
-                    scene,
-                    [x, y + 0.95, bottom],
-                    [0.25, 0.056, h],
-                    tint(shade, rng.i32(-17..19)),
-                );
-                if rng.f32() < 0.23 {
-                    patch(
-                        scene,
-                        [x + 0.034, y + 0.955, bottom + h + 0.002],
-                        0.11,
-                        0.041,
-                        tint(shade, 16),
-                    );
-                }
-            }
-        }
+    if floor < z - SOIL_DEPTH {
+        // Exposing more of the cliff must not change the vegetation on top.
+        cliff(
+            scene,
+            [x, y + 1., z - 0.03],
+            1.,
+            floor,
+            meadow.then_some(cap),
+            &mut rng.clone(),
+        );
     }
-    block(scene, [x, y, z - 0.14], [1., 1., 0.083], tint(cap, -40));
+    let bevel = if meadow { 0.027 } else { 0.014 };
+    let soil = if tile.depth > 0 {
+        [66, 38, 36]
+    } else {
+        tint(cap, if meadow { -37 } else { -21 })
+    };
     block(
         scene,
-        [x + 0.022, y + 0.022, z - 0.135],
-        [0.956, 0.956, 0.135],
+        [x, y, z - SOIL_DEPTH],
+        [1., 1., SOIL_DEPTH - 0.019],
+        soil,
+    );
+    block(
+        scene,
+        [x + bevel, y + bevel, z - 0.086],
+        [1. - 2. * bevel, 1. - 2. * bevel, 0.086],
         cap,
     );
+    let span = 1. - 2. * bevel;
+    for j in 0..12 {
+        let t = j as f32 / 12.;
+        let light = (18. - 31. * t) as i32;
+        patch(
+            scene,
+            [x + bevel, y + bevel + t * span, z + 0.001],
+            span,
+            span / 12. + 0.0001,
+            tint(cap, light),
+        );
+    }
     patch(
         scene,
-        [x + 0.025, y + 0.025, z + 0.001],
-        0.95,
-        0.042,
-        tint(cap, 23),
+        [x + 0.017, y + 0.012, z + 0.002],
+        0.961,
+        bevel,
+        tint(cap, if meadow { 49 } else { 32 }),
     );
     patch(
         scene,
-        [x + 0.025, y + 0.055, z + 0.001],
-        0.039,
-        0.85,
-        tint(cap, 11),
+        [x + 0.012, y + 0.017, z + 0.002],
+        0.018,
+        0.948,
+        tint(cap, 30),
     );
-    patch(
-        scene,
-        [x + 0.06, y + 0.914, z + 0.001],
-        0.915,
-        0.057,
-        tint(cap, -17),
-    );
-    patch(
-        scene,
-        [x + 0.92, y + 0.059, z + 0.001],
-        0.052,
-        0.88,
-        tint(cap, -8),
-    );
+    if meadow {
+        for i in 0..9 {
+            let h = 0.031 + rng.f32() * 0.11;
+            block(
+                scene,
+                [x + 0.017 + i as f32 * 0.108, y + 1.009, z - h - 0.022],
+                [0.058, 0.004, h],
+                tint(cap, rng.i32(-33..3)),
+            );
+        }
+    }
+}
+
+fn texture(scene: &mut Scene, [x, y, z]: [f32; 3], tile: Tile, color: Rgb, rng: &mut Rng) {
+    let grass = tile.depth == 0 && !matches!(tile.face, Face::Open(_));
+    let count = if grass {
+        21
+    } else if matches!(tile.face, Face::Open(1..)) {
+        5
+    } else {
+        12
+    };
+    for _ in 0..count {
+        let (u, v) = (0.065 + 0.74 * rng.f32(), 0.07 + 0.735 * rng.f32());
+        if matches!(tile.face, Face::Open(1..))
+            && (u - 0.46).abs() < 0.205
+            && (v - 0.46).abs() < 0.32
+        {
+            continue;
+        }
+        let shade = if rng.bool() {
+            rng.i32(-19..-7)
+        } else {
+            rng.i32(14..31)
+        };
+        let w = 0.033 + rng.f32() * 0.078;
+        patch(
+            scene,
+            [x + u, y + v, z + 0.004],
+            w,
+            w * (0.56 + 0.42 * rng.f32()),
+            tint(color, shade),
+        );
+    }
+    if grass {
+        for _ in 0..7 {
+            let (u, v) = (x + 0.09 + 0.75 * rng.f32(), y + 0.09 + 0.72 * rng.f32());
+            patch(scene, [u, v, z + 0.005], 0.039, 0.056, tint(color, 41));
+            patch(
+                scene,
+                [u + 0.037, v + 0.031, z + 0.005],
+                0.044,
+                0.024,
+                tint(color, -29),
+            );
+        }
+    }
 }
 
 fn meadow(
     scene: &mut Scene,
     land: &Landscape,
-    [x, y]: [f32; 2],
+    [x, y, z]: [f32; 3],
     turf: Rgb,
     rng: &mut Rng,
     motion: &mut Vec<Motion>,
 ) {
-    let tree = rng.f32() < 0.084;
+    let tree = land.has_tree(x as usize, y as usize);
     if tree {
-        patch(
+        shadow(
             scene,
-            [x + 0.289, y + 0.55, 0.007],
-            0.541,
-            0.211,
-            tint(turf, -21),
-        );
-        patch(
-            scene,
-            [x + 0.362, y + 0.599, 0.008],
-            0.335,
-            0.149,
-            tint(turf, -32),
+            [x + 0.556, y + 0.698, z + 0.007],
+            0.355,
+            0.207,
+            turf,
+            52,
         );
         motion.push(Motion::Plant(Growth {
-            point: [x + 0.492, y + 0.67, 0.012],
-            size: 0.395 + rng.f32() * 0.088,
+            point: [x + 0.48, y + 0.661, z + 0.013],
+            size: 0.405 + rng.f32() * 0.093,
             kind: land.tree(rng),
         }));
     }
     let tall = land.tall_grass(x, y);
+    let golden = land.grain(rng);
     let count = if tree {
         1
     } else if tall {
@@ -169,27 +223,24 @@ fn meadow(
         } else {
             0.182 + (i as f32 * 0.248 + rng.f32() * 0.23).min(0.61)
         };
-        let v = 0.394 + rng.f32() * 0.39;
+        let v = 0.521 + rng.f32() * 0.248;
         let height = if tall && !tree {
-            0.385 + rng.f32() * 0.217
+            0.554 + rng.f32() * 0.209
         } else {
-            0.214 + rng.f32() * 0.162
+            0.28 + rng.f32() * 0.178
         };
-        let kind = Plant::Grass(if rng.f32() < 0.18 {
-            [199, 160, 58]
-        } else {
-            tint(turf, -30)
-        });
-        let h = height.min(v * 0.94);
-        patch(
+        let kind = Plant::Grass(golden && i % 2 == 0);
+        let h = height.min(v * 1.15);
+        shadow(
             scene,
-            [x + u - h * 0.241, y + v - 0.029, 0.007],
-            h * 0.625,
-            h * 0.191,
-            tint(turf, -19),
+            [x + u + 0.024, y + v + 0.022, z + 0.008],
+            h * 0.464,
+            h * 0.244,
+            turf,
+            39,
         );
         motion.push(Motion::Plant(Growth {
-            point: [x + u, y + v, 0.009],
+            point: [x + u, y + v, z + 0.013],
             size: h,
             kind,
         }));
@@ -204,41 +255,44 @@ fn meadow(
             [248, 169, 152],
             [218, 196, 255],
         ][rng.usize(0..4)];
-        for _ in 0..rng.usize(2..=4) {
-            let cx = x + 0.44 + rng.f32() * 0.368;
-            let cy = y + 0.51 + rng.f32() * 0.287;
-            let h = 0.14 + rng.f32() * 0.187;
-            square(scene, [cx, cy, 0.01], 0.035, h, tint(turf, -37));
-            square(scene, [cx, cy, 0.01 + h], 0.079, 0.05, blossom);
-            square(
+        for k in 0..3 {
+            let cx = x + 0.545 + 0.118 * k as f32;
+            let cy = y + 0.62 + 0.156 * rng.f32();
+            let h = 0.19 + 0.185 * rng.f32();
+            let top = z + 0.015 + h;
+            square(scene, [cx, cy, z + 0.012], 0.022, h, tint(turf, -40));
+            patch(scene, [cx - 0.056, cy - 0.026, top], 0.112, 0.052, blossom);
+            patch(scene, [cx - 0.023, cy - 0.058, top], 0.046, 0.116, blossom);
+            patch(
                 scene,
-                [cx - 0.024, cy - 0.014, 0.06 + h],
-                0.035,
-                0.018,
-                [255, 251, 195],
+                [cx - 0.018, cy - 0.020, top + 0.001],
+                0.036,
+                0.04,
+                [245, 180, 59],
             );
         }
-    } else if rng.f32() < 0.095 {
-        patch(
+    } else if rng.f32() < 0.1 {
+        shadow(
             scene,
-            [x + 0.205, y + 0.531, 0.011],
-            0.373,
-            0.176,
-            tint(turf, -19),
+            [x + 0.382, y + 0.51, z + 0.009],
+            0.224,
+            0.12,
+            turf,
+            38,
         );
         square(
             scene,
-            [x + 0.314, y + 0.58, 0.013],
-            0.194,
+            [x + 0.34, y + 0.45, z + 0.013],
+            0.207,
             0.133,
-            [147, 153, 138],
+            [126, 139, 136],
         );
         square(
             scene,
-            [x + 0.441, y + 0.637, 0.013],
-            0.126,
-            0.068,
-            [175, 178, 150],
+            [x + 0.453, y + 0.528, z + 0.013],
+            0.118,
+            0.07,
+            [171, 178, 154],
         );
     }
 }
@@ -255,24 +309,49 @@ pub(super) fn terrain(
         let x = (i % width) as f32;
         let y = (i / width) as f32;
         let z = tile.level();
-        let turf = land.turf(x, y, rng.f32());
+        let turf = land.turf([x, y, z], rng.f32());
         let color = match tile.depth {
-            0 if matches!(tile.face, Face::Open(_)) => tint([227, 195, 140], rng.i32(-4..7)),
+            0 if matches!(tile.face, Face::Open(_)) => {
+                crate::graphics::mix([221, 186, 131], [242, 220, 169], rng.i32(29..75))
+            }
             0 => turf,
             1 => tint([127, 73, 48], rng.i32(-8..13)),
             _ => [58, 39, 41],
         };
-        column(scene, [x, y, z], color, i + width >= tiles.len(), &mut rng);
-        for _ in 0..8 {
-            let (u, v) = (rng.f32() * 0.696 + 0.087, rng.f32() * 0.72 + 0.094);
-            let shade = tint(color, rng.i32(-13..15));
-            patch(
-                scene,
-                [x + u, y + v, z + 0.004],
-                rng.f32() * 0.089 + 0.032,
-                0.037 + rng.f32() * 0.038,
-                shade,
-            );
+        column(
+            scene,
+            [x, y, z],
+            color,
+            tile,
+            tiles.get(i + width),
+            &mut rng,
+        );
+        texture(scene, [x, y, z], tile, color, &mut rng);
+        if matches!(tile.face, Face::Open(_)) || tile.depth > 0 {
+            let north = i < width || tiles[i - width].level() > z + 0.07;
+            let west = i % width == 0 || tiles[i - 1].level() > z + 0.07;
+            for j in 0..6 {
+                let f = j as f32 * 0.028;
+                let ink = tint(color, -(31 - j * 5));
+                if north {
+                    patch(
+                        scene,
+                        [x + 0.014, y + 0.016 + f, z + 0.006],
+                        0.964,
+                        0.029,
+                        ink,
+                    )
+                }
+                if west {
+                    patch(
+                        scene,
+                        [x + 0.014 + f, y + 0.015, z + 0.006],
+                        0.029,
+                        0.961,
+                        ink,
+                    )
+                }
+            }
         }
         if tile.depth > 0 {
             for j in 0..8 {
@@ -306,7 +385,7 @@ pub(super) fn terrain(
             continue;
         }
         match tile.face {
-            Face::Covered => meadow(scene, land, [x, y], turf, &mut rng, &mut motion),
+            Face::Covered => meadow(scene, land, [x, y, z], turf, &mut rng, &mut motion),
             Face::Flag => motion.push(Motion::Flag([x, y, z])),
             Face::WrongFlag | Face::Open(_) => {}
             Face::Mine => {
@@ -329,26 +408,26 @@ pub(super) fn terrain(
                 }
                 block(
                     scene,
-                    [x + 0.175, y + 0.51, 0.162],
+                    [x + 0.175, y + 0.51, z + 0.162],
                     [0.65, 0.093, 0.124],
                     [47, 27, 39],
                 );
                 block(
                     scene,
-                    [x + 0.455, y + 0.205, 0.162],
+                    [x + 0.455, y + 0.205, z + 0.162],
                     [0.09, 0.69, 0.124],
                     [47, 27, 39],
                 );
                 square(
                     scene,
-                    [x + 0.5, y + 0.58, 0.40],
+                    [x + 0.5, y + 0.58, z + 0.40],
                     0.158,
                     0.105,
                     [243, 72, 63],
                 );
                 square(
                     scene,
-                    [x + 0.431, y + 0.482, 0.4],
+                    [x + 0.431, y + 0.482, z + 0.4],
                     0.055,
                     0.037,
                     [244, 238, 199],
@@ -370,9 +449,9 @@ const PIPS: [&[i32]; 8] = [
     &[0, 1, 2, 3, 5, 6, 7, 8],
 ];
 const INKS: [Rgb; 8] = [
-    [33, 78, 154],
-    [18, 103, 68],
-    [169, 41, 36],
+    [36, 87, 125],
+    [40, 97, 67],
+    [152, 62, 44],
     [94, 48, 141],
     [125, 47, 44],
     [8, 90, 98],
@@ -393,7 +472,7 @@ fn clue(canvas: &mut Canvas, point: [i32; 2], unit: f32, n: u8, dots: bool) {
             canvas.fill_rect(x, y, w as u32, w as u32, color);
         }
     } else {
-        let size = (unit * 0.073).round().max(1.) as i32;
+        let size = (unit * 0.065).round().max(1.) as i32;
         let stroke = (size / 3).max(1) as u32;
         let x0 = cx - size * 5 / 2;
         let y0 = cy - size * 7 / 2;
@@ -408,16 +487,19 @@ fn clue(canvas: &mut Canvas, point: [i32; 2], unit: f32, n: u8, dots: bool) {
     }
 }
 
-pub(super) fn labels(canvas: &mut Canvas, p: Projection, tiles: &[Tile], width: usize, dots: bool) {
+pub(super) fn labels(canvas: &mut Canvas, p: Projection, tiles: &[Tile], dots: bool) {
     for (i, &tile) in tiles.iter().enumerate() {
         if tile.depth > 0 {
             continue;
         }
-        let (x, y) = ((i % width) as f32, (i / width) as f32);
-        let [sx, sy, _] = p.camera().project([x + 0.5, y + 0.44, tile.level()]);
-        let (cx, cy) = (sx.round() as i32, sy.round() as i32);
+        let [left, top, right, bottom] = p.surface(tiles, i);
+        let (cx, cy) = (
+            ((left + right) * 0.5).round() as i32,
+            ((top + bottom) * 0.5).round() as i32,
+        );
+        let size = p.unit.min((bottom - top) * 1.29);
         match tile.face {
-            Face::Open(n @ 1..=8) => clue(canvas, [cx, cy], p.unit, n, dots),
+            Face::Open(n @ 1..=8) => clue(canvas, [cx, cy], size, n, dots),
             Face::WrongFlag => {
                 let length = (p.unit * 0.22).round() as i32;
                 for dx in -1..=1 {
@@ -435,16 +517,15 @@ pub(super) fn labels(canvas: &mut Canvas, p: Projection, tiles: &[Tile], width: 
     }
 }
 
-pub(super) fn cursor(canvas: &mut Canvas, p: Projection, cell: usize, width: usize) {
-    let (x, y) = ((cell % width) as f32, (cell / width) as f32);
-    let camera = p.camera();
-    let [left, top, _] = camera.project([x + 0.048, y + 0.074, 0.]);
-    let [right, bottom, _] = camera.project([x + 0.952, y + 0.951, 0.]);
+pub(super) fn cursor(canvas: &mut Canvas, p: Projection, tiles: &[Tile], cell: usize) {
+    let [l, t, r, b] = p.surface(tiles, cell);
+    let (left, right) = (l + 0.049 * p.unit, r - 0.049 * p.unit);
+    let (top, bottom) = (t + (b - t) * 0.061, b - (b - t) * 0.061);
     let x1 = left.round() as i32;
     let y1 = top.round() as i32;
     let x2 = right.round() as i32;
     let y2 = bottom.round() as i32;
-    let len = (p.unit * 0.226).round().max(4.) as i32;
+    let len = (p.unit * 0.226).min((b - t) * 0.39).round().max(3.) as i32;
     let weight = (p.unit * 0.044).round().max(1.) as i32;
     for x in [x1, x2] {
         for y in [y1, y2] {

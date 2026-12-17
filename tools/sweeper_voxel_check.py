@@ -1,4 +1,6 @@
 """Play the voxel build through a PTY using synthetic, seeded boards."""
+import time
+
 from PIL import ImageChops
 
 from sweeper_graphics_check import GraphicsStream
@@ -22,7 +24,9 @@ def island(ui):
                       "Voxel Island" in text and len(g.placements) == 1 and not g.tail)
     assert len(g.images) == 1
     area, image = g.tiles()[0]
-    assert image.width <= 640 and image.height <= 584
+    # The PTY reports no pixel size, so check the fallback raster per terminal cell.
+    assert image.size == (area[2] * 20, area[3] * 40)
+    assert image.width <= 2560 and image.height <= 1600
     assert g.upload["o"] == "z"
     return area, image
 
@@ -32,9 +36,9 @@ def save(ui, output, name):
         capture(ui.screen, output / f"{name}.png", images=ui.stream.tiles())
 
 
-def click_hint(ui, label):
+def click_hint(ui, label, *, beside=""):
     ui.wait_for(label)
-    y, row = next((y, row) for y, row in enumerate(ui.screen.display) if label in row)
+    y, row = next((y, row) for y, row in enumerate(ui.screen.display) if label in row and beside in row)
     mouse(ui, 0, row.index(label) + len(label) // 2, y)
 
 
@@ -61,19 +65,24 @@ def check_dialog(ui, area, title):
 
 def cells(ui, area):
     x, y, width, height = area
-    rows = []
-    for j in range(y, y + height):
-        row = [(i, j) for i in range(x, x + width) if ui.screen.display[j][i] == "■"]
-        if row:
-            rows.append(row)
-    assert len(rows) == 9 and all(len(row) == 9 for row in rows)
-    return rows
+    screen = ui.screen.display
+    columns = []
+    for i in range(x, x + width):
+        column = [(i, j) for j in range(y, y + height) if screen[j][i] == "■"]
+        if column:
+            columns.append(column)
+    assert len(columns) == 9 and all(len(column) == 9 for column in columns)
+    return list(zip(*columns))
 
 
 def finish(ui):
     ui.send("q")
-    ui.process.wait(timeout=3)
+    # The last frame can still be in flight when the terminal receives q.
+    end = time.monotonic() + 3
+    while ui.process.poll() is None and time.monotonic() < end:
+        ui.read()
     ui.read()
+    assert ui.process.poll() == 0, "game did not quit cleanly"
     assert not ui.stream.placements and not ui.stream.images
 
 
@@ -81,7 +90,9 @@ def controls(binary, output):
     ui = start(binary)
     try:
         area, initial = island(ui)
+        assert area[2:] == (39, 19)
         board = cells(ui, area)
+        assert board[0][-1][0] - board[0][0][0] == 8 * 3
         g = ui.stream
         ui.wait_for_frame("wind and flowing water", lambda _: len(g.images) == 1
                           and next(iter(g.images.values())).tobytes() != initial.tobytes())
@@ -144,15 +155,30 @@ def controls(binary, output):
         island(ui)
         count = g.frames
         ui.wait_for_frame("motion after closing New Game", lambda _: g.frames >= count + 2)
+        finish(ui)
+    finally:
+        ui.close()
+    print("PASS voxel: motion, flat cursor, pointer mapping, clues, three views and modal")
+
+
+def new_game(binary, output):
+    ui = start(binary)
+    try:
+        _, initial = island(ui)
+        g = ui.stream
+        ui.send("fl ")
+        ui.wait_for("48 / 71 safe cells")
+        ui.wait_for("1 / 10 flags")
         ui.send("n\r")
         ui.wait_for("Ready")
-        assert island(ui)[1].tobytes() != resting.tobytes()
+        assert island(ui)[1].tobytes() != initial.tobytes()
         count = g.frames
         ui.wait_for_frame("new island is animated", lambda _: g.frames >= count + 2)
         assert "1 / 10 flags" not in ui.text() and "row 1 · col 1" in ui.text()
         save(ui, output, "new-island")
         ui.resize(166, 58)
-        area, _ = island(ui)
+        area, larger = island(ui)
+        assert larger.size == initial.size
         ui.send("n")
         check_dialog(ui, area, "new game")
         ui.resize(94, 32)
@@ -167,11 +193,11 @@ def controls(binary, output):
         finish(ui)
     finally:
         ui.close()
-    print("PASS voxel: motion, flat cursor, pointer mapping, clues, three views, modal and new seed")
+    print("PASS voxel: new seed, resized picker, difficulty selection and motion")
 
 
 def chain(binary, output):
-    ui = start(binary, 108, 34)
+    ui = start(binary, 80, 24)
     try:
         area, _ = island(ui)
         board = cells(ui, area)
@@ -191,9 +217,26 @@ def chain(binary, output):
         count = ui.stream.frames
         ui.read(1.95)
         assert ui.stream.frames >= count + 3
-        _, crater = island(ui)
+        island(ui)
         save(ui, output, "crater")
-        click_hint(ui, "r replay")
+        assert "1 / 10 flags" in ui.text() and "48 / 71 safe cells" in ui.text()
+        finish(ui)
+    finally:
+        ui.close()
+    print("PASS voxel: terminal focus, mine click, chain and persistent loss")
+
+
+def replay(binary, output):
+    ui = start(binary)
+    try:
+        ui.send("mfl ")
+        ui.wait_for("motion paused")
+        ui.wait_for("48 / 71 safe cells")
+        ui.send("jjjjjjl ")
+        ui.wait_for("Mine hit")
+        _, crater = island(ui)
+        click_hint(ui, "r replay", beside="row 7 · col 3")
+        ui.wait_for("m pause motion")
         _, replay = island(ui)
         assert replay.tobytes() != crater.tobytes()
         save(ui, output, "replay")
@@ -204,7 +247,7 @@ def chain(binary, output):
         finish(ui)
     finally:
         ui.close()
-    print("PASS voxel: terminal focus, mine click, chain, persistent loss and replay")
+    print("PASS voxel: paused loss, replay and return to text")
 
 
 def compact(binary, output):
@@ -241,5 +284,5 @@ def compact(binary, output):
 
 if __name__ == "__main__":
     args = arguments("myrsweeper")
-    for check in (controls, chain, compact):
+    for check in (controls, new_game, chain, replay, compact):
         check(args.binaries["myrsweeper"], args.capture)

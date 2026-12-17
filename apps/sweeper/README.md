@@ -91,7 +91,8 @@ cargo run --locked -p myrsweeper --features voxel -- --voxel --seed 42 --no-conf
 Press `v` on the board to cycle through pixel tiles, Voxel Island and text.
 The `kitty` build cycles between tiles and text. Switching views preserves
 your cursor, flags, opened cells and clock. Press `n`, then Enter to play
-on a new island with the same view. Each game seed determines the landscape.
+on a new island with the same view. Each seed shapes the hills, creek,
+trees and wildflowers.
 
 | Voxel Island control | Action |
 | --- | --- |
@@ -99,11 +100,11 @@ on a new island with the same view. Each game seed determines the landscape.
 | `m` | Pause or resume motion while the game clock keeps running |
 | `r` after a loss | Replay the blast without changing the result |
 
-Four mint corners mark the current cell. Use `hjkl` or the arrow keys to move,
-or click a tile. A blast cuts a stepped crater into the mine's cell and its
-eight neighbors. Mines within that footprint trigger the next wave. If you hit
-a mine while motion is paused, you see the final craters immediately.
-Replaying resumes motion.
+Four mint corners follow the selected tile without lifting it. Use `hjkl`
+or the arrow keys to move, or click a tile. A blast cuts a stepped crater
+into the mine's cell and its eight neighbors. Mines within that footprint
+trigger the next wave. If you hit a mine while motion is paused, you see the
+final craters immediately. Replaying resumes motion.
 
 You can also click the motion, clue and replay controls along the bottom
 of the board. A paused island shows a highlighted resume control at the
@@ -174,9 +175,16 @@ artwork. Myr calls the closure only on graphics frames. On a cache miss,
 `Image::from_fn` builds the tile in pixel order. The game uses the active
 palette's `rgb_or` colors and drops cached tiles when the palette changes.
 
-The voxel view caches the terrain and uses a separate random stream for the
-landscape. It draws moving objects into the scene, then adds the cursor as
-a flat overlay. The same projection maps mouse clicks back to board cells.
+The voxel view uses a separate random stream for the landscape. It aims for
+the same three columns per tile as the other views, plus room for the shore
+and skyline. On small screens the island follows the cursor. The renderer
+uses the terminal's cell pixel dimensions when available and a 20 × 40
+fallback otherwise. It limits the viewport before allocating the image,
+so enlarging a window won't stretch a fixed bitmap across the pane.
+
+The island caches static terrain and draws moving objects into the scene
+before adding the cursor. Clues, corner marks and mouse targets all follow
+the visible tile surfaces, including changes after a reveal or blast.
 
 The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
 borrows it for rendering and emits domain messages for reveals, flags and clearing.
