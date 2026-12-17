@@ -48,6 +48,7 @@ pub struct Island {
     pub options: Options,
     pub deadline: Option<Instant>,
     pub backgrounded: bool,
+    controls: Vec<(Rect, &'static str)>,
     last: Option<Instant>,
     elapsed: Duration,
     projection: Option<Projection>,
@@ -74,10 +75,27 @@ impl Island {
     pub fn resize(&mut self) {
         self.aspect = None;
         self.projection = None;
+        self.controls.clear();
     }
 
     pub fn cell_at(&self, pos: Position) -> Option<usize> {
         self.projection?.cell_at(pos)
+    }
+
+    pub fn control_at(&self, pos: Position) -> Option<&'static str> {
+        self.controls
+            .iter()
+            .find_map(|&(rect, command)| rect.contains(pos).then_some(command))
+    }
+
+    pub fn control(&mut self, command: &str, phase: Phase) -> bool {
+        match command {
+            "motion" => self.options.paused = !self.options.paused,
+            "clues" => self.options.dots = !self.options.dots,
+            "replay" if phase == Phase::Lost => self.replay(),
+            _ => return false,
+        }
+        true
     }
 
     pub fn idle(&mut self) {
@@ -174,6 +192,7 @@ impl Island {
     }
 
     pub fn render(&mut self, frame: &mut Frame, view: View, game: &Game, cursor: usize) -> Rect {
+        self.controls.clear();
         let area = view.area;
         let theme = view.theme;
         let body = Rect::new(
@@ -192,16 +211,28 @@ impl Island {
         self.advance(game, Instant::now(), view.focused);
         let land = self.land.get_or_insert_with(|| Landscape::new(game));
         let mut title = theme.line("Voxel Island", Role::Accent);
-        for label in [
-            land.name(),
-            game.phase().label(),
-            if self.options.paused {
-                "motion paused"
+        if self.options.paused {
+            let hint = "motion paused · m resume";
+            let label = if title.width() + 3 + hint.chars().count() <= usize::from(area.width) {
+                hint
             } else {
-                ""
-            },
-        ] {
-            if !label.is_empty() && title.width() + 3 + label.len() <= usize::from(area.width) {
+                "motion paused"
+            };
+            if title.width() + 3 + label.len() <= usize::from(area.width) {
+                title.spans.push(theme.span(" · ", Role::Muted));
+            } else {
+                title.spans.clear();
+            }
+            let x = area.x + title.width() as u16;
+            let width = label.chars().count() as u16;
+            self.controls.push((
+                Rect::new(x, area.y, width.min(area.right() - x), 1),
+                "motion",
+            ));
+            title.spans.push(theme.span(label, Role::Warning));
+        }
+        for label in [land.name(), game.phase().label()] {
+            if title.width() + 3 + label.len() <= usize::from(area.width) {
                 title
                     .spans
                     .push(theme.span(format!(" · {label}"), Role::Muted));
@@ -232,25 +263,37 @@ impl Island {
         );
         if view.focused {
             let replay = if game.phase() == Phase::Lost {
-                Some(("r", "replay"))
+                Some(("r", "replay", Some("replay")))
             } else {
                 None
             };
-            for hint in replay.into_iter().chain([
-                ("hjkl", "move"),
+            for (key, label, action) in replay.into_iter().chain([
                 (
                     "m",
                     if self.options.paused {
-                        "animate"
+                        "resume"
                     } else {
                         "pause motion"
                     },
+                    Some("motion"),
                 ),
-                ("d", if self.options.dots { "digits" } else { "dots" }),
+                (
+                    "d",
+                    if self.options.dots { "digits" } else { "dots" },
+                    Some("clues"),
+                ),
+                ("hjkl", "move", None),
             ]) {
-                let hint = theme.hint_line(&[hint]);
+                let hint = theme.hint_line(&[(key, label)]);
                 if position.width() + 3 + hint.width() <= usize::from(area.width) {
                     position.spans.push(theme.span(" · ", Role::Muted));
+                    if let Some(command) = action {
+                        let x = area.x + position.width() as u16;
+                        self.controls.push((
+                            Rect::new(x, area.bottom() - 1, hint.width() as u16, 1),
+                            command,
+                        ));
+                    }
                     position.spans.extend(hint.spans);
                 }
             }

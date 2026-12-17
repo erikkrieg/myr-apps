@@ -16,7 +16,7 @@ use myr::{
     },
     keys::Action,
     layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
-    pane::{Pane, PaneHost, PaneRender},
+    pane::{Footer, Pane, PaneHost, PaneRender},
     ratatui::{
         Frame,
         layout::{Constraint, Layout, Size},
@@ -24,7 +24,7 @@ use myr::{
         widgets::Paragraph,
     },
     scroll::ScrollState,
-    table::TableWidget,
+    table::{SelectionEvent, SelectionTable},
     terminal::{self, Application},
     theme::{Role, Theme},
     widget::{Event as WidgetEvent, WidgetRef},
@@ -43,7 +43,7 @@ pub enum Message {
     Reveal(usize),
     Flag(usize),
     Chord(usize),
-    NewGame(Difficulty),
+    Difficulty(SelectionEvent<Difficulty>),
     Utility(UtilityMessage),
 }
 struct ViewState {
@@ -57,7 +57,7 @@ struct Widgets {
     #[cfg(feature = "kitty")]
     art: graphics::BoardArt,
     status: ScrollState,
-    choices: TableWidget<Difficulty>,
+    choices: SelectionTable<Difficulty>,
     utilities: UtilityPanes,
 }
 impl Widgets {
@@ -71,7 +71,7 @@ impl Widgets {
             return WidgetRef::new(widget, Message::Utility);
         }
         match id {
-            NEW_GAME => WidgetRef::new(&mut self.choices, Message::NewGame),
+            NEW_GAME => WidgetRef::new(&mut self.choices, Message::Difficulty),
             STATUS => WidgetRef::new(
                 Status {
                     game,
@@ -335,7 +335,8 @@ impl App {
             Message::Reveal(index) => self.game.reveal(index, now),
             Message::Flag(index) => self.game.toggle_flag(index),
             Message::Chord(index) => self.game.chord(index, now),
-            Message::NewGame(difficulty) => {
+            Message::Difficulty(SelectionEvent::Changed(_)) => {}
+            Message::Difficulty(SelectionEvent::Activated(difficulty)) => {
                 self.game = Game::new(difficulty, self.random.u64(..));
                 #[cfg(feature = "voxel")]
                 let options = self.widgets.board.island.options;
@@ -419,6 +420,9 @@ impl App {
         if !settings.border.value {
             pane = pane.borderless();
         }
+        if id == NEW_GAME && area.height >= 8 && area.width >= 24 {
+            pane = pane.footer(Footer::new(theme.line("Click a row to start", Role::Muted)));
+        }
         let view = self.view_state();
         pane.with_widget(self.widgets.select(id, &self.game, view))
             .draw(frame, area, theme);
@@ -478,9 +482,14 @@ impl Application for App {
             }
         }
         frame.render_widget(Paragraph::new(heading), rows[0]);
-        let panes = self
-            .host
-            .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
+        let anchor = (self.host.floating() == Some(NEW_GAME)).then_some(BOARD);
+        let panes = self.host.prepare_anchored(
+            &self.screen,
+            self.terminal_size,
+            rows[1],
+            &mut self.focus,
+            anchor,
+        );
         let active = self.update_utilities();
         #[cfg(feature = "voxel")]
         {

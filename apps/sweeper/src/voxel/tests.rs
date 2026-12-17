@@ -28,6 +28,36 @@ fn same_seed_reproduces_the_landscape_new_games_vary_and_wind_preserves_the_boar
 }
 
 #[test]
+fn the_flag_flutters_in_projection_and_its_pole_stays_planted() {
+    let game = Game::new(Difficulty::Beginner, 42);
+    let p = Projection::fit(&game, Rect::new(0, 0, 100, 50), 2., 0, None).unwrap();
+    let [w, h] = p.size;
+    let silhouettes = [0., 0.25, 0.5, 0.75].map(|time| {
+        let mut scene = Scene::new(Canvas::new(w, h, [0; 3]).unwrap(), p.camera()).unwrap();
+        foliage::flag(&mut scene, [0.; 3], time);
+        let mut canvas = scene.into_canvas();
+        canvas
+            .pixels_mut()
+            .iter()
+            .map(|&c| c != [0; 3])
+            .collect::<Vec<_>>()
+    });
+    let [x, y, _] = p.camera().project([0.36, 0.75, 0.]);
+    let mut moved = 0;
+    for (i, &pixel) in silhouettes[0].iter().enumerate() {
+        if silhouettes[1..].iter().any(|frame| frame[i] != pixel) {
+            assert!((i % w as usize) as f32 >= x);
+            assert!(((i / w as usize) as f32) < y - 0.16 * p.unit);
+            moved += 1;
+        }
+    }
+    assert!(
+        moved as f32 > 0.02 * p.unit.powi(2),
+        "only {moved} pixels moved"
+    );
+}
+
+#[test]
 fn cursor_only_paints_four_corners_and_moving_it_does_not_rebuild_terrain() {
     let mut game = Game::new(Difficulty::Beginner, 55);
     game.reveal(40, Duration::ZERO);

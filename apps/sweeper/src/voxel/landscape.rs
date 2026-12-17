@@ -331,7 +331,7 @@ impl Landscape {
             );
             for k in 0..(r.width * 8.) as i32 {
                 let edge = k == 0 || k + 1 == (r.width * 8.) as i32;
-                let color = if edge { [37, 132, 155] } else { [78, 193, 195] };
+                let color = if edge { [31, 119, 152] } else { [64, 188, 192] };
                 block(
                     scene,
                     [x + k as f32 * 0.125, y, z - r.drop - 0.005],
@@ -348,43 +348,70 @@ impl Landscape {
         }
         let mut rng = Rng::with_seed(self.seed ^ 3743);
         let span = self.water.len() as f32;
-        for n in 0..self.water.len() * 2 {
-            let f = ((n as f32 + rng.f32()) * 0.5 + t * (3.4 + 1.6 * rng.f32())) % span;
+        for n in 0..self.water.len() * 3 / 2 {
+            let f = ((n as f32 + rng.f32()) * (2. / 3.) + t * (3.65 + 1.6 * rng.f32())) % span;
             let r = &self.water[f as usize];
             let [x, y, z] = r.point;
-            let x = x + 0.041 + rng.f32() * (r.width - 0.145);
+            let lane = 0.16 + rng.f32() * 0.68 + 0.055 * (1.21 * f + n as f32).sin();
+            let next = &self.water[((f + 0.5) as usize).min(self.water.len() - 1)];
+            let prev = &self.water[(f.max(0.5) - 0.5) as usize];
+            let drift = |reach: &Reach| reach.point[0] + lane * reach.width;
+            let glint = 0.063 + rng.f32() * 0.116;
+            let center = drift(prev) + (drift(next) - drift(prev)) * (f + 0.5).fract();
+            let left = (center - glint * 0.5).clamp(x, x + r.width - glint);
+            let y = y + 0.207 * f.fract();
             let color = match n % 5 {
-                0 => [31, 138, 167],
-                1 => [198, 255, 238],
-                _ => [130, 231, 226],
+                0 => [22, 108, 147],
+                1 | 2 => [195, 255, 239],
+                _ => [119, 229, 224],
             };
-            patch(
-                scene,
-                [x, y + 0.188 * f.fract(), z + 0.014],
-                0.037 + rng.f32() * 0.085,
-                0.058,
-                color,
-            );
+            patch(scene, [left, y, z + 0.014], glint, 0.042, color);
+            if n % 3 == 1 {
+                patch(
+                    scene,
+                    [left + glint * 0.54, y + 0.04, z + 0.015],
+                    glint * 0.36,
+                    0.035,
+                    color,
+                );
+            }
         }
         for r in self.water.iter().filter(|r| r.drop > 0.) {
             let [x, y, z] = r.point;
-            let speed = if r.drop > 0.3 { 1.3 } else { 3.7 };
+            let waterfall = r.drop > 0.3;
+            let speed = if waterfall { 1.78 } else { 3.7 };
+            patch(
+                scene,
+                [x, y + STEP - 0.037, z + 0.015],
+                r.width,
+                0.041,
+                [177, 251, 241],
+            );
             for i in 0..11 {
                 let f = (rng.f32() + t * speed).fract();
                 let dx = (i as f32 + 0.5) * r.width / 11.;
-                let dz = r.drop * f * f;
+                let dz = r.drop * f * (0.28 + 0.72 * f);
+                let streak = if waterfall && i % 3 == 0 {
+                    [26, 107, 153]
+                } else {
+                    [154, 248, 246]
+                };
                 block(
                     scene,
                     [x + dx - 0.021, y + STEP + 0.009, z - dz],
-                    [0.042, 0.035, 0.026 + r.drop * 0.116],
-                    [143, 243, 244],
+                    [0.042, 0.035, (r.drop * (0.08 + f * 0.21)).min(dz) + 0.012],
+                    streak,
                 );
-                let foam = (f * std::f32::consts::PI).sin() * 0.084;
+                let foam = 4. * f * (1. - f) * if waterfall { 0.21 } else { 0.072 };
                 square(
                     scene,
-                    [x + dx, y + STEP + 0.046, z - r.drop + foam],
-                    0.08 + foam * 0.6,
-                    foam,
+                    [
+                        x + dx + (dx - r.width * 0.5) * f * 0.35,
+                        y + STEP + 0.06 * f,
+                        z - r.drop + foam,
+                    ],
+                    0.09 - 0.04 * f,
+                    0.043,
                     [203, 255, 243],
                 );
             }

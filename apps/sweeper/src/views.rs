@@ -14,7 +14,7 @@ use myr::{
         widgets::{Paragraph, Wrap},
     },
     scroll::ScrollState,
-    table::{Column, Table, TableOptions, TableSession, TableWidget},
+    table::{Column, SelectionTable, Table, TableOptions, TableSession, TableWidget},
     text::TextView,
     theme::Role,
     widget::{Event, Outcome, View},
@@ -208,22 +208,11 @@ impl Widget for Board<'_> {
                     if action == "cycleView" {
                         return Outcome::Message(Message::CycleView);
                     }
-                    if self.graphics == myr::graphics::Mode::Graphics && island.options.enabled {
-                        match action {
-                            "motion" => {
-                                island.options.paused = !island.options.paused;
-                                return Outcome::Handled;
-                            }
-                            "clues" => {
-                                island.options.dots = !island.options.dots;
-                                return Outcome::Handled;
-                            }
-                            "replay" if self.game.phase() == Phase::Lost => {
-                                island.replay();
-                                return Outcome::Handled;
-                            }
-                            _ => {}
-                        }
+                    if self.graphics == myr::graphics::Mode::Graphics
+                        && island.options.enabled
+                        && island.control(action, self.game.phase())
+                    {
+                        return Outcome::Handled;
                     }
                 }
                 let (x, y) = (self.state.cursor % width, self.state.cursor / width);
@@ -252,6 +241,14 @@ impl Widget for Board<'_> {
                     return Outcome::Ignored;
                 };
                 let pos = Position::new(mouse.column, mouse.row);
+                #[cfg(feature = "voxel")]
+                if button == MouseButton::Left
+                    && self.state.island_visible
+                    && let Some(action) = self.state.island.control_at(pos)
+                    && self.state.island.control(action, self.game.phase())
+                {
+                    return Outcome::Handled;
+                }
                 let Some(index) = self.state.cell_at(pos, width) else {
                     return Outcome::Ignored;
                 };
@@ -486,7 +483,7 @@ impl Widget for Status<'_> {
     }
 }
 
-pub fn difficulties() -> TableWidget<Difficulty> {
+pub fn difficulties() -> SelectionTable<Difficulty> {
     let table = Table::new(
         vec![
             Column::content("Difficulty", |d: &Difficulty| d.label().into()).unsortable(),
@@ -519,5 +516,5 @@ pub fn difficulties() -> TableWidget<Difficulty> {
         activate: true,
         ..Default::default()
     });
-    widget
+    widget.with_selection_events().with_click_activation(true)
 }

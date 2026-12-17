@@ -34,7 +34,7 @@ impl Growth {
                 for (level, (diameter, color)) in layers.into_iter().enumerate() {
                     let h = level as f32;
                     let center = [
-                        x + air * w * (0.018 + 0.022 * h),
+                        x + air * w * (0.021 + 0.028 * h),
                         y,
                         z + w * (0.706 + 0.263 * h),
                     ];
@@ -52,7 +52,7 @@ impl Growth {
                     (-0.043, -0.04, 1.04, 0.86, 16),
                     (-0.21, -0.12, 1.36, 0.42, 32),
                 ] {
-                    let p = [x + w * (ox + air * oz * 0.068), y + oy * w, z + oz * w];
+                    let p = [x + w * (ox + air * oz * 0.087), y + oy * w, z + oz * w];
                     crown(
                         scene,
                         p,
@@ -89,8 +89,8 @@ fn grass(scene: &mut Scene, [x, y, z]: [f32; 3], length: f32, color: Rgb, air: f
         let w = length * 0.107;
         let x = x + lean * length * 0.207;
         let y = y + (i % 2) as f32 * w;
-        let middle = x + length * (air * 0.084 + lean * 0.071);
-        let tip = x + length * (air * 0.32 + lean * 0.188);
+        let middle = x + length * (air * 0.105 + lean * 0.071);
+        let tip = x + length * (air * 0.39 + lean * 0.188);
         let bright = tint(color, [8, 36, 15, 30, 3][i]);
         scene.quad(
             [
@@ -146,19 +146,32 @@ pub(super) fn flag(scene: &mut Scene, [x, y, z]: [f32; 3], time: f32) {
         [255, 235, 172],
     );
     square(scene, [x, y, z + 1.21], 0.108, 0.111, [255, 208, 74]);
-    let pulse = time * 6.1 + x * 1.88 - y * 1.04;
-    for i in 0..10 {
-        let u = i as f32 * 0.1;
-        let wave = (pulse - u * 5.9).sin();
-        let height = 0.53 - u * 0.28;
-        let top = z + 1.185 + wave * u * 0.095 - 0.07 * u;
-        let point = [x + 0.036 + u * 0.49, y + wave * u * 0.06, top - height];
-        let red = tint([235, 44, 59], (14. * wave) as i32);
-        block(scene, point, [0.052, 0.08, height], red);
+    let air = wind(x, y, time);
+    let pulse = time * 6.1 + x * 1.88 - y * 1.04 + air * 0.56;
+    let extent = 0.47 + 0.024 * air;
+    for i in 0..12 {
+        let u = i as f32 / 12.;
+        let phase = pulse - u * 5.9;
+        let wave = phase.sin();
+        let top = z + 1.185 + wave * u * (0.119 + 0.04 * air) - 0.07 * u;
+        let height = 0.51 - u * 0.11;
+        let left = x + 0.036 + u * extent;
+        let front = y - phase.cos() * u * 0.044;
+        let red = tint([235, 44, 59], (21. * phase.cos()) as i32);
+        let width = extent / 12. + 0.004;
+        let notch = ((u - 0.68) * 0.63).max(0.);
+        for bottom in [top - height, top - height * 0.5 + notch] {
+            block(
+                scene,
+                [left, front, bottom],
+                [width, 0.064, height * 0.5 - notch],
+                red,
+            );
+        }
         block(
             scene,
-            [point[0], point[1], top],
-            [0.052, 0.08, 0.049],
+            [left, front, top],
+            [width, 0.064, 0.043],
             tint(red, 26),
         );
     }

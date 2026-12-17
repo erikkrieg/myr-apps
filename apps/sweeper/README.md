@@ -57,7 +57,7 @@ new seeds. Games are kept in memory for the current session.
 | `Enter`, `Space`, left-click | Reveal a cell; on a revealed number, clear neighbors if its flags match |
 | `f` / right-click | Flag or unflag a covered cell |
 | `c` / middle-click | Clear neighbors of a revealed number when adjacent flags match |
-| `n` / `:newGame` | Open the difficulty selector; `j/k` chooses, `Enter` starts, `Esc` cancels |
+| `n` / `:newGame` | Choose a difficulty with `j/k` and `Enter`, or click a row to start. `Esc` cancels. |
 | `b` | Focus board |
 | Shift+H/J/K/L | Move focus between interactive panes when several are visible |
 | `Tab` / `Shift-Tab` | Cycle visible interactive panes |
@@ -104,6 +104,10 @@ or click a tile. A blast cuts a stepped crater into the mine's cell and its
 eight neighbors. Mines within that footprint trigger the next wave. If you hit
 a mine while motion is paused, you see the final craters immediately.
 Replaying resumes motion.
+
+You can also click the motion, clue and replay controls along the bottom
+of the board. A paused island shows a highlighted resume control at the
+top. While a dialog is open, the island stays visible and still behind it.
 
 [Minesweeper's app settings](src/app.myr) prefer Kitty when the terminal
 supports it and fall back to text elsewhere. To start in text even on a

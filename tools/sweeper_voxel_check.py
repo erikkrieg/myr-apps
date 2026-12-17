@@ -32,6 +32,32 @@ def save(ui, output, name):
         capture(ui.screen, output / f"{name}.png", images=ui.stream.tiles())
 
 
+def click_hint(ui, label):
+    ui.wait_for(label)
+    y, row = next((y, row) for y, row in enumerate(ui.screen.display) if label in row)
+    mouse(ui, 0, row.index(label) + len(label) // 2, y)
+
+
+def check_dialog(ui, area, title):
+    def footprint(bounds):
+        x, y, w, h = bounds
+        return {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
+
+    ui.wait_for(title)
+    screen = ui.screen.display
+    y, line = next((j, s) for j, s in enumerate(screen) if title in s)
+    x = line.rindex("┌", 0, line.index(title))
+    w = line.index("┐", x) - x + 1
+    h = next(i for i, row in enumerate(screen[y:]) if row[x] == "└") + 1
+    assert abs(2*x + w - (2*area[0] + area[2])) <= 2, "dialog not centered over board"
+    assert "Click a row to start" in ui.text()
+    expected = footprint(area) - footprint((x, y, w, h))
+    assert expected
+    ui.wait_for_frame("island clipped around " + title, lambda _:
+                      not ui.stream.tail and set().union(*map(footprint, ui.stream.placements.values())) == expected)
+    assert sum(w*h for _, _, w, h in ui.stream.placements.values()) == len(expected)
+
+
 def cells(ui, area):
     x, y, width, height = area
     rows = []
@@ -80,7 +106,7 @@ def controls(binary, output):
         ui.wait_for("1 / 10 flags")
         _, playing = island(ui)
         save(ui, output, "digits")
-        ui.send("d")
+        click_hint(ui, "d dots")
         assert island(ui)[1].tobytes() != playing.tobytes()
         save(ui, output, "dots")
         ui.send("d")
@@ -99,14 +125,42 @@ def controls(binary, output):
         assert island(ui)[1].tobytes() == playing.tobytes()
         ui.send("n")
         ui.wait_for("Intermediate")
-        assert not g.images
+        check_dialog(ui, area, "new game")
+        save(ui, output, "new-game")
         ui.send("\x1b")
         assert island(ui)[1].tobytes() == playing.tobytes()
+        click_hint(ui, "motion paused")
+        ui.wait_for("m pause motion")
+        count = g.frames
+        ui.wait_for_frame("motion after clicking resume", lambda _: g.frames >= count + 2)
+        assert "1 / 10 flags" in ui.text() and "48 / 71 safe cells" in ui.text()
+        ui.send("n")
+        check_dialog(ui, area, "new game")
+        count = g.frames
+        ui.read(0.32)
+        assert g.frames == count
+        ui.send("\x1b")
+        island(ui)
+        count = g.frames
+        ui.wait_for_frame("motion after closing New Game", lambda _: g.frames >= count + 2)
         ui.send("n\r")
         ui.wait_for("Ready")
         assert island(ui)[1].tobytes() != resting.tobytes()
+        count = g.frames
+        ui.wait_for_frame("new island is animated", lambda _: g.frames >= count + 2)
         assert "1 / 10 flags" not in ui.text() and "row 1 · col 1" in ui.text()
         save(ui, output, "new-island")
+        ui.send("n")
+        ui.wait_for("Intermediate")
+        ui.resize(94, 32)
+        ui.wait_for_frame("resized picker", lambda text: "Click a row to start" in text and "Board controls" in text)
+        click_hint(ui, "Intermediate")
+        ui.wait_for("0 / 40 flags")
+        island(ui)
+        assert "0 / 216 safe cells" in ui.text() and "Ready" in ui.text()
+        count = g.frames
+        ui.wait_for_frame("motion after switching difficulty", lambda _: g.frames >= count + 2)
+        save(ui, output, "intermediate")
         finish(ui)
     finally:
         ui.close()
@@ -136,7 +190,7 @@ def chain(binary, output):
         assert ui.stream.frames >= count + 3
         _, crater = island(ui)
         save(ui, output, "crater")
-        ui.send("r")
+        click_hint(ui, "r replay")
         _, replay = island(ui)
         assert replay.tobytes() != crater.tobytes()
         save(ui, output, "replay")
