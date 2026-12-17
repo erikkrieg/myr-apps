@@ -41,7 +41,7 @@ fn the_flag_flutters_in_projection_and_its_pole_stays_planted() {
     let [w, h] = p.size;
     let silhouettes = [0., 0.25, 0.5, 0.75].map(|time| {
         let mut scene = Scene::new(Canvas::new(w, h, [0; 3]).unwrap(), p.camera()).unwrap();
-        foliage::flag(&mut scene, [0.; 3], time);
+        flags::standing(&mut scene, [0.; 3], time);
         let mut canvas = scene.into_canvas();
         canvas
             .pixels_mut()
@@ -237,4 +237,42 @@ fn forests_grow_in_stands_and_leave_open_meadows_on_variable_terraces() {
     }
     assert!(adjacent * 4 > trees * 3);
     assert!(steep >= 32);
+}
+
+#[test]
+fn a_wrong_flag_breaks_only_after_loss_and_survives_a_crater() {
+    let mut game = Game::new(Difficulty::Beginner, 42);
+    game.toggle_flag(0);
+    game.reveal(1, Duration::ZERO);
+    let mut island = Island::default();
+    assert_eq!(island.tiles(&game)[0].face, Face::Flag);
+    game.reveal(56, Duration::from_secs(1));
+    let mut tiles = island.tiles(&game);
+    assert_eq!(tiles[0].face, Face::WrongFlag);
+    let p = projection(&game, 0, Rect::new(0, 0, 54, 24));
+    for depth in [0, 1] {
+        tiles[0].depth = depth;
+        let mut scene = Scene::new(
+            Canvas::new(p.size[0], p.size[1], [0; 3]).unwrap(),
+            p.camera(),
+        )
+        .unwrap();
+        tiles::terrain(&mut scene, island.land.as_ref().unwrap(), &tiles, 9);
+        let canvas = scene.into_canvas();
+        let [l, top, r, bottom] = p.surface(&tiles, 0);
+        let mut red = 0;
+        let mut gold = 0;
+        for y in top as i32..bottom as i32 {
+            for x in l as i32..r as i32 {
+                let [r, g, b] = canvas.pixel(x, y).unwrap();
+                if r > 177 && g < 81 && b < 100 {
+                    red += 1;
+                }
+                if r > 241 && g > 152 && b < 111 {
+                    gold += 1;
+                }
+            }
+        }
+        assert!(red > 55 && gold > 12, "missing torn flag at depth {depth}");
+    }
 }

@@ -96,8 +96,10 @@ cargo run --locked -p myrsweeper --features voxel -- --voxel --seed 42 --no-conf
 Press `v` on the board to cycle through pixel tiles, Voxel Island and text.
 The `kitty` build cycles between tiles and text. Switching views preserves
 your cursor, flags, opened cells and clock. Press `n`, then Enter to play
-on a new island with the same view. Each seed shapes the hills, creek,
-trees and wildflowers.
+on a new island with the same view. Each seed shapes the ridges, shoreline
+and groves. Some islands are dry. Others have a stream that follows the bank,
+crosses the board, ends in a pond or spills over the edge. Stream tiles play
+like grass tiles. A small bridge keeps a clue readable over moving water.
 
 | Voxel Island control | Action |
 | --- | --- |
@@ -108,7 +110,8 @@ trees and wildflowers.
 Four mint corners follow the selected tile without lifting it. Use `hjkl`
 or the arrow keys to move, or click a tile. A blast cuts a stepped crater
 into the mine's cell and its eight neighbors. Mines within that footprint
-trigger the next wave. If you hit a mine while motion is paused, you see the
+trigger the next wave. After a loss, broken pennants show misplaced flags.
+If you hit a mine while motion is paused, you see the
 final craters immediately. Replaying resumes motion.
 
 You can also click the motion, clue and replay controls along the bottom

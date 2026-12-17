@@ -498,7 +498,7 @@ impl Widget for Status<'_> {
             Phase::Won => "Every safe cell is clear.",
             #[cfg(feature = "voxel")]
             Phase::Lost if self.island => {
-                "Connected mines leave stepped craters. An × marks an incorrect flag."
+                "Connected mines leave stepped craters. A broken flag marks a wrong guess."
             }
             Phase::Lost => "* mine · x incorrect flag.",
         };

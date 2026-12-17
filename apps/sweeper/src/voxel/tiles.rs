@@ -1,5 +1,6 @@
 use super::{
-    foliage::{Growth, Plant, flag},
+    flags,
+    foliage::{Growth, Plant},
     landscape::Landscape,
     paint::{block, cliff, patch, shadow, square, tint},
     projection::Projection,
@@ -42,7 +43,7 @@ impl Motion {
     pub fn draw(&self, scene: &mut Scene, t: f32) {
         match *self {
             Self::Plant(plant) => plant.draw(scene, t),
-            Self::Flag(pos) => flag(scene, pos, t),
+            Self::Flag(pos) => flags::standing(scene, pos, t),
             Self::Ember(pos, phase) => {
                 let flicker = (t * 4.7 + phase).sin();
                 square(
@@ -394,6 +395,9 @@ pub(super) fn terrain(
         {
             bridge(scene, [x, y, z], color);
         }
+        if tile.face == Face::WrongFlag {
+            flags::fallen(scene, [x, y, z]);
+        }
         if tile.depth > 0 {
             for j in 0..8 {
                 let u = rng.f32() * 0.76 + 0.11;
@@ -557,21 +561,8 @@ pub(super) fn labels(canvas: &mut Canvas, p: Projection, tiles: &[Tile], dots: b
             ((top + bottom) * 0.5).round() as i32,
         );
         let size = p.unit.min((bottom - top) * 1.29);
-        match tile.face {
-            Face::Open(n @ 1..=8) => clue(canvas, [cx, cy], size, n, dots),
-            Face::WrongFlag => {
-                let length = (p.unit * 0.22).round() as i32;
-                for dx in -1..=1 {
-                    for direction in [-1, 1] {
-                        canvas.line(
-                            [cx + dx - length, cy - direction * length],
-                            [cx + dx + length, cy + direction * length],
-                            [153, 30, 25],
-                        );
-                    }
-                }
-            }
-            _ => {}
+        if let Face::Open(n @ 1..=8) = tile.face {
+            clue(canvas, [cx, cy], size, n, dots);
         }
     }
 }

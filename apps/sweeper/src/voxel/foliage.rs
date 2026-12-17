@@ -1,4 +1,4 @@
-use super::paint::{block, patch, square, tint, wind};
+use super::paint::{square, tint, wind};
 use myr::graphics::{Rgb, Scene};
 
 #[derive(Clone, Copy)]
@@ -196,70 +196,5 @@ fn grass(scene: &mut Scene, [x, y, z]: [f32; 3], length: f32, golden: bool, air:
                 [255, 232, 162],
             );
         }
-    }
-}
-
-pub(super) fn flag(scene: &mut Scene, [x, y, z]: [f32; 3], time: f32) {
-    let [x, y] = [x + 0.36, y + 0.75];
-    patch(
-        scene,
-        [x - 0.15, y - 0.042, z + 0.002],
-        0.44,
-        0.16,
-        [57, 91, 51],
-    );
-    block(
-        scene,
-        [x - 0.15, y - 0.085, z + 0.005],
-        [0.32, 0.165, 0.095],
-        [56, 52, 62],
-    );
-    block(
-        scene,
-        [x - 0.087, y - 0.056, z + 0.09],
-        [0.19, 0.118, 0.09],
-        [234, 179, 86],
-    );
-    block(
-        scene,
-        [x - 0.036, y - 0.03, z + 0.17],
-        [0.078, 0.064, 1.05],
-        [66, 37, 47],
-    );
-    block(
-        scene,
-        [x - 0.016, y + 0.037, z + 0.17],
-        [0.025, 0.01, 1.04],
-        [255, 235, 172],
-    );
-    square(scene, [x, y, z + 1.21], 0.108, 0.111, [255, 208, 74]);
-    let air = wind(x, y, time);
-    let pulse = time * 6.1 + x * 1.88 - y * 1.04 + air * 0.56;
-    let extent = 0.47 + 0.024 * air;
-    for i in 0..12 {
-        let u = i as f32 / 12.;
-        let phase = pulse - u * 5.9;
-        let wave = phase.sin();
-        let top = z + 1.185 + wave * u * (0.119 + 0.04 * air) - 0.07 * u;
-        let height = 0.51 - u * 0.11;
-        let left = x + 0.036 + u * extent;
-        let front = y - phase.cos() * u * 0.044;
-        let red = tint([235, 44, 59], (21. * phase.cos()) as i32);
-        let width = extent / 12. + 0.004;
-        let notch = ((u - 0.68) * 0.63).max(0.);
-        for bottom in [top - height, top - height * 0.5 + notch] {
-            block(
-                scene,
-                [left, front, bottom],
-                [width, 0.064, height * 0.5 - notch],
-                red,
-            );
-        }
-        block(
-            scene,
-            [left, front, top],
-            [width, 0.064, 0.043],
-            tint(red, 26),
-        );
     }
 }

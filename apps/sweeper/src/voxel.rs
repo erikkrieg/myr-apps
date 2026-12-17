@@ -1,4 +1,5 @@
 mod blast;
+mod flags;
 mod foliage;
 mod landscape;
 mod paint;
