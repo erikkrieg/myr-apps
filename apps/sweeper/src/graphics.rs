@@ -1,38 +1,18 @@
 use crate::views::Face;
 use myr::{
-    kitty::{Image, Mode},
+    kitty::Image,
     ratatui::{Frame, layout::Rect},
     theme::{Palette, Theme, ThemeColor},
 };
 use std::collections::HashMap;
 
+#[derive(Default)]
 pub struct BoardArt {
-    pub mode: Mode,
     palette: Option<Palette>,
     tiles: HashMap<(Face, bool), Image>,
 }
 
 impl BoardArt {
-    pub fn detect() -> Self {
-        Self {
-            mode: Mode::detect(),
-            palette: None,
-            tiles: HashMap::new(),
-        }
-    }
-    pub fn available(&self) -> bool {
-        self.mode != Mode::Unavailable
-    }
-    pub fn toggle_hint(&self) -> &'static str {
-        if self.mode == Mode::Graphics {
-            "text"
-        } else {
-            "graphics"
-        }
-    }
-    pub fn toggle(&mut self) {
-        self.mode.toggle();
-    }
     pub fn draw(
         &mut self,
         frame: &mut Frame,
@@ -41,9 +21,6 @@ impl BoardArt {
         face: Face,
         selected: bool,
     ) {
-        if self.mode != Mode::Graphics || !theme.color {
-            return;
-        }
         let palette = theme.palette();
         if self.palette != Some(palette) {
             self.tiles.clear();

@@ -91,7 +91,8 @@ def signal_group(process, sig):
 
 
 class Session:
-    def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None, *, binary, private=False, ready="NORMAL"):
+    def __init__(self, width=140, height=42, args=("--demo", "--no-config"), env_overrides=None,
+                 *, binary, private=False, ready="NORMAL", stream_factory=pyte.Stream):
         self.binary = Path(binary).resolve()
         self.private = private
         self.deadline = time.monotonic() + SESSION_SECONDS
@@ -108,7 +109,7 @@ class Session:
             self.screen = Screen(width, height)
             # A copied screen must not deepcopy the session and its child process.
             self.screen.write_process_input = lambda value: self._write(value)
-            self.stream = pyte.Stream(self.screen)
+            self.stream = stream_factory(self.screen)
             self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
             self.resize(width, height)
             env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERMINFO", "TERMINFO_DIRS") if k in os.environ}

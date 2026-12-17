@@ -1,4 +1,4 @@
-app { startScreen: 'game', theme: 'catppuccin-mocha' }
+app { startScreen: 'game', theme: 'catppuccin-mocha', graphics: 'kitty' }
 pane board { title: 'board', floating: { width: 100, height: 30 } }
 pane status { title: 'status', focusable: false }
 pane newGame { title: 'new game', floating: { width: 62, height: 12 } }

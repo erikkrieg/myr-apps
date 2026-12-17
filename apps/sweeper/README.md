@@ -74,15 +74,26 @@ even without color.
 
 ## Optional graphics
 
-Build the board with the `kitty` feature to try pixel tiles in Rex or Kitty.
+The default build uses text. Build with the `kitty` feature for pixel tiles
+in Rex or Kitty.
 
 ```sh
-cargo run --locked -p myrsweeper --features kitty -- --seed 42 --no-config
+cargo run --locked -p myrsweeper --features kitty -- --seed 42
 ```
 
-The board starts in text. With the board focused, press `v` or run `:graphics`
-to switch views. The footer shows the view you can switch to. The cursor, flags,
-opened cells and clock stay in place. A new game keeps the current view.
+[Minesweeper's app settings](src/app.myr) prefer Kitty when the terminal
+supports it and fall back to text elsewhere. To start in text even on a
+compatible terminal, add this setting to your [configuration](#configure).
+
+```myr
+app { graphics: 'text' }
+```
+
+Use `:graphics` to switch views for this session, or pick one with
+`:graphics text` or `:graphics kitty`. These commands work from any ordinary
+pane and leave your settings file alone. Only the board binds `v` as a shortcut.
+Its footer shows the alternate view. The cursor, flags, opened cells and clock
+stay in place. A new game keeps the current view.
 
 Myr recognizes Rex and Kitty from the terminal environment. For another terminal
 with compatible graphics, set `MYR_KITTY=1` for the command above. Set
@@ -93,7 +104,7 @@ screen or tmux sessions, the board stays in text.
 
 Myr reads optional overrides from `~/.config/myrsweeper/ui.myr` (or
 `$XDG_CONFIG_HOME/myrsweeper/ui.myr`). `--config PATH` chooses another file;
-`--no-config` keeps theme choices session-only.
+`--no-config` skips user overrides and keeps theme choices session-only.
 
 ```myr
 app { theme: 'dracula' }

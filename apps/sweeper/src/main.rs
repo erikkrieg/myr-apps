@@ -42,6 +42,12 @@ pub enum Message {
     NewGame(Difficulty),
     Utility(UtilityMessage),
 }
+struct ViewState {
+    now: Duration,
+    #[cfg(feature = "kitty")]
+    graphics: myr::kitty::Mode,
+}
+
 struct Widgets {
     board: BoardView,
     #[cfg(feature = "kitty")]
@@ -55,7 +61,7 @@ impl Widgets {
         &'a mut self,
         id: PaneId,
         game: &'a Game,
-        now: Duration,
+        view: ViewState,
     ) -> WidgetRef<'a, Message> {
         if let Some(widget) = self.utilities.widget(id) {
             return WidgetRef::new(widget, Message::Utility);
@@ -66,7 +72,7 @@ impl Widgets {
                 Status {
                     game,
                     scroll: &mut self.status,
-                    now,
+                    now: view.now,
                 },
                 |m| m,
             ),
@@ -75,7 +81,9 @@ impl Widgets {
                     game,
                     state: &mut self.board,
                     #[cfg(feature = "kitty")]
-                    graphics: &mut self.graphics,
+                    graphics: view.graphics,
+                    #[cfg(feature = "kitty")]
+                    art: &mut self.graphics,
                 },
                 |m| m,
             ),
@@ -141,7 +149,7 @@ impl App {
             widgets: Widgets {
                 board: BoardView::default(),
                 #[cfg(feature = "kitty")]
-                graphics: graphics::BoardArt::detect(),
+                graphics: graphics::BoardArt::default(),
                 status: ScrollState::default(),
                 choices,
                 utilities: UtilityPanes::new(HELP, COMMANDS, BOARD, theme)?,
@@ -158,20 +166,27 @@ impl App {
     fn active(&self) -> PaneId {
         self.host.focus(&self.focus).context().pane
     }
+    fn view_state(&self) -> ViewState {
+        ViewState {
+            now: self.clock.elapsed(),
+            #[cfg(feature = "kitty")]
+            graphics: self.configuration.session().graphics(),
+        }
+    }
     fn context(&mut self) -> Context {
-        let now = self.clock.elapsed();
+        let view = self.view_state();
         self.configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
-            .context(|id| self.widgets.select(id, &self.game, now))
+            .context(|id| self.widgets.select(id, &self.game, view))
     }
     fn update_utilities(&mut self) -> ActiveInput {
-        let now = self.clock.elapsed();
+        let view = self.view_state();
         let active = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
-            .active(|id| self.widgets.select(id, &self.game, now))
+            .active(|id| self.widgets.select(id, &self.game, view))
             .expect("Valid game bindings");
         let actions = self
             .configuration
@@ -203,7 +218,11 @@ impl App {
                 #[cfg(feature = "kitty")]
                 (
                     Action::Custom("graphics"),
-                    self.widgets.graphics.toggle_hint(),
+                    if self.configuration.session().graphics() == myr::kitty::Mode::Graphics {
+                        "text"
+                    } else {
+                        "graphics"
+                    },
                 ),
                 (Action::FocusPane(NEW_GAME), "new"),
                 (Action::Help, "help"),
@@ -317,13 +336,13 @@ impl App {
         }
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        let now = self.clock.elapsed();
+        let view = self.view_state();
         let result = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
             .event(event, Instant::now(), |id| {
-                self.widgets.select(id, &self.game, now)
+                self.widgets.select(id, &self.game, view)
             });
         match result {
             Ok(InputResult::Ignored) => return false,
@@ -363,7 +382,8 @@ impl App {
         if !settings.border.value {
             pane = pane.borderless();
         }
-        pane.with_widget(self.widgets.select(id, &self.game, self.clock.elapsed()))
+        let view = self.view_state();
+        pane.with_widget(self.widgets.select(id, &self.game, view))
             .draw(frame, area, theme);
     }
 }
@@ -507,7 +527,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
                 #[cfg(feature = "kitty")]
                 println!(
-                    "Press v or use :graphics on the board to switch between text and Kitty graphics in a compatible terminal."
+                    "Kitty graphics start automatically on supported terminals. Use :graphics to switch views, or v on the board."
                 );
                 return Ok(());
             }

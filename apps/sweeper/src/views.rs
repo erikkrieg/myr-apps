@@ -111,7 +111,9 @@ pub struct Board<'a> {
     pub game: &'a Game,
     pub state: &'a mut BoardView,
     #[cfg(feature = "kitty")]
-    pub graphics: &'a mut crate::graphics::BoardArt,
+    pub graphics: myr::kitty::Mode,
+    #[cfg(feature = "kitty")]
+    pub art: &'a mut crate::graphics::BoardArt,
 }
 impl Widget for Board<'_> {
     type Settings = ();
@@ -151,14 +153,13 @@ impl Widget for Board<'_> {
             );
         }
         #[cfg(feature = "kitty")]
-        if self.graphics.available() {
+        if self.graphics != myr::kitty::Mode::Unavailable {
             bindings.push(
                 Binding::new(
                     vec![Key::char('v')],
                     Action::Custom("graphics"),
                     "Toggle text / Kitty graphics",
                 )
-                .command("graphics")
                 .pane(pane)
                 .kind(Kind::Display)
                 .command_scope(CommandScope::Pane)
@@ -173,11 +174,6 @@ impl Widget for Board<'_> {
             Event::Action(Action::Custom(action), count) => {
                 let (x, y) = (self.state.cursor % width, self.state.cursor / width);
                 self.state.cursor = match action {
-                    #[cfg(feature = "kitty")]
-                    "graphics" if self.graphics.available() => {
-                        self.graphics.toggle();
-                        return Outcome::Handled;
-                    }
                     "left" => y * width + x.saturating_sub(count),
                     "right" => y * width + x.saturating_add(count).min(width - 1),
                     "up" => y.saturating_sub(count) * width + x,
@@ -264,7 +260,7 @@ impl Widget for Board<'_> {
             Role::Accent,
         );
         #[cfg(feature = "kitty")]
-        if self.graphics.mode == myr::kitty::Mode::Graphics
+        if self.graphics == myr::kitty::Mode::Graphics
             && title.width() + " · Kitty".chars().count() <= usize::from(area.width)
         {
             title.spans.push(theme.span(" · Kitty", Role::Muted));
@@ -315,7 +311,9 @@ impl Widget for Board<'_> {
                 let area = Rect::new(grid.x + col as u16 * 3, grid.y + row as u16, 3, 1);
                 frame.render_widget(Paragraph::new(text).style(style), area);
                 #[cfg(feature = "kitty")]
-                self.graphics.draw(frame, area, theme, face, selected);
+                if self.graphics == myr::kitty::Mode::Graphics {
+                    self.art.draw(frame, area, theme, face, selected);
+                }
             }
         }
         let mut position = theme.line(format!("row {} · col {}", y + 1, x + 1), Role::Muted);

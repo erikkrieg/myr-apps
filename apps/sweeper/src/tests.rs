@@ -300,18 +300,50 @@ fn both_presentations_show_only_visible_cell_information() {
     }
 }
 
+#[test]
+fn app_prefers_kitty_and_accepts_a_live_text_override_in_any_build() {
+    let mut app = app();
+    assert_eq!(
+        app.configuration.configuration().app().graphics.value,
+        layout::GraphicsPreference::Kitty
+    );
+    draw(&mut app, 100, 30);
+    key(&mut app, KeyCode::Char('f'));
+    key(&mut app, KeyCode::Char('l'));
+    let document = layout::parse("user.myr", "app { graphics: 'text' }").unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&document.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        app.configuration.configuration().app().graphics.value,
+        layout::GraphicsPreference::Text
+    );
+    let screen = draw(&mut app, 100, 30);
+    assert!(!screen.contains("· Kitty"));
+    assert!(app.game.cells()[0].flagged);
+    assert_eq!(app.widgets.board.cursor, 1);
+}
+
 #[cfg(feature = "kitty")]
 #[test]
 fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     use myr::kitty::Mode as Graphics;
     let mut app = app();
-    app.widgets.graphics.mode = Graphics::Unavailable;
-    assert!(!draw(&mut app, 100, 30).contains("v graphics"));
-    key(&mut app, KeyCode::Char('v'));
-    assert_eq!(app.widgets.graphics.mode, Graphics::Unavailable);
+    let mode = |app: &App| app.configuration.session().graphics();
+    let screen = draw(&mut app, 100, 30);
+    if mode(&app) == Graphics::Unavailable {
+        assert!(!screen.contains("v graphics") && !screen.contains("v text"));
+        assert!(!screen.contains("· Kitty"));
+        key(&mut app, KeyCode::Char('v'));
+        assert_eq!(mode(&app), Graphics::Unavailable);
+        return;
+    }
 
-    app.widgets.graphics.mode = Graphics::Text;
-    assert!(draw(&mut app, 100, 30).contains("v graphics"));
+    assert!(screen.contains("v text") && screen.contains("Ready · Kitty"));
     for ch in "fl ".chars() {
         key(&mut app, KeyCode::Char(ch));
     }
@@ -320,27 +352,28 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     let grid = app.widgets.board.area;
     key(&mut app, KeyCode::Char('v'));
     let screen = draw(&mut app, 100, 30);
-    assert!(screen.contains("v text") && screen.contains("Playing · Kitty"));
-    assert_eq!(app.widgets.graphics.mode, Graphics::Graphics);
+    assert!(screen.contains("v graphics") && !screen.contains("· Kitty"));
+    assert_eq!(mode(&app), Graphics::Text);
     assert_eq!(grid, app.widgets.board.area);
     key(&mut app, KeyCode::Char('?'));
     draw(&mut app, 100, 30);
     key(&mut app, KeyCode::Char('v'));
-    assert_eq!(app.widgets.graphics.mode, Graphics::Graphics);
+    assert_eq!(mode(&app), Graphics::Text);
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('p'));
     key(&mut app, KeyCode::Char('v'));
-    assert_eq!(app.widgets.graphics.mode, Graphics::Graphics);
+    assert_eq!(mode(&app), Graphics::Text);
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Char(':'));
     key(&mut app, KeyCode::Char('v'));
     assert_eq!(app.context().mode, Mode::Command);
-    assert_eq!(app.widgets.graphics.mode, Graphics::Graphics);
+    assert_eq!(mode(&app), Graphics::Text);
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("graphics".into()));
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.widgets.graphics.mode, Graphics::Text);
+    assert_eq!(mode(&app), Graphics::Graphics);
+    assert!(draw(&mut app, 100, 30).contains("Playing · Kitty"));
     assert_eq!(app.widgets.board.cursor, cursor);
     assert_eq!(app.game.cells(), cells);
     assert_eq!(app.game.phase(), Phase::Playing);

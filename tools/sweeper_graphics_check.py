@@ -1,7 +1,10 @@
 """Check the optional board graphics over a real PTY with a synthetic game."""
 from base64 import b64decode
+from pathlib import Path
 import re
+import tempfile
 
+import pyte
 from PIL import Image
 
 from sweeper_terminal_check import mouse
@@ -11,9 +14,9 @@ from terminal_gate import arguments
 
 class GraphicsStream:
     """Resolve direct RGB packets at the text terminal's cursor for assertions and captures."""
-    def __init__(self, ui):
-        self.screen = ui.screen
-        self.stream, ui.stream = ui.stream, self
+    def __init__(self, screen):
+        self.screen = screen
+        self.stream = pyte.Stream(screen)
         self.tail = ""
         self.pixels = bytearray()
         self.images = {}
@@ -74,8 +77,8 @@ class GraphicsStream:
 
 def check(binary, output):
     ui = Session(binary=binary, width=80, height=24, args=("--seed", "42", "--no-config"),
-                 env_overrides={"TERM_PROGRAM": "rex"})
-    graphics = GraphicsStream(ui)
+                 env_overrides={"TERM_PROGRAM": "rex"}, stream_factory=GraphicsStream)
+    graphics = ui.stream
 
     def save(name):
         if output:
@@ -85,10 +88,9 @@ def check(binary, output):
         return [line[x:x + 27] for line in ui.screen.display[y:y + 9]]
 
     try:
-        ui.wait_for("v graphics")
-        assert not graphics.images
-        ui.send("v")
+        ui.wait_for("Ready · Kitty")
         ui.wait_for("v text")
+        ui.wait_for_frame("full beginner board", lambda _: len(graphics.placements) == 81)
         assert len(graphics.images) == 2 and len(graphics.placements) == 81
         x, y = min(graphics.placements.values(), key=lambda r: (r[1], r[0]))[:2]
         assert set(graphics.placements.values()) == {
@@ -171,15 +173,13 @@ def check(binary, output):
 def expert(binary, output):
     ui = Session(binary=binary, width=150, height=40,
                  args=("--seed", "42", "--no-config", "--difficulty", "expert"),
-                 env_overrides={"TERM_PROGRAM": "other", "MYR_KITTY": "1"})
-    graphics = GraphicsStream(ui)
+                 env_overrides={"TERM_PROGRAM": "other", "MYR_KITTY": "1"}, stream_factory=GraphicsStream)
+    graphics = ui.stream
     try:
-        ui.wait_for("v graphics")
-        initial = ui.received
-        ui.send("v")
+        ui.wait_for("Ready · Kitty")
         ui.wait_for_frame("full expert board", lambda _: len(graphics.placements) == 480)
         assert len(graphics.images) == 2, "Identical cells should share a single image"
-        setup = ui.received - initial
+        setup = ui.received
         count, before = graphics.commands, ui.received
         ui.send("l")
         ui.wait_for("row 1 · col 2")
@@ -195,17 +195,83 @@ def expert(binary, output):
         assert not graphics.images and not graphics.placements
     finally:
         ui.close()
-    print(f"PASS: 480 tiles, 2 initial images, {setup} bytes to switch, {movement} bytes to move")
+    print(f"PASS: 480 tiles, 2 initial images, {setup} bytes at startup, {movement} bytes to move")
+
+
+def preference(binary, output):
+    with tempfile.TemporaryDirectory(prefix="myrsweeper-graphics-") as folder:
+        config = Path(folder) / "ui.myr"
+        saved = "// Keep this comment\napp {graphics:'text'}\npane status {focusable:true}\n"
+        config.write_text(saved)
+        args = ("--seed", "42", "--config", str(config))
+
+        def start():
+            return Session(binary=binary, width=110, height=32, args=args,
+                           env_overrides={"TERM_PROGRAM": "rex"}, stream_factory=GraphicsStream)
+
+        ui = start()
+        graphics = ui.stream
+        try:
+            ui.wait_for("v graphics")
+            assert graphics.commands == 0
+            ui.send("fl ")
+            ui.wait_for("48 / 71 safe cells")
+            ui.send("\t")
+            assert "[·]" not in ui.text()
+            ui.send(":graphics kitty\r")
+            ui.wait_for("Playing · Kitty")
+            ui.wait_for_frame("full board from status", lambda _: len(graphics.placements) == 81)
+            ui.send("v")
+            assert "Playing · Kitty" in ui.text() and len(graphics.placements) == 81
+            if output:
+                capture(ui.screen, output / "from-status.png", images=graphics.tiles())
+            assert config.read_text() == saved
+            changed = saved.replace("focusable:true", "focusable:true, title:'status updated'")
+            config.write_text(changed)
+            ui.wait_for("status updated")
+            assert len(graphics.placements) == 81
+            ui.send(":graphics\r")
+            ui.wait_for_frame("text from status", lambda frame: "· Kitty" not in frame and not graphics.images)
+            assert config.read_text() == changed
+            config.write_text(changed.replace("'text'", "'kitty'"))
+            ui.wait_for_frame("reload to Kitty", lambda _: len(graphics.placements) == 81)
+            ui.send(":graphics text\r")
+            ui.wait_for_frame("text command", lambda frame: "· Kitty" not in frame and not graphics.images)
+            ui.send("\t")
+            ui.wait_for("[·]")
+            ui.wait_for("1 / 10 flags")
+            ui.wait_for("48 / 71 safe cells")
+            config.write_text(saved)
+            ui.wait_for_frame("original config", lambda frame: "status updated" not in frame)
+            ui.send(":graphics kitty\r")
+            ui.wait_for("Playing · Kitty")
+            ui.send("q")
+            ui.process.wait(timeout=3)
+            ui.read()
+            assert not graphics.images and not graphics.placements
+            assert config.read_text() == saved
+        finally:
+            ui.close()
+
+        ui = start()
+        try:
+            ui.wait_for("v graphics")
+            assert ui.stream.commands == 0
+            ui.send("q")
+        finally:
+            ui.close()
+    print("PASS: app-wide commands, board-only v, live reload and saved text after restart")
 
 
 def fallback(binary):
-    for env in ({"TERM_PROGRAM": "unknown"}, {"TERM_PROGRAM": "rex", "NO_COLOR": "1"}):
+    for env in ({"TERM_PROGRAM": "unknown"}, {"TERM_PROGRAM": "rex", "NO_COLOR": "1"},
+                {"TERM_PROGRAM": "rex", "MYR_KITTY": "0"}, {"TERM_PROGRAM": "rex", "TERM": "screen"}):
         ui = Session(binary=binary, width=80, height=24, args=("--seed", "42", "--no-config"),
-                     env_overrides=env)
-        graphics = GraphicsStream(ui)
+                     env_overrides=env, stream_factory=GraphicsStream)
+        graphics = ui.stream
         try:
             ui.wait_for("[■]")
-            assert "v graphics" not in ui.text()
+            assert not any(hint in ui.text() for hint in ("v graphics", "v text", "· Kitty"))
             ui.send("vf")
             ui.wait_for("[F]")
             ui.send("?")
@@ -214,14 +280,16 @@ def fallback(binary):
             ui.send("\x1b")
             ui.send("q")
             ui.process.wait(timeout=3)
+            ui.read()
             assert graphics.commands == 0
         finally:
             ui.close()
-    print("PASS: unsupported and monochrome sessions keep the text board")
+    print("PASS: unsupported, monochrome, disabled and multiplexed sessions send no graphics")
 
 
 if __name__ == "__main__":
     args = arguments("myrsweeper")
     check(args.binaries["myrsweeper"], args.capture)
     expert(args.binaries["myrsweeper"], args.capture)
+    preference(args.binaries["myrsweeper"], args.capture)
     fallback(args.binaries["myrsweeper"])

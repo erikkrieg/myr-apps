@@ -29,7 +29,8 @@ pane navigation or the selection retained across a switch.
 
 The terminal CI job then builds [myrsweeper with Kitty graphics](../apps/sweeper/README.md#checks)
 and runs one additional driver. It decodes image commands alongside the terminal
-cells, checks tile reuse, interaction and cleanup, and verifies text fallback.
+cells from startup, checks tile reuse and cleanup, and verifies text fallback,
+app-wide commands, saved preferences and live reload.
 It runs on a PTY without a graphical terminal. Its optional captures reconstruct
 the placements from the emitted bytes.
 
