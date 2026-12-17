@@ -86,6 +86,9 @@ impl Game {
     pub fn mines(&self) -> usize {
         self.mines
     }
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
     pub fn cells(&self) -> &[Cell] {
         &self.cells
     }
@@ -131,6 +134,33 @@ impl Game {
             self.cells[index].mine = true;
         }
         self.count_neighbors();
+    }
+
+    /// The actual mine uncovered by a reveal or chord triggers the first wave.
+    /// A flag affects input only. It does not shield a mine after the game ends.
+    #[cfg(feature = "voxel")]
+    pub fn blast_waves(&self) -> Vec<Vec<usize>> {
+        let Some(first) = self.cells.iter().position(|c| c.mine && c.revealed) else {
+            return Vec::new();
+        };
+        let mut visited = vec![false; self.cells.len()];
+        visited[first] = true;
+        let mut waves = vec![vec![first]];
+        loop {
+            let mut next = Vec::new();
+            for &mine in waves.last().unwrap() {
+                for i in self.neighbors(mine) {
+                    if !visited[i] && self.cells[i].mine {
+                        visited[i] = true;
+                        next.push(i);
+                    }
+                }
+            }
+            if next.is_empty() {
+                return waves;
+            }
+            waves.push(next);
+        }
     }
     fn count_neighbors(&mut self) {
         for i in 0..self.cells.len() {
@@ -220,6 +250,36 @@ mod tests {
         game.started = Some(Duration::from_secs(2));
         game
     }
+    #[cfg(feature = "voxel")]
+    #[test]
+    fn blast_visits_connected_mines_once_even_when_flagged_and_never_wraps() {
+        let mut game = board(6, 5, &[0, 5, 7, 8, 13, 14, 21]);
+        game.toggle_flag(7);
+        assert!(game.blast_waves().is_empty());
+        game.reveal(0, Duration::from_secs(9));
+        let original = game.cells.clone();
+        assert_eq!(
+            game.blast_waves(),
+            [vec![0], vec![7], vec![8, 13, 14], vec![21]]
+        );
+        assert_eq!(game.cells, original);
+        assert_eq!(
+            game.elapsed(Duration::from_secs(20)),
+            Duration::from_secs(7)
+        );
+    }
+
+    #[cfg(feature = "voxel")]
+    #[test]
+    fn chord_detonates_the_mine_it_actually_uncovered() {
+        let mut game = board(4, 4, &[0, 10]);
+        game.reveal(1, Duration::ZERO);
+        game.toggle_flag(2);
+        game.chord(1, Duration::from_secs(1));
+        assert_eq!(game.phase(), Phase::Lost);
+        assert_eq!(game.blast_waves(), [vec![0]]);
+    }
+
     #[test]
     fn counts_do_not_wrap_across_rows() {
         let game = board(3, 3, &[0, 8]);

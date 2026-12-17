@@ -48,6 +48,10 @@ const MOVES: [(char, KeyCode, &str, &str); 4] = [
 
 #[derive(Default)]
 pub struct BoardView {
+    #[cfg(feature = "voxel")]
+    pub island: crate::voxel::Island,
+    #[cfg(feature = "voxel")]
+    island_visible: bool,
     pub cursor: usize,
     pub area: Rect,
     pub left: usize,
@@ -55,6 +59,10 @@ pub struct BoardView {
 }
 impl BoardView {
     fn cell_at(&self, pos: Position, width: usize) -> Option<usize> {
+        #[cfg(feature = "voxel")]
+        if self.island_visible {
+            return self.island.cell_at(pos);
+        }
         self.area.contains(pos).then(|| {
             (self.top + (pos.y - self.area.y) as usize) * width
                 + self.left
@@ -87,7 +95,7 @@ impl Face {
         }
     }
 
-    fn text(self) -> (char, Role) {
+    pub(crate) fn text(self) -> (char, Role) {
         match self {
             Self::WrongFlag => ('x', Role::Negative),
             Self::Flag => ('F', Role::Warning),
@@ -153,7 +161,28 @@ impl Widget for Board<'_> {
                     .group(BindingGroup::Custom("Game")),
             );
         }
-        #[cfg(feature = "kitty")]
+        #[cfg(feature = "voxel")]
+        if self.graphics != myr::graphics::Mode::Unavailable {
+            let mut bind = |key, action, label| {
+                bindings.push(
+                    Binding::new(vec![Key::char(key)], Action::Custom(action), label)
+                        .command(action)
+                        .pane(pane)
+                        .kind(Kind::Display)
+                        .command_scope(CommandScope::Pane)
+                        .group(BindingGroup::Custom("Game")),
+                );
+            };
+            bind('v', "cycleView", "Cycle Kitty tiles / Voxel Island / text");
+            if self.graphics == myr::graphics::Mode::Graphics && self.state.island.options.enabled {
+                bind('m', "motion", "Pause / resume island motion");
+                bind('d', "clues", "Switch digit / dot clues");
+                if self.game.phase() == Phase::Lost {
+                    bind('r', "replay", "Replay the blast");
+                }
+            }
+        }
+        #[cfg(all(feature = "kitty", not(feature = "voxel")))]
         if self.graphics != myr::graphics::Mode::Unavailable {
             bindings.push(
                 Binding::new(
@@ -173,6 +202,30 @@ impl Widget for Board<'_> {
         let width = self.game.width();
         match event {
             Event::Action(Action::Custom(action), count) => {
+                #[cfg(feature = "voxel")]
+                if self.graphics != myr::graphics::Mode::Unavailable {
+                    let island = &mut self.state.island;
+                    if action == "cycleView" {
+                        return Outcome::Message(Message::CycleView);
+                    }
+                    if self.graphics == myr::graphics::Mode::Graphics && island.options.enabled {
+                        match action {
+                            "motion" => {
+                                island.options.paused = !island.options.paused;
+                                return Outcome::Handled;
+                            }
+                            "clues" => {
+                                island.options.dots = !island.options.dots;
+                                return Outcome::Handled;
+                            }
+                            "replay" if self.game.phase() == Phase::Lost => {
+                                island.replay();
+                                return Outcome::Handled;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let (x, y) = (self.state.cursor % width, self.state.cursor / width);
                 self.state.cursor = match action {
                     "left" => y * width + x.saturating_sub(count),
@@ -198,10 +251,8 @@ impl Widget for Board<'_> {
                 let MouseEventKind::Down(button) = mouse.kind else {
                     return Outcome::Ignored;
                 };
-                let Some(index) = self
-                    .state
-                    .cell_at(Position::new(mouse.column, mouse.row), width)
-                else {
+                let pos = Position::new(mouse.column, mouse.row);
+                let Some(index) = self.state.cell_at(pos, width) else {
                     return Outcome::Ignored;
                 };
                 self.state.cursor = index;
@@ -219,6 +270,19 @@ impl Widget for Board<'_> {
         let area = view.area;
         let theme = view.theme;
         self.state.area = Rect::default();
+        #[cfg(feature = "voxel")]
+        {
+            self.state.island_visible =
+                self.graphics == myr::graphics::Mode::Graphics && self.state.island.options.enabled;
+        }
+        #[cfg(feature = "voxel")]
+        if self.state.island_visible {
+            self.state.area = self
+                .state
+                .island
+                .render(frame, view, self.game, self.state.cursor);
+            return;
+        }
         let cols = ((area.width.saturating_sub(3) / 3) as usize).min(self.game.width());
         let rows = (area.height.saturating_sub(4) as usize).min(self.game.height());
         if cols == 0 || rows == 0 {
@@ -331,6 +395,8 @@ impl Widget for Board<'_> {
 }
 
 pub struct Status<'a> {
+    #[cfg(feature = "voxel")]
+    pub island: bool,
     pub game: &'a Game,
     pub scroll: &'a mut ScrollState,
     pub now: Duration,
@@ -393,6 +459,14 @@ impl Widget for Status<'_> {
         if let Some(key) = PANES.get(NEW_GAME).shortcut() {
             lines.push(t.hint_line(&[(&key.to_string(), "new game")]));
         }
+        #[cfg(feature = "voxel")]
+        if self.island {
+            lines.push(t.hint_line(&[("v", "switch view"), ("d", "clues")]));
+            lines.push(t.hint_line(&[("m", "pause / resume motion")]));
+            if game.phase() == Phase::Lost {
+                lines.push(t.hint_line(&[("r", "replay blast")]));
+            }
+        }
         let note = match game.phase() {
             Phase::Ready => "Your first reveal and its neighbors are safe.",
             Phase::Playing => concat!(
@@ -400,6 +474,10 @@ impl Widget for Status<'_> {
                 "matches the number. A wrong flag can expose a mine."
             ),
             Phase::Won => "Every safe cell is clear.",
+            #[cfg(feature = "voxel")]
+            Phase::Lost if self.island => {
+                "Connected mines leave stepped craters. An × marks an incorrect flag."
+            }
             Phase::Lost => "* mine · x incorrect flag.",
         };
         lines.push(Line::default());

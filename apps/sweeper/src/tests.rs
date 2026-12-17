@@ -343,7 +343,12 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
         return;
     }
 
-    assert!(screen.contains("v text") && screen.contains("Ready · Kitty"));
+    let next = if cfg!(feature = "voxel") {
+        "v voxel"
+    } else {
+        "v text"
+    };
+    assert!(screen.contains(next) && screen.contains("Ready · Kitty"));
     for ch in "fl ".chars() {
         key(&mut app, KeyCode::Char(ch));
     }
@@ -351,8 +356,24 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     let cells = app.game.cells().to_vec();
     let grid = app.widgets.board.area;
     key(&mut app, KeyCode::Char('v'));
+    #[cfg(feature = "voxel")]
+    {
+        let island = draw(&mut app, 100, 30);
+        assert!(island.contains("Voxel Island") && island.contains("v text"));
+        assert_eq!(mode(&app), Graphics::Graphics);
+        assert_eq!(app.game.cells(), cells);
+        assert_eq!(app.widgets.board.cursor, cursor);
+        assert!(app.next_tick().is_some());
+        key(&mut app, KeyCode::Char('v'));
+    }
     let screen = draw(&mut app, 100, 30);
-    assert!(screen.contains("v graphics") && !screen.contains("· Kitty"));
+    let next = if cfg!(feature = "voxel") {
+        "v tiles"
+    } else {
+        "v graphics"
+    };
+    assert!(screen.contains(next) && !screen.contains("· Kitty"));
+    assert!(app.next_tick().is_none());
     assert_eq!(mode(&app), Graphics::Text);
     assert_eq!(grid, app.widgets.board.area);
     key(&mut app, KeyCode::Char('?'));
@@ -402,6 +423,49 @@ fn status_focus_is_a_live_user_setting() {
         assert!(app.game.cells()[0].flagged);
         assert_eq!(app.widgets.board.cursor, 0);
     }
+}
+
+#[cfg(feature = "voxel")]
+#[test]
+fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
+    let mut app = app();
+    if app.configuration.session().graphics() != myr::graphics::Mode::Graphics {
+        return;
+    }
+    key(&mut app, KeyCode::Char('v'));
+    assert!(draw(&mut app, 120, 38).contains("Voxel Island"));
+    let deadline = app.next_tick().unwrap();
+    assert!(app.tick(deadline));
+    terminal::dispatch(&mut app, Event::FocusLost);
+    draw(&mut app, 120, 38);
+    assert_eq!(app.next_tick(), None);
+    terminal::dispatch(&mut app, Event::FocusGained);
+    draw(&mut app, 120, 38);
+    assert!(app.next_tick().is_some());
+    key(&mut app, KeyCode::Char('n'));
+    draw(&mut app, 120, 38);
+    assert!(app.next_tick().is_none());
+    key(&mut app, KeyCode::Esc);
+    draw(&mut app, 120, 38);
+    assert!(app.next_tick().is_some());
+    for ch in "dmlf".chars() {
+        key(&mut app, KeyCode::Char(ch));
+    }
+    draw(&mut app, 120, 38);
+    assert!(app.next_tick().is_none());
+    assert!(app.game.cells()[1].flagged);
+    key(&mut app, KeyCode::Char('n'));
+    draw(&mut app, 120, 38);
+    key(&mut app, KeyCode::Enter);
+    let screen = draw(&mut app, 120, 38);
+    assert!(
+        screen.contains("Voxel Island")
+            && screen.contains("motion paused")
+            && screen.contains("d digits")
+    );
+    assert_eq!(app.game.flags(), 0);
+    assert_ne!(app.game.seed(), 42);
+    assert_eq!(app.widgets.board.cursor, 0);
 }
 
 #[test]

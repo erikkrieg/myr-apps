@@ -32,6 +32,8 @@ case "${1:-}" in
     python3 -B tools/check_terminal.py --binary-dir "$bin"
     cargo build --locked -p myrsweeper --features kitty
     python3 -B tools/sweeper_graphics_check.py --binary-dir "$bin"
+    cargo build --locked -p myrsweeper --features voxel
+    python3 -B tools/sweeper_voxel_check.py --binary-dir "$bin"
     ;;
   pair)
     revision=$(python3 -I -B tools/check_pair.py --print-revision)

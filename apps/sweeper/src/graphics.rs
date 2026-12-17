@@ -27,7 +27,7 @@ const WIDTH: i32 = 48;
 const HEIGHT: i32 = 32;
 type Rgb = [u8; 3];
 
-fn mix(a: Rgb, b: Rgb, percent: i32) -> Rgb {
+pub(super) fn mix(a: Rgb, b: Rgb, percent: i32) -> Rgb {
     std::array::from_fn(|i| {
         ((i32::from(a[i]) * (100 - percent) + i32::from(b[i]) * percent + 50) / 100) as u8
     })
@@ -88,21 +88,21 @@ fn number_color(palette: Palette, n: u8) -> Rgb {
     }
 }
 
+pub(super) const DIGITS: [[u8; 7]; 8] = [
+    [4, 12, 4, 4, 4, 4, 14],
+    [14, 17, 1, 2, 4, 8, 31],
+    [30, 1, 1, 14, 1, 1, 30],
+    [2, 6, 10, 18, 31, 2, 2],
+    [31, 16, 16, 30, 1, 1, 30],
+    [6, 8, 16, 30, 17, 17, 14],
+    [31, 1, 2, 4, 8, 8, 8],
+    [14, 17, 17, 14, 17, 17, 14],
+];
 fn digit(n: u8, x: i32, y: i32) -> bool {
-    const ROWS: [[u8; 7]; 8] = [
-        [4, 12, 4, 4, 4, 4, 14],
-        [14, 17, 1, 2, 4, 8, 31],
-        [30, 1, 1, 14, 1, 1, 30],
-        [2, 6, 10, 18, 31, 2, 2],
-        [31, 16, 16, 30, 1, 1, 30],
-        [6, 8, 16, 30, 17, 17, 14],
-        [31, 1, 2, 4, 8, 8, 8],
-        [14, 17, 17, 14, 17, 17, 14],
-    ];
     if !(16..32).contains(&x) || !(5..26).contains(&y) {
         return false;
     }
-    let row = ROWS[n as usize - 1][((y - 5) / 3) as usize];
+    let row = DIGITS[n as usize - 1][((y - 5) / 3) as usize];
     // Overlap strokes by a pixel so diagonals stay connected at small cell sizes.
     (0..5).any(|column| row & (16 >> column) != 0 && (0..4).contains(&(x - 16 - 3 * column)))
 }

@@ -5,6 +5,15 @@
 These notes cover the development line. See the [release policy](docs/release-policy.md)
 to reproduce a build or update the locked Myr revision.
 
+### myrsweeper graphics
+
+- The [optional graphics builds](apps/sweeper/README.md#optional-graphics)
+  add pixel tiles with `kitty` and a procedurally generated island with
+  `voxel`. Press `v` on the board to switch views without restarting.
+  The default build still uses text.
+- Voxel Island adds animated water and foliage, a flat corner cursor,
+  two clue styles and a replayable chain reaction when you hit a mine.
+
 ### Navigation and selection
 
 - All six apps now start in their primary pane. Shift+H/J/K/L moves

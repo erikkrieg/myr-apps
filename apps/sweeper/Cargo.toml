@@ -10,6 +10,7 @@ publish = false
 [features]
 default = []
 kitty = ["myr/kitty"]
+voxel = ["kitty", "myr/draw-3d", "myr/kitty-zlib"]
 
 [dependencies]
 myr.workspace = true

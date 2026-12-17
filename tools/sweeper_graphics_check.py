@@ -3,6 +3,7 @@ from base64 import b64decode
 from pathlib import Path
 import re
 import tempfile
+import zlib
 
 import pyte
 from PIL import Image
@@ -22,6 +23,7 @@ class GraphicsStream:
         self.images = {}
         self.placements = {}
         self.commands = 0
+        self.frames = 0
 
     def feed(self, data):
         data = self.tail + data
@@ -56,8 +58,17 @@ class GraphicsStream:
             self.pixels.extend(b64decode(payload, validate=True))
             if args["m"] == "0":
                 size = int(self.upload["s"]), int(self.upload["v"])
-                assert len(self.pixels) == size[0] * size[1] * 3
-                self.images[self.upload["i"]] = Image.frombytes("RGB", size, bytes(self.pixels))
+                expected = size[0] * size[1] * 3
+                assert 0 < expected <= 16 * 1024 * 1024
+                pixels = bytes(self.pixels)
+                if "o" in self.upload:
+                    assert self.upload["o"] == "z"
+                    decoder = zlib.decompressobj()
+                    pixels = decoder.decompress(pixels, expected + 1)
+                    assert decoder.eof and not decoder.unused_data
+                assert len(pixels) == expected
+                self.frames += 1
+                self.images[self.upload["i"]] = Image.frombytes("RGB", size, pixels)
             return
         image = args["i"]
         if args["a"] == "p":

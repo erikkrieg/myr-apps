@@ -120,6 +120,13 @@ Press Enter to reveal the first cell. Move with the arrow keys and press
 `f` to flag a covered cell. The same seed and first reveal reproduce the
 initial board.
 
+In Rex or Kitty, try [Voxel Island](apps/sweeper/README.md#optional-graphics).
+Press `v` on the board to cycle through the three views of the same game.
+
+```sh
+cargo run --locked -p myrsweeper --features voxel -- --voxel --no-config
+```
+
 [myrsweeper guide](apps/sweeper/README.md)
 
 ## Try Myr interactions

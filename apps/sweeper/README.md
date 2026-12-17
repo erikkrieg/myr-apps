@@ -81,6 +81,30 @@ in Rex or Kitty.
 cargo run --locked -p myrsweeper --features kitty -- --seed 42
 ```
 
+For all three views, build with `voxel`. Pass `--voxel` to start on
+**Voxel Island**. Omit the flag to start with pixel tiles.
+
+```sh
+cargo run --locked -p myrsweeper --features voxel -- --voxel --seed 42 --no-config
+```
+
+Press `v` on the board to cycle through pixel tiles, Voxel Island and text.
+The `kitty` build cycles between tiles and text. Switching views preserves
+your cursor, flags, opened cells and clock. Press `n`, then Enter to play
+on a new island with the same view. Each game seed determines the landscape.
+
+| Voxel Island control | Action |
+| --- | --- |
+| `d` | Switch between digits and dots for adjacent mine counts |
+| `m` | Pause or resume motion while the game clock keeps running |
+| `r` after a loss | Replay the blast without changing the result |
+
+Four mint corners mark the current cell. Use `hjkl` or the arrow keys to move,
+or click a tile. A blast cuts a stepped crater into the mine's cell and its
+eight neighbors. Mines within that footprint trigger the next wave. If you hit
+a mine while motion is paused, you see the final craters immediately.
+Replaying resumes motion.
+
 [Minesweeper's app settings](src/app.myr) prefer Kitty when the terminal
 supports it and fall back to text elsewhere. To start in text even on a
 compatible terminal, add this setting to your [configuration](#configure).
@@ -89,11 +113,9 @@ compatible terminal, add this setting to your [configuration](#configure).
 app { graphics: 'text' }
 ```
 
-Use `:graphics` to switch views for this session, or pick one with
-`:graphics text` or `:graphics kitty`. These commands work from any ordinary
-pane and leave your settings file alone. Only the board binds `v` as a shortcut.
-Its footer shows the alternate view. The cursor, flags, opened cells and clock
-stay in place. A new game keeps the current view.
+From any ordinary pane, `:graphics` switches between text and the current
+graphical view. Use `:graphics text` or `:graphics kitty` to select the
+backend for this session. These commands leave your settings file alone.
 
 Myr recognizes Rex and Kitty from the terminal environment. For another terminal
 with compatible graphics, set `MYR_KITTY=1` for the command above. Set
@@ -139,13 +161,18 @@ keep difficulty choices visible. A selection starts a new game only when accepte
 | Mine generation, flags, flood fill, adjacent-cell clearing, win/loss and clock | Terminal lifecycle and event delivery |
 | Board coordinate mapping, cursor and viewport | Widget input composition and modal pane navigation |
 | [Tile artwork](src/graphics.rs) and visible cell state | `Graphic` pairs each text cell with an optional image and handles placement and cleanup |
+| [Voxel Island](src/voxel.rs), its scenery, animations and hit-testing | A depth-tested `Scene`, a `Canvas` for overlays, compressed Kitty frames and a wake-up deadline |
 | New-game semantics | Table selection, contextual help and commands |
 | Game state shared by board and status widgets | Responsive layouts, floating panes, themes and live configuration |
 
-The board gives `Graphic` a text cell and a closure that fetches its cached
+The pixel view gives `Graphic` a text cell and a closure that fetches its cached
 artwork. Myr calls the closure only on graphics frames. On a cache miss,
 `Image::from_fn` builds the tile in pixel order. The game uses the active
 palette's `rgb_or` colors and drops cached tiles when the palette changes.
+
+The voxel view caches the terrain and uses a separate random stream for the
+landscape. It draws moving objects into the scene, then adds the cursor as
+a flat overlay. The same projection maps mouse clicks back to board cells.
 
 The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
 borrows it for rendering and emits domain messages for reveals, flags and clearing.
@@ -167,13 +194,16 @@ cargo build --locked -p myrsweeper
 python3 -B tools/sweeper_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
-For the optional board, run the [graphics check](../../tools/sweeper_graphics_check.py)
-against the feature-enabled build.
+Run each graphics check against its matching build.
 
 ```sh
 cargo test --locked -p myrsweeper --features kitty
 cargo build --locked -p myrsweeper --features kitty
 python3 -B tools/sweeper_graphics_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
+
+cargo test --locked -p myrsweeper --features voxel
+cargo build --locked -p myrsweeper --features voxel
+python3 -B tools/sweeper_voxel_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
 Tests use fixed board fixtures and seeded generation. The terminal check covers

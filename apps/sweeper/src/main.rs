@@ -4,6 +4,8 @@ mod graphics;
 #[cfg(test)]
 mod tests;
 mod views;
+#[cfg(feature = "voxel")]
+mod voxel;
 
 use myr::{
     actions::ActionCatalog,
@@ -36,6 +38,8 @@ use std::{
 use views::*;
 
 pub enum Message {
+    #[cfg(feature = "voxel")]
+    CycleView,
     Reveal(usize),
     Flag(usize),
     Chord(usize),
@@ -73,6 +77,9 @@ impl Widgets {
                     game,
                     scroll: &mut self.status,
                     now: view.now,
+                    #[cfg(feature = "voxel")]
+                    island: view.graphics == myr::graphics::Mode::Graphics
+                        && self.board.island.options.enabled,
                 },
                 |m| m,
             ),
@@ -215,7 +222,18 @@ impl App {
             (_, NEW_GAME) => &[(Action::Accept, "start"), (Action::Escape, "cancel")],
             (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
             (_, BOARD | STATUS) => &[
-                #[cfg(feature = "kitty")]
+                #[cfg(feature = "voxel")]
+                (
+                    Action::Custom("cycleView"),
+                    if self.configuration.session().graphics() != myr::graphics::Mode::Graphics {
+                        "tiles"
+                    } else if self.widgets.board.island.options.enabled {
+                        "text"
+                    } else {
+                        "voxel"
+                    },
+                ),
+                #[cfg(all(feature = "kitty", not(feature = "voxel")))]
                 (
                     Action::Custom("graphics"),
                     if self.configuration.session().graphics() == myr::graphics::Mode::Graphics {
@@ -301,12 +319,31 @@ impl App {
     fn message(&mut self, message: Message) {
         let now = self.clock.elapsed();
         match message {
+            #[cfg(feature = "voxel")]
+            Message::CycleView => {
+                let options = &mut self.widgets.board.island.options;
+                let graphics = self.configuration.session().graphics();
+                if graphics == myr::graphics::Mode::Graphics && !options.enabled {
+                    options.enabled = true;
+                } else {
+                    options.enabled = false;
+                    self.configuration
+                        .session_mut()
+                        .action(Action::Custom("graphics"));
+                }
+            }
             Message::Reveal(index) => self.game.reveal(index, now),
             Message::Flag(index) => self.game.toggle_flag(index),
             Message::Chord(index) => self.game.chord(index, now),
             Message::NewGame(difficulty) => {
                 self.game = Game::new(difficulty, self.random.u64(..));
+                #[cfg(feature = "voxel")]
+                let options = self.widgets.board.island.options;
                 self.widgets.board = BoardView::default();
+                #[cfg(feature = "voxel")]
+                {
+                    self.widgets.board.island.options = options;
+                }
                 self.widgets.status = ScrollState::default();
                 self.focus_pane(BOARD);
             }
@@ -445,6 +482,10 @@ impl Application for App {
             .host
             .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
         let active = self.update_utilities();
+        #[cfg(feature = "voxel")]
+        {
+            self.widgets.board.island.deadline = None;
+        }
         if panes.error().is_some() {
             frame.render_widget(Paragraph::new("Enlarge the terminal to play."), rows[1]);
         }
@@ -452,6 +493,13 @@ impl Application for App {
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
+        #[cfg(feature = "voxel")]
+        if self.widgets.board.island.deadline.is_none()
+            || active.context.pane != BOARD
+            || active.context.mode != Mode::Normal
+        {
+            self.widgets.board.island.idle();
+        }
         let footer = self.footer(&active, rows[2].width);
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
@@ -460,14 +508,33 @@ impl Application for App {
             Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
             Event::Paste(text) => WidgetEvent::Paste(text),
             Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
-            Event::Resize(_, _) => return true,
+            #[cfg(feature = "voxel")]
+            Event::FocusGained | Event::FocusLost => {
+                self.widgets.board.island.backgrounded = event == Event::FocusLost;
+                self.widgets.board.island.idle();
+                return true;
+            }
+            Event::Resize(_, _) => {
+                self.widgets.board.area = Default::default();
+                #[cfg(feature = "voxel")]
+                self.widgets.board.island.resize();
+                return true;
+            }
             _ => return false,
         };
         self.widget_event(event)
     }
-    fn tick(&mut self, _: Instant) -> bool {
+    #[cfg(feature = "voxel")]
+    fn next_tick(&self) -> Option<Instant> {
+        self.widgets.board.island.deadline
+    }
+    fn tick(&mut self, _now: Instant) -> bool {
         let second = self.game.elapsed(self.clock.elapsed()).as_secs();
         let mut changed = self.game.phase() == Phase::Playing && second != self.displayed_second;
+        #[cfg(feature = "voxel")]
+        {
+            changed |= self.next_tick().is_some_and(|deadline| deadline <= _now);
+        }
         self.displayed_second = second;
         let ready = !self.context().mode.is_text();
         if let Some(result) = self.configuration.poll(ready) {
@@ -485,6 +552,11 @@ impl Application for App {
     fn capture_mouse(&self) -> bool {
         true
     }
+    #[cfg(feature = "voxel")]
+    fn mouse_tracking(&self) -> terminal::MouseTracking {
+        // Drag reporting also delivers terminal focus changes, so a hidden island can sleep.
+        terminal::MouseTracking::Drag
+    }
     fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
         self.configuration.take_editor_request()
     }
@@ -501,6 +573,8 @@ impl Application for App {
 }
 fn main() -> Result<(), Box<dyn Error>> {
     let mut difficulty = Difficulty::Beginner;
+    #[cfg(feature = "voxel")]
+    let mut voxel = false;
     let mut seed = fastrand::u64(..);
     let mut config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -509,6 +583,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            #[cfg(feature = "voxel")]
+            "--voxel" => voxel = true,
             "--no-config" => config = None,
             "--config" => config = Some(args.next().ok_or("--config requires a path")?.into()),
             "--seed" => seed = args.next().ok_or("--seed requires a number")?.parse()?,
@@ -525,15 +601,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!(
                     "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
                 );
-                #[cfg(feature = "kitty")]
+                #[cfg(all(feature = "kitty", not(feature = "voxel")))]
                 println!(
                     "Kitty graphics start automatically on supported terminals. Use :graphics to switch views, or v on the board."
+                );
+                #[cfg(feature = "voxel")]
+                println!(
+                    "Use --voxel to start in Voxel Island on a supported terminal. Press v on the board to cycle tiles, voxel and text. In Voxel Island, m pauses motion, d changes clues and r replays a loss."
                 );
                 return Ok(());
             }
             _ => return Err(format!("Unknown argument {arg}").into()),
         }
     }
-    terminal::run(&mut App::new(difficulty, seed, config)?)?;
+    let mut app = App::new(difficulty, seed, config)?;
+    #[cfg(feature = "voxel")]
+    {
+        app.widgets.board.island.options.enabled = voxel;
+    }
+    terminal::run(&mut app)?;
     Ok(())
 }
