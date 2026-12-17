@@ -46,7 +46,7 @@ fn keyboard_mouse_and_commands_act_on_the_same_board() {
     key(&mut app, KeyCode::Tab);
     key(&mut app, KeyCode::BackTab);
     assert_eq!(app.active(), BOARD);
-    let area = app.widgets.board.area;
+    let area = app.widgets.board.grid.area;
     terminal::dispatch(
         &mut app,
         Event::Mouse(MouseEvent {
@@ -167,7 +167,7 @@ fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
     app.widget_event(WidgetEvent::Action(Action::Custom("down"), usize::MAX));
     draw(&mut app, 45, 18);
     assert_eq!(app.widgets.board.cursor, 479);
-    assert!(app.widgets.board.left > 0 && app.widgets.board.top > 0);
+    assert!(app.widgets.board.grid.left > 0 && app.widgets.board.grid.top > 0);
     key(&mut app, KeyCode::Char('f'));
     let doc=layout::parse("test.myr","screen game {floating:['help','commands']} [board newGame status] cols < 120 [newGame status] pane board {title:'minefield'}").unwrap();
     app.apply_config(
@@ -354,7 +354,7 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     }
     let cursor = app.widgets.board.cursor;
     let cells = app.game.cells().to_vec();
-    let grid = app.widgets.board.area;
+    let grid = app.widgets.board.grid.area;
     key(&mut app, KeyCode::Char('v'));
     #[cfg(feature = "voxel")]
     {
@@ -375,7 +375,7 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     assert!(screen.contains(next) && !screen.contains("· Kitty"));
     assert!(app.next_tick().is_none());
     assert_eq!(mode(&app), Graphics::Text);
-    assert_eq!(grid, app.widgets.board.area);
+    assert_eq!(grid, app.widgets.board.grid.area);
     key(&mut app, KeyCode::Char('?'));
     draw(&mut app, 100, 30);
     key(&mut app, KeyCode::Char('v'));
@@ -485,7 +485,7 @@ fn right_and_middle_clicks_use_framework_focus_and_respect_floating_panes() {
         draw(&mut app, 100, 30);
         assert_eq!(app.active(), STATUS);
         app.widgets.board.cursor = 10;
-        let area = app.widgets.board.area;
+        let area = app.widgets.board.grid.area;
         let click = MouseEvent {
             kind: MouseEventKind::Down(button),
             column: area.x + 1,

@@ -1,6 +1,7 @@
 mod config;
 #[cfg(feature = "kitty")]
 mod graphics;
+mod grid;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -340,7 +341,9 @@ impl App {
                 self.game = Game::new(difficulty, self.random.u64(..));
                 #[cfg(feature = "voxel")]
                 let options = self.widgets.board.island.options;
+                let scale = self.widgets.board.scale;
                 self.widgets.board = BoardView::default();
+                self.widgets.board.scale = scale;
                 #[cfg(feature = "voxel")]
                 {
                     self.widgets.board.island.options = options;
@@ -524,9 +527,7 @@ impl Application for App {
                 return true;
             }
             Event::Resize(_, _) => {
-                self.widgets.board.area = Default::default();
-                #[cfg(feature = "voxel")]
-                self.widgets.board.island.resize();
+                self.widgets.board.resize();
                 return true;
             }
             _ => return false,
@@ -608,7 +609,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
+                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nUse + and - to zoom the board, and = to reset.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
                 );
                 #[cfg(all(feature = "kitty", not(feature = "voxel")))]
                 println!(

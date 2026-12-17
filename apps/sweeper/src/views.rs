@@ -1,4 +1,7 @@
-use crate::Message;
+use crate::{
+    Message,
+    grid::{CellPixels, Grid, Scale},
+};
 use myr::{
     Widget,
     crossterm::event::{KeyCode, MouseButton, MouseEventKind},
@@ -8,6 +11,7 @@ use myr::{
     picker::{Item, Picker},
     ratatui::{
         Frame,
+        buffer::Buffer,
         layout::{Position, Rect},
         style::Modifier,
         text::Line,
@@ -16,7 +20,7 @@ use myr::{
     scroll::ScrollState,
     table::{Column, SelectionTable, Table, TableOptions, TableSession, TableWidget},
     text::TextView,
-    theme::Role,
+    theme::{Role, Theme},
     widget::{Event, Outcome, View},
 };
 use myrsweeper::{Cell, Difficulty, Game, Phase};
@@ -53,21 +57,24 @@ pub struct BoardView {
     #[cfg(feature = "voxel")]
     island_visible: bool,
     pub cursor: usize,
-    pub area: Rect,
-    pub left: usize,
-    pub top: usize,
+    pub grid: Grid,
+    pub scale: Scale,
+    pixels: Option<CellPixels>,
 }
+
 impl BoardView {
-    fn cell_at(&self, pos: Position, width: usize) -> Option<usize> {
+    pub fn resize(&mut self) {
+        self.grid.area = Rect::default();
+        self.pixels = None;
         #[cfg(feature = "voxel")]
-        if self.island_visible {
-            return self.island.cell_at(pos);
-        }
-        self.area.contains(pos).then(|| {
-            (self.top + (pos.y - self.area.y) as usize) * width
-                + self.left
-                + ((pos.x - self.area.x) / 3) as usize
-        })
+        self.island.resize();
+    }
+
+    fn pixels(&mut self) -> CellPixels {
+        #[cfg(feature = "kitty")]
+        return *self.pixels.get_or_insert_with(CellPixels::terminal);
+        #[cfg(not(feature = "kitty"))]
+        *self.pixels.get_or_insert_with(CellPixels::default)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,6 +123,41 @@ impl Face {
     }
 }
 
+pub(crate) struct CellText {
+    pub face: Face,
+    pub selected: bool,
+    pub theme: Theme,
+}
+
+impl myr::ratatui::widgets::Widget for CellText {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let (symbol, role) = self.face.text();
+        let flagged = matches!(self.face, Face::Flag | Face::WrongFlag);
+        let theme = self.theme;
+        let style = if flagged {
+            theme
+                .base_style()
+                .patch(theme.style(role))
+                .add_modifier(Modifier::REVERSED)
+        } else if self.selected && theme.color {
+            theme.cursor()
+        } else if self.selected {
+            theme.style(Role::Strong)
+        } else {
+            theme.style(role)
+        };
+        let x = area.x + area.width / 2;
+        let y = area.y + area.height / 2;
+        let text = match (area.width, self.selected) {
+            (2, true) => format!("›{symbol}"),
+            (2, false) => format!(" {symbol}"),
+            (_, true) => format!("[{symbol}]"),
+            (_, false) => format!(" {symbol} "),
+        };
+        buf.set_string(x - 1, y, text, style);
+    }
+}
+
 pub struct Board<'a> {
     pub game: &'a Game,
     pub state: &'a mut BoardView,
@@ -145,6 +187,9 @@ impl Widget for Board<'_> {
         for (key, action, label) in [
             (Key::code(REVEAL), "reveal", REVEAL_HINT),
             (Key::char(' '), "reveal", REVEAL_HINT),
+            (Key::char('+'), "zoomIn", "Zoom in one step"),
+            (Key::char('-'), "zoomOut", "Zoom out one step"),
+            (Key::char('='), "zoomReset", "Reset board zoom"),
             (Key::char(FLAG), "flag", "Flag / unflag cell"),
             (
                 Key::char(CHORD),
@@ -215,6 +260,10 @@ impl Widget for Board<'_> {
                         return Outcome::Handled;
                     }
                 }
+                let pixels = self.state.pixels();
+                if self.state.scale.change(action, pixels) {
+                    return Outcome::Handled;
+                }
                 let (x, y) = (self.state.cursor % width, self.state.cursor / width);
                 self.state.cursor = match action {
                     "left" => y * width + x.saturating_sub(count),
@@ -249,7 +298,7 @@ impl Widget for Board<'_> {
                 {
                     return Outcome::Handled;
                 }
-                let Some(index) = self.state.cell_at(pos, width) else {
+                let Some(index) = self.state.grid.cell_at(pos, width) else {
                     return Outcome::Ignored;
                 };
                 self.state.cursor = index;
@@ -266,52 +315,37 @@ impl Widget for Board<'_> {
     fn render(&mut self, frame: &mut Frame, view: View) {
         let area = view.area;
         let theme = view.theme;
-        self.state.area = Rect::default();
+        let pixels = self.state.pixels();
+        let grid =
+            self.state
+                .grid
+                .layout(area, self.game, self.state.cursor, self.state.scale, pixels);
+        self.state.grid = grid;
         #[cfg(feature = "voxel")]
         {
-            self.state.island_visible =
-                self.graphics == myr::graphics::Mode::Graphics && self.state.island.options.enabled;
+            self.state.island_visible = self.graphics == myr::graphics::Mode::Graphics
+                && self.state.island.options.enabled
+                && grid.raster.width != 0
+                && !grid.area.is_empty();
         }
-        #[cfg(feature = "voxel")]
-        if self.state.island_visible {
-            self.state.area = self
-                .state
-                .island
-                .render(frame, view, self.game, self.state.cursor);
-            return;
-        }
-        let cols = ((area.width.saturating_sub(3) / 3) as usize).min(self.game.width());
-        let rows = (area.height.saturating_sub(4) as usize).min(self.game.height());
-        if cols == 0 || rows == 0 {
+        if grid.area.is_empty() {
             frame.render_widget(
                 Paragraph::new("Enlarge the board pane to play.").wrap(Wrap { trim: false }),
                 area,
             );
             return;
         }
+        #[cfg(feature = "voxel")]
+        if self.state.island_visible {
+            self.state
+                .island
+                .render(frame, view, self.game, self.state.cursor, grid);
+            return;
+        }
         let (x, y) = (
             self.state.cursor % self.game.width(),
             self.state.cursor / self.game.width(),
         );
-        self.state.left = self
-            .state
-            .left
-            .min(x)
-            .max(x.saturating_sub(cols - 1))
-            .min(self.game.width() - cols);
-        self.state.top = self
-            .state
-            .top
-            .min(y)
-            .max(y.saturating_sub(rows - 1))
-            .min(self.game.height() - rows);
-        let grid = Rect::new(
-            area.x + 3 + (area.width - 3 - cols as u16 * 3) / 2,
-            area.y + 2 + (area.height - 4 - rows as u16) / 2,
-            cols as u16 * 3,
-            rows as u16,
-        );
-        self.state.area = grid;
         let difficulty = self.game.difficulty.label();
         let mut title = theme.line(
             format!(
@@ -323,6 +357,7 @@ impl Widget for Board<'_> {
         );
         #[cfg(feature = "kitty")]
         if self.graphics == myr::graphics::Mode::Graphics
+            && grid.raster.width != 0
             && title.width() + " · Kitty".chars().count() <= usize::from(area.width)
         {
             title.spans.push(theme.span(" · Kitty", Role::Muted));
@@ -334,50 +369,39 @@ impl Widget for Board<'_> {
             Paragraph::new(title),
             Rect::new(area.x, area.y, area.width, 1),
         );
-        for col in 0..cols {
+        for col in 0..grid.columns() {
+            let rect = grid.rect(col, 0);
+            let number = grid.left + usize::from(col) + 1;
             frame.render_widget(
-                Paragraph::new(
-                    theme.line(format!("{:>2}", self.state.left + col + 1), Role::Muted),
-                ),
-                Rect::new(grid.x + col as u16 * 3, grid.y - 1, 3, 1),
+                Paragraph::new(theme.line(format!("{number:>2}"), Role::Muted)),
+                Rect::new(rect.x + rect.width / 2 - 1, rect.y - 1, 2, 1),
             );
         }
-        for row in 0..rows {
+        for row in 0..grid.rows() {
+            let rect = grid.rect(0, row);
+            let number = grid.top + usize::from(row) + 1;
             frame.render_widget(
-                Paragraph::new(theme.line(format!("{:>2}", self.state.top + row + 1), Role::Muted)),
-                Rect::new(grid.x - 3, grid.y + row as u16, 2, 1),
+                Paragraph::new(theme.line(format!("{number:>2}"), Role::Muted)),
+                Rect::new(rect.x - 3, rect.y + rect.height / 2, 2, 1),
             );
-            for col in 0..cols {
-                let index = (self.state.top + row) * self.game.width() + self.state.left + col;
-                let cell = self.game.cells()[index];
-                let face = Face::visible(cell, self.game.phase());
-                let (symbol, role) = face.text();
-                let selected = index == self.state.cursor && view.focused;
-                let text = if selected {
-                    format!("[{symbol}]")
-                } else {
-                    format!(" {symbol} ")
-                };
-                let style = if cell.flagged {
-                    theme
-                        .base_style()
-                        .patch(theme.style(role))
-                        .add_modifier(Modifier::REVERSED)
-                } else if selected && theme.color {
-                    theme.cursor()
-                } else if selected {
-                    theme.style(Role::Strong)
-                } else {
-                    theme.style(role)
-                };
-                let area = Rect::new(grid.x + col as u16 * 3, grid.y + row as u16, 3, 1);
-                let tile = Graphic::new(Paragraph::new(text).style(style));
-                #[cfg(feature = "kitty")]
-                let tile = tile.image(|| self.art.image(theme.palette(), face, selected));
-                frame.render_widget(tile, area);
-            }
+        }
+        for (index, area) in grid.cells(self.game.width()) {
+            let face = Face::visible(self.game.cells()[index], self.game.phase());
+            let selected = index == self.state.cursor && view.focused;
+            let tile = Graphic::new(CellText {
+                face,
+                selected,
+                theme,
+            });
+            #[cfg(feature = "kitty")]
+            let tile = tile.image(|| {
+                (grid.raster.width != 0)
+                    .then(|| self.art.image(theme.palette(), grid.raster, face, selected))
+            });
+            frame.render_widget(tile, area);
         }
         let mut position = theme.line(format!("row {} · col {}", y + 1, x + 1), Role::Muted);
+        grid.show_zoom(&mut position, theme, area.width);
         let keys: String = MOVES.iter().map(|entry| entry.0).collect();
         let movement = theme.hint_line(&[(&keys, "move")]);
         if view.focused && position.width() + 3 + movement.width() <= usize::from(area.width) {
@@ -453,6 +477,7 @@ impl Widget for Status<'_> {
                 "/ middle click  open unflagged neighbors",
             )]),
         ];
+        lines.push(t.hint_line(&[("+/-", "zoom"), ("=", "reset")]));
         if let Some(key) = PANES.get(NEW_GAME).shortcut() {
             lines.push(t.hint_line(&[(&key.to_string(), "new game")]));
         }

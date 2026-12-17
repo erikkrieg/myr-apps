@@ -19,6 +19,14 @@ def check(binary, output):
                      args=('--seed', '42', '--config', str(config)))
         try:
             ui.wait_for('Ready')
+            def centers():
+                return [(x,y) for y,line in enumerate(ui.screen.display)
+                        for x,c in enumerate(line) if c == "■"]
+            for key, width, height in [('-',2,1), ('+',3,1), ('+',5,2), ('=',3,1)]:
+                ui.send(key)
+                ui.wait_for_frame("board zoom", lambda _: len(centers()) == 81
+                                  and centers()[1][0] - centers()[0][0] == width
+                                  and centers()[9][1] - centers()[0][1] == height)
             row = next(i for i, line in enumerate(ui.screen.display) if '[■]' in line)
             column = ui.screen.display[row].index('[■]') + 1
             mouse(ui, 0, 95, 10)

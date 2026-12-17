@@ -25,7 +25,7 @@ def island(ui):
     assert len(g.images) == 1
     area, image = g.tiles()[0]
     # The PTY reports no pixel size, so check the fallback raster per terminal cell.
-    assert image.size == (area[2] * 20, area[3] * 40)
+    assert image.width >= area[2] * 20 and image.height >= area[3] * 40
     assert image.width <= 2560 and image.height <= 1600
     assert g.upload["o"] == "z"
     return area, image
@@ -75,6 +75,62 @@ def cells(ui, area):
     return list(zip(*columns))
 
 
+def zoom(binary, output):
+    ui = start(binary)
+    try:
+        ui.send("m")
+        ui.wait_for("motion paused")
+        origin = island(ui)[0]
+        for keys, w, h, raster in [
+            ("-", 2, 1, (45, 40)),
+            ("=", 3, 1, (63, 56)),
+            ("+", 5, 2, (108, 96)),
+            ("++", 7, 3, (144, 128)),
+        ]:
+            ui.send(keys)
+            area, image = island(ui)
+            points = cells(ui, area)
+            x, y = points[0][0]
+            layout = {(x - w // 2 + w * col, y - h // 2 + h * row, w, h)
+                      for row in range(9) for col in range(9)}
+            assert points == [tuple((x + w * col, y + h * row) for col in range(9))
+                              for row in range(9)]
+            assert w * 20 <= raster[0] and h * 40 <= raster[1]
+            if keys == "=":
+                assert area == origin
+            ui.send("v")
+            ui.wait_for("v tiles")
+            assert not ui.stream.placements and cells(ui, area) == points
+            ui.send("v")
+            ui.wait_for_frame("scaled tiles", lambda _: len(ui.stream.placements) == 81)
+            assert set(ui.stream.placements.values()) == layout
+            assert all(im.size == raster for im in ui.stream.images.values())
+            ui.send("v")
+            assert island(ui)[1].tobytes() == image.tobytes()
+        save(ui,output,"large")
+        mouse(ui, 2, *points[6][3])
+        ui.wait_for("row 7 · col 4")
+        ui.wait_for("1 / 10 flags")
+        ui.send("v")
+        ui.wait_for("[F]")
+        mouse(ui, 2, *points[6][3])
+        ui.wait_for("0 / 10 flags")
+        ui.send("v")
+        ui.wait_for_frame("tiles", lambda _: len(ui.stream.placements) == 81)
+        mouse(ui, 2, *points[6][3])
+        ui.wait_for("1 / 10 flags")
+        ui.send("v")
+        island(ui)
+        ui.send("n\r")
+        ui.wait_for("row 1 · col 1")
+        ui.wait_for("0 / 10 flags")
+        assert cells(ui,island(ui)[0]) == points
+        finish(ui)
+    finally:
+        ui.close()
+    print("PASS voxel: shared zoom, keyboard, pointer targets, view cycling and new game")
+
+
 def finish(ui):
     ui.send("q")
     # The last frame can still be in flight when the terminal receives q.
@@ -90,7 +146,8 @@ def controls(binary, output):
     ui = start(binary)
     try:
         area, initial = island(ui)
-        assert area[2:] == (39, 19)
+        assert area[2:] == (39, 15)
+        assert initial.size == (819, 840)
         board = cells(ui, area)
         assert board[0][-1][0] - board[0][0][0] == 8 * 3
         g = ui.stream
@@ -284,5 +341,5 @@ def compact(binary, output):
 
 if __name__ == "__main__":
     args = arguments("myrsweeper")
-    for check in (controls, new_game, chain, replay, compact):
+    for check in (controls, new_game, chain, replay, compact, zoom):
         check(args.binaries["myrsweeper"], args.capture)

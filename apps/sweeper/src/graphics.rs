@@ -1,30 +1,26 @@
 use crate::views::Face;
-use myr::{graphics::Image, theme::Palette};
+use myr::{graphics::Image, ratatui::layout::Size, theme::Palette};
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct BoardArt {
-    palette: Option<Palette>,
+    style: Option<(Palette, Size)>,
     tiles: HashMap<(Face, bool), Image>,
 }
 
 impl BoardArt {
-    pub fn image(&mut self, palette: Palette, face: Face, selected: bool) -> Image {
-        if self.palette != Some(palette) {
+    pub fn image(&mut self, palette: Palette, size: Size, face: Face, selected: bool) -> Image {
+        if self.style != Some((palette, size)) {
             self.tiles.clear();
-            self.palette = Some(palette);
+            self.style = Some((palette, size));
         }
         self.tiles
             .entry((face, selected))
-            .or_insert_with(|| tile(palette, face, selected))
+            .or_insert_with(|| tile(palette, size, face, selected))
             .clone()
     }
 }
 
-// One tile spans three terminal columns by one row. Draw at twice the
-// resolution of an 8 × 16 cell so the marks also stay crisp on larger fonts.
-const WIDTH: i32 = 48;
-const HEIGHT: i32 = 32;
 type Rgb = [u8; 3];
 
 pub(super) fn mix(a: Rgb, b: Rgb, percent: i32) -> Rgb {
@@ -33,7 +29,7 @@ pub(super) fn mix(a: Rgb, b: Rgb, percent: i32) -> Rgb {
     })
 }
 
-fn tile(palette: Palette, face: Face, selected: bool) -> Image {
+fn tile(palette: Palette, size: Size, face: Face, selected: bool) -> Image {
     let bg = palette.background.rgb_or([24, 26, 39]);
     let ink = palette.text.rgb_or([219, 225, 243]);
     let accent = palette.accent.rgb_or([178, 153, 250]);
@@ -42,37 +38,40 @@ fn tile(palette: Palette, face: Face, selected: bool) -> Image {
     let highlight = mix(bg, ink, 58);
     let key = mix(mix(bg, accent, 23), ink, 9);
     let flat = mix(bg, ink, 6);
-    Image::from_fn(WIDTH as u32, HEIGHT as u32, |x, y| {
-        let (x, y) = (x as i32, y as i32);
-        let dx = x.min(WIDTH - 1 - x);
-        let dy = y.min(HEIGHT - 1 - y);
+    let (w, h) = (u32::from(size.width), u32::from(size.height));
+    let unit = (w / 9) as i32;
+    Image::from_fn(w, h, |x, y| {
+        let dx = x.min(w - 1 - x) as i32;
+        let dy = y.min(h - 1 - y) as i32;
         let edge = dx.min(dy);
+        let u = x as i32 - w as i32 / 2;
+        let v = y as i32 - h as i32 / 2;
         let mut fill = match face {
-            Face::Covered | Face::Flag if y >= HEIGHT - 5 => mix(key, bg, 50),
-            Face::Covered | Face::Flag if y < 3 => mix(key, highlight, 68),
-            Face::Covered | Face::Flag => mix(key, bg, y / 2),
+            Face::Covered | Face::Flag if v >= 3 * unit => mix(key, bg, 50),
+            Face::Covered | Face::Flag if 2 * v < -7 * unit => mix(key, highlight, 68),
+            Face::Covered | Face::Flag => mix(key, bg, (v + 4 * unit) * 2 / unit),
             Face::Mine | Face::WrongFlag => mix(bg, danger, 26),
             Face::Open(_) => flat,
         };
         if selected {
             fill = mix(fill, accent, 16);
         }
-        if edge < 1 || dx + dy < 5 {
+        if edge < (unit / 5).max(1) || dx + dy < unit {
             bg
-        } else if selected && (edge <= 3 || dx + dy < 9) {
+        } else if selected && (edge * 4 < unit * 3 || dx + dy < 2 * unit) {
             accent
         } else {
             match face {
-                Face::Open(0) if dx >= 22 && dy >= 14 => mix(fill, ink, 18),
-                Face::Open(n @ 1..=8) if digit(n, x, y) => number_color(palette, n),
-                Face::Flag => pennant(x, y, fill, ink, flag),
-                Face::WrongFlag if cross(x - 24, y - 16) => danger,
-                Face::Mine => mine(x - 24, y - 16, fill, danger, bg),
+                Face::Open(0) if u.abs() * 2 < unit && v.abs() * 2 < unit => mix(fill, ink, 18),
+                Face::Open(n @ 1..=8) if digit(n, u, v, unit) => number_color(palette, n),
+                Face::Flag => pennant(u, v, unit, fill, ink, flag),
+                Face::WrongFlag if cross(u, v, unit) => danger,
+                Face::Mine => mine(u, v, unit, fill, danger, bg),
                 _ => fill,
             }
         }
     })
-    .expect("fixed tile dimensions fit in an RGB image")
+    .expect("bounded tile dimensions fit in an RGB image")
 }
 
 fn number_color(palette: Palette, n: u8) -> Rgb {
@@ -98,37 +97,39 @@ pub(super) const DIGITS: [[u8; 7]; 8] = [
     [31, 1, 2, 4, 8, 8, 8],
     [14, 17, 17, 14, 17, 17, 14],
 ];
-fn digit(n: u8, x: i32, y: i32) -> bool {
-    if !(16..32).contains(&x) || !(5..26).contains(&y) {
+fn digit(n: u8, x: i32, y: i32, unit: i32) -> bool {
+    let size = (unit * 3 + 2) / 4;
+    let (x, y) = (x + 5 * size / 2, y + 7 * size / 2);
+    if !(0..7 * size).contains(&y) {
         return false;
     }
-    let row = DIGITS[n as usize - 1][((y - 5) / 3) as usize];
-    // Overlap strokes by a pixel so diagonals stay connected at small cell sizes.
-    (0..5).any(|column| row & (16 >> column) != 0 && (0..4).contains(&(x - 16 - 3 * column)))
+    let row = DIGITS[n as usize - 1][(y / size) as usize];
+    let stroke = size + (unit / 6).max(1);
+    (0..5).any(|col| row & (16 >> col) != 0 && (0..stroke).contains(&(x - col * size)))
 }
 
-fn pennant(x: i32, y: i32, fill: Rgb, ink: Rgb, flag: Rgb) -> Rgb {
-    if (17..=19).contains(&x) && (5..=24).contains(&y)
-        || (12..=25).contains(&x) && (23..=25).contains(&y)
+fn pennant(x: i32, y: i32, u: i32, fill: Rgb, ink: Rgb, flag: Rgb) -> Rgb {
+    if (-3 * u..=-2 * u).contains(&(x * 2)) && (-5 * u..=4 * u).contains(&(y * 2))
+        || (-5 * u..=u).contains(&(x * 2)) && (3 * u..=5 * u).contains(&(y * 2))
     {
         ink
-    } else if (20..=36).contains(&x) && (y - 11).abs() * 3 <= 36 - x {
+    } else if x > -u && (y + u).abs() * 3 <= 3 * u - x {
         flag
     } else {
         fill
     }
 }
 
-fn cross(x: i32, y: i32) -> bool {
-    x.abs().max(y.abs()) < 9 && (x.abs() - y.abs()).abs() <= 2
+fn cross(x: i32, y: i32, u: i32) -> bool {
+    x.abs().max(y.abs()) < 2 * u && (x.abs() - y.abs()).abs() * 2 <= u
 }
 
-fn mine(x: i32, y: i32, fill: Rgb, danger: Rgb, bg: Rgb) -> Rgb {
-    if (-4..=-2).contains(&x) && (-4..=-2).contains(&y) {
+fn mine(x: i32, y: i32, u: i32, fill: Rgb, danger: Rgb, bg: Rgb) -> Rgb {
+    if (-u..=-u / 2).contains(&x) && (-u..=-u / 2).contains(&y) {
         bg
-    } else if x * x + y * y <= 56
-        || cross(x, y)
-        || (x.abs().min(y.abs()) < 2 && x.abs().max(y.abs()) < 11)
+    } else if x * x + y * y <= 3 * u * u
+        || cross(x, y, u)
+        || (x.abs().min(y.abs()) * 3 < u && x.abs().max(y.abs()) * 2 < 5 * u)
     {
         danger
     } else {

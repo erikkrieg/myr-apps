@@ -11,10 +11,13 @@ mod tiles;
 use self::{
     blast::Blast,
     landscape::Landscape,
-    projection::{CellPixels, Projection},
+    projection::Projection,
     tiles::{Motion, Tile},
 };
-use crate::views::Face;
+use crate::{
+    grid::Grid,
+    views::{CellText, Face},
+};
 use myr::{
     graphics::{Canvas, Graphic, Image, Rgb, Scene},
     ratatui::{
@@ -52,9 +55,6 @@ pub struct Island {
     controls: Vec<(Rect, &'static str)>,
     last: Option<Instant>,
     elapsed: Duration,
-    projection: Option<Projection>,
-    cell_pixels: Option<CellPixels>,
-    targets: Vec<Rect>,
     land: Option<Landscape>,
     ground: Option<Ground>,
     blast: Option<Blast>,
@@ -62,14 +62,7 @@ pub struct Island {
 
 impl Island {
     pub fn resize(&mut self) {
-        self.cell_pixels = None;
-        self.targets.clear();
-        self.projection = None;
         self.controls.clear();
-    }
-
-    pub fn cell_at(&self, pos: Position) -> Option<usize> {
-        self.targets.iter().position(|r| r.contains(pos))
     }
 
     pub fn control_at(&self, pos: Position) -> Option<&'static str> {
@@ -180,24 +173,18 @@ impl Island {
         Some(image.into_image())
     }
 
-    pub fn render(&mut self, frame: &mut Frame, view: View, game: &Game, cursor: usize) -> Rect {
+    pub fn render(
+        &mut self,
+        frame: &mut Frame,
+        view: View,
+        game: &Game,
+        cursor: usize,
+        grid: Grid,
+    ) {
         self.controls.clear();
         let area = view.area;
         let theme = view.theme;
-        let body = Rect::new(
-            area.x,
-            area.y + 1,
-            area.width,
-            area.height.saturating_sub(2),
-        );
-        let pixels = *self.cell_pixels.get_or_insert_with(CellPixels::terminal);
-        self.projection = Projection::fit(game, body, pixels, cursor, self.projection);
-        let Some(p) = self.projection else {
-            self.targets.clear();
-            self.idle();
-            frame.render_widget(Paragraph::new("Enlarge the board pane to play."), area);
-            return Rect::default();
-        };
+        let p = Projection::fit(game, area, grid);
         self.advance(game, Instant::now(), view.focused);
         let land = self.land.get_or_insert_with(|| Landscape::new(game));
         let mut title = theme.line("Voxel Island", Role::Accent);
@@ -235,17 +222,15 @@ impl Island {
         let selected = view.focused.then_some(cursor);
         let background = theme.palette().background.rgb_or([24, 26, 39]);
         let tiles = self.tiles(game);
-        let targets = p.hit_boxes(&tiles);
         let fallback = BoardText {
             game,
-            targets: &targets,
+            grid,
             selected,
             theme,
         };
         let layer = Graphic::new(fallback)
             .image(|| self.render_image(game, p, &tiles, selected, background));
         frame.render_widget(layer, p.area);
-        self.targets = targets;
         let mut position = theme.line(
             format!(
                 "row {} · col {}",
@@ -254,6 +239,7 @@ impl Island {
             ),
             Role::Muted,
         );
+        grid.show_zoom(&mut position, theme, area.width);
         if view.focused {
             let replay = if game.phase() == Phase::Lost {
                 Some(("r", "replay", Some("replay")))
@@ -295,32 +281,25 @@ impl Island {
             Paragraph::new(position),
             Rect::new(area.x, area.bottom() - 1, area.width, 1),
         );
-        p.area
     }
 }
 
 struct BoardText<'a> {
     game: &'a Game,
-    targets: &'a [Rect],
+    grid: Grid,
     selected: Option<usize>,
     theme: Theme,
 }
 
 impl Widget for BoardText<'_> {
     fn render(self, _: Rect, buf: &mut Buffer) {
-        for (i, &cell) in self.game.cells().iter().enumerate() {
-            let target = self.targets[i];
-            if target.is_empty() {
-                continue;
+        for (i, target) in self.grid.cells(self.game.width()) {
+            CellText {
+                face: Face::visible(self.game.cells()[i], self.game.phase()),
+                selected: self.selected == Some(i),
+                theme: self.theme,
             }
-            let pos = Position::new(target.x + target.width / 2, target.y + target.height / 2);
-            let (symbol, role) = Face::visible(cell, self.game.phase()).text();
-            let style = if self.selected == Some(i) {
-                self.theme.cursor()
-            } else {
-                self.theme.style(role)
-            };
-            buf[pos].set_char(symbol).set_style(style);
+            .render(target, buf);
         }
     }
 }

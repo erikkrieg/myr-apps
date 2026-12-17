@@ -108,7 +108,7 @@ def check(binary, output):
             (x + 3 * col, y + row, 3, 1) for row in range(9) for col in range(9)
         }
         assert board(x, y)[0].startswith("[■]")
-        assert all(image.size == (48, 32) for image in graphics.images.values())
+        assert all(image.size == (63, 56) for image in graphics.images.values())
         save("covered")
         visible = set(graphics.images)
         count = graphics.commands
@@ -124,7 +124,7 @@ def check(binary, output):
         def check_flag(background, warning):
             tile = dict(graphics.tiles())[x, y, 3, 1]
             assert tile.getpixel((0, 0)) == background
-            assert tile.getpixel((21, 11)) == warning
+            assert tile.getpixel((30, 21)) == warning
 
         check_flag((30, 30, 46), (249, 226, 175))
         save("graphics")

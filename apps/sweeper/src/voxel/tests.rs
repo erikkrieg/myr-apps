@@ -1,13 +1,14 @@
 use super::*;
 use myrsweeper::Difficulty;
 
-fn display() -> CellPixels {
-    CellPixels::measure(800, 800, 100, 50).unwrap()
+fn projection(game: &Game, cursor: usize, area: Rect) -> Projection {
+    let pixels = crate::grid::CellPixels::measure(800, 800, 100, 50).unwrap();
+    let grid = Grid::default().layout(area, game, cursor, Default::default(), pixels);
+    Projection::fit(game, area, grid)
 }
 
 fn frame(game: &Game, island: &mut Island, cursor: usize) -> Image {
-    let projection =
-        Projection::fit(game, Rect::new(0, 0, 54, 20), display(), cursor, None).unwrap();
+    let projection = projection(game, cursor, Rect::new(0, 0, 54, 24));
     let tiles = island.tiles(game);
     island
         .render_image(game, projection, &tiles, Some(cursor), [30, 30, 46])
@@ -36,7 +37,7 @@ fn same_seed_reproduces_the_landscape_new_games_vary_and_wind_preserves_the_boar
 #[test]
 fn the_flag_flutters_in_projection_and_its_pole_stays_planted() {
     let game = Game::new(Difficulty::Beginner, 42);
-    let p = Projection::fit(&game, Rect::new(0, 0, 100, 50), display(), 0, None).unwrap();
+    let p = projection(&game, 0, Rect::new(0, 0, 100, 50));
     let [w, h] = p.size;
     let silhouettes = [0., 0.25, 0.5, 0.75].map(|time| {
         let mut scene = Scene::new(Canvas::new(w, h, [0; 3]).unwrap(), p.camera()).unwrap();

@@ -54,6 +54,7 @@ new seeds. Games are kept in memory for the current session.
 | Input | Action |
 | --- | --- |
 | `hjkl` / arrows | Move the board cursor |
+| `+` / `-` / `=` | Zoom in, zoom out or restore the default scale |
 | `Enter`, `Space`, left-click | Reveal a cell; on a revealed number, clear neighbors if its flags match |
 | `f` / right-click | Flag or unflag a covered cell |
 | `c` / middle-click | Clear neighbors of a revealed number when adjacent flags match |
@@ -69,8 +70,12 @@ Incorrect flags can cause a mine to be revealed when clearing neighbors. After a
 loss, `*` shows a mine and `x` marks an incorrect flag. On small terminals, the
 board viewport follows the cursor. The header keeps the timer and flag count visible
 when the status pane is omitted. Status is display-only: clicks leave keyboard
-focus unchanged, and pane navigation skips it. The visible brackets mark the cursor
-even without color.
+focus unchanged, and pane navigation skips it. Brackets mark the text cursor even without color. At the
+smallest scale, a single `›` points to it.
+
+Each board cell takes up 2 × 1, 3 × 1 (default), 5 × 2 or 7 × 3 terminal
+cells. Changing views keeps the grid and mouse targets in place. New games
+keep the current zoom until you quit.
 
 ## Optional graphics
 
@@ -175,16 +180,19 @@ artwork. Myr calls the closure only on graphics frames. On a cache miss,
 `Image::from_fn` builds the tile in pixel order. The game uses the active
 palette's `rgb_or` colors and drops cached tiles when the palette changes.
 
-The voxel view uses a separate random stream for the landscape. It aims for
-the same three columns per tile as the other views, plus room for the shore
-and skyline. On small screens the island follows the cursor. The renderer
-uses the terminal's cell pixel dimensions when available and a 20 × 40
-fallback otherwise. It limits the viewport before allocating the image,
-so enlarging a window won't stretch a fixed bitmap across the pane.
+The [grid](src/grid.rs) shares one viewport, zoom level and set of mouse
+targets between all three views. The island uses spare space around the grid
+for its shore and skyline. The game measures terminal cell pixels and uses a
+20 × 40 estimate if the terminal doesn't report them. The two graphics views
+render directly from shapes at or above the display resolution, with a
+189 × 168 pixel ceiling per tile. Larger fonts can reduce the maximum zoom.
+If even the smallest step exceeds that limit, the board uses text.
+The island also limits the visible area to a 2560 × 1600 pixel frame.
+A large board scrolls with the cursor.
 
 The island caches static terrain and draws moving objects into the scene
-before adding the cursor. Clues, corner marks and mouse targets all follow
-the visible tile surfaces, including changes after a reveal or blast.
+before adding the cursor. Clues and corner marks follow the visible tile
+surfaces. The shared grid keeps the controls steady as tiles open.
 
 The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
 borrows it for rendering and emits domain messages for reveals, flags and clearing.
