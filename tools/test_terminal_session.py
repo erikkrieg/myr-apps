@@ -17,6 +17,17 @@ from terminal_check import Session, signal_group
 
 
 class TerminalFrames(unittest.TestCase):
+    def test_presented_graphics_observe_only_the_text_of_their_frame(self):
+        from sweeper_graphics_check import GraphicsStream
+        from terminal_check import Screen
+
+        stream = GraphicsStream(Screen(10, 2))
+        presented = []
+        stream.on_present = lambda g: presented.append(g.screen.display[0].strip())
+        stream.feed("\x1b[?2026hfirst\x1b[?20")
+        stream.feed("26l\x1b[?2026h\rsecond\x1b[?2026l")
+        self.assertEqual(presented, ["first", "second"])
+
     def test_reload_waits_for_heading_and_footer_in_the_same_frame(self):
         session = Session.__new__(Session)
         session.process = Mock()

@@ -46,16 +46,22 @@ class GraphicsStream:
                         self.tail = partial
                         prefix = prefix[:-len(partial)]
                         break
-            self.stream.feed(prefix)
+            # A read can split a sync marker, or contain the end of one
+            # frame and text from the next. Inspect the exact presented text.
             controls = self.control_tail + prefix
-            for state in re.findall(r"\x1b\[\?2026([hl])", controls):
-                self.sync = state == "h"
+            start = 0
+            for marker in re.finditer(r"\x1b\[\?2026([hl])", controls):
+                end = marker.end() - len(self.control_tail)
+                self.stream.feed(prefix[start:end])
+                start = end
+                self.sync = marker[1] == "h"
                 if not self.sync and self.on_present is not None:
                     self.on_present(self)
                 if not self.sync and self.uploaded:
                     self.frames += 1
                     self.uploaded = False
-            self.control_tail = controls[-7:]
+            self.stream.feed(prefix[start:])
+            self.control_tail = controls[-7:] if not sep else ""
             if not sep:
                 break
             packet, end, data = rest.partition("\x1b\\")

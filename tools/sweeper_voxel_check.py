@@ -1,5 +1,6 @@
 """Play the voxel build through a PTY using synthetic, seeded boards."""
 import fcntl
+import re
 from hashlib import sha256
 import struct
 import termios
@@ -45,24 +46,29 @@ def click_hint(ui, label, *, beside=""):
     mouse(ui, 0, row.index(label) + len(label) // 2, y)
 
 
-def check_dialog(ui, area, title):
-    def footprint(bounds):
-        x, y, w, h = bounds
-        return {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
+def footprint(bounds):
+    x, y, w, h = bounds
+    return {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
 
-    heading = "┌ " + title + " "
-    ui.wait_for(heading)
-    screen = ui.screen.display
+
+def dialog_bounds(screen, heading):
     y, line = next((j, s) for j, s in enumerate(screen) if heading in s)
     x = line.index(heading)
     w = line.index("┐", x) - x + 1
     h = next(i for i, row in enumerate(screen[y:]) if row[x] == "└") + 1
+    return x, y, w, h
+
+
+def check_dialog(ui, area, title):
+    heading = "┌ " + title + " "
+    ui.wait_for(heading)
+    x, y, w, h = dialog_bounds(ui.screen.display, heading)
     assert abs(2*x + w - (2*area[0] + area[2])) <= 2, "dialog not centered over board"
     assert "Click a row to start" in ui.text()
     expected = footprint(area) - footprint((x, y, w, h))
     assert expected
     ui.wait_for_frame("island clipped around " + title, lambda _:
-                      not ui.stream.tail and set().union(*map(footprint, ui.stream.placements.values())) == expected)
+                      ui.stream.complete and set().union(*map(footprint, ui.stream.placements.values())) == expected)
     assert sum(w*h for _, _, w, h in ui.stream.placements.values()) == len(expected)
 
 
@@ -506,11 +512,18 @@ def controls(binary, output):
 
 def uninterrupted_island(graphics):
     assert graphics.placements, "voxel board disappeared between frames"
-    x, y, w, h = graphics.bounds()
-    assert sum(width * height for _, _, width, height in graphics.placements.values()) == w * h
-    for row, line in enumerate(graphics.screen.display):
-        outside = line[:x] + line[x + w:] if y <= row < y + h else line
-        assert "■" not in outside, "new text grid extends beyond the visible island"
+    screen = graphics.screen.display
+    expected = footprint(graphics.bounds())
+    # A picker frame can be in flight when the test sends its selection.
+    heading = "┌ new game "
+    if any(heading in line for line in screen):
+        expected -= footprint(dialog_bounds(screen, heading))
+    covered = set().union(*map(footprint, graphics.placements.values()))
+    assert covered == expected, "island has an exposed gap or overlaps the picker"
+    assert sum(w*h for _, _, w, h in graphics.placements.values()) == len(covered)
+    for row, line in enumerate(screen):
+        for match in re.finditer("■", line):
+            assert (match.start(), row) in covered, "text grid extends beyond the visible island"
 
 
 def new_game(binary, output):
@@ -542,7 +555,7 @@ def new_game(binary, output):
         previous = set(g.placements.values())
         ui.resize(94, 32)
         ui.wait_for_frame("resized picker", lambda text: "Click a row to start" in text
-                          and "Safe 0/71" in text and g.placements and not g.tail
+                          and "Safe 0/71" in text and g.complete
                           and set(g.placements.values()) != previous)
         previous_area = g.bounds()
         g.on_present = uninterrupted_island
