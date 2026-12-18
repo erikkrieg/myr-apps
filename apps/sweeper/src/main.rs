@@ -617,7 +617,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
                 #[cfg(feature = "voxel")]
                 println!(
-                    "Use --voxel to start in Voxel Island on a supported terminal. Press v on the board to cycle tiles, voxel and text. In Voxel Island, m pauses motion, d changes clues and r replays a loss."
+                    "Use --voxel to start in Voxel Island on a supported terminal. Press v on the board to cycle tiles, voxel and text. In Voxel Island, m pauses motion, d changes clues, u cycles cursors and r replays a loss."
                 );
                 return Ok(());
             }

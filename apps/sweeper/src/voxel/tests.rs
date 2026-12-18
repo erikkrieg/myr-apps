@@ -74,7 +74,7 @@ fn cursor_only_paints_four_corners_and_moving_it_does_not_rebuild_terrain() {
     let p = ground.projection;
     let base = ground.tiles.as_ptr();
     let mut overlay = Canvas::new(p.size[0], p.size[1], [0; 3]).unwrap();
-    tiles::cursor(&mut overlay, p, &ground.tiles, 40);
+    cursor::Cursor::default().draw(&mut overlay, p.surface(&ground.tiles, 40), 0., [0; 3]);
     let [left, top, right, bottom] = p.surface(&ground.tiles, 40);
     let (cx, cy) = ((left + right) * 0.5, (top + bottom) * 0.5);
     let mut corners = [0; 4];
@@ -275,4 +275,30 @@ fn a_wrong_flag_breaks_only_after_loss_and_survives_a_crater() {
         }
         assert!(red > 55 && gold > 12, "missing torn flag at depth {depth}");
     }
+}
+
+#[test]
+fn cursor_previews_share_a_board_and_only_tracer_needs_a_clock() {
+    let game = Game::new(Difficulty::Beginner, 42);
+    let mut island = Island::default();
+    let mut seen = Vec::new();
+    let initial = frame(&game, &mut island, 40);
+    let terrain = island.ground.as_ref().unwrap().tiles.as_ptr();
+    for name in ["Amber", "Compass", "Spotlight", "Glove", "Tracer"] {
+        assert!(island.control("cursor", game.phase()));
+        let cursor = island.options.cursor;
+        assert_eq!(cursor.label(), name);
+        let current = frame(&game, &mut island, 40);
+        assert!(current != initial && !seen.contains(&current));
+        seen.push(current);
+        assert_eq!(terrain, island.ground.as_ref().unwrap().tiles.as_ptr());
+        let overlay = |t| {
+            let mut canvas = Canvas::new(72, 64, [104, 126, 51]).unwrap();
+            cursor.draw(&mut canvas, [0., 0., 72., 64.], t, [0; 3]);
+            canvas.into_image()
+        };
+        assert_eq!(overlay(0.) != overlay(0.3), name == "Tracer");
+    }
+    assert!(island.control("cursor", game.phase()));
+    assert!(initial == frame(&game, &mut island, 40));
 }

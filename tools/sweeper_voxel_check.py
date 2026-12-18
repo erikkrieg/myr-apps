@@ -1,4 +1,5 @@
 """Play the voxel build through a PTY using synthetic, seeded boards."""
+from hashlib import sha256
 import time
 
 from PIL import ImageChops
@@ -18,11 +19,11 @@ def start(binary, width=120, height=40, difficulty="beginner", graphics=True):
                    env_overrides=env)
 
 
-def island(ui):
+def island(ui, *, after=0):
     g = ui.stream
     ui.wait_for_frame("voxel island", lambda text:
-                      "Voxel Island" in text and len(g.placements) == 1 and not g.tail)
-    assert len(g.images) == 1
+                      "Voxel Island" in text and g.frames > after and not g.tail
+                      and len(g.placements) == 1 and len(g.images) == 1)
     area, image = g.tiles()[0]
     # The PTY reports no pixel size, so check the fallback raster per terminal cell.
     assert image.width >= area[2] * 20 and image.height >= area[3] * 40
@@ -87,8 +88,10 @@ def zoom(binary, output):
             ("+", 5, 2, (108, 96)),
             ("++", 7, 3, (144, 128)),
         ]:
+            # Text coordinates can arrive while the previous Kitty frame is still placed.
+            before = ui.stream.frames
             ui.send(keys)
-            area, image = island(ui)
+            area, image = island(ui, after=before)
             points = cells(ui, area)
             x, y = points[0][0]
             layout = {(x - w // 2 + w * col, y - h // 2 + h * row, w, h)
@@ -107,7 +110,7 @@ def zoom(binary, output):
             assert all(im.size == raster for im in ui.stream.images.values())
             ui.send("v")
             assert island(ui)[1].tobytes() == image.tobytes()
-        save(ui,output,"large")
+        save(ui, output, "large")
         mouse(ui, 2, *points[6][3])
         ui.wait_for("row 7 · col 4")
         ui.wait_for("1 / 10 flags")
@@ -124,11 +127,61 @@ def zoom(binary, output):
         ui.send("n\r")
         ui.wait_for("row 1 · col 1")
         ui.wait_for("0 / 10 flags")
-        assert cells(ui,island(ui)[0]) == points
+        assert cells(ui, island(ui)[0]) == points
         finish(ui)
     finally:
         ui.close()
     print("PASS voxel: shared zoom, keyboard, pointer targets, view cycling and new game")
+
+
+def cursors(binary, output):
+    ui = start(binary, 80, 24)
+    try:
+        ui.wait_for("u cursor")
+        assert any("u cursor" in line and "row 1" in line for line in ui.screen.display)
+        ui.send("mfl llllljjjjj")
+        ui.wait_for("row 6 · col 7")
+        ui.wait_for("48 / 71 safe cells")
+        area, original = island(ui)
+        seen = {"Mint": sha256(original.tobytes()).digest()}
+        for name in ("Amber", "Compass", "Spotlight", "Glove", "Tracer"):
+            before = ui.stream.frames
+            ui.send("u")
+            ui.wait_for(name)
+            bounds, image = island(ui, after=before)
+            assert bounds == area and image.size == original.size
+            digest = sha256(image.tobytes()).digest()
+            assert digest not in seen.values()
+            seen[name] = digest
+            assert "row 6 · col 7" in ui.text() and "1 / 10 flags" in ui.text()
+            assert "48 / 71 safe cells" in ui.text()
+        save(ui, output, "tracer")
+        count = ui.stream.frames
+        ui.read(0.31)
+        assert ui.stream.frames == count, "Tracer ignored pause"
+        click_hint(ui, "u cursor", beside="row 6 · col 7")
+        ui.wait_for("Mint")
+        assert island(ui, after=count)[1].tobytes() == original.tobytes()
+        ui.send(":cursor\r")
+        ui.wait_for("Amber")
+        ui.send("v")
+        ui.wait_for("v tiles")
+        ui.send("v")
+        ui.wait_for_frame("2D board", lambda _: len(ui.stream.placements) == 81)
+        ui.send("v")
+        ui.wait_for("Amber")
+        assert sha256(island(ui)[1].tobytes()).digest() == seen["Amber"]
+        ui.send("n\r")
+        ui.wait_for("row 1 · col 1")
+        ui.wait_for("0 / 10 flags")
+        ui.send("+")
+        ui.wait_for("5×2")
+        assert any("u cursor" in line and "row 1" in line for line in ui.screen.display)
+        assert "Amber" in ui.text() and "motion paused" in ui.text()
+        finish(ui)
+    finally:
+        ui.close()
+    print("PASS voxel: five flat cursor previews, pause, click, command and retention")
 
 
 def finish(ui):
@@ -311,8 +364,13 @@ def compact(binary, output):
     ui = start(binary, 60, 20, "expert")
     try:
         ui.send("m")
-        island(ui)
+        ui.wait_for("motion paused")
+        before = island(ui)[0]
         ui.resize(42, 15)
+        ui.wait_for_frame("compact expert grid", lambda text:
+                          "motion paused" in text and not ui.stream.tail
+                          and len(ui.stream.placements) == 1
+                          and next(iter(ui.stream.placements.values())) != before)
         ui.send("l" * 30 + "j" * 16 + "f")
         ui.wait_for("row 16 · col 30")
         ui.wait_for("1 / 99 flags")
@@ -341,5 +399,5 @@ def compact(binary, output):
 
 if __name__ == "__main__":
     args = arguments("myrsweeper")
-    for check in (controls, new_game, chain, replay, compact, zoom):
+    for check in (controls, new_game, chain, replay, compact, zoom, cursors):
         check(args.binaries["myrsweeper"], args.capture)

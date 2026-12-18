@@ -448,7 +448,7 @@ fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
     key(&mut app, KeyCode::Esc);
     draw(&mut app, 120, 38);
     assert!(app.next_tick().is_some());
-    for ch in "dmlf".chars() {
+    for ch in "dmulf".chars() {
         key(&mut app, KeyCode::Char(ch));
     }
     draw(&mut app, 120, 38);
@@ -462,6 +462,7 @@ fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
         screen.contains("Voxel Island")
             && screen.contains("motion paused")
             && screen.contains("d digits")
+            && screen.contains("Amber")
     );
     assert_eq!(app.game.flags(), 0);
     assert_ne!(app.game.seed(), 42);

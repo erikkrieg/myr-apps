@@ -1,4 +1,5 @@
 mod blast;
+mod cursor;
 mod flags;
 mod foliage;
 mod landscape;
@@ -39,6 +40,7 @@ pub struct Options {
     pub enabled: bool,
     pub paused: bool,
     pub dots: bool,
+    cursor: cursor::Cursor,
 }
 
 struct Ground {
@@ -77,6 +79,7 @@ impl Island {
         match command {
             "motion" => self.options.paused = !self.options.paused,
             "clues" => self.options.dots = !self.options.dots,
+            "cursor" => self.options.cursor = self.options.cursor.next(),
             "replay" if phase == Phase::Lost => self.replay(),
             _ => return false,
         }
@@ -173,7 +176,9 @@ impl Island {
         let mut image = scene.into_canvas();
         tiles::labels(&mut image, p, &ground.tiles, self.options.dots);
         if let Some(i) = selected {
-            tiles::cursor(&mut image, p, &ground.tiles, i);
+            self.options
+                .cursor
+                .draw(&mut image, p.surface(&ground.tiles, i), t, background);
         }
         Some(image.into_image())
     }
@@ -195,11 +200,14 @@ impl Island {
         let mut title = theme.line("Voxel Island", Role::Accent);
         if self.options.paused {
             let hint = "motion paused · m resume";
-            let label = if title.width() + 3 + hint.chars().count() <= usize::from(area.width) {
-                hint
-            } else {
-                "motion paused"
-            };
+            let label =
+                if title.width() + 6 + hint.chars().count() + self.options.cursor.label().len()
+                    <= usize::from(area.width)
+                {
+                    hint
+                } else {
+                    "motion paused"
+                };
             if title.width() + 3 + label.len() <= usize::from(area.width) {
                 title.spans.push(theme.span(" · ", Role::Muted));
             } else {
@@ -213,7 +221,11 @@ impl Island {
             ));
             title.spans.push(theme.span(label, Role::Warning));
         }
-        for label in [land.name(), game.phase().label()] {
+        for label in [
+            self.options.cursor.label(),
+            land.name(),
+            game.phase().label(),
+        ] {
             if title.width() + 3 + label.len() <= usize::from(area.width) {
                 title
                     .spans
@@ -246,6 +258,9 @@ impl Island {
         );
         grid.show_zoom(&mut position, theme, area.width);
         if view.focused {
+            let compact = position.width()
+                + " · m pause motion · u cursor · d digits".chars().count()
+                > usize::from(area.width);
             let replay = if game.phase() == Phase::Lost {
                 Some(("r", "replay", Some("replay")))
             } else {
@@ -256,11 +271,14 @@ impl Island {
                     "m",
                     if self.options.paused {
                         "resume"
+                    } else if compact {
+                        "pause"
                     } else {
                         "pause motion"
                     },
                     Some("motion"),
                 ),
+                ("u", "cursor", Some("cursor")),
                 (
                     "d",
                     if self.options.dots { "digits" } else { "dots" },

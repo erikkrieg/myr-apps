@@ -522,9 +522,14 @@ const INKS: [Rgb; 8] = [
     [66, 70, 82],
 ];
 
-fn clue(canvas: &mut Canvas, point: [i32; 2], unit: f32, n: u8, dots: bool) {
+fn clue(canvas: &mut Canvas, [l, t, r, b]: [f32; 4], n: u8, dots: bool) {
     let i = n as usize - 1;
-    let [cx, cy] = point;
+    let (cx, cy) = (
+        ((l + r) * 0.5).round() as i32,
+        ((t + b) * 0.5).round() as i32,
+    );
+    // Steep slopes leave a shorter face. Reserve the perimeter for the cursor.
+    let unit = (r - l).min((b - t) * 1.18);
     let color = INKS[i];
     if dots {
         let span = (unit * 0.19).round().max(3.) as i32;
@@ -552,54 +557,46 @@ fn clue(canvas: &mut Canvas, point: [i32; 2], unit: f32, n: u8, dots: bool) {
 
 pub(super) fn labels(canvas: &mut Canvas, p: Projection, tiles: &[Tile], dots: bool) {
     for (i, &tile) in tiles.iter().enumerate() {
-        if tile.depth > 0 {
-            continue;
-        }
-        let [left, top, right, bottom] = p.surface(tiles, i);
-        let (cx, cy) = (
-            ((left + right) * 0.5).round() as i32,
-            ((top + bottom) * 0.5).round() as i32,
-        );
-        let size = p.unit.min((bottom - top) * 1.29);
-        if let Face::Open(n @ 1..=8) = tile.face {
-            clue(canvas, [cx, cy], size, n, dots);
+        if tile.depth == 0
+            && let Face::Open(n @ 1..=8) = tile.face
+        {
+            clue(canvas, p.surface(tiles, i), n, dots);
         }
     }
 }
 
-pub(super) fn cursor(canvas: &mut Canvas, p: Projection, tiles: &[Tile], cell: usize) {
-    let [l, t, r, b] = p.surface(tiles, cell);
-    let (left, right) = (l + 0.049 * p.unit, r - 0.049 * p.unit);
-    let (top, bottom) = (t + (b - t) * 0.061, b - (b - t) * 0.061);
-    let x1 = left.round() as i32;
-    let y1 = top.round() as i32;
-    let x2 = right.round() as i32;
-    let y2 = bottom.round() as i32;
-    let len = (p.unit * 0.226).min((b - t) * 0.39).round().max(3.) as i32;
-    let weight = (p.unit * 0.044).round().max(1.) as i32;
-    for x in [x1, x2] {
-        for y in [y1, y2] {
-            for (border, color) in [(1, [12, 56, 67]), (0, [162, 255, 240])] {
-                let h = if x == x1 { x } else { x - len };
-                let v = if y == y1 { y } else { y - len };
-                let u = if x == x1 { x } else { x - weight };
-                let w = if y == y1 { y } else { y - weight };
-                let thickness = (weight + 2 * border) as u32;
-                canvas.fill_rect(
-                    h - border,
-                    w - border,
-                    (len + 2 * border) as u32,
-                    thickness,
-                    color,
-                );
-                canvas.fill_rect(
-                    u - border,
-                    v - border,
-                    thickness,
-                    (len + 2 * border) as u32,
-                    color,
-                );
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voxel::cursor::Cursor;
+
+    #[test]
+    fn cursor_designs_keep_digit_and_dot_clues_visible() {
+        let mut collisions = Vec::new();
+        for scale in 5..=21 {
+            let w = 9 * scale;
+            for h in (6 * scale - 1)..=8 * scale {
+                let mut clues = Canvas::new(w, h, [0; 3]).unwrap();
+                let surface = [0., 0., w as f32, h as f32];
+                for dots in [false, true] {
+                    clue(&mut clues, surface, 8, dots);
+                }
+                let mut cursor = Cursor::default();
+                for _ in 0..6 {
+                    let mut selection = Canvas::new(w, h, [0; 3]).unwrap();
+                    cursor.draw(&mut selection, surface, 0., [0; 3]);
+                    if !selection
+                        .pixels_mut()
+                        .iter()
+                        .zip(clues.pixels_mut())
+                        .all(|(&a, b)| a == [0; 3] || *b == [0; 3])
+                    {
+                        collisions.push((cursor, w, h));
+                    }
+                    cursor = cursor.next();
+                }
             }
         }
+        assert!(collisions.is_empty(), "{collisions:?}");
     }
 }

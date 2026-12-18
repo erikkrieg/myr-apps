@@ -222,6 +222,7 @@ impl Widget for Board<'_> {
             if self.graphics == myr::graphics::Mode::Graphics && self.state.island.options.enabled {
                 bind('m', "motion", "Pause / resume island motion");
                 bind('d', "clues", "Switch digit / dot clues");
+                bind('u', "cursor", "Cycle island cursor");
                 if self.game.phase() == Phase::Lost {
                     bind('r', "replay", "Replay the blast");
                 }
@@ -484,7 +485,7 @@ impl Widget for Status<'_> {
         #[cfg(feature = "voxel")]
         if self.island {
             lines.push(t.hint_line(&[("v", "switch view"), ("d", "clues")]));
-            lines.push(t.hint_line(&[("m", "pause / resume motion")]));
+            lines.push(t.hint_line(&[("m", "motion"), ("u", "cursor")]));
             if game.phase() == Phase::Lost {
                 lines.push(t.hint_line(&[("r", "replay blast")]));
             }

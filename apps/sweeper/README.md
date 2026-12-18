@@ -69,9 +69,10 @@ new seeds. Games are kept in memory for the current session.
 Incorrect flags can cause a mine to be revealed when clearing neighbors. After a
 loss, `*` shows a mine and `x` marks an incorrect flag. On small terminals, the
 board viewport follows the cursor. The header keeps the timer and flag count visible
-when the status pane is omitted. Status is display-only: clicks leave keyboard
-focus unchanged, and pane navigation skips it. Brackets mark the text cursor even without color. At the
-smallest scale, a single `›` points to it.
+when the status pane is omitted. The status pane displays information only.
+Clicks leave keyboard focus unchanged, and pane navigation skips it. Brackets
+mark the text cursor even without color. At the smallest scale, a single `›`
+points to it.
 
 Each board cell takes up 2 × 1, 3 × 1 (default), 5 × 2 or 7 × 3 terminal
 cells. Changing views keeps the grid and mouse targets in place. New games
@@ -103,19 +104,25 @@ like grass tiles. A small bridge keeps a clue readable over moving water.
 
 | Voxel Island control | Action |
 | --- | --- |
+| `u` / `:cursor` | Cycle the cursor style on the current island |
 | `d` | Switch between digits and dots for adjacent mine counts |
 | `m` | Pause or resume motion while the game clock keeps running |
 | `r` after a loss | Replay the blast without changing the result |
 
-Four mint corners follow the selected tile without lifting it. Use `hjkl`
-or the arrow keys to move, or click a tile. A blast cuts a stepped crater
-into the mine's cell and its eight neighbors. Mines within that footprint
-trigger the next wave. After a loss, broken pennants show misplaced flags.
-If you hit a mine while motion is paused, you see the
-final craters immediately. Replaying resumes motion.
+Use `hjkl` or the arrow keys to move, or click a tile. The cursor starts
+with mint corners. Press `u` to try **Amber** (gold frame), **Compass**
+(four pointers), **Spotlight** (dim surroundings), **Glove** (pixel hand)
+and **Tracer** (moving dashes). The next press returns to Mint. No style
+lifts the tile. Your choice lasts through new games and view changes until
+you quit. Pausing motion also stops Tracer.
 
-You can also click the motion, clue and replay controls along the bottom
-of the board. A paused island shows a highlighted resume control at the
+A blast cuts a stepped crater into the mine's cell and its eight neighbors.
+Mines within that footprint trigger the next wave. Broken pennants show
+misplaced flags after a loss. If you hit a mine with motion paused, the final
+craters appear immediately. Replaying resumes motion.
+
+You can also click the motion, clue, cursor and replay controls along the
+bottom of the board. A paused island shows a highlighted resume control at the
 top. While a dialog is open, the island stays visible and still behind it.
 
 [Minesweeper's app settings](src/app.myr) prefer Kitty when the terminal
@@ -194,7 +201,7 @@ The island also limits the visible area to a 2560 × 1600 pixel frame.
 A large board scrolls with the cursor.
 
 The island caches static terrain and draws moving objects into the scene
-before adding the cursor. Clues and corner marks follow the visible tile
+before adding the cursor. Clues and cursors follow the visible tile
 surfaces. The shared grid keeps the controls steady as tiles open.
 
 The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
