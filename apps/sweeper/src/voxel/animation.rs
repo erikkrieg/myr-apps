@@ -1,16 +1,16 @@
-use super::{Blast, Ground, Landscape, Projection, Rgb, Tile, picture::Picture};
-use myr::{graphics::Canvas, ratatui::layout::Rect, terminal::capture_background_unwind};
-use std::{
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
-    },
-    thread,
-    time::{Duration, Instant},
-};
-
+//! Schedule cell updates and scenery independently. Only results for the
+//! current snapshot can change the frame the player sees.
 #[cfg(test)]
 mod tests;
+mod worker;
+
+use super::{Blast, Landscape, Projection, Rgb, Tile, picture::Picture};
+use myr::ratatui::layout::Rect;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use worker::{Job, Output, Paint, Worker};
 
 pub(super) const INTERVAL: Duration = Duration::from_millis(125);
 const BLAST_INTERVAL: Duration = Duration::from_micros(16_667);
@@ -23,146 +23,6 @@ pub(super) struct Snapshot {
     pub background: Rgb,
     pub dots: bool,
     pub dimmed: bool,
-}
-
-struct Job {
-    state: Arc<Snapshot>,
-    elapsed: Duration,
-    blast: Option<Blast>,
-    region: Option<Rect>,
-}
-
-enum Paint {
-    Layer(Picture),
-    Cells(Rect, Canvas, Duration),
-}
-
-struct Output {
-    state: Arc<Snapshot>,
-    paint: Option<Paint>,
-}
-
-impl Job {
-    fn draw(
-        self,
-        cache: &mut Option<Ground>,
-        land: &Arc<Landscape>,
-        width: usize,
-    ) -> Option<Paint> {
-        let s = &self.state;
-        if cache.as_ref().is_none_or(|g| {
-            g.region != self.region
-                || g.projection != s.projection
-                || g.tiles.as_slice() != s.tiles.as_ref()
-                || g.background != s.background
-        }) {
-            *cache = Ground::build(
-                s.projection,
-                s.background,
-                land,
-                &s.tiles,
-                width,
-                self.region,
-            );
-        }
-        let ground = cache.as_ref()?;
-        if let Some(area) = self.region {
-            let patch = ground.canvas(self.elapsed, s.dots, self.blast.as_ref());
-            if self
-                .blast
-                .as_ref()
-                .is_none_or(|effect| !effect.active(self.elapsed))
-            {
-                *cache = None;
-            }
-            return Some(Paint::Cells(area, patch, self.elapsed));
-        }
-        let image = ground.paint(self.elapsed, s.dots, s.dimmed, self.blast.as_ref());
-        Some(Paint::Layer(image))
-    }
-}
-
-// Each worker accepts only one outstanding request. The game owns the newest
-// snapshot and never queues intermediate states while a worker is busy.
-#[derive(Default)]
-struct Worker {
-    channels: Option<(SyncSender<Job>, Receiver<Output>)>,
-    pending: Option<Arc<Snapshot>>,
-    ready: Option<Output>,
-}
-
-impl Worker {
-    fn start(
-        name: &str,
-        land: &Arc<Landscape>,
-        width: usize,
-    ) -> Option<(SyncSender<Job>, Receiver<Output>)> {
-        let (tx, jobs) = mpsc::sync_channel::<Job>(1);
-        let (done, rx) = mpsc::sync_channel(1);
-        let land = Arc::clone(land);
-        thread::Builder::new()
-            .name(name.to_owned())
-            .spawn(move || {
-                capture_background_unwind(move || {
-                    let mut cache = None;
-                    while let Ok(job) = jobs.recv() {
-                        let state = job.state.clone();
-                        let paint = job.draw(&mut cache, &land, width);
-                        if done.send(Output { state, paint }).is_err() {
-                            break;
-                        }
-                    }
-                });
-            })
-            .ok()?;
-        Some((tx, rx))
-    }
-
-    fn submit(&mut self, job: Job, land: &Arc<Landscape>, width: usize) -> bool {
-        if self.pending.is_some() {
-            return true;
-        }
-        if self.channels.is_none() {
-            let name = if job.region.is_some() {
-                "island cells"
-            } else {
-                "island scene"
-            };
-            self.channels = Self::start(name, land, width);
-        }
-        let state = job.state.clone();
-        if self
-            .channels
-            .as_ref()
-            .is_some_and(|(tx, _)| tx.try_send(job).is_ok())
-        {
-            self.pending = Some(state);
-            true
-        } else {
-            self.channels = None;
-            false
-        }
-    }
-
-    fn poll(&mut self) -> bool {
-        if let Some(state) = &self.pending
-            && let Some((_, rx)) = &self.channels
-        {
-            match rx.try_recv() {
-                Ok(output) => self.ready = Some(output),
-                Err(TryRecvError::Empty) => return false,
-                Err(TryRecvError::Disconnected) => {
-                    self.ready = Some(Output {
-                        state: state.clone(),
-                        paint: None,
-                    });
-                    self.channels = None;
-                }
-            }
-            self.pending = None;
-        }
-        true
-    }
 }
 
 pub(super) struct Frame {
@@ -376,8 +236,7 @@ impl Renderer {
         elapsed: Duration,
     ) {
         if self.editing()
-            || self.scenery.ready.is_some()
-            || self.scenery.pending.is_some()
+            || self.scenery.busy()
             || elapsed.saturating_sub(self.ambient) < INTERVAL
             || self.frame.as_ref().is_none_or(|f| f.picture.transferring())
         {

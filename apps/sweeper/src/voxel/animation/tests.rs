@@ -1,16 +1,7 @@
-use super::*;
-use crate::voxel::{BoardImage, Island, tests::projection};
+use super::{worker::controlled, *};
+use crate::voxel::{BoardImage, Ground, Island, tests::projection};
 use myrsweeper::{Difficulty, Game};
-
-fn controlled() -> (Worker, Receiver<Job>, SyncSender<Output>) {
-    let (tx, jobs) = mpsc::sync_channel(1);
-    let (done, rx) = mpsc::sync_channel(1);
-    let worker = Worker {
-        channels: Some((tx, rx)),
-        ..Worker::default()
-    };
-    (worker, jobs, done)
-}
+use std::sync::mpsc::SyncSender;
 
 fn draw(island: &mut Island, game: &Game) -> Option<BoardImage> {
     let tiles = island.tiles(game);
@@ -84,7 +75,11 @@ fn disconnected_worker_leaves_text_available_without_a_poll_loop() {
     assert!(draw(&mut island, &game).is_none());
     assert!(island.deadline.is_none());
     assert!(island.renderer.tiles().is_some());
-    assert!(island.renderer.scenery.channels.is_none());
+    assert!(!island.renderer.scenery.busy());
+
+    island.renderer.reset();
+    assert!(draw(&mut island, &game).is_none());
+    assert!(island.deadline.is_some(), "a reset starts a fresh worker");
 }
 
 #[test]
@@ -118,31 +113,40 @@ fn expert_blast_patches_match_full_frames_across_waves_and_cleanup() {
             .paint(clock, false, false, Some(&blast));
         (Frame { state, picture }, blast)
     };
-    let mut renderer = Renderer::default();
+    let (edits, patches, changed) = controlled();
+    let (scenery, layers, _hold_scenery) = controlled();
+    let first = snapshot(0).0;
+    let mut renderer = Renderer {
+        wanted: Some(first.state.clone()),
+        frame: Some(first),
+        edits,
+        scenery,
+        ..Renderer::default()
+    };
     let mut previous = 0;
-    renderer.frame = Some(snapshot(previous).0);
-    for age in [170, 380, 1100, 2050, 2930, 3500] {
+    for age in [17, 170, 380, 1100, 2050, 2930, 3500] {
         let (expected, effect) = snapshot(age);
         renderer.frame.as_mut().unwrap().picture.elapsed =
             clock - Duration::from_millis(age - previous);
-        let state = expected.state.clone();
-        let area = renderer
-            .blast_region(&effect, &land, &state)
-            .expect("local update");
-        assert!(u32::from(area.width) * u32::from(area.height) < p.size[0] * p.size[1] / 2);
-        let job = Job {
-            state: state.clone(),
-            elapsed: clock,
-            blast: Some(effect),
-            region: Some(area),
-        };
-        let paint = job.draw(&mut None, &land, game.width());
-        renderer.wanted = Some(state.clone());
-        renderer.edits.ready = Some(Output {
-            state: state.clone(),
-            paint,
+        let state = &expected.state;
+        renderer.request(Snapshot {
+            tiles: state.tiles.clone(),
+            ..**state
         });
-        renderer.collect(true, true);
+        renderer.advance(&land, game.width(), clock, Some(&effect), None, true);
+        let job = patches
+            .try_recv()
+            .expect("blast scheduled on the cell worker");
+        let area = job.region.expect("local update");
+        assert!(u32::from(area.width) * u32::from(area.height) < p.size[0] * p.size[1] / 2);
+        if previous == 0 {
+            // Hold this job through the last wave. The blast must never queue behind it.
+            let backdrop = layers.try_recv().expect("separate scenery update");
+            assert!(backdrop.region.is_none() && backdrop.blast.is_none());
+        }
+        finish(job, &changed, &land, &game);
+        assert!(renderer.poll());
+        renderer.advance(&land, game.width(), clock, Some(&effect), None, true);
         let shown = renderer.frame.as_ref().unwrap();
         let options = Default::default();
         let actual = shown
