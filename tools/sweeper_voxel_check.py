@@ -23,10 +23,19 @@ def start(binary, width=120, height=40, difficulty="beginner", graphics=True, *,
                    env_overrides=env)
 
 
+def board_ready(graphics):
+    # Zoom and replay keep the previous image until the replacement is ready.
+    # Only a playable board has its text grid behind that image.
+    if not graphics.complete:
+        return False
+    x, y, w, h = graphics.bounds()
+    return any(row[x:x+w].strip() for row in graphics.screen.display[y:y+h])
+
+
 def island(ui, *, after=0, moved_from=None):
     g = ui.stream
     ui.wait_for_frame("voxel island", lambda text:
-                      "Voxel Island" in text and g.frames > after and g.complete
+                      "Voxel Island" in text and g.frames > after and board_ready(g)
                       and moved_from != g.bounds())
     area, image = g.board()
     # The PTY reports no pixel size, so check the fallback raster per terminal cell.
@@ -267,8 +276,11 @@ def fit_expert(binary, output):
         save(ui, output, "fit-expert")
         ui.send(":zoomIn\r")
         ui.wait_for("row 16 · col 30  32%")
+        island(ui)
         ui.send(":zoomReset\r")
         ui.wait_for("row 16 · col 30  29%")
+        assert island(ui)[0] == (x, y, w, h)
+        assert ui.text().count("■") == 479
         assert ui.screen.display[last[1]][last[0]] == "F"
         ui.send("v")
         ui.wait_for("v tiles")
@@ -320,7 +332,7 @@ def wide_expert(binary, output):
     def board(label, width, height):
         g = ui.stream
         ui.wait_for_frame(label, lambda text:
-                          label in text and g.complete and len(g.placements) > 1
+                          label in text and board_ready(g) and len(g.placements) > 1
                           and g.bounds()[2:] == (width, height), timeout=10)
         (left, top, _, _), joined = g.board()
         assert 2 <= left and left + width <= 165 and 3 <= top and top + height <= 57

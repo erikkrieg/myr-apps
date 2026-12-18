@@ -19,7 +19,9 @@ case "${1:-}" in
     python3 -B -m unittest discover -s tools -p 'test_*.py'
     cargo fmt --all --check
     cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
-    cargo test --workspace --locked --all-features --no-fail-fast
+    # Exercise graphical sessions even when the runner has no terminal.
+    env -u NO_COLOR -u STY -u TMUX TERM=xterm-256color MYR_KITTY=1 \
+      cargo test --workspace --locked --all-features --no-fail-fast
     python3 -I -B tools/check_docs.py --rust
     for package in myr-monitor myr-files myr-paint myr-todo myread myrsweeper; do
       cargo build --locked -p "$package" --bin "$package"

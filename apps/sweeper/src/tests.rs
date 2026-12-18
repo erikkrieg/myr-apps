@@ -577,6 +577,7 @@ fn pointer(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
     );
 }
 
+#[cfg(feature = "kitty")]
 #[test]
 fn graphical_zoom_keeps_its_fraction_when_switching_to_text_and_back() {
     let mut app = app();
