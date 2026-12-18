@@ -86,3 +86,75 @@ fn disconnected_worker_leaves_text_available_without_a_poll_loop() {
     assert!(island.renderer.tiles().is_some());
     assert!(island.renderer.scenery.channels.is_none());
 }
+
+#[test]
+fn expert_blast_patches_match_full_frames_across_waves_and_cleanup() {
+    let mut game = Game::new(Difficulty::Expert, 42);
+    game.reveal(0, Duration::ZERO);
+    game.reveal(421, Duration::from_secs(1));
+    assert_eq!(game.blast_waves().len(), 7);
+    let p = projection(&game, 421, Rect::new(0, 0, 98, 36));
+    let land = Arc::new(Landscape::new(&game));
+    let background = [30, 30, 46];
+    // Hold the wind and water at the same instant for a pixel comparison.
+    let clock = Duration::from_secs(4);
+    let snapshot = |age| {
+        let mut blast = Blast::new(&game, Some(clock - Duration::from_millis(age)));
+        blast.advance(clock);
+        let mut island = Island {
+            land: Some(land.clone()),
+            blast: Some(blast.clone()),
+            ..Island::default()
+        };
+        let state = Arc::new(Snapshot {
+            projection: p,
+            background,
+            tiles: island.tiles(&game).into(),
+            dots: false,
+            dimmed: false,
+        });
+        let picture = Ground::build(p, background, &land, &state.tiles, game.width(), None)
+            .unwrap()
+            .paint(clock, false, false, Some(&blast));
+        (Frame { state, picture }, blast)
+    };
+    let mut renderer = Renderer::default();
+    let mut previous = 0;
+    renderer.frame = Some(snapshot(previous).0);
+    for age in [170, 380, 1100, 2050, 2930, 3500] {
+        let (mut expected, effect) = snapshot(age);
+        renderer.frame.as_mut().unwrap().picture.elapsed =
+            clock - Duration::from_millis(age - previous);
+        let state = expected.state.clone();
+        let area = renderer
+            .blast_region(&effect, &land, &state)
+            .expect("local update");
+        assert!(u32::from(area.width) * u32::from(area.height) < p.size[0] * p.size[1] / 2);
+        let job = Job {
+            state: state.clone(),
+            elapsed: clock,
+            blast: Some(effect),
+            region: Some(area),
+        };
+        let paint = job.draw(&mut None, &land, game.width());
+        renderer.wanted = Some(state.clone());
+        renderer.edits.ready = Some(Output {
+            state: state.clone(),
+            paint,
+        });
+        renderer.collect(true, true);
+        let shown = renderer.frame.as_mut().unwrap();
+        let options = Default::default();
+        let actual = shown
+            .picture
+            .draw(p, &state.tiles, None, options, background);
+        let reference = expected
+            .picture
+            .draw(p, &state.tiles, None, options, background);
+        assert!(
+            actual == reference,
+            "frame differs at {age} ms, patch {area:?}"
+        );
+        previous = age;
+    }
+}

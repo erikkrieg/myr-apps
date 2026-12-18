@@ -41,6 +41,10 @@ impl Picture {
             .filter(|(_, (a, b))| a != b)
             .map(|(i, _)| p.cell_bounds(before, i).union(p.cell_bounds(after, i)))
             .reduce(Rect::union)?;
+        self.covering(p, change)
+    }
+
+    pub fn covering(&self, p: Projection, change: Rect) -> Option<Rect> {
         self.plain
             .regions()
             .map(|rect| p.source(rect))
@@ -73,9 +77,10 @@ impl Picture {
         }
     }
 
-    pub fn replace(&mut self, mut next: Self) {
-        next.transition = Some((self.plain.clone(), 0));
-        *self = next;
+    pub fn replace(&mut self, next: Self) {
+        let previous = std::mem::replace(self, next);
+        let displayed = previous.transition.map_or(previous.plain, |(last, _)| last);
+        self.transition = Some((displayed, 0));
     }
 
     pub fn step(&mut self, moving: bool) -> bool {

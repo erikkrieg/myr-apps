@@ -1,9 +1,10 @@
 use super::{
+    Projection,
     landscape::Landscape,
     paint::{square, tint},
     relief,
 };
-use myr::graphics::Scene;
+use myr::{graphics::Scene, ratatui::layout::Rect};
 use myrsweeper::Game;
 use std::{f32::consts::TAU, time::Duration};
 
@@ -54,6 +55,36 @@ impl Blast {
         self.age(clock) < WAVE * self.waves.len().saturating_sub(1) as f32 + LIFETIME
     }
 
+    // Include fading particles from the last presented frame, even when
+    // several waves passed while the terminal was busy.
+    pub fn damage(&self, since: Duration, p: Projection, land: &Landscape) -> Option<Rect> {
+        let age = self.age(since);
+        self.waves
+            .iter()
+            .take(self.fired)
+            .enumerate()
+            .filter(|(i, _)| age < *i as f32 * WAVE + LIFETIME)
+            .flat_map(|(_, wave)| wave)
+            .map(|&mine| {
+                let [x, y, _] = p.camera().project(self.center(land, mine));
+                // Debris travels up to 2.38 cells outward and rises above the rim.
+                let left = (x - 2.6 * p.unit).floor() as u16;
+                let top = (y - 3.7 * p.unit).floor() as u16;
+                let right = (x + 2.6 * p.unit).ceil() as u16;
+                let bottom = (y + 2.7 * p.unit).ceil() as u16;
+                Rect::new(left, top, right - left, bottom - top)
+            })
+            .reduce(Rect::union)
+    }
+
+    fn center(&self, land: &Landscape, mine: usize) -> [f32; 3] {
+        [
+            (mine % self.width) as f32 + 0.5,
+            (mine / self.width) as f32 + 0.5,
+            f32::from(land.elevation(mine)) * relief::STEP,
+        ]
+    }
+
     pub fn draw(&self, scene: &mut Scene, land: &Landscape, clock: Duration) {
         if !self.active(clock) {
             return;
@@ -65,16 +96,7 @@ impl Blast {
                 continue;
             }
             for &mine in wave {
-                eruption(
-                    scene,
-                    [
-                        (mine % self.width) as f32 + 0.5,
-                        (mine / self.width) as f32 + 0.5,
-                        f32::from(land.elevation(mine)) * relief::STEP,
-                    ],
-                    age,
-                    mine as u64,
-                );
+                eruption(scene, self.center(land, mine), age, mine as u64);
             }
         }
     }

@@ -62,7 +62,7 @@ struct Surface {
 
 struct Ground {
     projection: Projection,
-    origin: [u32; 2],
+    region: Option<Rect>,
     background: Rgb,
     tiles: Vec<Tile>,
     scene: Scene,
@@ -93,7 +93,7 @@ impl Ground {
         land.stream.draw(&mut scene, tiles);
         Some(Self {
             projection,
-            origin,
+            region,
             background,
             land: land.clone(),
             scene,
@@ -115,7 +115,13 @@ impl Ground {
 
     fn canvas(&self, elapsed: Duration, dots: bool, blast: Option<&Blast>) -> Canvas {
         let mut scene = self.scene.clone();
-        let time = elapsed.as_secs_f32();
+        // Keep wind and water at their own cadence when debris needs faster frames.
+        let time = if blast.is_some_and(|effect| effect.active(elapsed)) {
+            let step = animation::INTERVAL.as_secs_f32();
+            (elapsed.as_secs_f32() / step).floor() * step
+        } else {
+            elapsed.as_secs_f32()
+        };
         self.land.animate(&mut scene, time);
         self.land.stream.animate(&mut scene, &self.tiles, time);
         for part in &self.motion {
@@ -125,7 +131,8 @@ impl Ground {
             blast.draw(&mut scene, &self.land, elapsed);
         }
         let mut canvas = scene.into_canvas();
-        tiles::labels(&mut canvas, self.projection, &self.tiles, dots, self.origin);
+        let origin = self.region.map_or([0, 0], |r| [r.x.into(), r.y.into()]);
+        tiles::labels(&mut canvas, self.projection, &self.tiles, dots, origin);
         canvas
     }
 }

@@ -13,6 +13,7 @@ use std::{
 mod tests;
 
 pub(super) const INTERVAL: Duration = Duration::from_millis(125);
+const BLAST_INTERVAL: Duration = Duration::from_micros(16_667);
 const POLL: Duration = Duration::from_millis(2);
 
 #[derive(PartialEq)]
@@ -33,7 +34,7 @@ struct Job {
 
 enum Paint {
     Layer(Picture),
-    Cells(Rect, Canvas),
+    Cells(Rect, Canvas, Duration),
 }
 
 struct Output {
@@ -49,22 +50,34 @@ impl Job {
         width: usize,
     ) -> Option<Paint> {
         let s = &self.state;
-        let build =
-            |region| Ground::build(s.projection, s.background, land, &s.tiles, width, region);
-        if let Some(area) = self.region {
-            let patch = build(Some(area))?.canvas(self.elapsed, s.dots, None);
-            return Some(Paint::Cells(area, patch));
-        }
         if cache.as_ref().is_none_or(|g| {
-            g.projection != s.projection
+            g.region != self.region
+                || g.projection != s.projection
                 || g.tiles.as_slice() != s.tiles.as_ref()
                 || g.background != s.background
         }) {
-            *cache = build(None);
+            *cache = Ground::build(
+                s.projection,
+                s.background,
+                land,
+                &s.tiles,
+                width,
+                self.region,
+            );
         }
-        let image = cache
-            .as_ref()?
-            .paint(self.elapsed, s.dots, s.dimmed, self.blast.as_ref());
+        let ground = cache.as_ref()?;
+        if let Some(area) = self.region {
+            let patch = ground.canvas(self.elapsed, s.dots, self.blast.as_ref());
+            if self
+                .blast
+                .as_ref()
+                .is_none_or(|effect| !effect.active(self.elapsed))
+            {
+                *cache = None;
+            }
+            return Some(Paint::Cells(area, patch, self.elapsed));
+        }
+        let image = ground.paint(self.elapsed, s.dots, s.dimmed, self.blast.as_ref());
         Some(Paint::Layer(image))
     }
 }
@@ -175,6 +188,7 @@ pub(super) struct Renderer {
     cursor: Option<usize>,
     moved: Option<Instant>,
     waiting: Waiting,
+    ambient: Duration,
 }
 
 impl Renderer {
@@ -187,6 +201,7 @@ impl Renderer {
     }
 
     pub fn reset(&mut self) {
+        self.ambient = Duration::ZERO;
         self.wanted = None;
         self.frame = None;
         self.waiting = Waiting::Idle;
@@ -230,7 +245,11 @@ impl Renderer {
     fn collect(&mut self, running: bool, exploding: bool) {
         self.edits.poll();
         self.scenery.poll();
-        for output in [self.edits.ready.take(), self.scenery.ready.take()]
+        // Stamp the live effect on the new backdrop before exposing either.
+        if exploding && !self.editing() && self.edits.ready.is_none() {
+            return;
+        }
+        for output in [self.scenery.ready.take(), self.edits.ready.take()]
             .into_iter()
             .flatten()
         {
@@ -239,20 +258,24 @@ impl Renderer {
                 continue;
             }
             match paint {
-                Some(Paint::Cells(area, canvas)) => {
+                Some(Paint::Cells(area, canvas, elapsed)) => {
                     if let Some(frame) = &mut self.frame {
                         frame
                             .picture
                             .apply(state.projection, area, canvas, state.background);
+                        frame.picture.elapsed = elapsed;
+                        if exploding {
+                            frame.picture.step(true);
+                        }
                         frame.state = state;
                     }
                 }
                 Some(Paint::Layer(picture)) => {
+                    self.ambient = picture.elapsed;
                     if !self.editing()
-                        && !exploding
                         && let Some(frame) = &mut self.frame
                     {
-                        if running {
+                        if running && (exploding || picture.elapsed >= frame.picture.elapsed) {
                             frame.picture.replace(picture);
                         }
                     } else {
@@ -320,6 +343,55 @@ impl Renderer {
         self.enqueue(job, land, width)
     }
 
+    fn blast_region(&self, blast: &Blast, land: &Landscape, state: &Snapshot) -> Option<Rect> {
+        let front = self.frame.as_ref()?;
+        // Revealing every mine, changing labels or draining a river can
+        // affect distant cells. Later waves normally stay local.
+        if front.state.dots != state.dots
+            || front.state.dimmed != state.dimmed
+            || front
+                .state
+                .tiles
+                .iter()
+                .zip(&*state.tiles)
+                .any(|(a, b)| a.face != b.face)
+            || land.stream.changed_course(&front.state.tiles, &state.tiles)
+        {
+            return None;
+        }
+        let region = blast.damage(front.picture.elapsed, state.projection, land)?;
+        front.picture.covering(state.projection, region)
+    }
+
+    // Use the scenery worker's spare capacity while the cell worker paints
+    // debris. The next blast patch will be composited over both backgrounds.
+    fn refresh_backdrop(
+        &mut self,
+        state: &Arc<Snapshot>,
+        land: &Arc<Landscape>,
+        width: usize,
+        elapsed: Duration,
+    ) {
+        if self.editing()
+            || self.scenery.ready.is_some()
+            || self.scenery.pending.is_some()
+            || elapsed.saturating_sub(self.ambient) < INTERVAL
+            || self
+                .frame
+                .as_ref()
+                .is_none_or(|f| f.picture.completed_time().is_none())
+        {
+            return;
+        }
+        let job = Job {
+            state: state.clone(),
+            elapsed,
+            blast: None,
+            region: None,
+        };
+        self.scenery.submit(job, land, width);
+    }
+
     pub fn advance(
         &mut self,
         land: &Arc<Landscape>,
@@ -382,8 +454,8 @@ impl Renderer {
             && exploding
             && let Some(front) = &self.frame
         {
-            let remaining = Duration::from_millis(40)
-                .saturating_sub(elapsed.saturating_sub(front.picture.elapsed));
+            let remaining =
+                BLAST_INTERVAL.saturating_sub(elapsed.saturating_sub(front.picture.elapsed));
             if !running {
                 return None;
             }
@@ -391,11 +463,17 @@ impl Renderer {
                 return Some(now + remaining);
             }
         }
+        let region = blast
+            .filter(|_| exploding)
+            .and_then(|blast| self.blast_region(blast, land, &state));
+        if region.is_some() && running && blast.is_some_and(|effect| effect.active(elapsed)) {
+            self.refresh_backdrop(&state, land, width, elapsed);
+        }
         let job = Job {
             state,
             elapsed,
             blast: blast.cloned(),
-            region: None,
+            region,
         };
         self.enqueue(job, land, width)
     }

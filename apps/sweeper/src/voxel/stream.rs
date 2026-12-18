@@ -175,6 +175,10 @@ impl Stream {
         &self.reaches[..n]
     }
 
+    pub fn changed_course(&self, before: &[Tile], after: &[Tile]) -> bool {
+        self.active(before).len() != self.active(after).len()
+    }
+
     pub fn draw(&self, scene: &mut Scene, tiles: &[Tile]) {
         let flow = self.active(tiles);
         let mut rng = Rng::with_seed(self.seed ^ 318_749);
@@ -374,7 +378,9 @@ mod tests {
         assert!(tiles.iter().any(|t| t.channel));
         let i = tiles.iter().position(|t| t.channel).unwrap();
         let full = stream.active(&tiles).len();
+        let initial = tiles.clone();
         tiles[i].depth = 1;
+        assert!(stream.changed_course(&initial, &tiles));
         let cut = stream.active(&tiles).len();
         assert!(cut >= 3 && cut < full);
         tiles[i].depth = 0;
