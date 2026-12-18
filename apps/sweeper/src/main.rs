@@ -531,7 +531,7 @@ impl Application for App {
         let mut changed = self.game.phase() == Phase::Playing && second != self.displayed_second;
         #[cfg(feature = "voxel")]
         {
-            changed |= self.next_tick().is_some_and(|deadline| deadline <= _now);
+            changed |= self.widgets.board.island.tick(_now);
         }
         self.displayed_second = second;
         let ready = !self.context().mode.is_text();

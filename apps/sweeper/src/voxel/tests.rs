@@ -105,6 +105,44 @@ fn the_cursor_clears_its_old_position_and_reuses_the_same_terrain() {
 }
 
 #[test]
+fn cursor_patches_match_whole_canvas_drawing_at_edges_and_on_slopes() {
+    let game = Game::new(Difficulty::Beginner, 55);
+    let mut island = Island::default();
+    let p = projection(&game, 0, Rect::new(0, 0, 36, 13));
+    let tiles = island.tiles(&game);
+    let background = [30, 30, 46];
+    let mut options = Options::default();
+    let [w, h] = p.size;
+    let mut base = Canvas::new(w, h, background).unwrap();
+    base.fill_rect(1, 1, w - 2, h - 2, [100, 134, 106]);
+    loop {
+        let cursor = options.cursor;
+        let mut picture = picture::Picture::new(
+            base.clone(),
+            p,
+            Duration::ZERO,
+            false,
+            cursor == cursor::Cursor::Spotlight,
+            background,
+        );
+        for i in [0, 8, 43, 72, 80] {
+            let surface = p.surface(&tiles, i);
+            let mut full = base.clone();
+            if cursor == cursor::Cursor::Halo {
+                cursor::illuminate(&mut full, surface, tiles[i].channel);
+            }
+            cursor.draw(&mut full, surface, 0., background);
+            let result = picture.draw(p, &tiles, Some(i), options, background);
+            assert!(result == p.image(&mut full), "{cursor:?} at {i}");
+        }
+        options.cursor = cursor.next();
+        if options.cursor == cursor::Cursor::default() {
+            break;
+        }
+    }
+}
+
+#[test]
 fn paused_loss_skips_motion_and_replay_rebuilds_the_same_craters_without_touching_flags() {
     let mut game = Game::new(Difficulty::Beginner, 42);
     game.toggle_flag(0);

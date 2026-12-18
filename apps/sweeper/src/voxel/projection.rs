@@ -1,6 +1,6 @@
 use super::{IslandLayout, tiles::Tile};
 use crate::{
-    graphics::BoardImage,
+    graphics::{BoardImage, Scroll},
     grid::{CellPixels, Grid, Scale},
 };
 use myr::{
@@ -23,6 +23,7 @@ pub(super) struct Projection {
     origin: [f32; 2],
     cols: usize,
     compact: Option<[EdgeMap; 2]>,
+    scroll: [Scroll; 2],
 }
 
 // Only compress the outer scenery if a one-cell-per-tile board would
@@ -121,18 +122,47 @@ impl Projection {
         best
     }
 
-    pub fn image(self, mut canvas: Canvas) -> BoardImage {
-        let Some([x_axis, y_axis]) = self.compact else {
-            return BoardImage::from_canvas(self.area.height, canvas);
-        };
-        let pixels = canvas.pixels_mut();
-        let size = [x_axis.output, y_axis.output];
-        BoardImage::new(self.area.height, size, |start, end| {
-            Image::from_fn(x_axis.output, end - start, |x, y| {
-                pixels[(y_axis.sample(y + start) * self.size[0] + x_axis.sample(x)) as usize]
-            })
-            .expect("compressed island fits inside its original canvas")
+    pub fn image(self, canvas: &mut Canvas) -> BoardImage {
+        let size = self
+            .compact
+            .map_or(self.size, |axes| axes.map(|axis| axis.output));
+        BoardImage::scrollable(self.area.as_size(), size, self.scroll, |region| {
+            self.patch(canvas, region, Position::ORIGIN)
         })
+    }
+
+    pub fn source(self, region: Rect) -> Rect {
+        let Some([x, y]) = self.compact else {
+            return region;
+        };
+        let left = x.sample(u32::from(region.x)) as u16;
+        let top = y.sample(u32::from(region.y)) as u16;
+        let right = x.sample(u32::from(region.right() - 1)) as u16 + 1;
+        let bottom = y.sample(u32::from(region.bottom() - 1)) as u16 + 1;
+        Rect::new(left, top, right - left, bottom - top)
+    }
+
+    pub fn patch(self, canvas: &mut Canvas, region: Rect, origin: Position) -> Image {
+        let width = u32::from(region.width);
+        let height = u32::from(region.height);
+        let stride = canvas.size()[0];
+        let pixels = canvas.pixels_mut();
+        let image = if let Some([xs, ys]) = self.compact {
+            Image::from_fn(width, height, |x, y| {
+                let x = xs.sample(u32::from(region.x) + x) - u32::from(origin.x);
+                let y = ys.sample(u32::from(region.y) + y) - u32::from(origin.y);
+                pixels[(y * stride + x) as usize]
+            })
+        } else {
+            let mut bytes = Vec::with_capacity((width * height * 3) as usize);
+            for y in region.y..region.bottom() {
+                let start =
+                    (u32::from(y - origin.y) * stride + u32::from(region.x - origin.x)) as usize;
+                bytes.extend_from_slice(pixels[start..start + width as usize].as_flattened());
+            }
+            Image::rgb(width, height, bytes)
+        };
+        image.expect("complete projected region")
     }
 
     fn size(grid: Grid, width: u16, height: u16) -> [u32; 2] {
@@ -184,6 +214,76 @@ impl Projection {
         Self::place(game, grid, area, play.x - area.x, play.y - area.y, size)
     }
 
+    pub fn backing(self, game: &Game, pane: Rect, grid: Grid) -> (Self, Rect) {
+        let full = grid.entire(game);
+        if full.columns() == grid.columns() && full.rows() == grid.rows() {
+            let area = Rect::new(0, 0, self.area.width, self.area.height);
+            return (Self { area, ..self }, area);
+        }
+
+        let mut edge = grid;
+        edge.left = 0;
+        edge.top = 0;
+        let first = Self::surroundings(game, pane, edge);
+        edge.left = game.width() - usize::from(grid.columns());
+        edge.top = game.height() - usize::from(grid.rows());
+        let last = Self::surroundings(game, pane, edge);
+        let horizontal = Scroll {
+            inset: last.x - first.x,
+            distance: full.area.width - grid.area.width,
+            steps: edge.left as u16,
+            window: first.width,
+        };
+        let vertical = Scroll {
+            inset: last.y - first.y,
+            distance: full.area.height - grid.area.height,
+            steps: edge.top as u16,
+            window: first.height,
+        };
+        let area = Rect::new(
+            0,
+            0,
+            last.right() - first.x + horizontal.distance,
+            last.bottom() - first.y + vertical.distance,
+        );
+        let size = Self::size(full, area.width, area.height);
+        let mut world = Self::place(
+            game,
+            full,
+            area,
+            grid.area.x - first.x,
+            grid.area.y - first.y,
+            size,
+        );
+        world.scroll = [horizontal, vertical];
+        let window = Rect::new(
+            horizontal.offset(grid.left as u16),
+            vertical.offset(grid.top as u16),
+            self.area.width,
+            self.area.height,
+        );
+        (world, window)
+    }
+
+    pub fn view(self, area: Rect, window: Rect) -> Self {
+        if self.area.as_size() == area.as_size() {
+            return Self { area, ..self };
+        }
+        let edge = |cell, axis: usize, span| {
+            (u32::from(cell) * self.size[axis] + u32::from(span) / 2) / u32::from(span)
+        };
+        let left = edge(window.x, 0, self.area.width);
+        let top = edge(window.y, 1, self.area.height);
+        let right = edge(window.right(), 0, self.area.width);
+        let bottom = edge(window.bottom(), 1, self.area.height);
+        Self {
+            area,
+            size: [right - left, bottom - top],
+            origin: [self.origin[0] - left as f32, self.origin[1] - top as f32],
+            ..self
+        }
+    }
+
     fn place(game: &Game, grid: Grid, area: Rect, left: u16, top: u16, size: [u32; 2]) -> Self {
         let play = grid.area;
         let unit = f32::from(grid.raster.width);
@@ -203,6 +303,7 @@ impl Projection {
             origin,
             cols: game.width(),
             compact: None,
+            scroll: [Scroll::default(); 2],
         }
     }
 
@@ -216,18 +317,36 @@ impl Projection {
     }
 
     pub fn cell_at(self, grid: Grid, tiles: &[Tile], pos: Position) -> Option<usize> {
-        let flat = grid.cell_at(pos, self.cols)?;
-        if grid.area.height == grid.rows() {
-            return Some(flat);
+        if !self.area.contains(pos) {
+            return None;
         }
-        let mut index = grid.top * self.cols + flat % self.cols;
-        let mut start = grid.area.y;
+        let first = grid.cell_at(Position::new(pos.x, grid.area.y), self.cols)?;
+        let mut index = if self.scroll[0].steps > 0 {
+            let pixel = (f32::from(pos.x - self.area.x) + 0.5) * self.size[0] as f32
+                / f32::from(self.area.width);
+            let col = ((pixel - self.origin[0]) / self.unit) as usize;
+            grid.top * self.cols + col.clamp(grid.left, grid.left + usize::from(grid.columns()) - 1)
+        } else {
+            first
+        };
         let rows_per_pixel = f32::from(self.area.height) / self.size[1] as f32;
+        let mut start = grid.area.y;
+        let mut bottom = grid.area.bottom();
+        if self.scroll[1].steps > 0 {
+            // A fractional pan can move the outermost tile into the scenery margin.
+            let row = |y: f32| self.area.y + (y * rows_per_pixel).round() as u16;
+            let last = index + usize::from(grid.rows() - 1) * self.cols;
+            start = start.min(row(self.top(tiles, index)));
+            bottom = bottom.max(row(self.surface(tiles, last)[3]));
+        }
+        if !(start..bottom).contains(&pos.y) {
+            return None;
+        }
         for row in 1..grid.rows() {
             let top = self.top(tiles, index + self.cols) * rows_per_pixel;
             // Follow the visible hillside, reserving one terminal line for every tile.
-            let end = (self.area.y + top.round() as u16)
-                .clamp(start + 1, grid.area.bottom() - (grid.rows() - row));
+            let end =
+                (self.area.y + top.round() as u16).clamp(start + 1, bottom - (grid.rows() - row));
             if pos.y < end {
                 break;
             }
@@ -376,6 +495,50 @@ mod tests {
                         );
                         assert_eq!(grid.layout(pane, &game, i, scale, pixels), grid);
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn panning_preserves_one_backing_and_exposes_complete_patches() {
+        let game = Game::new(Difficulty::Expert, 6);
+        let mut island = Island::default();
+        let tiles = island.tiles(&game);
+        let pixels = CellPixels::measure(1700, 1200, 170, 60).unwrap().graphics();
+        for (width, height) in [(164, 56), (74, 20), (48, 17), (29, 12)] {
+            let pane = Rect::new(2, 2, width, height);
+            for level in 0..=pixels.limit() {
+                let scale = Scale::at(level, pixels);
+                let grid = Grid::default().layout(pane, &game, 0, scale, pixels);
+                let first = Projection::fit(&game, pane, grid)
+                    .backing(&game, pane, grid)
+                    .0;
+                let patches =
+                    BoardImage::scrollable(first.area.as_size(), first.size, first.scroll, |_| {
+                        Image::rgb(1, 1, vec![0; 3]).unwrap()
+                    });
+                for i in (0..30).chain((29..480).step_by(30)) {
+                    let grid = grid.layout(pane, &game, i, scale, pixels);
+                    let screen = Projection::fit(&game, pane, grid);
+                    let (world, window) = screen.backing(&game, pane, grid);
+                    assert_eq!(first, world);
+                    assert_eq!(window.intersection(world.area), window);
+                    let mut slice = patches.clone();
+                    slice.clip(window);
+                    assert_eq!(slice.cells, screen.area.as_size());
+                    let center = surface_center(world, world.surface(&tiles, i));
+                    assert!(window.contains(center), "{level} {i} {center:?} {window:?}");
+                    let position = Position::new(
+                        screen.area.x + center.x - window.x,
+                        screen.area.y + center.y - window.y,
+                    );
+                    let hit = world.view(screen.area, window);
+                    assert_eq!(
+                        hit.cell_at(grid, &tiles, position),
+                        Some(i),
+                        "{level} {i} {grid:?} {position:?} {window:?}"
+                    );
                 }
             }
         }

@@ -219,14 +219,16 @@ resolution, with a 189 × 168 pixel ceiling per tile. Larger fonts can reduce
 the maximum zoom. If even the smallest step exceeds that limit, the board
 uses text.
 
-The pane determines how much of the board is visible. For large islands
-and tile grids, the game splits the artwork along terminal row boundaries.
-Each upload stays within 4,096,000 pixels, and the strips meet at the same
-pixel boundaries even when a tile spans a fractional number of rows.
+The game divides fractional tile grids and voxel islands into
+[patches](src/graphics/patches.rs) that meet at terminal cell boundaries.
+When you move the cursor, the game restores the patches at the old position
+and draws the cursor at the new one. Kitty reuses the unchanged images.
+Each upload stays within 4,096,000 pixels.
 
-The island caches static terrain and draws moving objects into the scene
-before adding the cursor. Clues and cursors follow the visible tile
-surfaces. The shared grid keeps the controls steady as tiles open.
+The island keeps the terrain in memory as you pan. A background thread
+draws the next frame of wind and water. The game sends those changes in
+small batches so it can handle input between them. Clues, cursors and
+mouse targets follow the visible tile surfaces.
 
 The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
 borrows it for rendering and emits domain messages for reveals, flags and clearing.

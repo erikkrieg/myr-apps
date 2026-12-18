@@ -6,7 +6,7 @@ import tempfile
 import zlib
 
 import pyte
-from PIL import Image
+from PIL import Image, ImageChops
 
 from sweeper_terminal_check import mouse
 from terminal_check import Session, capture
@@ -24,6 +24,11 @@ class GraphicsStream:
         self.placements = {}
         self.commands = 0
         self.frames = 0
+        self.sync = False
+        self.control_tail = ""
+        self.uploaded = False
+        self.compressed = 0
+        self.upload_pixels = 0
 
     def feed(self, data):
         data = self.tail + data
@@ -37,6 +42,13 @@ class GraphicsStream:
                         prefix = prefix[:-len(partial)]
                         break
             self.stream.feed(prefix)
+            controls = self.control_tail + prefix
+            for state in re.findall(r"\x1b\[\?2026([hl])", controls):
+                self.sync = state == "h"
+                if not self.sync and self.uploaded:
+                    self.frames += 1
+                    self.uploaded = False
+            self.control_tail = controls[-7:]
             if not sep:
                 break
             packet, end, data = rest.partition("\x1b\\")
@@ -63,11 +75,13 @@ class GraphicsStream:
                 pixels = bytes(self.pixels)
                 if "o" in self.upload:
                     assert self.upload["o"] == "z"
+                    self.compressed += 1
                     decoder = zlib.decompressobj()
                     pixels = decoder.decompress(pixels, expected + 1)
                     assert decoder.eof and not decoder.unused_data
                 assert len(pixels) == expected
-                self.frames += 1
+                self.uploaded = True
+                self.upload_pixels += size[0] * size[1]
                 self.images[self.upload["i"]] = Image.frombytes("RGB", size, pixels)
             return
         image = args["i"]
@@ -81,6 +95,49 @@ class GraphicsStream:
         else:
             assert args["a"] == "d" and args["d"] == "i"
             del self.placements[image, args["p"]]
+
+    @property
+    def complete(self):
+        return bool(self.placements) and not self.tail and not self.sync and not self.uploaded
+
+    def bounds(self):
+        rects = self.placements.values()
+        x, y = min(a[0] for a in rects), min(a[1] for a in rects)
+        return x, y, max(a + w for a, _, w, _ in rects) - x, max(b + h for _, b, _, h in rects) - y
+
+    def board(self):
+        """Reassemble native pixels, checking both terminal axes and every shared edge."""
+        assert self.complete and set(self.images) == {image for image, _ in self.placements}
+        tiles = self.tiles()
+        bounds = self.bounds()
+
+        def edges(axis):
+            lengths = {}
+            for area, image in tiles:
+                size = area[axis + 2], image.size[axis]
+                assert lengths.setdefault(area[axis], size) == size
+            cells = bounds[axis + 2]
+            pixels = sum(p for _, p in lengths.values())
+            offsets = {}
+            cell = pixel = 0
+            for position, (count, span) in sorted(lengths.items()):
+                assert position == bounds[axis] + cell
+                assert pixel == (cell * pixels + cells // 2) // cells
+                offsets[position] = pixel
+                cell += count
+                pixel += span
+            assert cell == cells
+            return offsets, pixels
+
+        xs, width = edges(0)
+        ys, height = edges(1)
+        positions = {(x, y) for (x, y, _, _), _ in tiles}
+        assert len(positions) == len(tiles) == len(xs) * len(ys)
+        joined = Image.new("RGB", (width, height))
+        for (x, y, _, _), image in tiles:
+            assert image.width * image.height <= 2560 * 1600
+            joined.paste(image, (xs[x], ys[y]))
+        return bounds, joined
 
     def tiles(self):
         return [(area, self.images[key[0]]) for key, area in self.placements.items()]
@@ -200,29 +257,40 @@ def fine_zoom(binary, output):
     try:
         ui.wait_for_frame("initial tiles", lambda _: len(graphics.placements) == 81)
         ui.send(":zoomIn\r")
-        ui.wait_for_frame("one fine step", lambda t: "46%" in t and len(graphics.placements) == 1
-                          and not graphics.tail)
-        (x, y, w, h), first = graphics.tiles()[0]
+        ui.wait_for_frame("one fine step", lambda t: "46%" in t and graphics.complete)
+        (x, y, w, h), first = graphics.board()
         assert (w, h) == (29, 10) and first.size == (648, 576)
         assert w * 20 <= first.width and h * 40 <= first.height
+        before = graphics.upload_pixels
+        ui.send("l")
+        ui.wait_for_frame("move on a fractional tile", lambda t:
+                          "row 1 · col 2  46%" in t and graphics.complete)
+        moved = graphics.board()[1]
+        assert 0 < graphics.upload_pixels - before < first.width * first.height // 3
+        changed = ImageChops.difference(first, moved).getbbox()
+        assert changed and changed[2] <= 144 and changed[3] <= 64
+        ui.send("h")
+        ui.wait_for_frame("restore first tile", lambda t:
+                          "row 1 · col 1  46%" in t and graphics.complete)
+        assert graphics.board()[1].tobytes() == first.tobytes()
         mouse(ui, 2, x + w - 1, y + h - 1)
         ui.wait_for("row 9 · col 9  46%")
         ui.wait_for("Flags 1/10")
-        assert graphics.tiles()[0][1].tobytes() != first.tobytes()
+        assert graphics.board()[1].tobytes() != first.tobytes()
         if output:
             capture(ui.screen, output / "fine-zoom.png", images=graphics.tiles())
         ui.send("v")
         ui.wait_for("[F]")
         assert "3×1" in ui.text() and not graphics.placements
         ui.send("v")
-        ui.wait_for_frame("restored fine step", lambda t: "46%" in t and len(graphics.placements) == 1)
-        assert graphics.tiles()[0][0] == (x, y, w, h)
+        ui.wait_for_frame("restored fine step", lambda t: "46%" in t and graphics.complete)
+        assert graphics.board()[0] == (x, y, w, h)
         ui.send(":zoomOut\r")
         ui.wait_for_frame("individual tiles", lambda t: "43%" in t and len(graphics.placements) == 81)
         assert all(p[2:] == (3, 1) for p in graphics.placements.values())
         ui.send("=")
-        ui.wait_for_frame("fitted tiles", lambda t: "64%" in t and len(graphics.placements) == 1)
-        (_, _, w, h), fitted = graphics.tiles()[0]
+        ui.wait_for_frame("fitted tiles", lambda t: "64%" in t and graphics.complete)
+        (_, _, w, h), fitted = graphics.board()
         assert (w, h) == (40, 15) and fitted.size == (810, 720)
         assert "row 9 · col 9" in ui.text() and "Flags 1/10" in ui.text()
         ui.send("q")

@@ -1,91 +1,88 @@
+mod patches;
+
 use crate::{grid::Grid, views::Face};
 use myr::{
     graphics::Image,
-    ratatui::{
-        buffer::Buffer,
-        layout::{Rect, Size},
-        widgets::Widget,
-    },
+    ratatui::layout::{Rect, Size},
     theme::Palette,
 };
 use myrsweeper::Game;
+pub use patches::BoardImage;
+#[cfg(feature = "voxel")]
+pub use patches::Scroll;
 use std::collections::HashMap;
 
-// Bound individual uploads independently of the number of playable cells.
-const MAX_UPLOAD_PIXELS: u32 = 2560 * 1600;
-
-#[derive(PartialEq, Eq)]
-pub struct BoardImage {
-    rows: u16,
-    strips: Vec<(u16, Image)>,
-}
-
-impl BoardImage {
-    pub fn new(
-        rows: u16,
-        [width, height]: [u32; 2],
-        mut paint: impl FnMut(u32, u32) -> Image,
-    ) -> Self {
-        let lines = u32::from(rows);
-        let pitch = height.div_ceil(lines);
-        let limit = (MAX_UPLOAD_PIXELS / (width * pitch)).max(1);
-        let count = lines.div_ceil(limit);
-        let step = lines.div_ceil(count);
-        let mut strips = Vec::with_capacity(count as usize);
-        // Use the same pixel boundary on both sides of each terminal row.
-        let edge = |line: u32| (line * height + lines / 2) / lines;
-        for start in (0..lines).step_by(step as usize) {
-            let end = (start + step).min(lines);
-            strips.push(((end - start) as u16, paint(edge(start), edge(end))));
-        }
-        Self { rows, strips }
-    }
-
-    #[cfg(feature = "voxel")]
-    pub fn from_canvas(rows: u16, mut canvas: myr::graphics::Canvas) -> Self {
-        let [width, height] = canvas.size();
-        if width * height <= MAX_UPLOAD_PIXELS {
-            return Self {
-                rows,
-                strips: vec![(rows, canvas.into_image())],
-            };
-        }
-        let pixels = canvas.pixels_mut().as_flattened();
-        let stride = width as usize * 3;
-        Self::new(rows, [width, height], |start, end| {
-            let bytes = pixels[start as usize * stride..end as usize * stride].to_vec();
-            Image::rgb(width, end - start, bytes).expect("complete RGB rows")
-        })
-    }
-}
-
-impl Widget for &BoardImage {
-    fn render(self, area: Rect, buffer: &mut Buffer) {
-        let mut y = area.y;
-        for (height, strip) in &self.strips {
-            strip.render(Rect::new(area.x, y, area.width, *height), buffer);
-            y += height;
-        }
-    }
-}
+type Tile = (Face, bool);
 
 #[derive(Default)]
 pub struct BoardArt {
     style: Option<(Palette, Size)>,
-    tiles: HashMap<(Face, bool), Image>,
+    tiles: HashMap<Tile, Image>,
+    sprites: HashMap<Tile, Vec<Rgb>>,
     mosaic: Option<Mosaic>,
 }
 
 struct Mosaic {
     columns: u16,
-    faces: Vec<(Face, bool)>,
+    faces: Vec<Tile>,
     image: BoardImage,
+}
+
+struct TileGrid<'a> {
+    size: Size,
+    columns: u16,
+    faces: &'a [Tile],
+    sprites: &'a HashMap<Tile, Vec<Rgb>>,
+}
+
+impl TileGrid<'_> {
+    fn index(&self, x: u16, y: u16) -> usize {
+        usize::from((y / self.size.height) * self.columns + x / self.size.width)
+    }
+
+    fn changed(&self, rect: Rect, previous: &[Tile]) -> bool {
+        let h = self.size.height;
+        (rect.y / h..=(rect.bottom() - 1) / h).any(|row| {
+            let start = self.index(rect.x, row * h);
+            let end = self.index(rect.right() - 1, row * h);
+            previous[start..=end] != self.faces[start..=end]
+        })
+    }
+
+    fn paint(&self, rect: Rect) -> Image {
+        let Size { width, height } = self.size;
+        let mut pixels = Vec::with_capacity(usize::from(rect.width) * usize::from(rect.height) * 3);
+        for y in rect.y..rect.bottom() {
+            let mut x = rect.x;
+            while x < rect.right() {
+                let sprite = &self.sprites[&self.faces[self.index(x, y)]];
+                let start = usize::from(y % height * width + x % width);
+                let count = (width - x % width).min(rect.right() - x);
+                pixels.extend_from_slice(sprite[start..start + usize::from(count)].as_flattened());
+                x += count;
+            }
+        }
+        Image::rgb(u32::from(rect.width), u32::from(rect.height), pixels)
+            .expect("complete tile rows")
+    }
+}
+
+fn sprite(palette: Palette, size: Size, (face, cursor): Tile) -> Vec<Rgb> {
+    let draw = tile(palette, size, face, cursor);
+    let mut pixels = Vec::with_capacity(usize::from(size.width * size.height));
+    for y in 0..size.height {
+        for x in 0..size.width {
+            pixels.push(draw(u32::from(x), u32::from(y)));
+        }
+    }
+    pixels
 }
 
 impl BoardArt {
     fn prepare(&mut self, palette: Palette, size: Size) {
         if self.style != Some((palette, size)) {
             self.tiles.clear();
+            self.sprites.clear();
             self.mosaic = None;
             self.style = Some((palette, size));
         }
@@ -112,43 +109,40 @@ impl BoardArt {
             })
             .collect();
         let columns = grid.columns();
-        if self.mosaic.as_ref().is_none_or(|m| {
-            m.columns != columns || m.image.rows != grid.area.height || m.faces != faces
-        }) {
-            let w = u32::from(size.width);
-            let h = u32::from(size.height);
-            let mut sprites = HashMap::new();
-            for &(face, cursor) in &faces {
-                sprites.entry((face, cursor)).or_insert_with(|| {
-                    let paint = tile(palette, size, face, cursor);
-                    let mut pixels = Vec::with_capacity((w * h) as usize);
-                    for y in 0..h {
-                        for x in 0..w {
-                            pixels.push(paint(x, y));
-                        }
-                    }
-                    pixels
+        let cells = grid.area.as_size();
+        for &key in &faces {
+            self.sprites
+                .entry(key)
+                .or_insert_with(|| sprite(palette, size, key));
+        }
+        let sheet = TileGrid {
+            size,
+            columns,
+            faces: &faces,
+            sprites: &self.sprites,
+        };
+        if let Some(previous) = &mut self.mosaic
+            && previous.columns == columns
+            && previous.image.cells == cells
+            && previous.faces.len() == faces.len()
+        {
+            if previous.faces != faces {
+                previous.image.update(|rect| {
+                    sheet
+                        .changed(rect, &previous.faces)
+                        .then(|| sheet.paint(rect))
                 });
+                previous.faces = faces;
             }
-            let width = u32::from(columns) * w;
-            let height = u32::from(grid.rows()) * h;
-            let image = BoardImage::new(grid.area.height, [width, height], |start, end| {
-                let mut pixels = Vec::with_capacity((width * (end - start) * 3) as usize);
-                for y in start..end {
-                    let row = (y / h) as usize * usize::from(columns);
-                    let offset = ((y % h) * w) as usize;
-                    for face in &faces[row..row + usize::from(columns)] {
-                        pixels.extend_from_slice(
-                            sprites[face][offset..offset + w as usize].as_flattened(),
-                        );
-                    }
-                }
-                Image::rgb(width, end - start, pixels).expect("complete tile rows")
-            });
+        } else {
+            let dimensions = [
+                u32::from(columns * size.width),
+                u32::from(grid.rows() * size.height),
+            ];
             self.mosaic = Some(Mosaic {
                 columns,
+                image: BoardImage::new(cells, dimensions, |rect| sheet.paint(rect)),
                 faces,
-                image,
             });
         }
         &self.mosaic.as_ref().unwrap().image
@@ -282,37 +276,5 @@ fn mine(x: i32, y: i32, u: i32, fill: Rgb, danger: Rgb, bg: Rgb) -> Rgb {
         danger
     } else {
         fill
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strips_partition_native_pixels_and_terminal_rows_without_gaps() {
-        for (rows, width, height) in [
-            (38, 3744, 2085),
-            (48, 3925, 2530),
-            (34, 3780, 1792),
-            (66, 6426, 3696),
-        ] {
-            let mut spans = Vec::new();
-            let board = BoardImage::new(rows, [width, height], |start, end| {
-                spans.push(start..end);
-                Image::rgb(1, 1, vec![0; 3]).unwrap()
-            });
-            let mut pixel = 0;
-            let mut line = 0;
-            for ((lines, _), span) in board.strips.iter().zip(spans) {
-                assert_eq!(span.start, pixel);
-                let pixels = span.end - span.start;
-                assert!(pixels * width <= MAX_UPLOAD_PIXELS);
-                assert!(pixels >= u32::from(*lines) * (height / u32::from(rows)));
-                pixel = span.end;
-                line += lines;
-            }
-            assert_eq!((line, pixel), (rows, height));
-        }
     }
 }

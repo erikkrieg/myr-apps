@@ -175,7 +175,7 @@ fn compass(canvas: &mut Canvas, [l, t, r, b]: [i32; 4]) {
     }
 }
 
-fn spotlight(canvas: &mut Canvas, [l, t, r, b]: [i32; 4], background: Rgb) {
+pub(super) fn spotlight(canvas: &mut Canvas, [l, t, r, b]: [i32; 4], background: Rgb) {
     let width = canvas.size()[0] as usize;
     for (y, row) in canvas.pixels_mut().chunks_exact_mut(width).enumerate() {
         let selected = (t..b).contains(&(y as i32));

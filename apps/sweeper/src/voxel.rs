@@ -1,9 +1,11 @@
+mod animation;
 mod blast;
 mod cursor;
 mod flags;
 mod foliage;
 mod landscape;
 mod paint;
+mod picture;
 mod projection;
 mod relief;
 mod stream;
@@ -12,6 +14,7 @@ mod tests;
 mod tiles;
 
 use self::{
+    animation::Animation,
     blast::Blast,
     landscape::Landscape,
     projection::Projection,
@@ -34,7 +37,10 @@ use myr::{
     widget::View,
 };
 use myrsweeper::{Game, Phase};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[derive(Default, Clone, Copy)]
 pub struct Options {
@@ -55,6 +61,38 @@ struct Ground {
     tiles: Vec<Tile>,
     scene: Scene,
     motion: Vec<Motion>,
+    land: Arc<Landscape>,
+}
+
+impl Ground {
+    fn paint(
+        &self,
+        elapsed: Duration,
+        dots: bool,
+        dimmed: bool,
+        blast: Option<&Blast>,
+    ) -> picture::Picture {
+        let mut scene = self.scene.clone();
+        let time = elapsed.as_secs_f32();
+        self.land.animate(&mut scene, time);
+        self.land.stream.animate(&mut scene, &self.tiles, time);
+        for part in &self.motion {
+            part.draw(&mut scene, time);
+        }
+        if let Some(blast) = blast {
+            blast.draw(&mut scene, &self.land, elapsed);
+        }
+        let mut canvas = scene.into_canvas();
+        tiles::labels(&mut canvas, self.projection, &self.tiles, dots);
+        picture::Picture::new(
+            canvas,
+            self.projection,
+            elapsed,
+            dots,
+            dimmed,
+            self.background,
+        )
+    }
 }
 
 #[derive(Default)]
@@ -64,9 +102,12 @@ pub struct Island {
     pub backgrounded: bool,
     controls: Vec<(Rect, &'static str)>,
     last: Option<Instant>,
+    picture: Option<picture::Picture>,
+    animation: Option<Animation>,
     elapsed: Duration,
-    land: Option<Landscape>,
-    ground: Option<Ground>,
+    land: Option<Arc<Landscape>>,
+    ground: Option<Arc<Ground>>,
+    visible: Option<Projection>,
     blast: Option<Blast>,
 }
 
@@ -83,7 +124,9 @@ impl Island {
             && grid.columns() as usize == game.width()
             && grid.rows() as usize == game.height()
         {
-            let land = self.land.get_or_insert_with(|| Landscape::new(game));
+            let land = self
+                .land
+                .get_or_insert_with(|| Arc::new(Landscape::new(game)));
             if let Some(fitted) = Projection::overview(game, pane, grid, pixels, land.margins()) {
                 return fitted;
             }
@@ -100,7 +143,7 @@ impl Island {
 
     pub fn cell_at(&self, grid: Grid, pos: Position) -> Option<usize> {
         let ground = self.ground.as_ref()?;
-        ground.projection.cell_at(grid, &ground.tiles, pos)
+        self.visible?.cell_at(grid, &ground.tiles, pos)
     }
 
     pub fn control_at(&self, pos: Position) -> Option<&'static str> {
@@ -120,9 +163,23 @@ impl Island {
         true
     }
 
+    pub fn tick(&mut self, now: Instant) -> bool {
+        if self.deadline.is_none_or(|deadline| deadline > now) {
+            return false;
+        }
+        if let (Some(worker), Some(picture)) = (&mut self.animation, &mut self.picture)
+            && worker.waiting(picture)
+        {
+            self.deadline = Some(now + Duration::from_millis(5));
+            return false;
+        }
+        true
+    }
+
     pub fn idle(&mut self) {
         self.deadline = None;
         self.last = None;
+        self.animation = None;
     }
 
     pub fn replay(&mut self) {
@@ -138,6 +195,12 @@ impl Island {
                 .saturating_duration_since(previous)
                 .min(Duration::from_millis(140));
         }
+        if !running
+            && self.blast.is_none()
+            && let Some(picture) = &self.picture
+        {
+            self.elapsed = picture.elapsed;
+        }
         self.last = running.then_some(now);
         if game.phase() == Phase::Lost && self.blast.is_none() {
             self.blast = Some(Blast::new(
@@ -145,7 +208,7 @@ impl Island {
                 (!self.options.paused).then_some(self.elapsed),
             ));
         }
-        let mut period = Duration::from_millis(100);
+        let mut period = animation::INTERVAL;
         if let Some(blast) = &mut self.blast {
             blast.advance(self.elapsed);
             if blast.active(self.elapsed) {
@@ -156,7 +219,9 @@ impl Island {
     }
 
     fn tiles(&mut self, game: &Game) -> Vec<Tile> {
-        let land = self.land.get_or_insert_with(|| Landscape::new(game));
+        let land = self
+            .land
+            .get_or_insert_with(|| Arc::new(Landscape::new(game)));
         game.cells()
             .iter()
             .enumerate()
@@ -183,42 +248,60 @@ impl Island {
             .as_ref()
             .is_none_or(|g| g.projection != p || g.background != background || g.tiles != tiles)
         {
+            self.animation = None;
+            self.picture = None;
             self.ground = None;
             let [width, height] = p.size;
             let mut scene = Scene::new(Canvas::new(width, height, background)?, p.camera())?;
             land.draw(&mut scene);
             let motion = tiles::terrain(&mut scene, land, tiles, game.width());
             land.stream.draw(&mut scene, tiles);
-            self.ground = Some(Ground {
+            self.ground = Some(Arc::new(Ground {
                 projection: p,
                 background,
                 tiles: tiles.to_vec(),
                 scene,
                 motion,
-            });
+                land: land.clone(),
+            }));
         }
         let ground = self.ground.as_ref()?;
-        let mut scene = ground.scene.clone();
-        let t = self.elapsed.as_secs_f32();
-        land.animate(&mut scene, t);
-        land.stream.animate(&mut scene, tiles, t);
-        for part in &ground.motion {
-            part.draw(&mut scene, t);
+        let dimmed = self.options.cursor == cursor::Cursor::Spotlight && selected.is_some();
+        let dots = self.options.dots;
+        let exploding = self.blast.as_ref().is_some_and(|blast| {
+            blast.active(self.elapsed)
+                || self
+                    .picture
+                    .as_ref()
+                    .is_some_and(|picture| blast.active(picture.elapsed))
+        });
+        if exploding
+            || self.picture.as_ref().is_none_or(|picture| {
+                picture.dots != dots
+                    || picture.dimmed != dimmed
+                    || (self.deadline.is_none() && picture.elapsed != self.elapsed)
+            })
+        {
+            self.animation = None;
+            self.picture = Some(ground.paint(self.elapsed, dots, dimmed, self.blast.as_ref()));
         }
-        if let Some(blast) = &self.blast {
-            blast.draw(&mut scene, land, self.elapsed);
-        }
-        let mut image = scene.into_canvas();
-        tiles::labels(&mut image, p, &ground.tiles, self.options.dots);
-        if let Some(i) = selected {
-            let surface = p.surface(&ground.tiles, i);
-            if self.options.cursor == cursor::Cursor::Halo && ground.tiles[i].face == Face::Covered
-            {
-                cursor::illuminate(&mut image, surface, ground.tiles[i].channel);
+        let picture = self.picture.as_mut()?;
+        if !exploding && let Some(now) = self.last {
+            if self.animation.is_none() {
+                self.animation = Animation::start(ground, picture, selected);
             }
-            self.options.cursor.draw(&mut image, surface, t, background);
+            self.deadline = self
+                .animation
+                .as_mut()
+                .and_then(|worker| worker.next_tick(picture, selected, now, self.elapsed));
+            if self.deadline.is_none() {
+                self.options.paused = true;
+            }
+        } else {
+            self.animation = None;
+            picture.finish();
         }
-        Some(p.image(image))
+        Some(picture.draw(p, tiles, selected, self.options, background))
     }
 
     pub fn render(
@@ -238,7 +321,9 @@ impl Island {
             projection: p,
         } = layout;
         self.advance(game, Instant::now(), view.focused);
-        let land = self.land.get_or_insert_with(|| Landscape::new(game));
+        let land = self
+            .land
+            .get_or_insert_with(|| Arc::new(Landscape::new(game)));
         let mut title = theme.line("Voxel Island", Role::Accent);
         let gap = if heading.width < 40 { "  " } else { " · " };
         let room = usize::from(heading.width);
@@ -281,7 +366,10 @@ impl Island {
             theme,
         };
         frame.render_widget(fallback, p.area);
-        if let Some(image) = self.render_image(game, p, &tiles, selected, background) {
+        let (world, window) = p.backing(game, area, grid);
+        self.visible = Some(world.view(p.area, window));
+        if let Some(mut image) = self.render_image(game, world, &tiles, selected, background) {
+            image.clip(window);
             frame.render_widget(&image, p.area);
         }
         let mut position = grid.position(cursor, game, theme, area.width);

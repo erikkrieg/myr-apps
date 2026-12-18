@@ -153,6 +153,7 @@ pub struct Grid {
     pub top: usize,
     pub raster: Size,
     visible: Size,
+    pitch: Size,
     zoom: usize,
     percent: Option<usize>,
 }
@@ -217,6 +218,7 @@ impl Grid {
         Self {
             area,
             visible: Size::new(cols, rows),
+            pitch,
             zoom: level * pixels.stride(),
             percent: pixels.fine.then(|| {
                 let maximum = QUARTERS + pixels.limit();
@@ -248,6 +250,16 @@ impl Grid {
     pub fn fractional(self) -> bool {
         !self.area.width.is_multiple_of(self.columns())
             || !self.area.height.is_multiple_of(self.rows())
+    }
+
+    #[cfg(feature = "voxel")]
+    pub fn entire(mut self, game: &Game) -> Self {
+        self.left = 0;
+        self.top = 0;
+        self.visible = Size::new(game.width() as u16, game.height() as u16);
+        self.area.width = self.columns() * self.pitch.width / EIGHTHS;
+        self.area.height = self.rows() * self.pitch.height / EIGHTHS;
+        self
     }
 
     pub fn columns(self) -> u16 {

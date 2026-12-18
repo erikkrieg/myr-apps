@@ -25,14 +25,12 @@ def start(binary, width=120, height=40, difficulty="beginner", graphics=True, *,
 def island(ui, *, after=0, moved_from=None):
     g = ui.stream
     ui.wait_for_frame("voxel island", lambda text:
-                      "Voxel Island" in text and g.frames > after and not g.tail
-                      and len(g.placements) == 1 and len(g.images) == 1
-                      and moved_from not in g.placements.values())
-    area, image = g.tiles()[0]
+                      "Voxel Island" in text and g.frames > after and g.complete
+                      and moved_from != g.bounds())
+    area, image = g.board()
     # The PTY reports no pixel size, so check the fallback raster per terminal cell.
     assert image.width >= area[2] * 20 and image.height >= area[3] * 40
-    assert image.width * image.height <= 2560 * 1600
-    assert g.upload["o"] == "z"
+    assert g.compressed, "scenery was never compressed"
     return area, image
 
 
@@ -112,15 +110,14 @@ def zoom(binary, output):
             ui.wait_for("v tiles")
             assert text_size in ui.text() and not ui.stream.placements
             ui.send("v")
-            count = 81 if percent == 43 else 1
             ui.wait_for_frame("scaled tiles", lambda t:
-                              f"{percent}%" in t and len(ui.stream.placements) == count
-                              and not ui.stream.tail)
-            if count == 1:
-                (_, _, w, h), tile = ui.stream.tiles()[0]
+                              f"{percent}%" in t and "Kitty tiles" in t and ui.stream.complete)
+            if percent != 43:
+                (_, _, w, h), tile = ui.stream.board()
                 assert (w, h) == span and tile.size == (9 * raster[0], 9 * raster[1])
                 assert w * 20 <= tile.width and h * 40 <= tile.height
             else:
+                assert len(ui.stream.placements) == 81
                 assert all(p[2:] == (3, 1) for p in ui.stream.placements.values())
                 assert all(im.size == raster for im in ui.stream.images.values())
             assert cells(ui, area) == points
@@ -219,10 +216,10 @@ def zoom_pointer(binary, output):
         wheel(64)
         ui.wait_for("4×2")
         ui.send("v")
-        ui.wait_for_frame("fine tiles", lambda t: "57%" in t and len(ui.stream.placements) == 1)
+        ui.wait_for_frame("fine tiles", lambda t: "57%" in t and ui.stream.complete)
         wheel(65)
         ui.wait_for("54%")
-        assert ui.stream.tiles()[0][0][2:] == (33, 12)
+        assert ui.stream.board()[0][2:] == (33, 12)
         ui.send("v")
         zoomed(54, (29, 11))
         ui.send("=")
@@ -285,8 +282,8 @@ def fit_expert(binary, output):
         ui.wait_for("2×1")
         ui.send("v")
         ui.wait_for_frame("fractional Expert tiles", lambda t:
-                          "32%" in t and len(ui.stream.placements) == 1 and not ui.stream.tail)
-        (_, _, cols, rows), tiles = ui.stream.tiles()[0]
+                          "32%" in t and ui.stream.complete)
+        (_, _, cols, rows), tiles = ui.stream.board()
         assert (cols, rows) == (67, 16) and tiles.size == (1350, 640)
         assert ui.screen.display[0] == flagged and ui.text().count("■") == 479
         check_axes()
@@ -317,19 +314,13 @@ def wide_expert(binary, output):
     def board(label, width, height):
         g = ui.stream
         ui.wait_for_frame(label, lambda text:
-                          label in text and not g.tail and len(g.placements) > 1
-                          and sum(a[3] for a in g.placements.values()) == height, timeout=10)
-        strips = sorted(g.tiles(), key=lambda tile: tile[0][1])
-        (left, top, _, _), first = strips[0]
-        assert len(strips) == len(g.images)
+                          label in text and g.complete and len(g.placements) > 1
+                          and g.bounds()[2:] == (width, height), timeout=10)
+        (left, top, _, _), joined = g.board()
         assert 2 <= left and left + width <= 165 and 3 <= top and top + height <= 57
-        y = top
-        for area, image in strips:
-            assert area == (left, y, width, area[3])
-            assert image.width == first.width and image.width >= width * 24
-            assert image.height >= area[3] * 48 and image.width * image.height <= 2560 * 1600
-            y += area[3]
-        return strips
+        for (_, _, w, h), image in g.tiles():
+            assert image.width >= w * 24 and image.height >= h * 48
+        return joined
 
     def covered():
         points = [(x, y) for y, line in enumerate(ui.screen.display)
@@ -342,13 +333,17 @@ def wide_expert(binary, output):
         ui.send("m=")
         fitted = board("motion paused", 156, 38)
         covered()
-        for i, (_, image) in enumerate(fitted):
-            blank = Image.new("RGB", image.size, (30, 30, 46))
-            left, top, right, bottom = ImageChops.difference(image, blank).getbbox()
-            assert 0 < left < right < image.width
-            assert (top > 0) == (i == 0)
-            assert (bottom < image.height) == (i == len(fitted) - 1)
+        assert_framed(fitted)
         save(ui, output, "wide-fit")
+        before = ui.stream.upload_pixels
+        ui.send("l")
+        moved = board("row 1 · col 2 ", 156, 38)
+        assert 0 < ui.stream.upload_pixels - before < fitted.width * fitted.height // 12
+        changed = ImageChops.difference(fitted, moved).getbbox()
+        assert changed and changed[2] - changed[0] < fitted.width // 8
+        ui.send("h")
+        restored = board("row 1 · col 1 ", 156, 38)
+        assert fitted.tobytes() == restored.tobytes()
 
         mouse(ui, 0, ui.screen.display[2].index("━") + 17, 2)
         board("75%", 163, 48)
@@ -442,8 +437,8 @@ def controls(binary, output):
         board = cells(ui, area)
         assert board[0][-1][0] - board[0][0][0] == 8 * 3
         g = ui.stream
-        ui.wait_for_frame("wind and flowing water", lambda _: len(g.images) == 1
-                          and next(iter(g.images.values())).tobytes() != initial.tobytes())
+        ui.wait_for_frame("wind and flowing water", lambda _: g.complete
+                          and g.board()[1].tobytes() != initial.tobytes())
         ui.send("m")
         ui.wait_for("motion paused")
         area, resting = island(ui)
@@ -607,12 +602,24 @@ def compact(binary, output):
     try:
         ui.send("m")
         ui.wait_for("motion paused")
-        before = island(ui)[0]
+        before, initial = island(ui)
+        columns = max(row.count("■") for row in ui.screen.display)
+        assert 1 < columns < 30
+        ui.send("l" * (columns - 1))
+        ui.wait_for(f"row 1 · col {columns} ")
+        held = set(ui.stream.images)
+        pixels = ui.stream.upload_pixels
+        ui.send("l")
+        ui.wait_for(f"row 1 · col {columns + 1} ")
+        _, shifted = island(ui)
+        assert len(held.intersection(ui.stream.images)) > len(held) // 2
+        assert 0 < ui.stream.upload_pixels - pixels < shifted.width * shifted.height // 3
+        ui.send("h" * columns)
+        ui.wait_for("row 1 · col 1 ")
+        assert island(ui)[1].tobytes() == initial.tobytes()
         ui.resize(42, 15)
         ui.wait_for_frame("compact expert grid", lambda text:
-                          "motion paused" in text and not ui.stream.tail
-                          and len(ui.stream.placements) == 1
-                          and next(iter(ui.stream.placements.values())) != before)
+                          "motion paused" in text and ui.stream.complete and ui.stream.bounds() != before)
         ui.send("l" * 30 + "j" * 16 + "f")
         ui.wait_for("row 16 · col 30")
         ui.wait_for("F1/99")
