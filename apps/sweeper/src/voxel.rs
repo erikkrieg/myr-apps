@@ -55,6 +55,12 @@ pub struct IslandLayout {
     projection: Projection,
 }
 
+impl IslandLayout {
+    pub fn area(&self) -> Rect {
+        self.projection.area
+    }
+}
+
 struct Ground {
     projection: Projection,
     background: Rgb,

@@ -661,7 +661,7 @@ fn title_line_preserves_expert_space_and_live_progress_at_narrow_widths() {
 }
 
 #[test]
-fn perf_command_toggles_the_footer_without_changing_the_board() {
+fn perf_command_floats_inside_the_board_without_displacing_shortcuts() {
     let mut app = app();
     let original = draw(&mut app, 120, 38);
     let grid = app.widgets.board.grid;
@@ -675,7 +675,44 @@ fn perf_command_toggles_the_footer_without_changing_the_board() {
     let enabled = toggle(&mut app);
     assert!(enabled.contains("0 fps") && enabled.contains(":perf hide"));
     assert_eq!(grid, app.widgets.board.grid);
+    assert_eq!(
+        enabled.chars().skip(120 * 37).collect::<String>(),
+        original.chars().skip(120 * 37).collect::<String>()
+    );
     assert_eq!(original, toggle(&mut app));
     assert_eq!(app.game.cells(), cells);
-    assert!(app.perf.is_none());
+    assert!(app.widgets.perf.is_none());
+}
+
+#[test]
+fn floating_perf_respects_a_docked_neighbor_small_panes_and_modal_focus() {
+    let mut app = app();
+    dock_status(&mut app, false);
+    for (width, height) in [(120, 38), (80, 24), (42, 16), (25, 13), (18, 11)] {
+        let before = draw(&mut app, width, height);
+        let grid = app.widgets.board.grid;
+        app.widgets.perf = Some(perf::Meter::default());
+        let after = draw(&mut app, width, height);
+        assert!(after.contains("fps"), "{width} × {height}");
+        assert_eq!(grid, app.widgets.board.grid);
+        for (offset, (a, b)) in before.chars().zip(after.chars()).enumerate() {
+            let x = offset as u16 % width;
+            let y = offset as u16 / width;
+            if y <= 1
+                || y >= height - 3
+                || grid.area.contains((x, y).into())
+                || (width >= 80 && x >= width * 2 / 3)
+            {
+                assert_eq!(a, b, "{width} × {height} at {x}, {y}");
+            }
+        }
+        app.widgets.perf = None;
+    }
+    app.widgets.perf = Some(perf::Meter::default());
+    draw(&mut app, 120, 38);
+    key(&mut app, KeyCode::Char('n'));
+    let picker = draw(&mut app, 120, 38);
+    assert!(picker.contains("new game") && !picker.contains("fps"));
+    key(&mut app, KeyCode::Esc);
+    assert!(draw(&mut app, 120, 38).contains("fps"));
 }

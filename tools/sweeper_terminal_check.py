@@ -211,28 +211,30 @@ def performance(binary, output):
     ui = Session(width=110, height=32, binary=binary, ready='fps',
                  args=('--perf', '--seed', '42', '--no-config'), env_overrides={'MYR_KITTY': '0'})
     try:
+        footer = ui.screen.display[-1]
+        assert 'NORMAL' in footer and 'new' in footer and 'fps' not in footer
         ui.send('l')
-        ui.wait_for('cursor 1/1')
-        assert 'move max' in ui.screen.display[-1]
-        assert 'Kitty' not in ui.screen.display[-1]
+        ui.wait_for_frame('floating stats', lambda t: 'cursor' in t and '1/1' in t)
+        assert 'move max' in ui.text()
+        assert ui.screen.display[-1] == footer
+        assert 'Kitty' not in ui.text()
         assert 'row 1 · col 2' in ui.text()
-        ui.wait_for_frame('idle meter', lambda _: ui.screen.display[-1].startswith('0 fps'))
+        ui.wait_for_frame('idle meter', lambda _: any(' 0 fps' in line for line in ui.screen.display[2:-2]))
         settled = ui.received
         ui.read(0.4)
         assert ui.received == settled, 'idle meter kept drawing itself'
         ui.send('h')
         ui.wait_for('row 1 · col 1')
-        ui.wait_for_frame('new movement burst', lambda _: ui.screen.display[-1].startswith('1 fps'))
+        ui.wait_for_frame('new movement burst', lambda _: any(' 1 fps' in line for line in ui.screen.display[2:-2]))
         if output:
             capture(ui.screen, output / 'myrsweeper-perf.png')
         ui.send(':perf\r')
-        ui.wait_for('NORMAL')
-        assert 'fps' not in ui.screen.display[-1]
+        ui.wait_for_frame('meter hidden', lambda t: 'fps' not in t and ui.screen.display[-1] == footer)
         ui.send('q')
         ui.process.wait(timeout=3)
     finally:
         ui.close()
-    print('PASS: performance footer, new cursor burst, idle quiescence and command toggle')
+    print('PASS: floating performance display, new cursor burst, idle quiescence and command toggle')
 
 
 if __name__ == '__main__':

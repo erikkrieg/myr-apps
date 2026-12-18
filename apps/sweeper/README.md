@@ -67,7 +67,7 @@ new seeds. Games are kept in memory for the current session.
 | Shift+H/J/K/L | Move focus between interactive panes when several are visible |
 | `Tab` / `Shift-Tab` | Cycle visible interactive panes |
 | `?` / `:` | Contextual help / commands |
-| `:perf` | Show or hide performance metrics in the board footer |
+| `:perf` | Show or hide the floating performance display |
 | `:theme` / `:panes` | Preview themes / choose a pane |
 | `q`, `:q!`, `Ctrl-c` | Quit |
 
@@ -100,8 +100,10 @@ follows the cursor. Scrolling from **Fit** resumes manual zoom at that size.
 
 ## Performance display
 
-Run `:perf` on the board or start with `--perf`. The readings take the
-place of shortcut hints, leaving the board and mouse targets in place.
+Run `:perf` on the board or start with `--perf`. The readings float
+in the space around the board. When the grid fills the pane, a compact
+badge shares the board heading with the zoom controls. The app footer,
+grid size and mouse targets stay in place.
 Hold a movement key and compare the same path in each view.
 
 | Reading | Meaning |

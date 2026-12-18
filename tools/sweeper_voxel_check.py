@@ -603,21 +603,24 @@ def performance(binary, output):
         ui.send("m")
         ui.wait_for("motion paused")
         original = island(ui)[1]
+        footer = ui.screen.display[-1]
         ui.send(":perf\r")
         ui.wait_for("fps")
+        assert ui.screen.display[-1] == footer and "NORMAL" in footer
+        assert original.tobytes() == island(ui)[1].tobytes()
         ui.send("l")
         ui.wait_for_frame("voxel cursor stats", lambda t:
-                          "cursor 1/1" in t and "Kitty " in t and "iB/s" in t and ui.stream.complete)
+                          "cursor" in t and "1/1" in t and "Kitty " in t and "iB/s" in t and ui.stream.complete)
         assert "row 1 · col 2" in ui.text()
         save(ui, output, "perf-voxel")
         ui.send("v")
         ui.wait_for("[■]")
-        assert "Kitty" not in ui.screen.display[-1]
+        assert "iB/s" not in ui.text() and "fps" in ui.text() and "fps" not in ui.screen.display[-1]
         ui.send("v")
         ui.wait_for("Kitty tiles")
         ui.send("h")
         ui.wait_for_frame("tile cursor stats", lambda t:
-                          "cursor 1/1" in t and "iB/s" in t and ui.stream.complete)
+                          "cursor" in t and "1/1" in t and "iB/s" in t and ui.stream.complete)
         save(ui, output, "perf-tiles")
         ui.send("v")
         ui.wait_for("motion paused")
@@ -627,8 +630,7 @@ def performance(binary, output):
                           "fps" in t and "iB/s" in t and "row 1 · col 1" in t and ui.stream.complete)
         save(ui, output, "perf-compact")
         ui.send(":perf\r")
-        ui.wait_for("v text")
-        assert "fps" not in ui.screen.display[-1]
+        ui.wait_for_frame("hidden meter", lambda t: "fps" not in t and "v text" in ui.screen.display[-1])
         finish(ui)
     finally:
         ui.close()

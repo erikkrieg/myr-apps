@@ -52,12 +52,14 @@ pub enum Message {
     Utility(UtilityMessage),
 }
 struct ViewState {
+    show_perf: bool,
     now: Duration,
     #[cfg(feature = "kitty")]
     graphics: myr::graphics::Mode,
 }
 
 struct Widgets {
+    perf: Option<perf::Meter>,
     board: BoardView,
     #[cfg(feature = "kitty")]
     art: graphics::BoardArt,
@@ -92,6 +94,7 @@ impl Widgets {
                 Board {
                     game,
                     state: &mut self.board,
+                    meter: self.perf.as_mut().filter(|_| view.show_perf),
                     #[cfg(feature = "kitty")]
                     graphics: view.graphics,
                     #[cfg(feature = "kitty")]
@@ -114,7 +117,6 @@ struct App {
     random: fastrand::Rng,
     clock: Instant,
     displayed_second: u64,
-    perf: Option<perf::Meter>,
     terminal_size: Size,
     error: Option<String>,
     quit: bool,
@@ -160,6 +162,7 @@ impl App {
             input,
             actions,
             widgets: Widgets {
+                perf: None,
                 board: BoardView::default(),
                 #[cfg(feature = "kitty")]
                 art: graphics::BoardArt::default(),
@@ -171,7 +174,6 @@ impl App {
             random: fastrand::Rng::with_seed(seed),
             clock: Instant::now(),
             displayed_second: 0,
-            perf: None,
             terminal_size: Size::default(),
             error,
             quit: false,
@@ -182,6 +184,7 @@ impl App {
     }
     fn view_state(&self) -> ViewState {
         ViewState {
+            show_perf: false,
             now: self.clock.elapsed(),
             #[cfg(feature = "kitty")]
             graphics: self.configuration.session().graphics(),
@@ -216,34 +219,8 @@ impl App {
         }
         active
     }
-    fn meter_display(&self, active: &ActiveInput) -> perf::Display {
-        if active.context.pane != BOARD
-            || active.context.mode != Mode::Normal
-            || self.error.is_some()
-        {
-            return perf::Display::Hidden;
-        }
-        #[cfg(feature = "kitty")]
-        if self.configuration.session().graphics() == myr::graphics::Mode::Graphics
-            && self.widgets.board.grid.raster.width != 0
-        {
-            #[cfg(feature = "voxel")]
-            if self.widgets.board.island.options.enabled {
-                return perf::Display::Voxel;
-            }
-            return perf::Display::Tiles;
-        }
-        perf::Display::Text
-    }
-    fn footer(&mut self, active: &ActiveInput, width: u16) -> Line<'static> {
+    fn footer(&self, active: &ActiveInput, width: u16) -> Line<'static> {
         let theme = self.theme();
-        let display = self.meter_display(active);
-        if let Some(meter) = &mut self.perf {
-            meter.view(display);
-            if display != perf::Display::Hidden {
-                return meter.line(theme, width);
-            }
-        }
         let mode = self.input.mode_label(active.context);
         if let Some(error) = &self.error {
             return theme.line(format!("{mode} · {error}"), Role::Negative);
@@ -343,7 +320,7 @@ impl App {
         match action {
             Action::QUIT => self.quit = true,
             Action::Custom("perf") => {
-                self.perf = self.perf.is_none().then(perf::Meter::default);
+                self.widgets.perf = self.widgets.perf.is_none().then(perf::Meter::default);
             }
             Action::FocusPane(id) => self.focus_pane(id),
             Action::Help => self.focus_pane(HELP),
@@ -442,7 +419,7 @@ impl App {
         }
         true
     }
-    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
+    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender, show_perf: bool) {
         let PaneRender { id, presentation } = render;
         let Some(settings) = self.screen.pane(id) else {
             return;
@@ -470,7 +447,8 @@ impl App {
         if id == NEW_GAME && area.height >= 8 && area.width >= 24 {
             pane = pane.footer(Footer::new(theme.line("Click a row to start", Role::Muted)));
         }
-        let view = self.view_state();
+        let mut view = self.view_state();
+        view.show_perf = show_perf;
         pane.with_widget(self.widgets.select(id, &self.game, view))
             .draw(frame, area, theme);
     }
@@ -522,8 +500,15 @@ impl Application for App {
             frame.render_widget(Paragraph::new("Enlarge the terminal to play."), rows[1]);
         }
         let entered = active.context.mode != Mode::Pane;
+        let show_perf = active.context.pane == BOARD
+            && active.context.mode == Mode::Normal
+            && self.error.is_none()
+            && panes.error().is_none();
+        if !show_perf && let Some(meter) = &mut self.widgets.perf {
+            meter.view(perf::Display::Hidden);
+        }
         panes.draw(frame, self.theme(), entered, |frame, pane| {
-            self.draw_pane(frame, pane)
+            self.draw_pane(frame, pane, show_perf)
         });
         #[cfg(feature = "voxel")]
         if self.widgets.board.island.deadline.is_none()
@@ -536,7 +521,7 @@ impl Application for App {
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
     fn frame_presented(&mut self, stats: terminal::FrameStats) {
-        if let Some(meter) = &mut self.perf {
+        if let Some(meter) = &mut self.widgets.perf {
             #[cfg(feature = "voxel")]
             meter.scene(self.widgets.board.island.completed_time(), stats.finished);
             meter.presented(stats, self.widgets.board.cursor);
@@ -560,17 +545,18 @@ impl Application for App {
             _ => return false,
         };
         let start = self
+            .widgets
             .perf
             .as_ref()
             .map(|_| (Instant::now(), self.widgets.board.cursor));
         let changed = self.widget_event(event);
-        if changed && let (Some(meter), Some((when, before))) = (&mut self.perf, start) {
+        if changed && let (Some(meter), Some((when, before))) = (&mut self.widgets.perf, start) {
             meter.input(when, before, self.widgets.board.cursor);
         }
         changed
     }
     fn next_tick(&self) -> Option<Instant> {
-        let next = self.perf.as_ref().and_then(perf::Meter::deadline);
+        let next = self.widgets.perf.as_ref().and_then(perf::Meter::deadline);
         #[cfg(feature = "voxel")]
         let next = next
             .into_iter()
@@ -594,7 +580,7 @@ impl Application for App {
                 .err();
             changed = true;
         }
-        if let Some(meter) = &mut self.perf {
+        if let Some(meter) = &mut self.widgets.perf {
             changed |= meter.tick(now, changed);
         }
         changed
@@ -679,7 +665,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let mut app = App::new(difficulty, seed, config)?;
-    app.perf = perf.then(perf::Meter::default);
+    app.widgets.perf = perf.then(perf::Meter::default);
     #[cfg(feature = "voxel")]
     {
         app.widgets.board.island.options.enabled = voxel;

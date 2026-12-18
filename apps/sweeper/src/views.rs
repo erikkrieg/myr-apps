@@ -1,6 +1,7 @@
 use crate::{
     Message,
     grid::{CellPixels, Grid, Scale},
+    perf::{Display, Meter},
     zoom::ZoomBar,
 };
 use myr::{
@@ -186,6 +187,7 @@ impl myr::ratatui::widgets::Widget for CellText {
 pub struct Board<'a> {
     pub game: &'a Game,
     pub state: &'a mut BoardView,
+    pub meter: Option<&'a mut Meter>,
     #[cfg(feature = "kitty")]
     pub graphics: myr::graphics::Mode,
     #[cfg(feature = "kitty")]
@@ -393,16 +395,41 @@ impl Widget for Board<'_> {
         self.state.grid = grid;
         if grid.area.is_empty() {
             self.state.zoom = ZoomBar::default();
+            if let Some(meter) = &mut self.meter {
+                meter.view(Display::Hidden);
+            }
             frame.render_widget(
                 Paragraph::new("Enlarge the board pane to play.").wrap(Wrap { trim: false }),
                 area,
             );
             return;
         }
-        let heading = self
+        let mut heading = self
             .state
             .zoom
             .draw(frame, view, grid, self.state.scale, pixels);
+        if let Some(meter) = &mut self.meter {
+            let occupied = Rect::new(
+                grid.area.x.saturating_sub(3),
+                grid.area.y.saturating_sub(1),
+                grid.area.width + 3,
+                grid.area.height + 1,
+            );
+            let display = Display::Text;
+            #[cfg(feature = "kitty")]
+            let display =
+                if self.graphics == myr::graphics::Mode::Graphics && grid.raster.width != 0 {
+                    Display::Tiles
+                } else {
+                    display
+                };
+            #[cfg(feature = "voxel")]
+            let (display, occupied) = island.as_ref().map_or((display, occupied), |layout| {
+                (Display::Voxel, layout.area())
+            });
+            meter.view(display);
+            meter.render(frame, view, occupied, &mut heading);
+        }
         #[cfg(feature = "voxel")]
         if let Some(layout) = island {
             self.state
