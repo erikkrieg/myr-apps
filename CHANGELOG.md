@@ -11,8 +11,11 @@ to reproduce a build or update the locked Myr revision.
   add pixel tiles with `kitty` and a procedurally generated island with
   `voxel`. Press `v` on the board to switch views without restarting.
   The default build still uses text.
-- Voxel Island adds animated water and foliage, a flat corner cursor,
-  two clue styles and a replayable chain reaction when you hit a mine.
+- Voxel Island adds animated streams and foliage, six cursor styles and
+  two clue styles. Press `r` after a loss to replay the chain reaction.
+  Explosions now redraw the blast area independently of the scenery.
+- The title shows time, flags and safe cells in all three views. Use `=`
+  to fit the board and `:perf` to compare frame timing and graphics traffic.
 
 ### Navigation and selection
 

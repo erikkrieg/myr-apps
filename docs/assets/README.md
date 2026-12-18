@@ -14,6 +14,8 @@ homes and checks visible text and controls with pyte.
 | `paint-open.png` | 120 × 36 | The saved demo drawing in a disposable Sketchbook |
 | `read.png` | 110 × 32 | First page with the field guide link focused |
 | `sweeper.png` | 90 × 27 | Seed 42, two flags and the first reveal |
+| `sweeper-tiles.png` | 80 × 24 | Seed 42, one flag and 48 open cells in the Kitty build |
+| `sweeper-island.png` | 80 × 24 | The same board with motion paused and the Halo cursor |
 | `todo.png` | 80 × 24 | Two fictional tasks with shared status and mixed priorities |
 
 ## Check without images
@@ -53,3 +55,22 @@ Check focus, labels, controls and borders. Verify that Files and Paint Open
 show no machine-specific paths. Copy only reviewed PNGs here, keeping
 decoded text and logs outside the repository. If a view needs adjustment,
 change the input sequence or app and recapture. Leave the pixels unedited.
+
+## Capture the graphical boards
+
+The [myrsweeper checks](../../apps/sweeper/README.md#checks) decode Kitty
+packets and composite the image placements with the terminal text. Use the
+same fonts as above and run each driver against its matching binary.
+
+```sh
+images=$(mktemp -d)
+bin="${CARGO_TARGET_DIR:-target}/release"
+cargo build --release --locked -p myrsweeper --features kitty &&
+  python3 -B tools/sweeper_graphics_check.py --binary-dir "$bin" --capture "$images/tiles"
+cargo build --release --locked -p myrsweeper --features voxel &&
+  python3 -B tools/sweeper_voxel_check.py --binary-dir "$bin" --capture "$images/voxel"
+```
+
+Review `tiles/graphics.png` for `sweeper-tiles.png` and `voxel/halo.png` for
+`sweeper-island.png`. Both should show the same revealed numbers and flag.
+The cursor position and timer can differ.

@@ -27,8 +27,8 @@ nix develop --no-update-lock-file --no-write-lock-file --command bash tools/ci.s
 
 | Suite | What it exercises |
 | --- | --- |
-| `rust` | Rust 1.90 formatting, strict Clippy, workspace tests, Python tests, Markdown links and standalone Rust snippets, then each of the six packages built individually. |
-| `terminal` | All six apps with temporary data and configuration, documentation views, [filter drafts](filter-focus.md), [terminal journeys](testing.md) and an opt-in [Kitty board](../apps/sweeper/README.md#optional-graphics) build. |
+| `rust` | Rust 1.90 formatting, strict Clippy, all-feature workspace tests with simulated Kitty support, Python tests, Markdown links and standalone Rust snippets, then each of the six packages built individually. |
+| `terminal` | All six apps with temporary data and configuration, documentation views, [filter drafts](filter-focus.md), [terminal journeys](testing.md) and the [Kitty tile and voxel builds](../apps/sweeper/README.md#optional-graphics). |
 | `advisories` | The [exception deadline](dependencies.md) and a live RustSec database check with the locked dependency graph. |
 | `pair` | Independent source verification, locked workspace tests, exported catalogs and navigation with each app. |
 | `stable` | Locked workspace tests with current stable Rust, independently of the pinned shell. |

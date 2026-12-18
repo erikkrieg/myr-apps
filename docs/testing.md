@@ -27,12 +27,12 @@ and Paint. The myread and Todo drivers include their own navigation checks.
 Use the [filter and focus check](filter-focus.md) for a change to filter editing,
 pane navigation or the selection retained across a switch.
 
-The terminal CI job then builds [myrsweeper with Kitty graphics](../apps/sweeper/README.md#checks)
-and runs one additional driver. It decodes image commands alongside the terminal
-cells from startup, checks tile reuse and cleanup, and verifies text fallback,
-app-wide commands, saved preferences and live reload.
-It runs on a PTY without a graphical terminal. Its optional captures reconstruct
-the placements from the emitted bytes.
+The terminal job builds [myrsweeper](../apps/sweeper/README.md#checks)
+twice more. The `kitty` driver checks tile reuse, cleanup, text fallback,
+session preferences and live reload. The `voxel` driver checks animation,
+zoom, pointer mapping, blocked output and board visibility when starting a
+new game. Both decode graphics commands and text from a PTY. Their optional
+captures reconstruct the placements without needing a graphical terminal.
 
 Each driver prints the resolved executable paths and SHA-256 digests. Each
 child gets a disposable home and working directory. Sessions fail after

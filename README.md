@@ -124,10 +124,10 @@ In Rex or Kitty, try [Voxel Island](apps/sweeper/README.md#optional-graphics).
 Press `v` on the board to cycle through the three views of the same game.
 
 ```sh
-cargo run --locked -p myrsweeper --features voxel -- --voxel --no-config
+cargo run --release --locked -p myrsweeper --features voxel -- --voxel --no-config
 ```
 
-[myrsweeper guide](apps/sweeper/README.md)
+[myrsweeper guide](apps/sweeper/README.md) · [How a cell gets its text and image](apps/sweeper/README.md#inside-the-sample)
 
 ## Try Myr interactions
 

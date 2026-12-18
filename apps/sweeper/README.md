@@ -1,15 +1,16 @@
 # myrsweeper
 
 Minesweeper with mouse controls, Vim-style movement, and Myr's configurable panes.
-Reveal the safe cells, flag the mines, and keep the same game while rearranging the UI.
+The same game works in text, as pixel tiles and on a 3D island. To see how
+Myr draws each view, [follow a cell through the example](#inside-the-sample).
 
 <details>
 <summary>Table of contents</summary>
 
 - [Play](#play)
 - [Controls](#controls)
-- [Performance display](#performance-display)
 - [Optional graphics](#optional-graphics)
+- [Performance display](#performance-display)
 - [Configure](#configure)
 - [Inside the sample](#inside-the-sample)
 - [Checks](#checks)
@@ -29,7 +30,7 @@ cargo run --locked -p myrsweeper
 
 With Rust 1.90+ installed, the Cargo command also works without Nix.
 
-Start at a different difficulty, or try a reproducible board without saved UI settings:
+Try Expert, or use a fixed seed and ignore saved UI settings.
 
 ```sh
 cargo run --locked -p myrsweeper -- --difficulty expert
@@ -37,9 +38,9 @@ cargo run --locked -p myrsweeper -- --seed 42 --no-config
 ```
 
 The first reveal and its neighboring cells contain no mines. Numbers count mines
-in the eight adjacent cells. Reveal every safe cell to win; flags are reminders,
-not a requirement for winning. The timer starts on the first reveal and stops
-on win or loss. It keeps running while help or another pane is open.
+in the eight adjacent cells. You win when you reveal every safe cell. Flags
+are optional reminders. The timer starts on the first reveal and stops on
+win or loss. It keeps running while help or another pane is open.
 
 | Difficulty | Board | Mines |
 | --- | --- | --- |
@@ -58,7 +59,7 @@ new seeds. Games are kept in memory for the current session.
 | Scroll over the board or run `:zoomIn` / `:zoomOut` | Zoom in / out one step |
 | Click or drag the slider above the board | Set the size directly |
 | Click **Fit**, press `=` or run `:zoomReset` | Fit the whole board and keep it fitted on resize |
-| `Enter`, `Space`, left-click | Reveal a cell; on a revealed number, clear neighbors if its flags match |
+| `Enter`, `Space`, left-click | Reveal a cell. On a number, clear neighbors if the flag count matches. |
 | `f` / right-click | Flag or unflag a covered cell |
 | `c` / middle-click | Clear neighbors of a revealed number when adjacent flags match |
 | `n` / `:newGame` | Choose a difficulty with `j/k` and `Enter`, or click a row to start. `Esc` cancels. |
@@ -72,7 +73,7 @@ new seeds. Games are kept in memory for the current session.
 | `q`, `:q!`, `Ctrl-c` | Quit |
 
 Incorrect flags can cause a mine to be revealed when clearing neighbors. After a
-loss, `*` shows a mine and `x` marks an incorrect flag. On small terminals, the
+loss, the text view shows `*` for mines and `x` for incorrect flags. On small terminals, the
 board viewport follows the cursor. The text cursor uses brackets, a single `›`
 at two columns, and reverse video at one column. These work without color.
 When adjacent column numbers would touch, text and tile views label column 1
@@ -98,29 +99,6 @@ shore and waterfall. On a tight board, the outer scenery can compress to
 keep each tile clickable. If even the smallest board cannot fit, the viewport
 follows the cursor. Scrolling from **Fit** resumes manual zoom at that size.
 
-## Performance display
-
-Run `:perf` on the board or start with `--perf`. The readings float
-in the space around the board. When the grid fills the pane, a compact
-badge shares the board heading with the zoom controls. The app footer,
-grid size and mouse targets stay in place.
-Hold a movement key and compare the same path in each view.
-
-| Reading | Meaning |
-| --- | --- |
-| **fps** | Game frames that Myr flushed to the terminal in the last second. An idle text board can show zero. |
-| **cursor** | Distinct cursor updates sent / accepted moves. For example, `6/8` means eight moves produced six visible position changes in the output. |
-| **move max** | Longest time from handling the first move in a frame to flushing it. The count and time stay visible until the next move after a one-second pause. |
-| **last edit** | Time from handling a flag, reveal or chord until the frame with the changed cells finishes flushing. If several edits share a frame, timing starts with the first. |
-| **frame** | Average / maximum time to draw and flush a frame. |
-| **Kitty** | Graphics bytes sent per second, including uploads, placements and deletions. |
-| **scene** | Completed island updates per second. The game can send one update in several frames to keep the cursor responsive. |
-
-The meter samples a rolling second four times per second and ignores
-refreshes of the meter itself. It measures the game through terminal
-output. Keyboard repeat delays and the terminal's final display time
-are outside that measurement. Changing views starts a fresh comparison.
-
 ## Optional graphics
 
 The default build uses text. Build with the `kitty` feature for pixel tiles
@@ -130,16 +108,23 @@ in Rex or Kitty.
 cargo run --locked -p myrsweeper --features kitty -- --seed 42
 ```
 
-For all three views, build with `voxel`. Pass `--voxel` to start on
-**Voxel Island**. Omit the flag to start with pixel tiles.
+For all three views, enable `voxel`. Use a release build for smooth animation.
+Pass `--voxel` to start on **Voxel Island** or omit it to start with pixel tiles.
 
 ```sh
-cargo run --locked -p myrsweeper --features voxel -- --voxel --seed 42 --no-config
+cargo run --release --locked -p myrsweeper --features voxel -- --voxel --seed 42 --no-config
 ```
+
+| Kitty tiles | Voxel Island |
+| --- | --- |
+| ![A flagged pixel board with 48 safe cells open.](../../docs/assets/sweeper-tiles.png) | ![The same 48 open cells on a grassy island with a stream.](../../docs/assets/sweeper-island.png) |
+
+To reproduce the board above with seed 42, press `f` to flag the first cell,
+move right once, then press `Enter`.
 
 Press `v` on the board to cycle through pixel tiles, Voxel Island and text.
 The `kitty` build cycles between tiles and text. Switching views preserves
-your cursor, flags, opened cells and clock. Press `n`, then Enter to play
+your cursor, flags, opened cells and clock. Press `n`, then `Enter` to play
 on a new island with the same view. Each seed shapes the ridges, shoreline
 and groves. Some islands are dry. Others have a stream that follows the bank,
 crosses the board, ends in a pond or spills over the edge. Stream tiles play
@@ -175,7 +160,7 @@ back resumes motion unless you paused it with `m`. During a game, the
 clock keeps time while you are away. A terminal that opens a tab in the
 background may send no initial focus event, so motion can start there too.
 
-[Minesweeper's app settings](src/app.myr) prefer Kitty when the terminal
+[Myrsweeper's app settings](src/app.myr) prefer Kitty when the terminal
 supports it and fall back to text elsewhere. To start in text even on a
 compatible terminal, add this setting to your [configuration](#configure).
 
@@ -192,10 +177,46 @@ with compatible graphics, set `MYR_KITTY=1` for the command above. Set
 `MYR_KITTY=0` to hide the toggle. Without the feature or in `NO_COLOR`, dumb,
 screen or tmux sessions, the board stays in text.
 
+## Performance display
+
+Run `:perf` on the board or start with `--perf`. The readings float
+in the space around the board. When the grid fills the pane, a compact
+badge shares the board heading with the zoom controls. The app footer,
+grid size and mouse targets stay in place.
+Hold a movement key and compare the same path in each view.
+
+| Reading | Meaning |
+| --- | --- |
+| **fps** | In graphics views, frames with image updates flushed in the last second. In text, game redraws. An idle board can show zero. |
+| **cursor** | Distinct cursor updates sent / accepted moves. For example, `6/8` means eight moves produced six visible position changes in the output. |
+| **move max** | Longest time from handling the first move in a frame to flushing it. The count and time stay visible until the next move after a one-second pause. |
+| **last edit** | Time from handling a flag, reveal or chord until the frame with the changed cells finishes flushing. If several edits share a frame, timing starts with the first. |
+| **frame** | Average / maximum time to draw and flush a frame. |
+| **Kitty** | Graphics bytes sent per second, including uploads, placements and deletions. |
+| **scene** | Completed island updates per second. A local effect counts when its patches finish sending, even if scenery is still in progress. |
+
+Frame rate, scene rate and traffic use the same rolling second, sampled
+four times per second. Refreshing the meter alone adds no frames.
+The meter measures the game through terminal output. Keyboard repeat
+delays and the terminal's final display time are outside that measurement.
+Changing views starts a fresh comparison.
+
+To compare explosions on the same board, start this release build in a
+graphics-capable terminal.
+
+```sh
+cargo run --release --locked -p myrsweeper --features voxel -- \
+  --voxel --perf --difficulty expert --seed 42 --no-config
+```
+
+Reveal the first cell at row 1, column 1. Move to row 15, column 2 and
+reveal the mine. Press `r` to repeat the seven waves without resetting the
+board. Keep the window size and zoom fixed while comparing runs.
+
 ## Configure
 
 Myr reads optional overrides from `~/.config/myrsweeper/ui.myr` (or
-`$XDG_CONFIG_HOME/myrsweeper/ui.myr`). `--config PATH` chooses another file;
+`$XDG_CONFIG_HOME/myrsweeper/ui.myr`). `--config PATH` chooses another file.
 `--no-config` skips user overrides and keeps theme choices session-only.
 
 ```myr
@@ -226,6 +247,25 @@ keep difficulty choices visible. A selection starts a new game only when accepte
 
 ## Inside the sample
 
+Start at [`Board::cells`](src/board/render.rs) to see how a widget gains
+graphics. You can follow one cell without reading the 3D renderer.
+
+1. The [board widget](src/board.rs) maps a key or click to a message such
+   as `Message::Flag(index)`. [`App::message`](src/main.rs) applies it to
+   [`Game`](src/lib.rs), whose rules have no Myr dependency.
+2. [`Face::visible`](src/board/cell.rs) decides what the player can see.
+   `CellText` renders that face, including the cursor, on every tile draw.
+3. [`Graphic::new`](src/board/render.rs) pairs the text widget with a lazy
+   image. The [tile cache](src/graphics.rs) uses `Image::from_fn` to build
+   missing artwork. Switch to text and Myr skips the image closure.
+4. [`Display::new`](src/board/display.rs) maps the session's graphics
+   mode to the views compiled into the game. The board owns `v`. Myr
+   provides `:graphics` and handles terminal support.
+
+[Pane selection and status](src/views.rs) read the same game as the board.
+The [layout](src/app.myr) and [pane catalog](src/config.rs) describe where
+those widgets appear.
+
 | App owns | Myr provides |
 | --- | --- |
 | Mine generation, flags, flood fill, adjacent-cell clearing, win/loss and clock | Terminal lifecycle and event delivery |
@@ -235,12 +275,10 @@ keep difficulty choices visible. A selection starts a new game only when accepte
 | New-game semantics | Table selection, contextual help and commands |
 | Game state shared by board and status widgets | Responsive layouts, floating panes, themes and live configuration |
 
-At whole-cell sizes, the pixel view gives `Graphic` a text cell and a closure
-that fetches cached artwork. Myr calls the closure only on graphics frames.
-On a cache miss, `Image::from_fn` builds the tile in pixel order. At fractional
-sizes, the game draws the tiles on a continuous grid so they stay equally
-wide. The game uses the active palette's `rgb_or` colors and drops cached
-artwork when the palette changes.
+At fractional zoom a tile edge can fall inside a terminal cell. The game
+then combines the same cached tiles into a continuous image, reading
+`Image::pixels()` row by row. Individual text cells stay underneath for
+copying. Changing the palette or tile size invalidates the cache.
 
 The [grid](src/grid.rs) computes the viewport and mouse targets for each
 view. The game measures terminal cell pixels and uses a 20 × 40 estimate if
@@ -262,22 +300,23 @@ flushes images, the game can keep accepting input and updating the board.
 
 The island keeps terrain in memory as you pan. Its
 [renderer](src/voxel/animation.rs) gives cell edits and landscape animation
-separate workers. A flag or reveal redraws the affected region without
-waiting for the next wind or water update. Workers read snapshots, and the
-game discards stale results so an older frame can't undo a move. Clues,
-cursors and mouse targets follow the visible tile surfaces.
+separate [workers](src/voxel/animation/worker.rs). Each worker caches its
+terrain and accepts one job at a time. A flag or reveal redraws the affected
+region without waiting for the next wind or water update. Workers read
+snapshots. The game discards stale results so an older frame can't undo
+a move. Clues, cursors and mouse targets follow the visible tile surfaces.
 
-The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
-borrows it for rendering and emits domain messages for reveals, flags and clearing.
-The app applies those messages. The title and optional status pane read the
-same game state and clock. The difficulty table uses a framework widget.
-
-Myr routes left, right and middle mouse presses through pane focus before the
-board interprets them. The app supplies cell hit-testing and game actions.
+Revealing all mines or changing a stream's course can require a full
+render. During a [chain reaction](src/voxel/blast.rs), the cell worker
+usually redraws just the region covered by active and fading debris. This
+clears the last particles even when a frame skips ahead. Water and foliage
+keep their slower cadence. A [pixel comparison](src/voxel/animation/tests.rs)
+holds back the scenery worker and checks the result against full renders
+at seven points in the explosion.
 
 ## Checks
 
-Inside the development shell:
+Run the text checks in the development shell.
 
 ```sh
 cargo test --locked -p myrsweeper
@@ -286,7 +325,9 @@ cargo build --locked -p myrsweeper
 python3 -B tools/sweeper_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
-Run each graphics check against its matching build.
+Run each graphics check against its matching build. The terminal scripts
+simulate a compatible terminal. To run the graphical session tests on a
+headless machine, use the [Rust suite](../../docs/ci.md#choose-a-suite).
 
 ```sh
 cargo test --locked -p myrsweeper --features kitty
@@ -300,5 +341,5 @@ python3 -B tools/sweeper_voxel_check.py --binary-dir "${CARGO_TARGET_DIR:-target
 
 Tests use fixed board fixtures and seeded generation. The terminal check covers
 mouse/keyboard interaction, utility panes, themes, layout reload, small viewports
-and terminal restoration. Tested on Apple Silicon macOS; screenshot capture uses
-Menlo, as the other sample checks do.
+and terminal restoration. See the [capture instructions](../../docs/assets/README.md)
+to render images locally.
