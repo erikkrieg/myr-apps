@@ -3,6 +3,7 @@ use super::{
     landscape::Landscape,
     paint::{square, tint},
     relief,
+    tiles::Tile,
 };
 use myr::{graphics::Scene, ratatui::layout::Rect};
 use myrsweeper::Game;
@@ -10,6 +11,7 @@ use std::{f32::consts::TAU, time::Duration};
 
 const WAVE: f32 = 0.35;
 const LIFETIME: f32 = 1.28;
+const CRATER_CENTER: u8 = 2;
 
 #[derive(Clone)]
 pub(super) struct Blast {
@@ -29,6 +31,12 @@ impl Blast {
             depth: vec![0; game.cells().len()],
             fired: 0,
         }
+    }
+
+    pub fn restart(&mut self, clock: Duration) {
+        self.start = Some(clock);
+        self.fired = 0;
+        self.depth.fill(0);
     }
 
     pub fn depth(&self) -> &[u8] {
@@ -55,14 +63,25 @@ impl Blast {
         self.age(clock) < WAVE * self.waves.len().saturating_sub(1) as f32 + LIFETIME
     }
 
-    // Include fading particles from the last presented frame, even when
-    // several waves passed while the terminal was busy.
-    pub fn damage(&self, since: Duration, p: Projection, land: &Landscape) -> Option<Rect> {
+    // On rewind the displayed island can still have craters and debris
+    // from waves that haven't fired yet in the new playback.
+    pub fn damage(
+        &self,
+        since: Duration,
+        previous: &[Tile],
+        p: Projection,
+        land: &Landscape,
+    ) -> Option<Rect> {
         let age = self.age(since);
         self.waves
             .iter()
-            .take(self.fired)
             .enumerate()
+            .take_while(|(i, wave)| {
+                *i < self.fired
+                    || wave
+                        .iter()
+                        .any(|&mine| previous[mine].depth == CRATER_CENTER)
+            })
             .filter(|(i, _)| age < *i as f32 * WAVE + LIFETIME)
             .flat_map(|(_, wave)| wave)
             .map(|&mine| {
@@ -107,7 +126,7 @@ fn excavate(depth: &mut [u8], width: usize, mine: usize) {
     for y in cy.saturating_sub(1)..=(cy + 1).min(depth.len() / width - 1) {
         for x in cx.saturating_sub(1)..=(cx + 1).min(width - 1) {
             let i = y * width + x;
-            depth[i] = depth[i].max(if i == mine { 2 } else { 1 });
+            depth[i] = depth[i].max(if i == mine { CRATER_CENTER } else { 1 });
         }
     }
 }

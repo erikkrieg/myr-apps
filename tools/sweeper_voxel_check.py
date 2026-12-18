@@ -626,18 +626,18 @@ def replay(binary, output):
         ui.wait_for("Mine hit")
         _, crater = island(ui)
         count = ui.stream.frames
-        ui.stream.on_present = uninterrupted_island
+
+        def still_playable(graphics):
+            uninterrupted_island(graphics)
+            assert has_text_grid(graphics), "replay replaced the live board"
+
+        ui.stream.on_present = still_playable
         click_hint(ui, "r replay", beside="row 7 · col 3")
         ui.wait_for("m pause motion")
         _, replay = island(ui, after=count)
         assert replay.tobytes() != crater.tobytes()
         save(ui, output, "replay")
 
-        def still_playable(graphics):
-            uninterrupted_island(graphics)
-            assert has_text_grid(graphics), "repeat replay replaced the live board"
-
-        ui.stream.on_present = still_playable
         click_hint(ui, "r replay", beside="row 7 · col 3")
         ui.send("rrrrrrrrh")
         ui.wait_for("row 7 · col 2")
@@ -650,7 +650,7 @@ def replay(binary, output):
         finish(ui)
     finally:
         ui.close()
-    print("PASS voxel: paused loss, replay bursts, cursor movement and return to text")
+    print("PASS voxel: paused loss, continuous board during replay, cursor movement and return to text")
 
 
 def performance(binary, output):

@@ -30,7 +30,7 @@ fn same_seed_reproduces_the_landscape_new_games_vary_and_wind_preserves_the_boar
     let other = Game::new(Difficulty::Beginner, 43);
     assert!(first != frame(&other, &mut Island::default(), 0));
     a.elapsed = Duration::from_millis(370);
-    a.renderer.reset();
+    a.renderer = Renderer::default();
     assert!(first != frame(&game, &mut a, 0));
     assert_eq!(game.phase(), Phase::Ready);
     assert_eq!(game.revealed(), 0);
@@ -165,7 +165,7 @@ fn paused_loss_skips_motion_and_replay_rebuilds_the_same_craters_without_touchin
     assert_eq!(settled[66], 2);
     assert!(island.deadline.is_none());
     let final_image = frame(&game, &mut island, 56);
-    island.replay();
+    assert!(island.control("replay", game.phase()));
     island.advance(&game, start, true);
     assert_eq!(island.blast.as_ref().unwrap().depth()[66], 1);
     assert!(frame(&game, &mut island, 56) != final_image);
@@ -184,7 +184,7 @@ fn paused_loss_skips_motion_and_replay_rebuilds_the_same_craters_without_touchin
 }
 
 #[test]
-fn repeated_replay_controls_do_not_rewind_or_queue_another_chain() {
+fn every_replay_rewinds_the_chain_while_the_island_clock_keeps_running() {
     let mut game = Game::new(Difficulty::Beginner, 42);
     game.reveal(1, Duration::ZERO);
     game.reveal(56, Duration::from_secs(1));
@@ -198,29 +198,27 @@ fn repeated_replay_controls_do_not_rewind_or_queue_another_chain() {
     };
     let second_mine_depth = |island: &Island| island.blast.as_ref().unwrap().depth()[66];
     frames(&mut island, 11);
-    assert_eq!(second_mine_depth(&island), 2);
-    assert!(island.control("replay", game.phase()));
-    frames(&mut island, 1);
-    assert_eq!(second_mine_depth(&island), 1);
+    for _ in 0..3 {
+        assert_eq!(second_mine_depth(&island), 2);
+        assert!(island.control("replay", game.phase()));
+        frames(&mut island, 1);
+        assert_eq!(second_mine_depth(&island), 1);
+        frames(&mut island, 10);
+    }
 
+    let before = island.elapsed;
     for _ in 0..40 {
         assert!(island.control("replay", game.phase()));
         frames(&mut island, 1);
+        assert_eq!(second_mine_depth(&island), 1);
     }
+    assert_eq!(island.elapsed - before, Duration::from_millis(1600));
+    frames(&mut island, 8);
+    assert_eq!(second_mine_depth(&island), 1);
+    frames(&mut island, 1);
     assert_eq!(second_mine_depth(&island), 2);
-    frames(&mut island, 20);
+    frames(&mut island, 35);
     assert!(!island.blast.as_ref().unwrap().active(island.elapsed));
-
-    assert!(island.control("replay", game.phase()));
-    frames(&mut island, 1);
-    assert_eq!(second_mine_depth(&island), 1);
-    frames(&mut island, 10);
-    assert_eq!(second_mine_depth(&island), 2);
-    assert!(island.control("motion", game.phase()));
-    assert!(island.control("replay", game.phase()));
-    frames(&mut island, 1);
-    assert!(!island.options.paused);
-    assert_eq!(second_mine_depth(&island), 1);
 }
 
 #[test]

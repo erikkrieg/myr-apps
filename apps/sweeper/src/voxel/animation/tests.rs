@@ -64,9 +64,13 @@ fn cell_work_can_overtake_animation_and_replaced_jobs_cannot_undo_input() {
 }
 
 #[test]
-fn disconnected_worker_leaves_text_available_without_a_poll_loop() {
-    let game = Game::new(Difficulty::Beginner, 42);
+fn disconnected_worker_leaves_text_available_until_replay_retries() {
+    let mut game = Game::new(Difficulty::Beginner, 42);
+    game.reveal(0, Duration::ZERO);
+    game.reveal(23, Duration::from_secs(1));
     let mut island = Island::default();
+    let now = Instant::now();
+    island.advance(&game, now, true);
     let (scenery, _jobs, done) = controlled();
     island.renderer.scenery = scenery;
     assert!(draw(&mut island, &game).is_none());
@@ -77,9 +81,10 @@ fn disconnected_worker_leaves_text_available_without_a_poll_loop() {
     assert!(island.renderer.tiles().is_some());
     assert!(!island.renderer.scenery.busy());
 
-    island.renderer.reset();
+    assert!(island.control("replay", game.phase()));
+    island.advance(&game, now + INTERVAL, true);
     assert!(draw(&mut island, &game).is_none());
-    assert!(island.deadline.is_some(), "a reset starts a fresh worker");
+    assert!(island.deadline.is_some(), "replay retries a failed worker");
 }
 
 #[test]
@@ -108,7 +113,72 @@ fn repeat_replay_does_not_discard_a_pending_first_frame() {
 }
 
 #[test]
-fn expert_blast_patches_match_full_frames_across_waves_and_cleanup() {
+fn replaying_a_single_mine_repaints_the_flash_without_replacing_the_board() {
+    let mut game = Game::new(Difficulty::Beginner, 42);
+    game.reveal(0, Duration::ZERO);
+    let mine = game
+        .cells()
+        .iter()
+        .position(|cell| cell.mine && cell.adjacent == 0)
+        .unwrap();
+    game.reveal(mine, Duration::from_secs(1));
+    assert_eq!(game.blast_waves(), vec![vec![mine]]);
+    let (scenery, layers, animated) = controlled();
+    let (edits, patches, changed) = controlled();
+    let mut island = Island::default();
+    island.renderer.scenery = scenery;
+    island.renderer.edits = edits;
+    island.options.paused = true;
+    let now = Instant::now();
+    island.advance(&game, now, true);
+    assert!(draw(&mut island, &game).is_none());
+    let land = island.land.clone().unwrap();
+    finish(layers.try_recv().unwrap(), &animated, &land, &game);
+    let settled = draw(&mut island, &game).unwrap();
+
+    assert!(island.control("replay", game.phase()));
+    island.advance(&game, now, true);
+    assert!(draw(&mut island, &game).unwrap() == settled);
+    let first = patches.try_recv().expect("a local flash on the first draw");
+    assert!(first.region.is_some());
+    assert!(layers.try_recv().is_err());
+    assert!(island.control("replay", game.phase()));
+    island.advance(&game, now + Duration::from_millis(5), true);
+    assert!(draw(&mut island, &game).unwrap() == settled);
+    finish(first, &changed, &land, &game);
+    let flash = draw(&mut island, &game).unwrap();
+    assert!(flash != settled && island.cells_ready());
+
+    island.advance(&game, now + Duration::from_millis(105), true);
+    draw(&mut island, &game);
+    let late = patches.try_recv().unwrap();
+    assert!(island.control("replay", game.phase()));
+    island.advance(&game, now + Duration::from_millis(110), true);
+    finish(late, &changed, &land, &game);
+    assert!(draw(&mut island, &game).unwrap() == flash);
+    let fresh = patches.try_recv().expect("a fresh opening flash");
+    finish(fresh, &changed, &land, &game);
+    assert!(draw(&mut island, &game).unwrap() == flash);
+    assert!(island.cells_ready());
+    assert_eq!(island.completed_time(), Some(Duration::from_millis(110)));
+
+    // A replay can supersede the debris without invalidating wind and water.
+    island.advance(&game, now + Duration::from_millis(160), true);
+    draw(&mut island, &game);
+    let wind = layers.try_recv().unwrap();
+    finish(patches.try_recv().unwrap(), &changed, &land, &game);
+    draw(&mut island, &game);
+    assert!(island.control("replay", game.phase()));
+    island.advance(&game, now + Duration::from_millis(165), true);
+    draw(&mut island, &game);
+    finish(wind, &animated, &land, &game);
+    finish(patches.try_recv().unwrap(), &changed, &land, &game);
+    draw(&mut island, &game);
+    assert_eq!(island.renderer.ambient, Duration::from_millis(160));
+}
+
+#[test]
+fn expert_blast_patches_match_full_frames_across_waves_restarts_and_cleanup() {
     let mut game = Game::new(Difficulty::Expert, 42);
     game.reveal(0, Duration::ZERO);
     game.reveal(421, Duration::from_secs(1));
@@ -149,10 +219,14 @@ fn expert_blast_patches_match_full_frames_across_waves_and_cleanup() {
         ..Renderer::default()
     };
     let mut previous = 0;
-    for age in [17, 170, 380, 1100, 2050, 2930, 3500] {
+    // Rewind during a late wave and again after every crater has settled.
+    for (step, age) in [17_u64, 170, 380, 1100, 2050, 2930, 0, 3500, 0]
+        .into_iter()
+        .enumerate()
+    {
         let (expected, effect) = snapshot(age);
         renderer.frame.as_mut().unwrap().picture.elapsed =
-            clock - Duration::from_millis(age - previous);
+            clock - Duration::from_millis(age.checked_sub(previous).unwrap_or(17));
         let state = &expected.state;
         renderer.request(Snapshot {
             tiles: state.tiles.clone(),
@@ -164,7 +238,7 @@ fn expert_blast_patches_match_full_frames_across_waves_and_cleanup() {
             .expect("blast scheduled on the cell worker");
         let area = job.region.expect("local update");
         assert!(u32::from(area.width) * u32::from(area.height) < p.size[0] * p.size[1] / 2);
-        if previous == 0 {
+        if step == 0 {
             // Hold this job through the last wave. The blast must never queue behind it.
             let backdrop = layers.try_recv().expect("separate scenery update");
             assert!(backdrop.region.is_none() && backdrop.blast.is_none());
@@ -182,7 +256,7 @@ fn expert_blast_patches_match_full_frames_across_waves_and_cleanup() {
             .draw(p, &state.tiles, None, options, background);
         assert!(
             actual == reference,
-            "frame differs at {age} ms, patch {area:?}"
+            "frame differs moving from {previous} to {age} ms, patch {area:?}"
         );
         previous = age;
     }

@@ -49,6 +49,7 @@ pub(super) struct Renderer {
     moved: Option<Instant>,
     waiting: Waiting,
     ambient: Duration,
+    flash_requested: Option<Duration>,
 }
 
 impl Renderer {
@@ -60,11 +61,12 @@ impl Renderer {
         }
     }
 
-    pub fn reset(&mut self) {
-        self.ambient = Duration::ZERO;
-        self.wanted = None;
-        self.frame = None;
-        self.waiting = Waiting::Idle;
+    pub fn restart_blast(&mut self, elapsed: Duration) {
+        // Repeated input can share an opening flash that's already being drawn.
+        self.flash_requested.get_or_insert(elapsed);
+        if self.waiting == Waiting::Failed {
+            self.waiting = Waiting::Idle;
+        }
     }
 
     pub fn request(&mut self, mut snapshot: Snapshot) {
@@ -105,6 +107,15 @@ impl Renderer {
     fn collect(&mut self, running: bool, exploding: bool) {
         self.edits.poll();
         self.scenery.poll();
+        if let Some(start) = self.flash_requested
+            && let Some(Output {
+                paint: Some(Paint::Cells(_, _, time)),
+                ..
+            }) = &self.edits.ready
+            && *time < start
+        {
+            self.edits.ready = None;
+        }
         // Stamp the live effect on the new backdrop before exposing either.
         if exploding && !self.editing() && self.edits.ready.is_none() {
             return;
@@ -119,6 +130,7 @@ impl Renderer {
             }
             match paint {
                 Some(Paint::Cells(area, canvas, elapsed)) => {
+                    self.flash_requested = None;
                     if let Some(frame) = &mut self.frame {
                         frame.picture.apply(
                             state.projection,
@@ -142,6 +154,7 @@ impl Renderer {
                             frame.picture.replace(picture);
                         }
                     } else {
+                        self.flash_requested = None;
                         self.frame = Some(Frame { state, picture });
                     }
                 }
@@ -222,7 +235,12 @@ impl Renderer {
         {
             return None;
         }
-        let region = blast.damage(front.picture.elapsed, state.projection, land)?;
+        let region = blast.damage(
+            front.picture.elapsed,
+            &front.state.tiles,
+            state.projection,
+            land,
+        )?;
         front.picture.covering(state.projection, region)
     }
 
@@ -311,6 +329,7 @@ impl Renderer {
         }
         if !self.editing()
             && exploding
+            && self.flash_requested.is_none()
             && let Some(front) = &self.frame
         {
             let remaining =

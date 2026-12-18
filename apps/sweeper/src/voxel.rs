@@ -149,7 +149,7 @@ pub struct Island {
     visible: Option<Projection>,
     surface: Option<Surface>,
     blast: Option<Blast>,
-    replaying: bool,
+    restart_blast: bool,
 }
 
 impl Island {
@@ -233,7 +233,10 @@ impl Island {
             "motion" => self.options.paused = !self.options.paused,
             "clues" => self.options.dots = !self.options.dots,
             "cursor" => self.options.cursor = self.options.cursor.next(),
-            "replay" if phase == Phase::Lost => self.replay(),
+            "replay" if phase == Phase::Lost => {
+                self.options.paused = false;
+                self.restart_blast = true;
+            }
             _ => return false,
         }
         true
@@ -252,18 +255,6 @@ impl Island {
 
     pub fn idle(&mut self) {
         self.deadline = None;
-        self.last = None;
-    }
-
-    fn replay(&mut self) {
-        // Resetting again would discard the first frame while it is still being drawn.
-        if self.replaying && !self.options.paused {
-            return;
-        }
-        self.replaying = true;
-        self.options.paused = false;
-        self.blast = None;
-        self.renderer.reset();
         self.last = None;
     }
 
@@ -288,10 +279,11 @@ impl Island {
             ));
         }
         if let Some(blast) = &mut self.blast {
-            blast.advance(self.elapsed);
-            if !blast.active(self.elapsed) {
-                self.replaying = false;
+            if std::mem::take(&mut self.restart_blast) {
+                blast.restart(self.elapsed);
+                self.renderer.restart_blast(self.elapsed);
             }
+            blast.advance(self.elapsed);
         }
     }
 

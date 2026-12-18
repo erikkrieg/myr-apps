@@ -151,9 +151,9 @@ Mines within that footprint trigger the next wave. Broken pennants show
 misplaced flags after a loss. If you hit a mine with motion paused, the final
 craters appear immediately.
 
-Press `r` or click **replay** to start the chain again. While the replay
-runs, repeated presses and clicks leave it playing. To restart it early,
-pause with `m`, then press `r` to replay with motion enabled.
+Press `r` or click **replay** at any point to restart the chain from the
+first mine. Replaying resumes motion. If you press repeatedly, the chain
+continues from the last press without queuing extra replays.
 
 You can also click the motion, clue, cursor and replay controls along the
 bottom of the board. A paused island shows a highlighted resume control at the
@@ -312,11 +312,12 @@ a move. Clues, cursors and mouse targets follow the visible tile surfaces.
 
 Revealing all mines or changing a stream's course can require a full
 render. During a [chain reaction](src/voxel/blast.rs), the cell worker
-usually redraws just the region covered by active and fading debris. This
-clears the last particles even when a frame skips ahead. Water and foliage
-keep their slower cadence. A [pixel comparison](src/voxel/animation/tests.rs)
-holds back the scenery worker and checks the result against full renders
-at seven points in the explosion.
+usually redraws just the area covered by active and fading debris. Replay
+rewinds the blast clock and reuses the mine sequence. The affected area
+also includes craters from later waves still visible on screen. Water and
+foliage keep their own clock. A [pixel comparison](src/voxel/animation/tests.rs)
+holds back the scenery worker and checks these local updates against full
+renders, including restarts during and after the explosion.
 
 ## Checks
 
