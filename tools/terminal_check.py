@@ -26,6 +26,11 @@ SESSION_SECONDS = 120
 StyledChar = namedtuple("StyledChar", [*pyte.screens.Char._fields, "dim"])
 class Screen(pyte.Screen):
     @property
+    def updating(self):
+        # pyte shifts DEC private modes left by five bits. Mode 2026 brackets a repaint.
+        return (2026 << 5) in self.mode
+
+    @property
     def default_char(self):
         return StyledChar(**super().default_char._asdict(), dim=False)
 
@@ -159,7 +164,7 @@ class Session:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             self.read()
-            if matches(self.text()):
+            if not self.screen.updating and matches(self.text()):
                 return
             if self.process.poll() is not None:
                 break

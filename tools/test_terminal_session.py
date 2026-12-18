@@ -28,10 +28,28 @@ class TerminalFrames(unittest.TestCase):
         stream.feed("26l\x1b[?2026h\rsecond\x1b[?2026l")
         self.assertEqual(presented, ["first", "second"])
 
+    def test_status_reload_waits_for_the_board_to_move_before_clicking(self):
+        session = Session.__new__(Session)
+        session.process = Mock()
+        session.process.poll.return_value = None
+        session.screen = terminal_check.Screen(24, 2)
+        stream = terminal_check.pyte.Stream(session.screen)
+        stream.feed("\x1b[2;11H[·]")
+        repaint = iter([
+            "\x1b[?2026h\x1b[Hstatus enabled",
+            "\x1b[2;1H\x1b[2K[·]\x1b[?20",
+            "26l",
+        ])
+        session.read = Mock(side_effect=lambda: stream.feed(next(repaint)))
+        session.wait_for("status enabled")
+        self.assertEqual(session.screen.display[1].index("[·]"), 0)
+        self.assertEqual(session.read.call_count, 3)
+
     def test_reload_waits_for_heading_and_footer_in_the_same_frame(self):
         session = Session.__new__(Session)
         session.process = Mock()
         session.process.poll.return_value = None
+        session.screen = terminal_check.Screen(10, 2)
         session.read = Mock()
         session.text = Mock(side_effect=["CPU\nError", "Network\nLive", "CPU\nLive"])
         session.wait_for_frame("CPU after reload", lambda frame: "CPU" in frame and "Error" not in frame)
