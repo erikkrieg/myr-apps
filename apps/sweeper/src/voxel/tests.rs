@@ -65,32 +65,40 @@ fn the_flag_flutters_in_projection_and_its_pole_stays_planted() {
 }
 
 #[test]
-fn cursor_only_paints_four_corners_and_moving_it_does_not_rebuild_terrain() {
+fn every_cursor_surrounds_the_cell_on_the_smallest_board_scale() {
+    let grass = [152, 194, 81];
+    for left in [0, 20, 40] {
+        let surface = [left as f32, 10., (left + 45) as f32, 39.];
+        let mut cursor = cursor::Cursor::default();
+        loop {
+            let mut canvas = Canvas::new(85, 49, grass).unwrap();
+            cursor.draw(&mut canvas, surface, 0., grass);
+            let center = (left + 22, 24);
+            assert_eq!(canvas.pixel(center.0, center.1), Some(grass));
+            for (dx, dy) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+                let ray: Vec<_> = (1..34)
+                    .filter_map(|i| canvas.pixel(center.0 + dx * i, center.1 + dy * i))
+                    .filter(|&color| color != grass)
+                    .collect();
+                assert!(ray.len() >= 6, "{cursor:?} {left} {dx} {dy}: {ray:?}");
+                assert!(ray.iter().any(|rgb| rgb.iter().all(|&c| c < 50)));
+                assert!(ray.iter().any(|rgb| rgb.iter().any(|&c| c >= 225)));
+            }
+            cursor = cursor.next();
+            if cursor == cursor::Cursor::default() {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cursor_clears_its_old_position_and_reuses_the_same_terrain() {
     let mut game = Game::new(Difficulty::Beginner, 55);
     game.reveal(40, Duration::ZERO);
     let mut island = Island::default();
     let first = frame(&game, &mut island, 40);
-    let ground = island.ground.as_ref().unwrap();
-    let p = ground.projection;
-    let base = ground.tiles.as_ptr();
-    let mut overlay = Canvas::new(p.size[0], p.size[1], [0; 3]).unwrap();
-    cursor::Cursor::default().draw(&mut overlay, p.surface(&ground.tiles, 40), 0., [0; 3]);
-    let [left, top, right, bottom] = p.surface(&ground.tiles, 40);
-    let (cx, cy) = ((left + right) * 0.5, (top + bottom) * 0.5);
-    let mut corners = [0; 4];
-    for (i, color) in overlay.pixels_mut().iter().enumerate() {
-        if *color == [0; 3] {
-            continue;
-        }
-        let x = (i % p.size[0] as usize) as f32 + 0.5 - cx;
-        let y = (i / p.size[0] as usize) as f32 + 0.5 - cy;
-        let dx = x.abs() / (right - left);
-        let dy = y.abs() / (bottom - top);
-        assert!(dx <= 0.5 && dy <= 0.5);
-        assert!(dx > 0.32 || dy > 0.34);
-        corners[usize::from(x > 0.) + 2 * usize::from(y > 0.)] += 1;
-    }
-    assert!(corners.iter().all(|&n| n > 3));
+    let base = island.ground.as_ref().unwrap().tiles.as_ptr();
     assert!(first != frame(&game, &mut island, 41));
     assert!(first == frame(&game, &mut island, 40));
     assert_eq!(base, island.ground.as_ref().unwrap().tiles.as_ptr());

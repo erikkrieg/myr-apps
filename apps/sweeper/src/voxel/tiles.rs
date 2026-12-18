@@ -571,26 +571,39 @@ mod tests {
     use crate::voxel::cursor::Cursor;
 
     #[test]
-    fn cursor_designs_keep_digit_and_dot_clues_visible() {
+    fn cursors_clear_digits_and_dots_on_the_current_cell_and_its_neighbors() {
         let mut collisions = Vec::new();
         for scale in 5..=21 {
             let w = 9 * scale;
             for h in (6 * scale - 1)..=8 * scale {
-                let mut clues = Canvas::new(w, h, [0; 3]).unwrap();
-                let surface = [0., 0., w as f32, h as f32];
-                for dots in [false, true] {
-                    clue(&mut clues, surface, 8, dots);
+                let pad = w / 5;
+                let mut clues = Canvas::new(w + 2 * pad, h + 2 * pad, [0; 3]).unwrap();
+                let [x, y] = [pad as f32, pad as f32];
+                let tile = |x: f32, y: f32| [x, y, x + w as f32, y + h as f32];
+                let surface = tile(x, y);
+                for face in [
+                    surface,
+                    tile(x, y - h as f32),
+                    tile(x, y + h as f32),
+                    tile(x - w as f32, y),
+                    tile(x + w as f32, y),
+                ] {
+                    clue(&mut clues, face, 8, false);
+                    clue(&mut clues, face, 8, true);
+                    clue(&mut clues, face, 7, true);
                 }
+                let painted: Vec<_> = clues
+                    .pixels_mut()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &pixel)| (pixel != [0; 3]).then_some(i))
+                    .collect();
                 let mut cursor = Cursor::default();
                 for _ in 0..6 {
-                    let mut selection = Canvas::new(w, h, [0; 3]).unwrap();
+                    let mut selection = Canvas::new(w + 2 * pad, h + 2 * pad, [0; 3]).unwrap();
                     cursor.draw(&mut selection, surface, 0., [0; 3]);
-                    if !selection
-                        .pixels_mut()
-                        .iter()
-                        .zip(clues.pixels_mut())
-                        .all(|(&a, b)| a == [0; 3] || *b == [0; 3])
-                    {
+                    let pixels = selection.pixels_mut();
+                    if painted.iter().any(|&i| pixels[i] != [0; 3]) {
                         collisions.push((cursor, w, h));
                     }
                     cursor = cursor.next();

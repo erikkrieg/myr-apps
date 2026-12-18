@@ -109,12 +109,13 @@ like grass tiles. A small bridge keeps a clue readable over moving water.
 | `m` | Pause or resume motion while the game clock keeps running |
 | `r` after a loss | Replay the blast without changing the result |
 
-Use `hjkl` or the arrow keys to move, or click a tile. The cursor starts
-with mint corners. Press `u` to try **Amber** (gold frame), **Compass**
-(four pointers), **Spotlight** (dim surroundings), **Glove** (pixel hand)
-and **Tracer** (moving dashes). The next press returns to Mint. No style
-lifts the tile. Your choice lasts through new games and view changes until
-you quit. Pausing motion also stops Tracer.
+Use `hjkl` or the arrow keys to move, or click a tile. **Beacon** marks
+the selected tile with a bright pink frame edged in white and dark ink.
+Press `u` to try **Amber** (gold), **Compass** (four pointers),
+**Spotlight** (dim surroundings), **Glove** (pixel hand) and **Tracer**
+(moving dashes). Press again to return to Beacon. All six frame the tile
+without raising it. Your choice lasts through new games and view changes
+until you quit. Pausing motion also stops Tracer.
 
 A blast cuts a stepped crater into the mine's cell and its eight neighbors.
 Mines within that footprint trigger the next wave. Broken pennants show

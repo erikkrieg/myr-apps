@@ -143,7 +143,9 @@ def cursors(binary, output):
         ui.wait_for("row 6 · col 7")
         ui.wait_for("48 / 71 safe cells")
         area, original = island(ui)
-        seen = {"Mint": sha256(original.tobytes()).digest()}
+        assert "Beacon" in ui.text()
+        save(ui, output, "beacon")
+        seen = {"Beacon": sha256(original.tobytes()).digest()}
         for name in ("Amber", "Compass", "Spotlight", "Glove", "Tracer"):
             before = ui.stream.frames
             ui.send("u")
@@ -160,7 +162,7 @@ def cursors(binary, output):
         ui.read(0.31)
         assert ui.stream.frames == count, "Tracer ignored pause"
         click_hint(ui, "u cursor", beside="row 6 · col 7")
-        ui.wait_for("Mint")
+        ui.wait_for("Beacon")
         assert island(ui, after=count)[1].tobytes() == original.tobytes()
         ui.send(":cursor\r")
         ui.wait_for("Amber")
@@ -181,7 +183,7 @@ def cursors(binary, output):
         finish(ui)
     finally:
         ui.close()
-    print("PASS voxel: five flat cursor previews, pause, click, command and retention")
+    print("PASS voxel: six outlined cursors, pause, click, command and retention")
 
 
 def finish(ui):
