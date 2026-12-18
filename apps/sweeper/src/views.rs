@@ -181,6 +181,17 @@ pub struct Board<'a> {
     #[cfg(feature = "kitty")]
     pub art: &'a mut crate::graphics::BoardArt,
 }
+impl Board<'_> {
+    fn pixels(&mut self) -> CellPixels {
+        let pixels = self.state.pixels();
+        #[cfg(feature = "kitty")]
+        if self.graphics == myr::graphics::Mode::Graphics {
+            return pixels.graphics();
+        }
+        pixels
+    }
+}
+
 impl Widget for Board<'_> {
     type Settings = ();
     type Message = Message;
@@ -283,7 +294,7 @@ impl Widget for Board<'_> {
                         return Outcome::Handled;
                     }
                 }
-                let pixels = self.state.pixels();
+                let pixels = self.pixels();
                 if self.state.scale.change(action, self.state.grid, pixels) {
                     return Outcome::Handled;
                 }
@@ -313,7 +324,7 @@ impl Widget for Board<'_> {
                 Outcome::Handled
             }
             Event::Mouse(mouse) => {
-                let pixels = self.state.pixels();
+                let pixels = self.pixels();
                 if self
                     .state
                     .zoom
@@ -350,19 +361,26 @@ impl Widget for Board<'_> {
     fn render(&mut self, frame: &mut Frame, view: View) {
         let area = view.area;
         let theme = view.theme;
-        let pixels = self.state.pixels();
+        let pixels = self.pixels();
         let grid =
             self.state
                 .grid
                 .layout(area, self.game, self.state.cursor, self.state.scale, pixels);
-        self.state.grid = grid;
         #[cfg(feature = "voxel")]
-        {
+        let island = {
             self.state.island_visible = self.graphics == myr::graphics::Mode::Graphics
                 && self.state.island.options.enabled
                 && grid.raster.width != 0
                 && !grid.area.is_empty();
-        }
+            self.state.island_visible.then(|| {
+                self.state
+                    .island
+                    .layout(self.game, area, grid, self.state.scale, pixels)
+            })
+        };
+        #[cfg(feature = "voxel")]
+        let grid = island.as_ref().map_or(grid, |layout| layout.grid);
+        self.state.grid = grid;
         if grid.area.is_empty() {
             self.state.zoom = ZoomBar::default();
             frame.render_widget(
@@ -376,10 +394,10 @@ impl Widget for Board<'_> {
             .zoom
             .draw(frame, view, grid, self.state.scale, pixels);
         #[cfg(feature = "voxel")]
-        if self.state.island_visible {
+        if let Some(layout) = island {
             self.state
                 .island
-                .render(frame, view, self.game, self.state.cursor, grid, heading);
+                .render(frame, view, self.game, self.state.cursor, layout, heading);
             return;
         }
         let difficulty = self.game.difficulty.label();
@@ -405,7 +423,7 @@ impl Widget for Board<'_> {
         for col in 0..grid.columns() {
             let rect = grid.rect(col, 0);
             let number = grid.left + usize::from(col) + 1;
-            if rect.width == 1 && number != 1 && !number.is_multiple_of(5) {
+            if grid.area.width < 2 * grid.columns() && number != 1 && !number.is_multiple_of(5) {
                 continue;
             }
             let x = rect.x + rect.width / 2 - 1;
@@ -422,6 +440,8 @@ impl Widget for Board<'_> {
                 Rect::new(rect.x - 3, rect.y + rect.height / 2, 2, 1),
             );
         }
+        #[cfg(feature = "kitty")]
+        let joined = self.graphics == myr::graphics::Mode::Graphics && grid.fractional();
         for (index, area) in grid.cells(self.game.width()) {
             let face = Face::visible(self.game.cells()[index], self.game.phase());
             let selected = index == self.state.cursor && view.focused;
@@ -432,10 +452,20 @@ impl Widget for Board<'_> {
             });
             #[cfg(feature = "kitty")]
             let tile = tile.image(|| {
-                (grid.raster.width != 0)
+                (!joined && grid.raster.width != 0)
                     .then(|| self.art.image(theme.palette(), grid.raster, face, selected))
             });
             frame.render_widget(tile, area);
+        }
+        #[cfg(feature = "kitty")]
+        if joined {
+            let image = self.art.board(
+                theme.palette(),
+                grid,
+                self.game,
+                view.focused.then_some(self.state.cursor),
+            );
+            frame.render_widget(image, grid.area);
         }
         let mut position = grid.position(self.state.cursor, self.game, theme, area.width);
         let keys: String = MOVES.iter().map(|entry| entry.0).collect();

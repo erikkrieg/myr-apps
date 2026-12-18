@@ -527,7 +527,7 @@ fn wheel_and_fit_are_scoped_to_the_playable_board() {
     key(&mut app, KeyCode::Enter);
     let cells = app.game.cells().to_vec();
     draw(&mut app, 120, 40);
-    let step = |app: &App| app.widgets.board.grid.step;
+    let step = |app: &App| app.widgets.board.grid.rect(0, 0).as_size();
     let center = app.widgets.board.grid.rect(4, 4);
     pointer(&mut app, MouseEventKind::ScrollLeft, center.x, center.y);
     pointer(&mut app, MouseEventKind::ScrollDown, 101, 10);
@@ -588,12 +588,12 @@ fn zoom_drag_captures_until_release_or_interruption_without_touching_cells() {
     assert_eq!(app.input.captured_pointer(), Some((BOARD, Left)));
     pointer(&mut app, Drag(Left), 100, tile.y);
     draw(&mut app, 120, 40);
-    assert_eq!(app.widgets.board.grid.step, Size::new(7, 3));
+    assert_eq!(app.widgets.board.grid.rect(0, 0).as_size(), Size::new(7, 3));
     pointer(&mut app, Drag(Left), tile.x, tile.y);
     pointer(&mut app, Up(Left), tile.x, tile.y);
     assert_eq!(app.input.captured_pointer(), None);
     draw(&mut app, 120, 40);
-    assert_eq!(app.widgets.board.grid.step, Size::new(1, 1));
+    assert_eq!(app.widgets.board.grid.rect(0, 0).as_size(), Size::new(1, 1));
 
     for event in [Event::FocusLost, Event::Resize(120, 40)] {
         pointer(&mut app, Down(Left), x, y);
@@ -603,7 +603,7 @@ fn zoom_drag_captures_until_release_or_interruption_without_touching_cells() {
         pointer(&mut app, Drag(Left), 100, tile.y);
         pointer(&mut app, Up(Left), 100, tile.y);
         draw(&mut app, 120, 40);
-        assert_eq!(app.widgets.board.grid.step, Size::new(3, 1));
+        assert_eq!(app.widgets.board.grid.rect(0, 0).as_size(), Size::new(3, 1));
     }
     let (x, y) = point('F');
     pointer(&mut app, Down(Left), x, y);

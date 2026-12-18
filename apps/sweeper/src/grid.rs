@@ -23,21 +23,27 @@ pub enum Scale {
     Fit,
 }
 
+// Manual zoom is kept in quarter columns, even while a text view is
+// rounding it to the nearest of the seven whole-cell sizes.
+const QUARTERS: usize = 4;
+
 impl Default for Scale {
     fn default() -> Self {
-        Self::Fixed(2)
+        Self::Fixed(2 * QUARTERS)
     }
 }
 
 impl Scale {
     pub fn level(self, grid: Grid, pixels: CellPixels) -> usize {
-        match self {
-            Self::Fixed(level) => level.min(pixels.limit()),
-            Self::Fit => STEPS
-                .iter()
-                .position(|step| *step == grid.step)
-                .unwrap_or(0),
-        }
+        let width = match self {
+            Self::Fixed(width) => width,
+            Self::Fit => grid.zoom,
+        };
+        ((width + pixels.stride() / 2) / pixels.stride()).min(pixels.limit())
+    }
+
+    pub fn at(level: usize, pixels: CellPixels) -> Self {
+        Self::Fixed(level.min(pixels.limit()) * pixels.stride())
     }
 
     pub fn change(&mut self, action: &str, grid: Grid, pixels: CellPixels) -> bool {
@@ -54,24 +60,32 @@ impl Scale {
         let current = self.level(grid, pixels);
         let next = current.saturating_add_signed(direction).min(pixels.limit());
         if current != next {
-            *self = Self::Fixed(next);
+            *self = Self::at(next, pixels);
         }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct CellPixels(Size);
+pub struct CellPixels {
+    size: Size,
+    fine: bool,
+}
 
 impl Default for CellPixels {
     fn default() -> Self {
-        Self(Size::new(20, 40))
+        Self {
+            size: Size::new(20, 40),
+            fine: false,
+        }
     }
 }
 
-// An island tile projects to 9 × 8 units. Stop at the largest authored
-// tile and pan the shared viewport before the frame exceeds the RGB budget.
 const MAX_UNIT: u16 = 21;
 pub const FRAME: Size = Size::new(2560, 1600);
+
+// Tile pitch in eighths of a terminal cell. Only the outer board and
+// fallback glyphs need integer coordinates, the artwork itself is uniform.
+const EIGHTHS: u16 = 8;
 
 impl CellPixels {
     #[cfg(feature = "kitty")]
@@ -92,22 +106,43 @@ impl CellPixels {
         // Retina terminals can report logical pixels. Keep enough detail for
         // the backing store, rounding fractional cell bounds outwards.
         let density = (24. / w).max(1.);
-        Some(Self(Size::new(
-            (w * density).ceil() as u16,
-            (h * density).ceil() as u16,
-        )))
+        Some(Self {
+            size: Size::new((w * density).ceil() as u16, (h * density).ceil() as u16),
+            fine: false,
+        })
     }
 
-    fn unit(self, step: Size) -> u16 {
-        let w = self.0.width.saturating_mul(step.width);
-        let h = self.0.height.saturating_mul(step.height);
-        w.div_ceil(9).max(h.div_ceil(8))
+    #[cfg(feature = "kitty")]
+    pub fn graphics(mut self) -> Self {
+        self.fine = self.unit(self.pitch(0)) <= MAX_UNIT;
+        self
+    }
+
+    fn stride(self) -> usize {
+        if self.fine { 1 } else { QUARTERS }
+    }
+
+    fn pitch(self, level: usize) -> Size {
+        if !self.fine {
+            let step = STEPS[level];
+            return Size::new(step.width * EIGHTHS, step.height * EIGHTHS);
+        }
+        let w = EIGHTHS + 2 * level as u16;
+        Size::new(w, ((w - EIGHTHS) / 2).max(EIGHTHS))
+    }
+
+    fn unit(self, pitch: Size) -> u16 {
+        let w = u32::from(self.size.width) * u32::from(pitch.width);
+        let h = u32::from(self.size.height) * u32::from(pitch.height);
+        w.div_ceil(9 * u32::from(EIGHTHS))
+            .max(h.div_ceil(8 * u32::from(EIGHTHS))) as u16
     }
 
     pub fn limit(self) -> usize {
-        STEPS
-            .iter()
-            .rposition(|&step| self.unit(step) <= MAX_UNIT)
+        let end = (STEPS.len() - 1) * QUARTERS / self.stride();
+        (0..=end)
+            .rev()
+            .find(|&level| self.unit(self.pitch(level)) <= MAX_UNIT)
             .unwrap_or(0)
     }
 }
@@ -115,10 +150,12 @@ impl CellPixels {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Grid {
     pub area: Rect,
-    pub step: Size,
     pub left: usize,
     pub top: usize,
     pub raster: Size,
+    visible: Size,
+    zoom: usize,
+    percent: Option<usize>,
 }
 
 impl Grid {
@@ -130,48 +167,48 @@ impl Grid {
         scale: Scale,
         pixels: CellPixels,
     ) -> Self {
-        let limit = pixels.limit();
         match scale {
-            Scale::Fixed(level) => {
-                self.at_step(pane, game, cursor, STEPS[level.min(limit)], pixels)
-            }
-            Scale::Fit => STEPS[..=limit]
-                .iter()
-                .map(|&step| self.at_step(pane, game, cursor, step, pixels))
-                // Ties go to the larger scale, including when even one cell per tile needs panning.
+            Scale::Fixed(_) => self.at_level(pane, game, cursor, scale.level(self, pixels), pixels),
+            Scale::Fit => (0..=pixels.limit())
+                .map(|level| self.at_level(pane, game, cursor, level, pixels))
                 .max_by_key(|grid| grid.columns() * grid.rows())
                 .unwrap(),
         }
     }
 
-    fn at_step(
+    fn at_level(
         self,
         pane: Rect,
         game: &Game,
         cursor: usize,
-        step: Size,
+        level: usize,
         pixels: CellPixels,
     ) -> Self {
-        let unit = pixels.unit(step);
+        let pitch = pixels.pitch(level);
+        let unit = pixels.unit(pitch);
         let raster = if unit <= MAX_UNIT {
             Size::new(9 * unit, 8 * unit)
         } else {
             Size::ZERO
         };
-        let cols = (pane.width.saturating_sub(3) / step.width)
+        let visible = |room: u16, span: u16| room.saturating_mul(EIGHTHS) / span;
+        let cols = visible(pane.width.saturating_sub(3), pitch.width)
             .min(FRAME.width / raster.width.max(1))
             .min(game.width() as u16);
-        let rows = (pane.height.saturating_sub(4) / step.height)
+        let rows = visible(pane.height.saturating_sub(4), pitch.height)
             .min((FRAME.height / raster.height.max(1)).saturating_sub(1))
             .min(game.height() as u16);
         if cols == 0 || rows == 0 {
             return Self::default();
         }
-        let width = cols * step.width;
-        let height = rows * step.height;
+        // Round the span down so the terminal never enlarges the source image.
+        let width = cols * pitch.width / EIGHTHS;
+        let height = rows * pitch.height / EIGHTHS;
         let area = Rect::new(
             pane.x + ((pane.width - width) / 2).max(3),
-            pane.y + ((pane.height - height) / 2 + step.height).min(pane.height - height - 2),
+            pane.y
+                + ((pane.height - height) / 2 + pitch.height.div_ceil(EIGHTHS))
+                    .min(pane.height - height - 2),
             width,
             height,
         );
@@ -184,7 +221,12 @@ impl Grid {
         };
         Self {
             area,
-            step,
+            visible: Size::new(cols, rows),
+            zoom: level * pixels.stride(),
+            percent: pixels.fine.then(|| {
+                let maximum = QUARTERS + pixels.limit();
+                ((QUARTERS + level) * 100 + maximum / 2) / maximum
+            }),
             raster,
             left: follow(self.left, cursor % game.width(), cols, game.width()),
             top: follow(self.top, cursor / game.width(), rows, game.height()),
@@ -195,27 +237,41 @@ impl Grid {
         let row = cursor / game.width() + 1;
         let column = cursor % game.width() + 1;
         let mut line = theme.line(format!("row {row} · col {column}"), Role::Muted);
-        let size = format!("  {}×{}", self.step.width, self.step.height);
+        let size = if let Some(percent) = self.percent {
+            format!("  {percent}%")
+        } else {
+            let step = self.rect(0, 0);
+            format!("  {}×{}", step.width, step.height)
+        };
         if line.width() + size.chars().count() <= usize::from(width) {
             line.spans.push(theme.span(size, Role::Muted));
         }
         line
     }
 
+    #[cfg(feature = "kitty")]
+    pub fn fractional(self) -> bool {
+        !self.area.width.is_multiple_of(self.columns())
+            || !self.area.height.is_multiple_of(self.rows())
+    }
+
     pub fn columns(self) -> u16 {
-        self.area.width.checked_div(self.step.width).unwrap_or(0)
+        self.visible.width
     }
 
     pub fn rows(self) -> u16 {
-        self.area.height.checked_div(self.step.height).unwrap_or(0)
+        self.visible.height
     }
 
     pub fn rect(self, col: u16, row: u16) -> Rect {
+        let edge = |i: u16, span: u16, count: u16| (i * span + count / 2) / count;
+        let x = |i| edge(i, self.area.width, self.columns());
+        let y = |i| edge(i, self.area.height, self.rows());
         Rect::new(
-            self.area.x + col * self.step.width,
-            self.area.y + row * self.step.height,
-            self.step.width,
-            self.step.height,
+            self.area.x + x(col),
+            self.area.y + y(row),
+            x(col + 1) - x(col),
+            y(row + 1) - y(row),
         )
     }
 
@@ -228,8 +284,10 @@ impl Grid {
 
     pub fn cell_at(self, pos: Position, width: usize) -> Option<usize> {
         self.area.contains(pos).then(|| {
-            let row = (pos.y - self.area.y) / self.step.height;
-            let col = (pos.x - self.area.x) / self.step.width;
+            // Invert the rounded edges in rect, including exact half-cell ties.
+            let tile = |p: u16, span: u16, count: u16| ((2 * p + 1) * count - 1) / (2 * span);
+            let row = tile(pos.y - self.area.y, self.area.height, self.rows());
+            let col = tile(pos.x - self.area.x, self.area.width, self.columns());
             (self.top + usize::from(row)) * width + self.left + usize::from(col)
         })
     }
@@ -261,7 +319,7 @@ mod tests {
             grid = grid.layout(pane, &game, last, Scale::Fit, pixels);
             assert_eq!(grid.cells(game.width()).count(), game.cells().len());
             assert_eq!((grid.top, grid.left), (0, 0));
-            assert_eq!(grid.step, Size::new(step.0, step.1));
+            assert_eq!(grid.rect(0, 0).as_size(), Size::new(step.0, step.1));
             assert_eq!(pane.intersection(grid.area), grid.area);
         }
         let game = Game::new(Difficulty::Expert, 80);
@@ -273,8 +331,77 @@ mod tests {
             Scale::Fit,
             CellPixels::default(),
         );
-        assert_eq!(grid.step, Size::new(3, 1));
+        assert_eq!(grid.rect(0, 0).as_size(), Size::new(3, 1));
         assert_eq!(grid.cells(game.width()).count(), game.cells().len());
+    }
+
+    #[cfg(feature = "kitty")]
+    #[test]
+    fn fine_zoom_uses_uniform_pixels_and_keeps_every_terminal_cell_clickable() {
+        let pane = Rect::new(5, 4, 95, 39);
+        let text = CellPixels::default();
+        let pixels = text.graphics();
+        assert_eq!(pixels.limit(), 24);
+        for difficulty in Difficulty::ALL {
+            let game = Game::new(difficulty, 42);
+            let last = game.cells().len() - 1;
+            let mut grid = Grid::default();
+            for level in 0..=24 {
+                let scale = Scale::at(level, pixels);
+                grid = grid.layout(pane, &game, last, scale, pixels);
+                assert!(grid.area.width * 20 <= grid.columns() * grid.raster.width);
+                assert!(grid.area.height * 40 <= grid.rows() * grid.raster.height);
+                assert_eq!(grid.cells(game.width()).last().unwrap().0, last);
+                let mut covered = 0;
+                for (index, tile) in grid.cells(game.width()) {
+                    assert!(!tile.is_empty());
+                    for y in tile.y..tile.bottom() {
+                        for x in tile.x..tile.right() {
+                            assert_eq!(
+                                grid.cell_at(Position::new(x, y), game.width()),
+                                Some(index)
+                            );
+                            covered += 1;
+                        }
+                    }
+                }
+                assert_eq!(covered, grid.area.area());
+                let rounded = grid.layout(pane, &game, last, scale, text);
+                assert!(!rounded.fractional());
+                let restored = rounded.layout(pane, &game, last, scale, pixels);
+                assert_eq!(restored, grid);
+            }
+        }
+    }
+
+    #[cfg(feature = "kitty")]
+    #[test]
+    fn a_wheel_step_moves_a_quarter_column_and_the_maximum_is_one_hundred_percent() {
+        let game = Game::new(Difficulty::Beginner, 42);
+        let pane = Rect::new(1, 2, 78, 36);
+        let pixels = CellPixels::default().graphics();
+        let mut scale = Scale::default();
+        let mut grid = Grid::default();
+        for (width, height, percent) in [
+            (27, 9, 43),
+            (29, 10, 46),
+            (31, 11, 50),
+            (33, 12, 54),
+            (36, 13, 57),
+        ] {
+            grid = grid.layout(pane, &game, 0, scale, pixels);
+            assert_eq!(grid.area.as_size(), Size::new(width, height));
+            assert_eq!(grid.percent, Some(percent));
+            scale.nudge(1, grid, pixels);
+        }
+        for pixels in [
+            pixels,
+            CellPixels::measure(4000, 4000, 100, 50).unwrap().graphics(),
+        ] {
+            let maximum = Scale::at(usize::MAX, pixels);
+            let zoomed = grid.layout(pane, &game, 0, maximum, pixels);
+            assert_eq!(zoomed.percent, Some(100));
+        }
     }
 
     #[test]
@@ -298,7 +425,7 @@ mod tests {
         ] {
             assert!(scale.change(action, grid, pixels));
             grid = grid.layout(pane, &board, 40, scale, pixels);
-            assert_eq!(grid.step, Size::new(step.0, step.1));
+            assert_eq!(grid.rect(0, 0).as_size(), Size::new(step.0, step.1));
             assert_eq!(grid.raster, Size::new(native.0, native.1));
             assert_eq!(grid.cells(9).count(), 81);
             for (i, r) in grid.cells(9) {
@@ -315,7 +442,7 @@ mod tests {
         }
         let huge = CellPixels::measure(4000, 4000, 100, 50).unwrap();
         let grid = grid.layout(pane, &board, 40, scale, huge);
-        assert_eq!(grid.step, Size::new(4, 2));
+        assert_eq!(grid.rect(0, 0).as_size(), Size::new(4, 2));
         assert_eq!(grid.raster, Size::new(180, 160));
         let extreme = CellPixels::measure(12000, 12000, 100, 50).unwrap();
         assert_eq!(

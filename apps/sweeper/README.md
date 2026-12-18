@@ -75,15 +75,20 @@ when the status pane is omitted. The status pane displays information only.
 Clicks leave keyboard focus unchanged, and pane navigation skips it. The text cursor uses brackets, a single `›`
 at two columns, and reverse video at one column. These work without color.
 
-All three views share seven tile sizes from 1 × 1 to 7 × 3 terminal cells.
-The game starts at 3 × 1. Scroll with a mouse wheel or a two-finger trackpad
-gesture over the board. On narrow panes, the slider gives way to **Fit**.
+The game starts at 3 × 1 terminal cells per tile. Scroll over the board or
+click the ends of the slider to zoom one step. On narrow panes the slider
+gives way to **Fit**. The terminal keeps its `+` and `-` shortcuts.
 
-**Fit** is underlined while active. It uses the largest size that shows the
-whole board within the terminal and image limits. If the board still doesn't
-fit, the viewport follows the cursor. Manual zoom takes over from the fitted
-size. Changing views preserves tile positions and mouse targets. Starting a
-new game keeps your zoom setting and refits if **Fit** is active.
+Text has seven whole-cell sizes. Both graphics views use quarter-column
+steps, up to 25 sizes. The percentage shows the tile width relative to the
+largest supported zoom. Text rounds to the nearest whole size and remembers
+the finer setting when you switch back to graphics.
+
+**Fit** is underlined while active. It refits when you resize the window,
+switch views or start a new game. On Voxel Island it includes the treetops,
+shore and waterfall. On a tight board, the outer scenery can compress to
+keep each tile clickable. If even the smallest board cannot fit, the viewport
+follows the cursor. Scrolling from **Fit** resumes manual zoom at that size.
 
 ## Optional graphics
 
@@ -194,20 +199,20 @@ keep difficulty choices visible. A selection starts a new game only when accepte
 | New-game semantics | Table selection, contextual help and commands |
 | Game state shared by board and status widgets | Responsive layouts, floating panes, themes and live configuration |
 
-The pixel view gives `Graphic` a text cell and a closure that fetches its cached
-artwork. Myr calls the closure only on graphics frames. On a cache miss,
-`Image::from_fn` builds the tile in pixel order. The game uses the active
-palette's `rgb_or` colors and drops cached tiles when the palette changes.
+At whole-cell sizes, the pixel view gives `Graphic` a text cell and a closure
+that fetches cached artwork. Myr calls the closure only on graphics frames.
+On a cache miss, `Image::from_fn` builds the tile in pixel order. At fractional
+sizes, the game combines the tiles in a single image so they stay equally
+wide. The game uses the active palette's `rgb_or` colors and drops cached
+artwork when the palette changes.
 
-The [grid](src/grid.rs) shares one viewport, zoom level and set of mouse
-targets between all three views. The island uses spare space around the grid
-for its shore and skyline. The game measures terminal cell pixels and uses a
-20 × 40 estimate if the terminal doesn't report them. The two graphics views
-render directly from shapes at or above the display resolution, with a
-189 × 168 pixel ceiling per tile. Larger fonts can reduce the maximum zoom.
-If even the smallest step exceeds that limit, the board uses text.
-The island also limits the visible area to a 2560 × 1600 pixel frame.
-A large board scrolls with the cursor.
+The [grid](src/grid.rs) computes the viewport and mouse targets for each
+view. The game measures terminal cell pixels and uses a 20 × 40 estimate if
+the terminal doesn't report them. Graphics render at or above the display
+resolution, with a 189 × 168 pixel ceiling per tile. Larger fonts can reduce
+the maximum zoom. If even the smallest step exceeds that limit, the board
+uses text. A fitted island can distribute its 4,096,000 pixels between width
+and height to match the landscape.
 
 The island caches static terrain and draws moving objects into the scene
 before adding the cursor. Clues and cursors follow the visible tile

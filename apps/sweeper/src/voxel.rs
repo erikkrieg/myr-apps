@@ -18,7 +18,7 @@ use self::{
     tiles::{Motion, Tile},
 };
 use crate::{
-    grid::Grid,
+    grid::{CellPixels, Grid, Scale},
     views::{CellText, Face},
 };
 use myr::{
@@ -43,6 +43,11 @@ pub struct Options {
     cursor: cursor::Cursor,
 }
 
+pub struct IslandLayout {
+    pub grid: Grid,
+    projection: Projection,
+}
+
 struct Ground {
     projection: Projection,
     background: Rgb,
@@ -65,6 +70,29 @@ pub struct Island {
 }
 
 impl Island {
+    pub fn layout(
+        &mut self,
+        game: &Game,
+        pane: Rect,
+        grid: Grid,
+        scale: Scale,
+        pixels: CellPixels,
+    ) -> IslandLayout {
+        if scale == Scale::Fit
+            && grid.columns() as usize == game.width()
+            && grid.rows() as usize == game.height()
+        {
+            let land = self.land.get_or_insert_with(|| Landscape::new(game));
+            if let Some(fitted) = Projection::overview(game, pane, grid, pixels, land.margins()) {
+                return fitted;
+            }
+        }
+        IslandLayout {
+            grid,
+            projection: Projection::fit(game, pane, grid),
+        }
+    }
+
     pub fn resize(&mut self) {
         self.controls.clear();
     }
@@ -183,7 +211,7 @@ impl Island {
             }
             self.options.cursor.draw(&mut image, surface, t, background);
         }
-        Some(image.into_image())
+        Some(p.image(image))
     }
 
     pub fn render(
@@ -192,13 +220,16 @@ impl Island {
         view: View,
         game: &Game,
         cursor: usize,
-        grid: Grid,
+        layout: IslandLayout,
         heading: Rect,
     ) {
         self.controls.clear();
         let area = view.area;
         let theme = view.theme;
-        let p = Projection::fit(game, area, grid);
+        let IslandLayout {
+            grid,
+            projection: p,
+        } = layout;
         self.advance(game, Instant::now(), view.focused);
         let land = self.land.get_or_insert_with(|| Landscape::new(game));
         let mut title = theme.line("Voxel Island", Role::Accent);

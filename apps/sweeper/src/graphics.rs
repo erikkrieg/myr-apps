@@ -1,22 +1,105 @@
-use crate::views::Face;
+use crate::{grid::Grid, views::Face};
 use myr::{graphics::Image, ratatui::layout::Size, theme::Palette};
+use myrsweeper::Game;
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct BoardArt {
     style: Option<(Palette, Size)>,
     tiles: HashMap<(Face, bool), Image>,
+    mosaic: Option<Mosaic>,
+}
+
+struct Mosaic {
+    columns: u16,
+    faces: Vec<(Face, bool)>,
+    image: Image,
 }
 
 impl BoardArt {
-    pub fn image(&mut self, palette: Palette, size: Size, face: Face, selected: bool) -> Image {
+    fn prepare(&mut self, palette: Palette, size: Size) {
         if self.style != Some((palette, size)) {
             self.tiles.clear();
+            self.mosaic = None;
             self.style = Some((palette, size));
         }
+    }
+
+    // A Kitty placement ends on a terminal-cell boundary. Combine the tiles
+    // when placing them individually would alternate wide and narrow cells.
+    pub fn board(
+        &mut self,
+        palette: Palette,
+        grid: Grid,
+        game: &Game,
+        selected: Option<usize>,
+    ) -> &Image {
+        let size = grid.raster;
+        self.prepare(palette, size);
+        let faces: Vec<_> = grid
+            .cells(game.width())
+            .map(|(i, _)| {
+                (
+                    Face::visible(game.cells()[i], game.phase()),
+                    Some(i) == selected,
+                )
+            })
+            .collect();
+        let columns = grid.columns();
+        if self
+            .mosaic
+            .as_ref()
+            .is_none_or(|m| m.columns != columns || m.faces != faces)
+        {
+            let w = u32::from(size.width);
+            let h = u32::from(size.height);
+            let mut sprites = HashMap::new();
+            for &(face, cursor) in &faces {
+                sprites.entry((face, cursor)).or_insert_with(|| {
+                    let paint = tile(palette, size, face, cursor);
+                    let mut pixels = Vec::with_capacity((w * h) as usize);
+                    for y in 0..h {
+                        for x in 0..w {
+                            pixels.push(paint(x, y));
+                        }
+                    }
+                    pixels
+                });
+            }
+            let mut pixels = Vec::with_capacity(faces.len() * (w * h * 3) as usize);
+            for row in faces.chunks_exact(usize::from(columns)) {
+                for y in 0..h as usize {
+                    for face in row {
+                        let start = y * w as usize;
+                        pixels.extend_from_slice(
+                            sprites[face][start..start + w as usize].as_flattened(),
+                        );
+                    }
+                }
+            }
+            let image = Image::rgb(u32::from(columns) * w, u32::from(grid.rows()) * h, pixels)
+                .expect("bounded tile grid");
+            self.mosaic = Some(Mosaic {
+                columns,
+                faces,
+                image,
+            });
+        }
+        &self.mosaic.as_ref().unwrap().image
+    }
+
+    pub fn image(&mut self, palette: Palette, size: Size, face: Face, selected: bool) -> Image {
+        self.prepare(palette, size);
         self.tiles
             .entry((face, selected))
-            .or_insert_with(|| tile(palette, size, face, selected))
+            .or_insert_with(|| {
+                Image::from_fn(
+                    u32::from(size.width),
+                    u32::from(size.height),
+                    tile(palette, size, face, selected),
+                )
+                .expect("bounded tile dimensions fit in an RGB image")
+            })
             .clone()
     }
 }
@@ -29,7 +112,7 @@ pub(super) fn mix(a: Rgb, b: Rgb, percent: i32) -> Rgb {
     })
 }
 
-fn tile(palette: Palette, size: Size, face: Face, selected: bool) -> Image {
+fn tile(palette: Palette, size: Size, face: Face, selected: bool) -> impl Fn(u32, u32) -> Rgb {
     let bg = palette.background.rgb_or([24, 26, 39]);
     let ink = palette.text.rgb_or([219, 225, 243]);
     let accent = palette.accent.rgb_or([178, 153, 250]);
@@ -40,7 +123,7 @@ fn tile(palette: Palette, size: Size, face: Face, selected: bool) -> Image {
     let flat = mix(bg, ink, 6);
     let (w, h) = (u32::from(size.width), u32::from(size.height));
     let unit = (w / 9) as i32;
-    Image::from_fn(w, h, |x, y| {
+    move |x, y| {
         let dx = x.min(w - 1 - x) as i32;
         let dy = y.min(h - 1 - y) as i32;
         let edge = dx.min(dy);
@@ -70,8 +153,7 @@ fn tile(palette: Palette, size: Size, face: Face, selected: bool) -> Image {
                 _ => fill,
             }
         }
-    })
-    .expect("bounded tile dimensions fit in an RGB image")
+    }
 }
 
 fn number_color(palette: Palette, n: u8) -> Rgb {

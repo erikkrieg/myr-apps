@@ -34,6 +34,7 @@ impl ZoomBar {
         let theme = view.theme;
         let width = self.pane.width;
         let length = match width {
+            88.. if pixels.limit() > 18 => 25,
             72.. => 19,
             56.. => 13,
             42.. => 7,
@@ -97,7 +98,7 @@ impl ZoomBar {
     fn set_slider(&self, x: u16, scale: &mut Scale, pixels: CellPixels) {
         let span = usize::from(self.track.width - 1);
         let offset = usize::from(x.saturating_sub(self.track.x)).min(span);
-        *scale = Scale::Fixed((offset * pixels.limit() + span / 2) / span);
+        *scale = Scale::at((offset * pixels.limit() + span / 2) / span, pixels);
     }
 
     pub fn mouse(

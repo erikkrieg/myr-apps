@@ -95,6 +95,33 @@ impl Landscape {
         land
     }
 
+    // Project the outer bank and each canopy's full wind envelope into
+    // tile units. Motion must never make a fitted camera zoom in and out.
+    pub fn margins(&self) -> [f32; 4] {
+        let width = self.width as f32;
+        let mut left: f32 = 1.62;
+        let mut right: f32 = 1.62;
+        let mut top: f32 = 1.5;
+        let mut include = |[x, y, z]: [f32; 3], radius: f32, rise: f32| {
+            left = left.max(radius - x);
+            right = right.max(x + radius - width);
+            top = top.max(super::projection::height_above_grid(y, z) + rise);
+        };
+        for column in &self.bank {
+            let [x, y, z] = column.point;
+            include([x + STEP * 0.5, y, z], 0.22, 0.2);
+        }
+        for plant in &self.trees {
+            let (reach, rise) = match plant.kind {
+                Plant::Pine(_) => (0.59, 1.19),
+                Plant::Oak(_) => (0.82, 1.23),
+                Plant::Grass(_) => (0.93, 0.71),
+            };
+            include(plant.point, plant.size * reach, plant.size * rise);
+        }
+        [left + 0.06, right + 0.06, top + 0.08, 1.48]
+    }
+
     pub fn name(&self) -> &'static str {
         self.biome.name
     }

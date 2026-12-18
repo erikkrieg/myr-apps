@@ -190,6 +190,47 @@ def check(binary, output):
     print("PASS: graphics, text, flags, timer, commands, modal overlays, resize and shutdown")
 
 
+def fine_zoom(binary, output):
+    ui = Session(binary=binary, width=80, height=24, args=("--seed", "42", "--no-config"),
+                 env_overrides={"TERM_PROGRAM": "rex"}, stream_factory=GraphicsStream)
+    graphics = ui.stream
+    try:
+        ui.wait_for_frame("initial tiles", lambda _: len(graphics.placements) == 81)
+        ui.send(":zoomIn\r")
+        ui.wait_for_frame("one fine step", lambda t: "46%" in t and len(graphics.placements) == 1
+                          and not graphics.tail)
+        (x, y, w, h), first = graphics.tiles()[0]
+        assert (w, h) == (29, 10) and first.size == (648, 576)
+        assert w * 20 <= first.width and h * 40 <= first.height
+        mouse(ui, 2, x + w - 1, y + h - 1)
+        ui.wait_for("row 9 · col 9  46%")
+        ui.wait_for("1 / 10 flags")
+        assert graphics.tiles()[0][1].tobytes() != first.tobytes()
+        if output:
+            capture(ui.screen, output / "fine-zoom.png", images=graphics.tiles())
+        ui.send("v")
+        ui.wait_for("[F]")
+        assert "3×1" in ui.text() and not graphics.placements
+        ui.send("v")
+        ui.wait_for_frame("restored fine step", lambda t: "46%" in t and len(graphics.placements) == 1)
+        assert graphics.tiles()[0][0] == (x, y, w, h)
+        ui.send(":zoomOut\r")
+        ui.wait_for_frame("individual tiles", lambda t: "43%" in t and len(graphics.placements) == 81)
+        assert all(p[2:] == (3, 1) for p in graphics.placements.values())
+        ui.send("=")
+        ui.wait_for_frame("fitted tiles", lambda t: "64%" in t and len(graphics.placements) == 1)
+        (_, _, w, h), fitted = graphics.tiles()[0]
+        assert (w, h) == (40, 15) and fitted.size == (810, 720)
+        assert "row 9 · col 9" in ui.text() and "1 / 10 flags" in ui.text()
+        ui.send("q")
+        ui.process.wait(timeout=3)
+        ui.read()
+        assert not graphics.images and not graphics.placements
+    finally:
+        ui.close()
+    print("PASS: fine zoom, complete tile pixels, bottom-right click and text round trip")
+
+
 def expert(binary, output):
     ui = Session(binary=binary, width=150, height=40,
                  args=("--seed", "42", "--no-config", "--difficulty", "expert"),
@@ -310,6 +351,7 @@ def fallback(binary):
 if __name__ == "__main__":
     args = arguments("myrsweeper")
     check(args.binaries["myrsweeper"], args.capture)
+    fine_zoom(args.binaries["myrsweeper"], args.capture)
     expert(args.binaries["myrsweeper"], args.capture)
     preference(args.binaries["myrsweeper"], args.capture)
     fallback(args.binaries["myrsweeper"])

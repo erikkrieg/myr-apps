@@ -2,7 +2,7 @@
 from hashlib import sha256
 import time
 
-from PIL import ImageChops
+from PIL import Image, ImageChops
 
 from sweeper_graphics_check import GraphicsStream
 from sweeper_terminal_check import mouse
@@ -28,7 +28,7 @@ def island(ui, *, after=0, moved_from=None):
     area, image = g.tiles()[0]
     # The PTY reports no pixel size, so check the fallback raster per terminal cell.
     assert image.width >= area[2] * 20 and image.height >= area[3] * 40
-    assert image.width <= 2560 and image.height <= 1600
+    assert image.width * image.height <= 2560 * 1600
     assert g.upload["o"] == "z"
     return area, image
 
@@ -77,74 +77,81 @@ def cells(ui, area):
     return list(zip(*columns))
 
 
+def assert_framed(image):
+    blank = Image.new("RGB", image.size, (30, 30, 46))
+    left, top, right, bottom = ImageChops.difference(image, blank).getbbox()
+    assert 0 < left < right < image.width and 0 < top < bottom < image.height
+    assert right - left > image.width * .85 and bottom - top > image.height * .85
+
+
 def zoom(binary, output):
     ui = start(binary)
     try:
         ui.send("m")
         ui.wait_for("motion paused")
         origin = island(ui)[0]
-        for keys, w, h, raster in [
-            ("−", 2, 1, (45, 40)),
-            ("+", 3, 1, (63, 56)),
-            ("+", 4, 2, (90, 80)),
-            ("+", 5, 2, (108, 96)),
-            ("+", 6, 3, (135, 120)),
-            ("=", 7, 3, (144, 128)),
+        for key, percent, span, raster, text_size in [
+            ("−", 39, (24, 9), (63, 56), "3×1"),
+            ("+", 43, (27, 9), (63, 56), "3×1"),
+            ("+", 46, (29, 10), (72, 64), "3×1"),
+            ("+", 50, (31, 11), (72, 64), "4×2"),
+            ("+", 54, (33, 12), (81, 72), "4×2"),
+            ("+", 57, (36, 13), (81, 72), "4×2"),
         ]:
-            # Text coordinates can arrive while the previous Kitty frame is still placed.
             before = ui.stream.frames
-            if keys == "=":
-                ui.send(keys)
-            else:
-                click_hint(ui, keys, beside="Fit")
+            click_hint(ui, key, beside="Fit")
+            ui.wait_for(f"col 1  {percent}%")
             area, image = island(ui, after=before)
             points = cells(ui, area)
-            x, y = points[0][0]
-            layout = {(x - w // 2 + w * col, y - h // 2 + h * row, w, h)
-                      for row in range(9) for col in range(9)}
-            assert points == [tuple((x + w * col, y + h * row) for col in range(9))
-                              for row in range(9)]
-            assert w * 20 <= raster[0] and h * 40 <= raster[1]
-            if w == 3:
+            if percent == 43:
                 assert area == origin
             ui.send("v")
             ui.wait_for("v tiles")
-            assert not ui.stream.placements and cells(ui, area) == points
+            assert text_size in ui.text() and not ui.stream.placements
             ui.send("v")
-            ui.wait_for_frame("scaled tiles", lambda _: len(ui.stream.placements) == 81)
-            assert set(ui.stream.placements.values()) == layout
-            assert all(im.size == raster for im in ui.stream.images.values())
+            count = 81 if percent == 43 else 1
+            ui.wait_for_frame("scaled tiles", lambda t:
+                              f"{percent}%" in t and len(ui.stream.placements) == count
+                              and not ui.stream.tail)
+            if count == 1:
+                (_, _, w, h), tile = ui.stream.tiles()[0]
+                assert (w, h) == span and tile.size == (9 * raster[0], 9 * raster[1])
+                assert w * 20 <= tile.width and h * 40 <= tile.height
+            else:
+                assert all(p[2:] == (3, 1) for p in ui.stream.placements.values())
+                assert all(im.size == raster for im in ui.stream.images.values())
+            assert cells(ui, area) == points
             ui.send("v")
             assert island(ui)[1].tobytes() == image.tobytes()
-        save(ui, output, "large")
         mouse(ui, 2, *points[6][3])
         ui.wait_for("row 7 · col 4")
         ui.wait_for("1 / 10 flags")
         ui.send("v")
         ui.wait_for("[F]")
-        mouse(ui, 2, *points[6][3])
+        ui.send("f")
         ui.wait_for("0 / 10 flags")
         ui.send("v")
-        ui.wait_for_frame("tiles", lambda _: len(ui.stream.placements) == 81)
+        ui.wait_for("57%")
         mouse(ui, 2, *points[6][3])
         ui.wait_for("1 / 10 flags")
+        assert "row 7 · col 4" in ui.text()
         ui.send("v")
         island(ui)
         ui.send("n\r")
-        ui.wait_for("row 1 · col 1")
+        ui.wait_for("row 1 · col 1  57%")
         ui.wait_for("0 / 10 flags")
         assert cells(ui, island(ui)[0]) == points
         finish(ui)
     finally:
         ui.close()
-    print("PASS voxel: shared zoom, keyboard, pointer targets, view cycling and new game")
+    print("PASS voxel: fine zoom, rounded text, retained precision, pointer targets and new game")
 
 
 def zoom_pointer(binary, output):
     ui = start(binary)
     try:
         ui.send("mlllljjjj")
-        ui.wait_for("row 5 · col 5")
+        ui.wait_for("row 5 · col 5  43%")
         area, initial = island(ui)
         x, y = cells(ui, area)[4][4]
         top, header = next((i, line) for i, line in enumerate(ui.screen.display) if "●" in line)
@@ -153,88 +160,112 @@ def zoom_pointer(binary, output):
         def wheel(button):
             ui.send(f"\x1b[<{button};{x + 1};{y + 1}M")
 
-        def zoomed(w, h):
-            points = cells(ui, island(ui)[0])
-            assert points[0][1][0] - points[0][0][0] == w
-            assert points[1][0][1] - points[0][0][1] == h
-            assert "row 5 · col 5" in ui.text() and "0 / 71 safe cells" in ui.text()
+        def zoomed(percent, distance, previous=0):
+            ui.wait_for(f"row 5 · col 5  {percent}%")
+            bounds, image = island(ui, after=previous)
+            points = cells(ui, bounds)
+            first_x, first_y = points[0][0]
+            last_x, last_y = points[-1][-1]
+            assert (last_x - first_x, last_y - first_y) == distance
+            assert "0 / 71 safe cells" in ui.text()
+            return bounds, image
 
+        ui.send("+l")
+        ui.wait_for("row 5 · col 6  43%")
+        ui.send("-h")
+        ui.wait_for("row 5 · col 5  43%")
+        before = ui.stream.frames
         wheel(64)
-        ui.wait_for("4×2")
-        zoomed(4, 2)
+        zoomed(46, (26, 9), before)
         before = ui.stream.frames
         wheel(65)
-        ui.wait_for("3×1")
-        assert island(ui, after=before)[1].tobytes() == initial.tobytes()
+        assert zoomed(43, (24, 8), before)[1].tobytes() == initial.tobytes()
 
         ui.send(f"\x1b[<0;{thumb + 1};{top + 1}M")
         ui.send(f"\x1b[<32;115;{y + 1}M")
-        ui.wait_for("7×3")
-        zoomed(7, 3)
+        zoomed(100, (56, 24))
+        save(ui, output, "large")
         ui.send(f"\x1b[<32;{x + 1};{y + 1}M")
         ui.send(f"\x1b[<0;{x + 1};{y + 1}m")
-        ui.wait_for("1×1")
-        zoomed(1, 1)
+        zoomed(14, (8, 8))
+        before = ui.stream.frames
         mouse(ui, 0, fit + 1, top)
-        ui.wait_for("7×3")
-        zoomed(7, 3)
+        large, image = zoomed(82, (45, 19), before)
+        assert_framed(image)
+        assert large[2:] == (76, 34)
         save(ui, output, "fit")
-        large, _ = island(ui)
         ui.resize(80, 24)
-        ui.wait_for("3×1")
-        island(ui, moved_from=large)
-        zoomed(3, 1)
+        ui.wait_for("50%")
+        narrow, image = island(ui, moved_from=large)
+        assert_framed(image)
+        assert narrow[2:] == (46, 18)
+        zoomed(50, (28, 10))
         save(ui, output, "fit-narrow")
-
+        ui.resize(160, 50)
+        ui.wait_for("100%")
+        wide, image = island(ui, moved_from=narrow)
+        assert_framed(image)
+        assert wide[2:] == (94, 43)
+        save(ui, output, "fit-wide")
+        ui.resize(80, 24)
+        ui.wait_for("50%")
+        island(ui, moved_from=wide)
         ui.send("v")
         ui.wait_for("v tiles")
+        assert "3×1" in ui.text()
         wheel(64)
         ui.wait_for("4×2")
         ui.send("v")
-        ui.wait_for_frame("zoomed tiles", lambda _: len(ui.stream.placements) == 72)
+        ui.wait_for_frame("fine tiles", lambda t: "57%" in t and len(ui.stream.placements) == 1)
         wheel(65)
-        ui.wait_for_frame("restored tiles", lambda _: len(ui.stream.placements) == 81)
-        assert all(p[2:] == (3, 1) for p in ui.stream.placements.values())
+        ui.wait_for("54%")
+        assert ui.stream.tiles()[0][0][2:] == (33, 12)
         ui.send("v")
-        zoomed(3, 1)
-        assert island(ui)[1].tobytes() == initial.tobytes()
+        zoomed(54, (29, 11))
+        ui.send("=")
+        assert zoomed(50, (28, 10))[0] == narrow
         finish(ui)
     finally:
         ui.close()
-    print("PASS voxel: wheel in each view, slider capture, Fit on resize and unchanged play")
+    print("PASS voxel: wheel, slider, Fit on resize, complete scenery and unchanged play")
 
 
 def fit_expert(binary, output):
     ui = start(binary, 80, 24, "expert")
     try:
         ui.send("m=")
-        ui.wait_for("1×1")
-        (x, y, w, h), _ = island(ui)
+        ui.wait_for("18%")
+        (x, y, w, h), image = island(ui)
+        assert_framed(image)
         covered = [(i, j) for j, line in enumerate(ui.screen.display)
                    for i, glyph in enumerate(line) if glyph == "■"]
         assert len(covered) == 480
         left, top = covered[0]
-        assert covered == [(left + col, top + row) for row in range(16) for col in range(30)]
-        assert x <= left and y < top and left + 30 <= x + w and top + 16 < y + h
         last = covered[-1]
+        assert (last[0] - left, last[1] - top) == (36, 15)
+        assert x < left and y < top and last[0] < x + w - 1 and last[1] < y + h - 1
         mouse(ui, 2, *last)
         ui.wait_for("row 16 · col 30")
         ui.wait_for("1 / 99 flags")
         save(ui, output, "fit-expert")
         ui.send(":zoomIn\r")
-        ui.wait_for("2×1")
-        assert "row 16 · col 30" in ui.text()
+        ui.wait_for("row 16 · col 30  21%")
         ui.send(":zoomReset\r")
-        ui.wait_for("1×1")
+        ui.wait_for("row 16 · col 30  18%")
         assert ui.screen.display[last[1]][last[0]] == "F"
         ui.send("v")
         ui.wait_for("v tiles")
-        assert ui.screen.display[top - 1][left:last[0] + 1].split() == ["1", "5", "10", "15", "20", "25", "30"]
-        assert ui.screen.display[last[1]][last[0]] == "F"
+        assert "1×1" in ui.text()
+        axes = next(line for line in ui.screen.display if "20" in line and "25" in line and "30" in line)
+        assert axes.strip("│ ").split()[:7] == ["1", "5", "10", "15", "20", "25", "30"]
+        assert any("■" * 29 + "F" in row for row in ui.screen.display)
         ui.send("v")
-        ui.wait_for_frame("one-cell Expert tiles", lambda _: len(ui.stream.placements) == 480)
-        assert set(ui.stream.placements.values()) == {(x, y, 1, 1) for x, y in covered}
+        ui.wait_for_frame("fractional Expert tiles", lambda t:
+                          "21%" in t and len(ui.stream.placements) == 1 and not ui.stream.tail)
+        (_, _, cols, rows), tiles = ui.stream.tiles()[0]
+        assert (cols, rows) == (45, 16) and tiles.size == (1350, 640)
         ui.send("v")
+        ui.wait_for("18%")
         island(ui)
         mouse(ui, 2, *last)
         ui.wait_for("0 / 99 flags")
@@ -242,7 +273,7 @@ def fit_expert(binary, output):
         finish(ui)
     finally:
         ui.close()
-    print("PASS voxel: whole Expert board, last-cell flag, pan and command reset at 80x24")
+    print("PASS voxel: all 480 Expert targets and the complete island at 80 × 24")
 
 
 def cursors(binary, output):
@@ -288,7 +319,7 @@ def cursors(binary, output):
         ui.wait_for("row 1 · col 1")
         ui.wait_for("0 / 10 flags")
         ui.send(":zoomIn\r:zoomIn\r")
-        ui.wait_for("5×2")
+        ui.wait_for("50%")
         assert any("u cursor" in line and "row 1" in line for line in ui.screen.display)
         assert "Amber" in ui.text() and "motion paused" in ui.text()
         finish(ui)
