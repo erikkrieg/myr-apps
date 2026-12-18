@@ -52,6 +52,10 @@ impl Picture {
         true
     }
 
+    pub fn completed_time(&self) -> Option<Duration> {
+        self.transition.is_none().then_some(self.elapsed)
+    }
+
     pub fn finish(&mut self) {
         self.transition = None;
     }

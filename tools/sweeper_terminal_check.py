@@ -207,8 +207,36 @@ def compact(binary, output):
     print('PASS: compact difficulty cancel/accept, monochrome status, keyboard flag and reveal, help, commands and profile switch')
 
 
+def performance(binary, output):
+    ui = Session(width=110, height=32, binary=binary, ready='fps',
+                 args=('--perf', '--seed', '42', '--no-config'), env_overrides={'MYR_KITTY': '0'})
+    try:
+        ui.send('l')
+        ui.wait_for('cursor 1/1')
+        assert 'move max' in ui.screen.display[-1]
+        assert 'Kitty' not in ui.screen.display[-1]
+        assert 'row 1 · col 2' in ui.text()
+        ui.wait_for_frame('idle meter', lambda _: ui.screen.display[-1].startswith('0 fps'))
+        settled = ui.received
+        ui.read(0.4)
+        assert ui.received == settled, 'idle meter kept drawing itself'
+        ui.send('h')
+        ui.wait_for('row 1 · col 1')
+        ui.wait_for_frame('new movement burst', lambda _: ui.screen.display[-1].startswith('1 fps'))
+        if output:
+            capture(ui.screen, output / 'myrsweeper-perf.png')
+        ui.send(':perf\r')
+        ui.wait_for('NORMAL')
+        assert 'fps' not in ui.screen.display[-1]
+        ui.send('q')
+        ui.process.wait(timeout=3)
+    finally:
+        ui.close()
+    print('PASS: performance footer, new cursor burst, idle quiescence and command toggle')
+
+
 if __name__ == '__main__':
-    checks = {'gameplay': check, 'compact': compact}
+    checks = {'gameplay': check, 'compact': compact, 'performance': performance}
     args = arguments('myrsweeper', checks=list(checks))
     for name in args.only or checks:
         checks[name](args.binaries['myrsweeper'], args.capture)

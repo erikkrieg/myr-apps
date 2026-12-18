@@ -137,6 +137,10 @@ impl Island {
         }
     }
 
+    pub fn completed_time(&self) -> Option<Duration> {
+        self.picture.as_ref()?.completed_time()
+    }
+
     pub fn resize(&mut self) {
         self.controls.clear();
     }

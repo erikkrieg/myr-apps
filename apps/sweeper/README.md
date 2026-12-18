@@ -8,6 +8,7 @@ Reveal the safe cells, flag the mines, and keep the same game while rearranging 
 
 - [Play](#play)
 - [Controls](#controls)
+- [Performance display](#performance-display)
 - [Optional graphics](#optional-graphics)
 - [Configure](#configure)
 - [Inside the sample](#inside-the-sample)
@@ -66,6 +67,7 @@ new seeds. Games are kept in memory for the current session.
 | Shift+H/J/K/L | Move focus between interactive panes when several are visible |
 | `Tab` / `Shift-Tab` | Cycle visible interactive panes |
 | `?` / `:` | Contextual help / commands |
+| `:perf` | Show or hide performance metrics in the board footer |
 | `:theme` / `:panes` | Preview themes / choose a pane |
 | `q`, `:q!`, `Ctrl-c` | Quit |
 
@@ -95,6 +97,26 @@ switch views or start a new game. On Voxel Island it includes the treetops,
 shore and waterfall. On a tight board, the outer scenery can compress to
 keep each tile clickable. If even the smallest board cannot fit, the viewport
 follows the cursor. Scrolling from **Fit** resumes manual zoom at that size.
+
+## Performance display
+
+Run `:perf` on the board or start with `--perf`. The readings take the
+place of shortcut hints, leaving the board and mouse targets in place.
+Hold a movement key and compare the same path in each view.
+
+| Reading | Meaning |
+| --- | --- |
+| **fps** | Game frames that Myr flushed to the terminal in the last second. An idle text board can show zero. |
+| **cursor** | Distinct cursor updates sent / accepted moves. For example, `6/8` means eight moves produced six visible position changes in the output. |
+| **move** | Longest time from handling the first move in a frame to flushing it. The count and time stay visible until the next move after a one-second pause. |
+| **frame** | Average and maximum time to draw and flush a frame. Compact windows show the average. |
+| **Kitty** | Graphics bytes sent per second, including uploads, placements and deletions. |
+| **scene** | Completed island updates per second. The game can send one update in several frames to keep the cursor responsive. |
+
+The meter samples a rolling second four times per second and ignores
+refreshes of the meter itself. It measures the game through terminal
+output. Keyboard repeat delays and the terminal's final display time
+are outside that measurement. Changing views starts a fresh comparison.
 
 ## Optional graphics
 

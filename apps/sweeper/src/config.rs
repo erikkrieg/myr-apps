@@ -41,6 +41,13 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     actions.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
     actions.define(
         ActionDefinition::new(
+            Action::Custom("perf"),
+            "Toggle frame rate and cursor performance",
+        )
+        .command("perf"),
+    );
+    actions.define(
+        ActionDefinition::new(
             Action::FocusPane(NEW_GAME),
             "Choose difficulty and start a new game",
         )

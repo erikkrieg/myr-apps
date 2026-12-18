@@ -597,6 +597,44 @@ def replay(binary, output):
     print("PASS voxel: paused loss, replay and return to text")
 
 
+def performance(binary, output):
+    ui = start(binary, 120, 38)
+    try:
+        ui.send("m")
+        ui.wait_for("motion paused")
+        original = island(ui)[1]
+        ui.send(":perf\r")
+        ui.wait_for("fps")
+        ui.send("l")
+        ui.wait_for_frame("voxel cursor stats", lambda t:
+                          "cursor 1/1" in t and "Kitty " in t and "iB/s" in t and ui.stream.complete)
+        assert "row 1 · col 2" in ui.text()
+        save(ui, output, "perf-voxel")
+        ui.send("v")
+        ui.wait_for("[■]")
+        assert "Kitty" not in ui.screen.display[-1]
+        ui.send("v")
+        ui.wait_for("Kitty tiles")
+        ui.send("h")
+        ui.wait_for_frame("tile cursor stats", lambda t:
+                          "cursor 1/1" in t and "iB/s" in t and ui.stream.complete)
+        save(ui, output, "perf-tiles")
+        ui.send("v")
+        ui.wait_for("motion paused")
+        assert original.tobytes() == island(ui)[1].tobytes()
+        ui.resize(80, 24)
+        ui.wait_for_frame("compact meter", lambda t:
+                          "fps" in t and "iB/s" in t and "row 1 · col 1" in t and ui.stream.complete)
+        save(ui, output, "perf-compact")
+        ui.send(":perf\r")
+        ui.wait_for("v text")
+        assert "fps" not in ui.screen.display[-1]
+        finish(ui)
+    finally:
+        ui.close()
+    print("PASS voxel: performance display, all three views and compact resize")
+
+
 def compact(binary, output):
     ui = start(binary, 60, 20, "expert")
     try:
@@ -648,5 +686,5 @@ def compact(binary, output):
 
 if __name__ == "__main__":
     args = arguments("myrsweeper")
-    for check in (controls, new_game, chain, replay, compact, zoom, zoom_pointer, fit_expert, wide_expert, cursors):
+    for check in (controls, new_game, chain, replay, compact, zoom, zoom_pointer, fit_expert, wide_expert, cursors, performance):
         check(args.binaries["myrsweeper"], args.capture)

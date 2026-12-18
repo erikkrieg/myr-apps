@@ -659,3 +659,23 @@ fn title_line_preserves_expert_space_and_live_progress_at_narrow_widths() {
         assert!(line(width).width() <= usize::from(width));
     }
 }
+
+#[test]
+fn perf_command_toggles_the_footer_without_changing_the_board() {
+    let mut app = app();
+    let original = draw(&mut app, 120, 38);
+    let grid = app.widgets.board.grid;
+    let cells = app.game.cells().to_vec();
+    let toggle = |app: &mut App| {
+        key(app, KeyCode::Char(':'));
+        terminal::dispatch(app, Event::Paste("perf".into()));
+        key(app, KeyCode::Enter);
+        draw(app, 120, 38)
+    };
+    let enabled = toggle(&mut app);
+    assert!(enabled.contains("0 fps") && enabled.contains(":perf hide"));
+    assert_eq!(grid, app.widgets.board.grid);
+    assert_eq!(original, toggle(&mut app));
+    assert_eq!(app.game.cells(), cells);
+    assert!(app.perf.is_none());
+}

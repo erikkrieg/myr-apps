@@ -2,6 +2,7 @@ mod config;
 #[cfg(feature = "kitty")]
 mod graphics;
 mod grid;
+mod perf;
 #[cfg(test)]
 mod tests;
 mod title;
@@ -113,6 +114,7 @@ struct App {
     random: fastrand::Rng,
     clock: Instant,
     displayed_second: u64,
+    perf: Option<perf::Meter>,
     terminal_size: Size,
     error: Option<String>,
     quit: bool,
@@ -169,6 +171,7 @@ impl App {
             random: fastrand::Rng::with_seed(seed),
             clock: Instant::now(),
             displayed_second: 0,
+            perf: None,
             terminal_size: Size::default(),
             error,
             quit: false,
@@ -213,8 +216,34 @@ impl App {
         }
         active
     }
-    fn footer(&self, active: &ActiveInput, width: u16) -> Line<'static> {
+    fn meter_display(&self, active: &ActiveInput) -> perf::Display {
+        if active.context.pane != BOARD
+            || active.context.mode != Mode::Normal
+            || self.error.is_some()
+        {
+            return perf::Display::Hidden;
+        }
+        #[cfg(feature = "kitty")]
+        if self.configuration.session().graphics() == myr::graphics::Mode::Graphics
+            && self.widgets.board.grid.raster.width != 0
+        {
+            #[cfg(feature = "voxel")]
+            if self.widgets.board.island.options.enabled {
+                return perf::Display::Voxel;
+            }
+            return perf::Display::Tiles;
+        }
+        perf::Display::Text
+    }
+    fn footer(&mut self, active: &ActiveInput, width: u16) -> Line<'static> {
         let theme = self.theme();
+        let display = self.meter_display(active);
+        if let Some(meter) = &mut self.perf {
+            meter.view(display);
+            if display != perf::Display::Hidden {
+                return meter.line(theme, width);
+            }
+        }
         let mode = self.input.mode_label(active.context);
         if let Some(error) = &self.error {
             return theme.line(format!("{mode} · {error}"), Role::Negative);
@@ -313,6 +342,9 @@ impl App {
         }
         match action {
             Action::QUIT => self.quit = true,
+            Action::Custom("perf") => {
+                self.perf = self.perf.is_none().then(perf::Meter::default);
+            }
             Action::FocusPane(id) => self.focus_pane(id),
             Action::Help => self.focus_pane(HELP),
             Action::Commands => self.focus_pane(COMMANDS),
@@ -503,6 +535,13 @@ impl Application for App {
         let footer = self.footer(&active, rows[2].width);
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
+    fn frame_presented(&mut self, stats: terminal::FrameStats) {
+        if let Some(meter) = &mut self.perf {
+            #[cfg(feature = "voxel")]
+            meter.scene(self.widgets.board.island.completed_time(), stats.finished);
+            meter.presented(stats, self.widgets.board.cursor);
+        }
+    }
     fn event(&mut self, event: Event) -> bool {
         let event = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
@@ -520,18 +559,31 @@ impl Application for App {
             }
             _ => return false,
         };
-        self.widget_event(event)
+        let start = self
+            .perf
+            .as_ref()
+            .map(|_| (Instant::now(), self.widgets.board.cursor));
+        let changed = self.widget_event(event);
+        if changed && let (Some(meter), Some((when, before))) = (&mut self.perf, start) {
+            meter.input(when, before, self.widgets.board.cursor);
+        }
+        changed
     }
-    #[cfg(feature = "voxel")]
     fn next_tick(&self) -> Option<Instant> {
-        self.widgets.board.island.deadline
+        let next = self.perf.as_ref().and_then(perf::Meter::deadline);
+        #[cfg(feature = "voxel")]
+        let next = next
+            .into_iter()
+            .chain(self.widgets.board.island.deadline)
+            .min();
+        next
     }
-    fn tick(&mut self, _now: Instant) -> bool {
+    fn tick(&mut self, now: Instant) -> bool {
         let second = self.game.elapsed(self.clock.elapsed()).as_secs();
         let mut changed = self.game.phase() == Phase::Playing && second != self.displayed_second;
         #[cfg(feature = "voxel")]
         {
-            changed |= self.widgets.board.island.tick(_now);
+            changed |= self.widgets.board.island.tick(now);
         }
         self.displayed_second = second;
         let ready = !self.context().mode.is_text();
@@ -541,6 +593,9 @@ impl Application for App {
                 .and_then(|c| self.apply_config(c))
                 .err();
             changed = true;
+        }
+        if let Some(meter) = &mut self.perf {
+            changed |= meter.tick(now, changed);
         }
         changed
     }
@@ -582,6 +637,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut difficulty = Difficulty::Beginner;
     #[cfg(feature = "voxel")]
     let mut voxel = false;
+    let mut perf = false;
     let mut seed = fastrand::u64(..);
     let mut config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -592,6 +648,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         match arg.as_str() {
             #[cfg(feature = "voxel")]
             "--voxel" => voxel = true,
+            "--perf" => perf = true,
             "--no-config" => config = None,
             "--config" => config = Some(args.next().ok_or("--config requires a path")?.into()),
             "--seed" => seed = args.next().ok_or("--seed requires a number")?.parse()?,
@@ -606,7 +663,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nThe title shows time, flags and safe cells. Press t for status and Esc to return.\nDrag the slider or run :zoomIn or :zoomOut. Click Fit or press = to fit the board.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
+                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--perf] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nThe title shows time, flags and safe cells. Press t for status and Esc to return.\nDrag the slider or run :zoomIn or :zoomOut. Click Fit or press = to fit the board.\nUse --perf to start with performance metrics or :perf to toggle them.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
                 );
                 #[cfg(all(feature = "kitty", not(feature = "voxel")))]
                 println!(
@@ -622,6 +679,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let mut app = App::new(difficulty, seed, config)?;
+    app.perf = perf.then(perf::Meter::default);
     #[cfg(feature = "voxel")]
     {
         app.widgets.board.island.options.enabled = voxel;
