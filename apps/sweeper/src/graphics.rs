@@ -1,7 +1,73 @@
 use crate::{grid::Grid, views::Face};
-use myr::{graphics::Image, ratatui::layout::Size, theme::Palette};
+use myr::{
+    graphics::Image,
+    ratatui::{
+        buffer::Buffer,
+        layout::{Rect, Size},
+        widgets::Widget,
+    },
+    theme::Palette,
+};
 use myrsweeper::Game;
 use std::collections::HashMap;
+
+// Bound individual uploads independently of the number of playable cells.
+const MAX_UPLOAD_PIXELS: u32 = 2560 * 1600;
+
+#[derive(PartialEq, Eq)]
+pub struct BoardImage {
+    rows: u16,
+    strips: Vec<(u16, Image)>,
+}
+
+impl BoardImage {
+    pub fn new(
+        rows: u16,
+        [width, height]: [u32; 2],
+        mut paint: impl FnMut(u32, u32) -> Image,
+    ) -> Self {
+        let lines = u32::from(rows);
+        let pitch = height.div_ceil(lines);
+        let limit = (MAX_UPLOAD_PIXELS / (width * pitch)).max(1);
+        let count = lines.div_ceil(limit);
+        let step = lines.div_ceil(count);
+        let mut strips = Vec::with_capacity(count as usize);
+        // Use the same pixel boundary on both sides of each terminal row.
+        let edge = |line: u32| (line * height + lines / 2) / lines;
+        for start in (0..lines).step_by(step as usize) {
+            let end = (start + step).min(lines);
+            strips.push(((end - start) as u16, paint(edge(start), edge(end))));
+        }
+        Self { rows, strips }
+    }
+
+    #[cfg(feature = "voxel")]
+    pub fn from_canvas(rows: u16, mut canvas: myr::graphics::Canvas) -> Self {
+        let [width, height] = canvas.size();
+        if width * height <= MAX_UPLOAD_PIXELS {
+            return Self {
+                rows,
+                strips: vec![(rows, canvas.into_image())],
+            };
+        }
+        let pixels = canvas.pixels_mut().as_flattened();
+        let stride = width as usize * 3;
+        Self::new(rows, [width, height], |start, end| {
+            let bytes = pixels[start as usize * stride..end as usize * stride].to_vec();
+            Image::rgb(width, end - start, bytes).expect("complete RGB rows")
+        })
+    }
+}
+
+impl Widget for &BoardImage {
+    fn render(self, area: Rect, buffer: &mut Buffer) {
+        let mut y = area.y;
+        for (height, strip) in &self.strips {
+            strip.render(Rect::new(area.x, y, area.width, *height), buffer);
+            y += height;
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct BoardArt {
@@ -13,7 +79,7 @@ pub struct BoardArt {
 struct Mosaic {
     columns: u16,
     faces: Vec<(Face, bool)>,
-    image: Image,
+    image: BoardImage,
 }
 
 impl BoardArt {
@@ -33,7 +99,7 @@ impl BoardArt {
         grid: Grid,
         game: &Game,
         selected: Option<usize>,
-    ) -> &Image {
+    ) -> &BoardImage {
         let size = grid.raster;
         self.prepare(palette, size);
         let faces: Vec<_> = grid
@@ -46,11 +112,9 @@ impl BoardArt {
             })
             .collect();
         let columns = grid.columns();
-        if self
-            .mosaic
-            .as_ref()
-            .is_none_or(|m| m.columns != columns || m.faces != faces)
-        {
+        if self.mosaic.as_ref().is_none_or(|m| {
+            m.columns != columns || m.image.rows != grid.area.height || m.faces != faces
+        }) {
             let w = u32::from(size.width);
             let h = u32::from(size.height);
             let mut sprites = HashMap::new();
@@ -66,19 +130,21 @@ impl BoardArt {
                     pixels
                 });
             }
-            let mut pixels = Vec::with_capacity(faces.len() * (w * h * 3) as usize);
-            for row in faces.chunks_exact(usize::from(columns)) {
-                for y in 0..h as usize {
-                    for face in row {
-                        let start = y * w as usize;
+            let width = u32::from(columns) * w;
+            let height = u32::from(grid.rows()) * h;
+            let image = BoardImage::new(grid.area.height, [width, height], |start, end| {
+                let mut pixels = Vec::with_capacity((width * (end - start) * 3) as usize);
+                for y in start..end {
+                    let row = (y / h) as usize * usize::from(columns);
+                    let offset = ((y % h) * w) as usize;
+                    for face in &faces[row..row + usize::from(columns)] {
                         pixels.extend_from_slice(
-                            sprites[face][start..start + w as usize].as_flattened(),
+                            sprites[face][offset..offset + w as usize].as_flattened(),
                         );
                     }
                 }
-            }
-            let image = Image::rgb(u32::from(columns) * w, u32::from(grid.rows()) * h, pixels)
-                .expect("bounded tile grid");
+                Image::rgb(width, end - start, pixels).expect("complete tile rows")
+            });
             self.mosaic = Some(Mosaic {
                 columns,
                 faces,
@@ -216,5 +282,37 @@ fn mine(x: i32, y: i32, u: i32, fill: Rgb, danger: Rgb, bg: Rgb) -> Rgb {
         danger
     } else {
         fill
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_partition_native_pixels_and_terminal_rows_without_gaps() {
+        for (rows, width, height) in [
+            (38, 3744, 2085),
+            (48, 3925, 2530),
+            (34, 3780, 1792),
+            (66, 6426, 3696),
+        ] {
+            let mut spans = Vec::new();
+            let board = BoardImage::new(rows, [width, height], |start, end| {
+                spans.push(start..end);
+                Image::rgb(1, 1, vec![0; 3]).unwrap()
+            });
+            let mut pixel = 0;
+            let mut line = 0;
+            for ((lines, _), span) in board.strips.iter().zip(spans) {
+                assert_eq!(span.start, pixel);
+                let pixels = span.end - span.start;
+                assert!(pixels * width <= MAX_UPLOAD_PIXELS);
+                assert!(pixels >= u32::from(*lines) * (height / u32::from(rows)));
+                pixel = span.end;
+                line += lines;
+            }
+            assert_eq!((line, pixel), (rows, height));
+        }
     }
 }

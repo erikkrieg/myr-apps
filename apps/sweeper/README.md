@@ -208,7 +208,7 @@ keep difficulty choices visible. A selection starts a new game only when accepte
 At whole-cell sizes, the pixel view gives `Graphic` a text cell and a closure
 that fetches cached artwork. Myr calls the closure only on graphics frames.
 On a cache miss, `Image::from_fn` builds the tile in pixel order. At fractional
-sizes, the game combines the tiles in a single image so they stay equally
+sizes, the game draws the tiles on a continuous grid so they stay equally
 wide. The game uses the active palette's `rgb_or` colors and drops cached
 artwork when the palette changes.
 
@@ -217,8 +217,12 @@ view. The game measures terminal cell pixels and uses a 20 × 40 estimate if
 the terminal doesn't report them. Graphics render at or above the display
 resolution, with a 189 × 168 pixel ceiling per tile. Larger fonts can reduce
 the maximum zoom. If even the smallest step exceeds that limit, the board
-uses text. A fitted island can distribute its 4,096,000 pixels between width
-and height to match the landscape.
+uses text.
+
+The pane determines how much of the board is visible. For large islands
+and tile grids, the game splits the artwork along terminal row boundaries.
+Each upload stays within 4,096,000 pixels, and the strips meet at the same
+pixel boundaries even when a tile spans a fractional number of rows.
 
 The island caches static terrain and draws moving objects into the scene
 before adding the cursor. Clues and cursors follow the visible tile

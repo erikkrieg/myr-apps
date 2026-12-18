@@ -7,7 +7,7 @@ fn projection(game: &Game, cursor: usize, area: Rect) -> Projection {
     Projection::fit(game, area, grid)
 }
 
-fn frame(game: &Game, island: &mut Island, cursor: usize) -> Image {
+fn frame(game: &Game, island: &mut Island, cursor: usize) -> BoardImage {
     let projection = projection(game, cursor, Rect::new(0, 0, 54, 24));
     let tiles = island.tiles(game);
     island

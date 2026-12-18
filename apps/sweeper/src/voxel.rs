@@ -18,11 +18,12 @@ use self::{
     tiles::{Motion, Tile},
 };
 use crate::{
+    graphics::BoardImage,
     grid::{CellPixels, Grid, Scale},
     views::{CellText, Face},
 };
 use myr::{
-    graphics::{Canvas, Graphic, Image, Rgb, Scene},
+    graphics::{Canvas, Rgb, Scene},
     ratatui::{
         Frame,
         buffer::Buffer,
@@ -95,6 +96,11 @@ impl Island {
 
     pub fn resize(&mut self) {
         self.controls.clear();
+    }
+
+    pub fn cell_at(&self, grid: Grid, pos: Position) -> Option<usize> {
+        let ground = self.ground.as_ref()?;
+        ground.projection.cell_at(grid, &ground.tiles, pos)
     }
 
     pub fn control_at(&self, pos: Position) -> Option<&'static str> {
@@ -170,13 +176,14 @@ impl Island {
         tiles: &[Tile],
         selected: Option<usize>,
         background: Rgb,
-    ) -> Option<Image> {
+    ) -> Option<BoardImage> {
         let land = self.land.as_ref()?;
         if self
             .ground
             .as_ref()
             .is_none_or(|g| g.projection != p || g.background != background || g.tiles != tiles)
         {
+            self.ground = None;
             let [width, height] = p.size;
             let mut scene = Scene::new(Canvas::new(width, height, background)?, p.camera())?;
             land.draw(&mut scene);
@@ -273,9 +280,10 @@ impl Island {
             selected,
             theme,
         };
-        let layer = Graphic::new(fallback)
-            .image(|| self.render_image(game, p, &tiles, selected, background));
-        frame.render_widget(layer, p.area);
+        frame.render_widget(fallback, p.area);
+        if let Some(image) = self.render_image(game, p, &tiles, selected, background) {
+            frame.render_widget(&image, p.area);
+        }
         let mut position = grid.position(cursor, game, theme, area.width);
         if view.focused {
             let compact = position.width()

@@ -74,6 +74,16 @@ impl BoardView {
         self.island.resize();
     }
 
+    fn cell_at(&self, pos: Position, width: usize) -> Option<usize> {
+        #[cfg(feature = "voxel")]
+        if self.island_visible
+            && let Some(index) = self.island.cell_at(self.grid, pos)
+        {
+            return Some(index);
+        }
+        self.grid.cell_at(pos, width)
+    }
+
     fn pixels(&mut self) -> CellPixels {
         #[cfg(feature = "kitty")]
         return *self.pixels.get_or_insert_with(CellPixels::terminal);
@@ -344,7 +354,7 @@ impl Widget for Board<'_> {
                 {
                     return Outcome::Handled;
                 }
-                let Some(index) = self.state.grid.cell_at(pos, width) else {
+                let Some(index) = self.state.cell_at(pos, width) else {
                     return Outcome::Ignored;
                 };
                 self.state.cursor = index;

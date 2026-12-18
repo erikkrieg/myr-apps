@@ -81,7 +81,6 @@ impl Default for CellPixels {
 }
 
 const MAX_UNIT: u16 = 21;
-pub const FRAME: Size = Size::new(2560, 1600);
 
 // Tile pitch in eighths of a terminal cell. Only the outer board and
 // fallback glyphs need integer coordinates, the artwork itself is uniform.
@@ -192,12 +191,8 @@ impl Grid {
             Size::ZERO
         };
         let visible = |room: u16, span: u16| room.saturating_mul(EIGHTHS) / span;
-        let cols = visible(pane.width.saturating_sub(3), pitch.width)
-            .min(FRAME.width / raster.width.max(1))
-            .min(game.width() as u16);
-        let rows = visible(pane.height.saturating_sub(4), pitch.height)
-            .min((FRAME.height / raster.height.max(1)).saturating_sub(1))
-            .min(game.height() as u16);
+        let cols = visible(pane.width.saturating_sub(3), pitch.width).min(game.width() as u16);
+        let rows = visible(pane.height.saturating_sub(4), pitch.height).min(game.height() as u16);
         if cols == 0 || rows == 0 {
             return Self::default();
         }
@@ -323,7 +318,6 @@ mod tests {
             assert_eq!(pane.intersection(grid.area), grid.area);
         }
         let game = Game::new(Difficulty::Expert, 80);
-        // A 4×2 board would need 30 × 90 pixels across, beyond the frame budget.
         let grid = grid.layout(
             Rect::new(0, 0, 300, 100),
             &game,
@@ -331,7 +325,7 @@ mod tests {
             Scale::Fit,
             CellPixels::default(),
         );
-        assert_eq!(grid.rect(0, 0).as_size(), Size::new(3, 1));
+        assert_eq!(grid.rect(0, 0).as_size(), Size::new(7, 3));
         assert_eq!(grid.cells(game.width()).count(), game.cells().len());
     }
 

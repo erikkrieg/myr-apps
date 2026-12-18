@@ -1,5 +1,8 @@
 """Play the voxel build through a PTY using synthetic, seeded boards."""
+import fcntl
 from hashlib import sha256
+import struct
+import termios
 import time
 
 from PIL import Image, ImageChops
@@ -10,11 +13,11 @@ from terminal_check import Session, capture
 from terminal_gate import arguments
 
 
-def start(binary, width=120, height=40, difficulty="beginner", graphics=True):
+def start(binary, width=120, height=40, difficulty="beginner", graphics=True, *, session=Session):
     env = {"TERM_PROGRAM": "rex"}
     if not graphics:
         env["MYR_KITTY"] = "0"
-    return Session(binary=binary, width=width, height=height, stream_factory=GraphicsStream,
+    return session(binary=binary, width=width, height=height, stream_factory=GraphicsStream,
                    args=("--seed", "42", "--no-config", "--voxel", "--difficulty", difficulty),
                    env_overrides=env)
 
@@ -300,6 +303,73 @@ def fit_expert(binary, output):
     print("PASS voxel: all 480 Expert targets and the complete island at 80 × 24")
 
 
+class RexSession(Session):
+    def resize(self, width, height):
+        super().resize(width, height)
+        # Rex reports logical pixels for its high-density display.
+        size = struct.pack("HHHH", height, width, width * 10, height * 20)
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, size)
+
+
+def wide_expert(binary, output):
+    ui = start(binary, 167, 60, "expert", session=RexSession)
+
+    def board(label, width, height):
+        g = ui.stream
+        ui.wait_for_frame(label, lambda text:
+                          label in text and not g.tail and len(g.placements) > 1
+                          and sum(a[3] for a in g.placements.values()) == height, timeout=10)
+        strips = sorted(g.tiles(), key=lambda tile: tile[0][1])
+        (left, top, _, _), first = strips[0]
+        assert len(strips) == len(g.images)
+        assert 2 <= left and left + width <= 165 and 3 <= top and top + height <= 57
+        y = top
+        for area, image in strips:
+            assert area == (left, y, width, area[3])
+            assert image.width == first.width and image.width >= width * 24
+            assert image.height >= area[3] * 48 and image.width * image.height <= 2560 * 1600
+            y += area[3]
+        return strips
+
+    def covered():
+        points = [(x, y) for y, line in enumerate(ui.screen.display)
+                  for x, glyph in enumerate(line) if glyph == "■"]
+        assert len(points) == 480
+        assert len({x for x, _ in points}) == 30 and len({y for _, y in points}) == 16
+        return points
+
+    try:
+        ui.send("m=")
+        fitted = board("motion paused", 156, 38)
+        covered()
+        for i, (_, image) in enumerate(fitted):
+            blank = Image.new("RGB", image.size, (30, 30, 46))
+            left, top, right, bottom = ImageChops.difference(image, blank).getbbox()
+            assert 0 < left < right < image.width
+            assert (top > 0) == (i == 0)
+            assert (bottom < image.height) == (i == len(fitted) - 1)
+        save(ui, output, "wide-fit")
+
+        mouse(ui, 0, ui.screen.display[2].index("━") + 17, 2)
+        board("75%", 163, 48)
+        last = covered()[-1]
+        save(ui, output, "wide-manual")
+        mouse(ui, 2, *last)
+        ui.wait_for("row 16 · col 30  75%", timeout=10)
+        ui.wait_for("Flags 1/99")
+        ui.send("v")
+        ui.wait_for("v tiles")
+        assert ui.text().count("■") == 479 and not ui.stream.placements
+        ui.send("v")
+        board("Kitty tiles", 157, 34)
+        assert "row 16 · col 30  75%" in ui.text() and ui.text().count("■") == 479
+        save(ui, output, "wide-tiles")
+        finish(ui)
+    finally:
+        ui.close()
+    print("PASS voxel: wide Expert Fit, 75% zoom, contiguous uploads and last-cell flag")
+
+
 def cursors(binary, output):
     ui = start(binary, 80, 24)
     try:
@@ -571,5 +641,5 @@ def compact(binary, output):
 
 if __name__ == "__main__":
     args = arguments("myrsweeper")
-    for check in (controls, new_game, chain, replay, compact, zoom, zoom_pointer, fit_expert, cursors):
+    for check in (controls, new_game, chain, replay, compact, zoom, zoom_pointer, fit_expert, wide_expert, cursors):
         check(args.binaries["myrsweeper"], args.capture)

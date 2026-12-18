@@ -1,8 +1,11 @@
 use super::{IslandLayout, tiles::Tile};
-use crate::grid::{CellPixels, FRAME, Grid, Scale};
+use crate::{
+    graphics::BoardImage,
+    grid::{CellPixels, Grid, Scale},
+};
 use myr::{
     graphics::{Camera, Canvas, Image},
-    ratatui::layout::Rect,
+    ratatui::layout::{Position, Rect},
 };
 use myrsweeper::Game;
 
@@ -81,10 +84,6 @@ impl Projection {
             let width = play.width + left + right;
             let height = play.height + top + bottom;
             let [w, h] = Self::size(grid, width, height);
-            // A square island and a wide landscape share the same pixel budget.
-            if w * h > u32::from(FRAME.width) * u32::from(FRAME.height) {
-                continue;
-            }
             let used_w = width.min(pane.width);
             let used_h = height.min(pane.height - 2);
             let trim = (width - used_w) + (height - used_h);
@@ -122,15 +121,18 @@ impl Projection {
         best
     }
 
-    pub fn image(self, mut canvas: Canvas) -> Image {
+    pub fn image(self, mut canvas: Canvas) -> BoardImage {
         let Some([x_axis, y_axis]) = self.compact else {
-            return canvas.into_image();
+            return BoardImage::from_canvas(self.area.height, canvas);
         };
         let pixels = canvas.pixels_mut();
-        Image::from_fn(x_axis.output, y_axis.output, |x, y| {
-            pixels[(y_axis.sample(y) * self.size[0] + x_axis.sample(x)) as usize]
+        let size = [x_axis.output, y_axis.output];
+        BoardImage::new(self.area.height, size, |start, end| {
+            Image::from_fn(x_axis.output, end - start, |x, y| {
+                pixels[(y_axis.sample(y + start) * self.size[0] + x_axis.sample(x)) as usize]
+            })
+            .expect("compressed island fits inside its original canvas")
         })
-        .expect("compressed island fits inside its original canvas")
     }
 
     fn size(grid: Grid, width: u16, height: u16) -> [u32; 2] {
@@ -145,12 +147,6 @@ impl Projection {
 
     fn surroundings(game: &Game, pane: Rect, grid: Grid) -> Rect {
         let play = grid.area;
-        let spare = |budget: u16, tile: u16, count: u16, used: u16| {
-            ((u32::from(budget) * u32::from(used) / (u32::from(tile) * u32::from(count))) as u16)
-                .saturating_sub(used)
-        };
-        let spare_x = spare(FRAME.width, grid.raster.width, grid.columns(), play.width);
-        let spare_y = spare(FRAME.height, grid.raster.height, grid.rows(), play.height);
         let sides = (2 * play.width).div_ceil(grid.columns());
         let mut left = (play.x - pane.x).min(sides);
         let mut right = (pane.right() - play.right()).min(sides);
@@ -160,8 +156,6 @@ impl Projection {
         if grid.left + usize::from(grid.columns()) < game.width() {
             right = 0;
         }
-        left = left.min(spare_x.saturating_sub(right.min(spare_x / 2)));
-        right = right.min(spare_x - left);
         let half = play.height.div_ceil(2 * grid.rows());
         let sky = if grid.top == 0 {
             (4 * play.height).div_ceil(grid.rows())
@@ -173,12 +167,8 @@ impl Projection {
         } else {
             half
         };
-        let top = (play.y - pane.y - 1)
-            .min(sky)
-            .min(spare_y.saturating_sub(half));
-        let bottom = (pane.bottom() - play.bottom() - 1)
-            .min(base)
-            .min(spare_y - top);
+        let top = (play.y - pane.y - 1).min(sky);
+        let bottom = (pane.bottom() - play.bottom() - 1).min(base);
         Rect::new(
             play.x - left,
             play.y - top,
@@ -225,6 +215,28 @@ impl Projection {
             .project([0., (i / self.cols) as f32, tiles[i].level()])[1]
     }
 
+    pub fn cell_at(self, grid: Grid, tiles: &[Tile], pos: Position) -> Option<usize> {
+        let flat = grid.cell_at(pos, self.cols)?;
+        if grid.area.height == grid.rows() {
+            return Some(flat);
+        }
+        let mut index = grid.top * self.cols + flat % self.cols;
+        let mut start = grid.area.y;
+        let rows_per_pixel = f32::from(self.area.height) / self.size[1] as f32;
+        for row in 1..grid.rows() {
+            let top = self.top(tiles, index + self.cols) * rows_per_pixel;
+            // Follow the visible hillside, reserving one terminal line for every tile.
+            let end = (self.area.y + top.round() as u16)
+                .clamp(start + 1, grid.area.bottom() - (grid.rows() - row));
+            if pos.y < end {
+                break;
+            }
+            start = end;
+            index += self.cols;
+        }
+        Some(index)
+    }
+
     pub fn surface(self, tiles: &[Tile], i: usize) -> [f32; 4] {
         let left = self.origin[0] + self.unit * (i % self.cols) as f32;
         let top = self.top(tiles, i);
@@ -247,9 +259,50 @@ mod tests {
         grid::{CellPixels, Scale},
         voxel::Island,
     };
-    use myr::ratatui::layout::Position;
     use myrsweeper::Difficulty;
     use std::time::Duration;
+
+    fn surface_center(p: Projection, [l, t, r, b]: [f32; 4]) -> Position {
+        let x = p.area.x + ((l + r) * 0.5 * f32::from(p.area.width) / p.size[0] as f32) as u16;
+        let y = p.area.y + ((t + b) * 0.5 * f32::from(p.area.height) / p.size[1] as f32) as u16;
+        Position::new(x, y)
+    }
+
+    #[test]
+    fn large_expert_viewport_uses_the_pane_at_fit_and_manual_zoom() {
+        let game = Game::new(Difficulty::Expert, 42);
+        let pane = Rect::new(2, 2, 163, 56);
+        let pixels = CellPixels::measure(1670, 1200, 167, 60).unwrap().graphics();
+        let mut island = Island::default();
+        let tiles = island.tiles(&game);
+        for scale in [Scale::at(17, pixels), Scale::Fit] {
+            let initial = Grid::default().layout(pane, &game, 0, scale, pixels);
+            let IslandLayout {
+                grid,
+                projection: p,
+            } = island.layout(&game, pane, initial, scale, pixels);
+            assert_eq!((grid.columns(), grid.rows()), (30, 16));
+            if scale == Scale::Fit {
+                assert!(p.area.width >= 155);
+                assert!(p.compact.is_none());
+            } else {
+                assert_eq!((grid.area.width, grid.area.height), (157, 34));
+            }
+            assert!(p.area.y > pane.y && p.area.bottom() < pane.bottom());
+            assert!(p.size[0] >= u32::from(p.area.width) * 24);
+            assert!(p.size[1] >= u32::from(p.area.height) * 48);
+            for (index, _) in grid.cells(game.width()) {
+                let [l, t, r, b] = p.surface(&tiles, index);
+                assert!(l >= 0. && t >= 0. && r <= p.size[0] as f32 && b <= p.size[1] as f32);
+                let center = surface_center(p, [l, t, r, b]);
+                assert_eq!(
+                    p.cell_at(grid, &tiles, center),
+                    Some(index),
+                    "{scale:?} {center:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn fit_frames_the_island_without_cutting_the_first_row_or_shrinking_the_click_targets() {
@@ -269,7 +322,8 @@ mod tests {
                     assert!(p.area.y > pane.y && p.area.bottom() < pane.bottom());
                     assert!(grid.area.x > p.area.x && grid.area.right() < p.area.right());
                     assert!(grid.area.y > p.area.y && grid.area.bottom() < p.area.bottom());
-                    assert!(p.size[0] * p.size[1] <= 2560 * 1600);
+                    assert!(p.size[0] >= u32::from(grid.columns()) * u32::from(grid.raster.width));
+                    assert!(p.size[1] >= u32::from(grid.rows()) * u32::from(grid.raster.height));
                     let mut output = p.size;
                     if let Some(axes) = p.compact {
                         for (axis, length) in axes.into_iter().zip(&mut output) {
@@ -308,18 +362,15 @@ mod tests {
                     for i in (0..game.cells().len()).chain((0..game.cells().len()).rev()) {
                         grid = grid.layout(pane, &game, i, scale, pixels);
                         let p = Projection::fit(&game, pane, grid);
-                        assert!(p.size[0] <= 2560 && p.size[1] <= 1600);
+                        assert!(p.size[0] <= 34 * 189 && p.size[1] <= 22 * 168);
                         assert!(p.size[0] >= u32::from(p.area.width * cw));
                         assert!(p.size[1] >= u32::from(p.area.height * ch));
                         assert_eq!(pane.intersection(p.area), p.area);
                         assert_eq!(grid.area.intersection(p.area), grid.area);
                         let [l, t, r, b] = p.surface(&tiles, i);
-                        let x = p.area.x
-                            + ((l + r) * 0.5 * f32::from(p.area.width) / p.size[0] as f32) as u16;
-                        let y = p.area.y
-                            + ((t + b) * 0.5 * f32::from(p.area.height) / p.size[1] as f32) as u16;
+                        let center = surface_center(p, [l, t, r, b]);
                         assert_eq!(
-                            grid.cell_at(Position::new(x, y), game.width()),
+                            grid.cell_at(center, game.width()),
                             Some(i),
                             "{i} {grid:?} {p:?}"
                         );
@@ -351,12 +402,9 @@ mod tests {
                         assert!(
                             l >= 0. && t >= 0. && r <= p.size[0] as f32 && b <= p.size[1] as f32
                         );
-                        let x = p.area.x
-                            + ((l + r) * 0.5 * f32::from(p.area.width) / p.size[0] as f32) as u16;
-                        let y = p.area.y
-                            + ((t + b) * 0.5 * f32::from(p.area.height) / p.size[1] as f32) as u16;
+                        let center = surface_center(p, [l, t, r, b]);
                         assert_eq!(
-                            grid.cell_at(Position::new(x, y), 9),
+                            grid.cell_at(center, 9),
                             Some(i),
                             "seed {seed}, open {open}, grid {grid:?}, tile {i}"
                         );
