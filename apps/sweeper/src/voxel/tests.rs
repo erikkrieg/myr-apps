@@ -184,6 +184,46 @@ fn paused_loss_skips_motion_and_replay_rebuilds_the_same_craters_without_touchin
 }
 
 #[test]
+fn repeated_replay_controls_do_not_rewind_or_queue_another_chain() {
+    let mut game = Game::new(Difficulty::Beginner, 42);
+    game.reveal(1, Duration::ZERO);
+    game.reveal(56, Duration::from_secs(1));
+    let mut island = Island::default();
+    let mut now = Instant::now();
+    let mut frames = |island: &mut Island, count: usize| {
+        for _ in 0..count {
+            island.advance(&game, now, true);
+            now += Duration::from_millis(40);
+        }
+    };
+    let second_mine_depth = |island: &Island| island.blast.as_ref().unwrap().depth()[66];
+    frames(&mut island, 11);
+    assert_eq!(second_mine_depth(&island), 2);
+    assert!(island.control("replay", game.phase()));
+    frames(&mut island, 1);
+    assert_eq!(second_mine_depth(&island), 1);
+
+    for _ in 0..40 {
+        assert!(island.control("replay", game.phase()));
+        frames(&mut island, 1);
+    }
+    assert_eq!(second_mine_depth(&island), 2);
+    frames(&mut island, 20);
+    assert!(!island.blast.as_ref().unwrap().active(island.elapsed));
+
+    assert!(island.control("replay", game.phase()));
+    frames(&mut island, 1);
+    assert_eq!(second_mine_depth(&island), 1);
+    frames(&mut island, 10);
+    assert_eq!(second_mine_depth(&island), 2);
+    assert!(island.control("motion", game.phase()));
+    assert!(island.control("replay", game.phase()));
+    frames(&mut island, 1);
+    assert!(!island.options.paused);
+    assert_eq!(second_mine_depth(&island), 1);
+}
+
+#[test]
 fn hills_are_seeded_and_revealing_a_tile_only_cuts_its_surface() {
     let mut game = Game::new(Difficulty::Beginner, 42);
     let elevation = |game: &Game| {

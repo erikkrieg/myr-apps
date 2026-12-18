@@ -83,6 +83,31 @@ fn disconnected_worker_leaves_text_available_without_a_poll_loop() {
 }
 
 #[test]
+fn repeat_replay_does_not_discard_a_pending_first_frame() {
+    let mut game = Game::new(Difficulty::Beginner, 42);
+    game.reveal(0, Duration::ZERO);
+    game.reveal(23, Duration::from_secs(1));
+    let (scenery, layers, animated) = controlled();
+    let mut island = Island::default();
+    island.renderer.scenery = scenery;
+    let now = Instant::now();
+    island.advance(&game, now, true);
+    assert!(island.control("replay", game.phase()));
+    island.advance(&game, now, true);
+    assert!(draw(&mut island, &game).is_none());
+    let first = layers.try_recv().unwrap();
+    for step in 1..=6 {
+        assert!(island.control("replay", game.phase()));
+        island.advance(&game, now + Duration::from_millis(20 * step), true);
+        assert!(draw(&mut island, &game).is_none());
+    }
+    finish(first, &animated, island.land.as_ref().unwrap(), &game);
+    assert!(island.renderer.poll());
+    assert!(draw(&mut island, &game).is_some());
+    assert!(island.cells_ready());
+}
+
+#[test]
 fn expert_blast_patches_match_full_frames_across_waves_and_cleanup() {
     let mut game = Game::new(Difficulty::Expert, 42);
     game.reveal(0, Duration::ZERO);

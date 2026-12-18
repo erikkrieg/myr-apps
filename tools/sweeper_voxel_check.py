@@ -23,13 +23,14 @@ def start(binary, width=120, height=40, difficulty="beginner", graphics=True, *,
                    env_overrides=env)
 
 
-def board_ready(graphics):
-    # Zoom and replay keep the previous image until the replacement is ready.
-    # Only a playable board has its text grid behind that image.
-    if not graphics.complete:
-        return False
+def has_text_grid(graphics):
+    # The previous image can remain visible while a replacement board loads.
     x, y, w, h = graphics.bounds()
     return any(row[x:x+w].strip() for row in graphics.screen.display[y:y+h])
+
+
+def board_ready(graphics):
+    return graphics.complete and has_text_grid(graphics)
 
 
 def island(ui, *, after=0, moved_from=None):
@@ -629,9 +630,19 @@ def replay(binary, output):
         click_hint(ui, "r replay", beside="row 7 · col 3")
         ui.wait_for("m pause motion")
         _, replay = island(ui, after=count)
-        ui.stream.on_present = None
         assert replay.tobytes() != crater.tobytes()
         save(ui, output, "replay")
+
+        def still_playable(graphics):
+            uninterrupted_island(graphics)
+            assert has_text_grid(graphics), "repeat replay replaced the live board"
+
+        ui.stream.on_present = still_playable
+        click_hint(ui, "r replay", beside="row 7 · col 3")
+        ui.send("rrrrrrrrh")
+        ui.wait_for("row 7 · col 2")
+        ui.stream.on_present = None
+        ui.send("l")
         assert "Flags 1/10" in ui.text() and "Safe 48/71" in ui.text()
         ui.send("v")
         ui.wait_for("[*]")
@@ -639,7 +650,7 @@ def replay(binary, output):
         finish(ui)
     finally:
         ui.close()
-    print("PASS voxel: paused loss, replay and return to text")
+    print("PASS voxel: paused loss, replay bursts, cursor movement and return to text")
 
 
 def performance(binary, output):

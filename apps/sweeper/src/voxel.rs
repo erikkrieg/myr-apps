@@ -149,6 +149,7 @@ pub struct Island {
     visible: Option<Projection>,
     surface: Option<Surface>,
     blast: Option<Blast>,
+    replaying: bool,
 }
 
 impl Island {
@@ -254,7 +255,12 @@ impl Island {
         self.last = None;
     }
 
-    pub fn replay(&mut self) {
+    fn replay(&mut self) {
+        // Resetting again would discard the first frame while it is still being drawn.
+        if self.replaying && !self.options.paused {
+            return;
+        }
+        self.replaying = true;
         self.options.paused = false;
         self.blast = None;
         self.renderer.reset();
@@ -283,6 +289,9 @@ impl Island {
         }
         if let Some(blast) = &mut self.blast {
             blast.advance(self.elapsed);
+            if !blast.active(self.elapsed) {
+                self.replaying = false;
+            }
         }
     }
 

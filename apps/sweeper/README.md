@@ -149,7 +149,11 @@ until you quit. Pausing motion also stops Tracer.
 A blast cuts a stepped crater into the mine's cell and its eight neighbors.
 Mines within that footprint trigger the next wave. Broken pennants show
 misplaced flags after a loss. If you hit a mine with motion paused, the final
-craters appear immediately. Replaying resumes motion.
+craters appear immediately.
+
+Press `r` or click **replay** to start the chain again. While the replay
+runs, repeated presses and clicks leave it playing. To restart it early,
+pause with `m`, then press `r` to replay with motion enabled.
 
 You can also click the motion, clue, cursor and replay controls along the
 bottom of the board. A paused island shows a highlighted resume control at the
