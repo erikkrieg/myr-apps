@@ -1,7 +1,7 @@
 use super::*;
 use myrsweeper::Difficulty;
 
-fn projection(game: &Game, cursor: usize, area: Rect) -> Projection {
+pub(super) fn projection(game: &Game, cursor: usize, area: Rect) -> Projection {
     let pixels = crate::grid::CellPixels::measure(800, 800, 100, 50).unwrap();
     let grid = Grid::default().layout(area, game, cursor, Default::default(), pixels);
     Projection::fit(game, area, grid)
@@ -9,10 +9,16 @@ fn projection(game: &Game, cursor: usize, area: Rect) -> Projection {
 
 fn frame(game: &Game, island: &mut Island, cursor: usize) -> BoardImage {
     let projection = projection(game, cursor, Rect::new(0, 0, 54, 24));
-    let tiles = island.tiles(game);
-    island
-        .render_image(game, projection, &tiles, Some(cursor), [30, 30, 46])
-        .unwrap()
+    let limit = Instant::now() + Duration::from_secs(5);
+    loop {
+        let tiles = island.tiles(game);
+        let frame = island.render_image(game, projection, tiles, Some(cursor), [30, 30, 46]);
+        if !island.renderer.editing() {
+            return frame.unwrap();
+        }
+        assert!(Instant::now() < limit, "rendering timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 #[test]
@@ -24,6 +30,7 @@ fn same_seed_reproduces_the_landscape_new_games_vary_and_wind_preserves_the_boar
     let other = Game::new(Difficulty::Beginner, 43);
     assert!(first != frame(&other, &mut Island::default(), 0));
     a.elapsed = Duration::from_millis(370);
+    a.renderer.reset();
     assert!(first != frame(&game, &mut a, 0));
     assert_eq!(game.phase(), Phase::Ready);
     assert_eq!(game.revealed(), 0);
@@ -98,10 +105,10 @@ fn the_cursor_clears_its_old_position_and_reuses_the_same_terrain() {
     game.reveal(40, Duration::ZERO);
     let mut island = Island::default();
     let first = frame(&game, &mut island, 40);
-    let base = island.ground.as_ref().unwrap().tiles.as_ptr();
+    let base = island.renderer.tiles().unwrap().as_ptr();
     assert!(first != frame(&game, &mut island, 41));
     assert!(first == frame(&game, &mut island, 40));
-    assert_eq!(base, island.ground.as_ref().unwrap().tiles.as_ptr());
+    assert_eq!(base, island.renderer.tiles().unwrap().as_ptr());
 }
 
 #[test]
@@ -121,7 +128,6 @@ fn cursor_patches_match_whole_canvas_drawing_at_edges_and_on_slopes() {
             base.clone(),
             p,
             Duration::ZERO,
-            false,
             cursor == cursor::Cursor::Spotlight,
             background,
         );
@@ -228,8 +234,17 @@ fn a_terrace_meets_the_next_tiles_recessed_rim_without_exposing_the_background()
             island.advance(&game, Instant::now(), true);
         }
         frame(&game, &mut island, cell);
-        let ground = island.ground.as_ref().unwrap();
-        let p = ground.projection;
+        let state = &island.renderer.frame.as_ref().unwrap().state;
+        let p = state.projection;
+        let ground = Ground::build(
+            p,
+            state.background,
+            island.land.as_ref().unwrap(),
+            &state.tiles,
+            game.width(),
+            None,
+        )
+        .unwrap();
         let mut canvas = ground.scene.clone().into_canvas();
         let width = p.size[0] as usize;
         for col in 0..game.width() {
@@ -303,7 +318,9 @@ fn a_wrong_flag_breaks_only_after_loss_and_survives_a_crater() {
             p.camera(),
         )
         .unwrap();
-        tiles::terrain(&mut scene, island.land.as_ref().unwrap(), &tiles, 9);
+        tiles::terrain(&mut scene, island.land.as_ref().unwrap(), &tiles, 9, |_| {
+            true
+        });
         let canvas = scene.into_canvas();
         let [l, top, r, bottom] = p.surface(&tiles, 0);
         let mut red = 0;
@@ -329,7 +346,7 @@ fn cursor_previews_share_a_board_and_only_tracer_needs_a_clock() {
     let mut island = Island::default();
     let mut seen = Vec::new();
     let initial = frame(&game, &mut island, 40);
-    let terrain = island.ground.as_ref().unwrap().tiles.as_ptr();
+    let terrain = island.renderer.tiles().unwrap().as_ptr();
     for name in ["Amber", "Compass", "Spotlight", "Glove", "Tracer"] {
         assert!(island.control("cursor", game.phase()));
         let cursor = island.options.cursor;
@@ -337,7 +354,7 @@ fn cursor_previews_share_a_board_and_only_tracer_needs_a_clock() {
         let current = frame(&game, &mut island, 40);
         assert!(current != initial && !seen.contains(&current));
         seen.push(current);
-        assert_eq!(terrain, island.ground.as_ref().unwrap().tiles.as_ptr());
+        assert_eq!(terrain, island.renderer.tiles().unwrap().as_ptr());
         let overlay = |t| {
             let mut canvas = Canvas::new(72, 64, [104, 126, 51]).unwrap();
             cursor.draw(&mut canvas, [0., 0., 72., 64.], t, [0; 3]);
@@ -347,4 +364,54 @@ fn cursor_previews_share_a_board_and_only_tracer_needs_a_clock() {
     }
     assert!(island.control("cursor", game.phase()));
     assert!(initial == frame(&game, &mut island, 40));
+}
+
+#[test]
+fn cell_edits_match_the_full_scene_for_flags_rivers_and_floods() {
+    for (difficulty, seed) in [
+        (Difficulty::Beginner, 42),
+        (Difficulty::Expert, 6),
+        (Difficulty::Beginner, 9),
+    ] {
+        let mut game = Game::new(difficulty, seed);
+        let mut island = Island::default();
+        let p = projection(&game, 0, Rect::new(0, 0, 120, 43));
+        let mut tiles = island.tiles(&game);
+        let land = island.land.clone().unwrap();
+        let background = [30, 30, 46];
+        let t = Duration::from_millis(875);
+        let width = game.width();
+        let render = |tiles: &[Tile]| {
+            Ground::build(p, background, &land, tiles, width, None)
+                .unwrap()
+                .paint(t, false, false, None)
+        };
+        let mut picture = render(&tiles);
+        let n = tiles.len();
+        let river = tiles.iter().position(|tile| tile.channel).unwrap_or(1);
+        for (step, index) in [0, 0, n - 1, n - 1, river, river, n / 2 + 2, n / 2 + 2, 0]
+            .into_iter()
+            .enumerate()
+        {
+            if step == 8 {
+                game.reveal(index, t);
+            } else {
+                game.toggle_flag(index);
+            }
+            let next = island.tiles(&game);
+            let area = picture.damage(p, &tiles, &next).unwrap();
+            let patch = Ground::build(p, background, &land, &next, game.width(), Some(area))
+                .unwrap()
+                .canvas(t, false, None);
+            picture.apply(p, area, patch, background);
+            let mut check = render(&next);
+            let got = picture.draw(p, &next, None, island.options, background);
+            let expected = check.draw(p, &next, None, island.options, background);
+            assert!(
+                got == expected,
+                "seed {seed}, edit {step} at {index} region {area:?}"
+            );
+            tiles = next;
+        }
+    }
 }

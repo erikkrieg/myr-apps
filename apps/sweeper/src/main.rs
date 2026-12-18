@@ -339,6 +339,11 @@ impl App {
         }
     }
     fn message(&mut self, message: Message) {
+        #[cfg(feature = "voxel")]
+        let edits_cells = matches!(
+            message,
+            Message::Reveal(_) | Message::Flag(_) | Message::Chord(_)
+        );
         let now = self.clock.elapsed();
         match message {
             #[cfg(feature = "voxel")]
@@ -395,6 +400,10 @@ impl App {
                     self.widget_event(WidgetEvent::Action(action, 1));
                 }
             }
+        }
+        #[cfg(feature = "voxel")]
+        if edits_cells {
+            self.widgets.board.cells_changed(&self.game);
         }
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
@@ -454,6 +463,11 @@ impl App {
     }
 }
 impl Application for App {
+    #[cfg(feature = "kitty")]
+    fn background_output(&self) -> bool {
+        true
+    }
+
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
         Some(ConfigView {
             session: self.configuration.session_mut(),
@@ -522,9 +536,7 @@ impl Application for App {
     }
     fn frame_presented(&mut self, stats: terminal::FrameStats) {
         if let Some(meter) = &mut self.widgets.perf {
-            #[cfg(feature = "voxel")]
-            meter.scene(self.widgets.board.island.completed_time(), stats.finished);
-            meter.presented(stats, self.widgets.board.cursor);
+            meter.presented(stats);
         }
     }
     fn event(&mut self, event: Event) -> bool {
@@ -544,14 +556,24 @@ impl Application for App {
             }
             _ => return false,
         };
-        let start = self
-            .widgets
-            .perf
-            .as_ref()
-            .map(|_| (Instant::now(), self.widgets.board.cursor));
+        let counts = |game: &Game| (game.flags(), game.revealed(), game.phase());
+        let start = self.widgets.perf.as_ref().map(|_| {
+            (
+                Instant::now(),
+                self.widgets.board.cursor,
+                self.game.seed(),
+                counts(&self.game),
+            )
+        });
         let changed = self.widget_event(event);
-        if changed && let (Some(meter), Some((when, before))) = (&mut self.widgets.perf, start) {
+        if changed
+            && let (Some(meter), Some((when, before, seed, cells))) =
+                (&mut self.widgets.perf, start)
+        {
             meter.input(when, before, self.widgets.board.cursor);
+            if self.game.seed() == seed && counts(&self.game) != cells {
+                meter.edit(when);
+            }
         }
         changed
     }

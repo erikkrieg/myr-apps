@@ -7,7 +7,7 @@ import time
 
 from PIL import Image, ImageChops
 
-from sweeper_graphics_check import GraphicsStream
+from sweeper_graphics_check import GraphicsStream, blocked_output
 from sweeper_terminal_check import mouse
 from terminal_check import Session, capture
 from terminal_gate import arguments
@@ -628,6 +628,7 @@ def performance(binary, output):
         ui.resize(80, 24)
         ui.wait_for_frame("compact meter", lambda t:
                           "fps" in t and "iB/s" in t and "row 1 · col 1" in t and ui.stream.complete)
+        assert "frame " in ui.text() and "last edit" in ui.text()
         save(ui, output, "perf-compact")
         ui.send(":perf\r")
         ui.wait_for_frame("hidden meter", lambda t: "fps" not in t and "v text" in ui.screen.display[-1])
@@ -688,5 +689,6 @@ def compact(binary, output):
 
 if __name__ == "__main__":
     args = arguments("myrsweeper")
+    blocked_output(args.binaries["myrsweeper"], args.capture, voxel=True)
     for check in (controls, new_game, chain, replay, compact, zoom, zoom_pointer, fit_expert, wide_expert, cursors, performance):
         check(args.binaries["myrsweeper"], args.capture)

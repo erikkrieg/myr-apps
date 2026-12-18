@@ -449,8 +449,13 @@ fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
     }
     key(&mut app, KeyCode::Char('v'));
     assert!(draw(&mut app, 120, 38).contains("Voxel Island"));
-    let deadline = app.next_tick().unwrap();
-    assert!(app.tick(deadline));
+    let limit = Instant::now() + Duration::from_secs(5);
+    while !app.tick(app.next_tick().unwrap()) {
+        assert!(Instant::now() < limit, "first island frame did not arrive");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    draw(&mut app, 120, 38);
+    assert!(app.widgets.board.island.completed_time().is_some());
     terminal::dispatch(&mut app, Event::FocusLost);
     draw(&mut app, 120, 38);
     assert_eq!(app.next_tick(), None);
@@ -466,9 +471,17 @@ fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
     for ch in "dmulf".chars() {
         key(&mut app, KeyCode::Char(ch));
     }
-    draw(&mut app, 120, 38);
-    assert!(app.next_tick().is_none());
     assert!(app.game.cells()[1].flagged);
+    draw(&mut app, 120, 38);
+    let limit = Instant::now() + Duration::from_secs(5);
+    while let Some(deadline) = app.next_tick() {
+        assert!(Instant::now() < limit, "paused island did not settle");
+        if app.tick(deadline) {
+            draw(&mut app, 120, 38);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(app.widgets.board.island.completed_time().is_some());
     key(&mut app, KeyCode::Char('n'));
     draw(&mut app, 120, 38);
     key(&mut app, KeyCode::Enter);

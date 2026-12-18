@@ -14,7 +14,7 @@ mod tests;
 mod tiles;
 
 use self::{
-    animation::Animation,
+    animation::{Renderer, Snapshot},
     blast::Blast,
     landscape::Landscape,
     projection::Projection,
@@ -63,6 +63,7 @@ impl IslandLayout {
 
 struct Ground {
     projection: Projection,
+    origin: [u32; 2],
     background: Rgb,
     tiles: Vec<Tile>,
     scene: Scene,
@@ -71,6 +72,37 @@ struct Ground {
 }
 
 impl Ground {
+    fn build(
+        projection: Projection,
+        background: Rgb,
+        land: &Arc<Landscape>,
+        tiles: &[Tile],
+        width: usize,
+        region: Option<Rect>,
+    ) -> Option<Self> {
+        let (origin, [w, h]) = region.map_or(([0; 2], projection.size), |r| {
+            (
+                [u32::from(r.x), u32::from(r.y)],
+                [u32::from(r.width), u32::from(r.height)],
+            )
+        });
+        let mut scene = Scene::region(Canvas::new(w, h, background)?, projection.camera(), origin)?;
+        land.draw(&mut scene);
+        let motion = tiles::terrain(&mut scene, land, tiles, width, |i| {
+            region.is_none_or(|r| r.intersects(projection.cell_bounds(tiles, i)))
+        });
+        land.stream.draw(&mut scene, tiles);
+        Some(Self {
+            projection,
+            origin,
+            background,
+            land: land.clone(),
+            scene,
+            motion,
+            tiles: tiles.to_vec(),
+        })
+    }
+
     fn paint(
         &self,
         elapsed: Duration,
@@ -78,6 +110,11 @@ impl Ground {
         dimmed: bool,
         blast: Option<&Blast>,
     ) -> picture::Picture {
+        let canvas = self.canvas(elapsed, dots, blast);
+        picture::Picture::new(canvas, self.projection, elapsed, dimmed, self.background)
+    }
+
+    fn canvas(&self, elapsed: Duration, dots: bool, blast: Option<&Blast>) -> Canvas {
         let mut scene = self.scene.clone();
         let time = elapsed.as_secs_f32();
         self.land.animate(&mut scene, time);
@@ -89,15 +126,8 @@ impl Ground {
             blast.draw(&mut scene, &self.land, elapsed);
         }
         let mut canvas = scene.into_canvas();
-        tiles::labels(&mut canvas, self.projection, &self.tiles, dots);
-        picture::Picture::new(
-            canvas,
-            self.projection,
-            elapsed,
-            dots,
-            dimmed,
-            self.background,
-        )
+        tiles::labels(&mut canvas, self.projection, &self.tiles, dots, self.origin);
+        canvas
     }
 }
 
@@ -108,11 +138,9 @@ pub struct Island {
     pub backgrounded: bool,
     controls: Vec<(Rect, &'static str)>,
     last: Option<Instant>,
-    picture: Option<picture::Picture>,
-    animation: Option<Animation>,
+    renderer: Renderer,
     elapsed: Duration,
     land: Option<Arc<Landscape>>,
-    ground: Option<Arc<Ground>>,
     visible: Option<Projection>,
     blast: Option<Blast>,
 }
@@ -143,8 +171,21 @@ impl Island {
         }
     }
 
+    pub fn cells_changed(&mut self, game: &Game) {
+        if game.phase() != Phase::Lost && self.renderer.frame.is_some() {
+            let tiles = self.tiles(game);
+            if let Some(land) = &self.land {
+                self.renderer.prepare_cells(tiles, land, game.width());
+            }
+        }
+    }
+
+    pub fn cells_ready(&self) -> bool {
+        self.renderer.frame.is_some() && !self.renderer.editing()
+    }
+
     pub fn completed_time(&self) -> Option<Duration> {
-        self.picture.as_ref()?.completed_time()
+        self.renderer.frame.as_ref()?.picture.completed_time()
     }
 
     pub fn resize(&mut self) {
@@ -152,8 +193,7 @@ impl Island {
     }
 
     pub fn cell_at(&self, grid: Grid, pos: Position) -> Option<usize> {
-        let ground = self.ground.as_ref()?;
-        self.visible?.cell_at(grid, &ground.tiles, pos)
+        self.visible?.cell_at(grid, self.renderer.tiles()?, pos)
     }
 
     pub fn control_at(&self, pos: Position) -> Option<&'static str> {
@@ -177,10 +217,8 @@ impl Island {
         if self.deadline.is_none_or(|deadline| deadline > now) {
             return false;
         }
-        if let (Some(worker), Some(picture)) = (&mut self.animation, &mut self.picture)
-            && worker.waiting(picture)
-        {
-            self.deadline = Some(now + Duration::from_millis(5));
+        if !self.renderer.poll() {
+            self.deadline = Some(now + Duration::from_millis(2));
             return false;
         }
         true
@@ -189,12 +227,12 @@ impl Island {
     pub fn idle(&mut self) {
         self.deadline = None;
         self.last = None;
-        self.animation = None;
     }
 
     pub fn replay(&mut self) {
         self.options.paused = false;
         self.blast = None;
+        self.renderer.reset();
         self.last = None;
     }
 
@@ -207,9 +245,9 @@ impl Island {
         }
         if !running
             && self.blast.is_none()
-            && let Some(picture) = &self.picture
+            && let Some(front) = &self.renderer.frame
         {
-            self.elapsed = picture.elapsed;
+            self.elapsed = front.picture.elapsed;
         }
         self.last = running.then_some(now);
         if game.phase() == Phase::Lost && self.blast.is_none() {
@@ -218,14 +256,9 @@ impl Island {
                 (!self.options.paused).then_some(self.elapsed),
             ));
         }
-        let mut period = animation::INTERVAL;
         if let Some(blast) = &mut self.blast {
             blast.advance(self.elapsed);
-            if blast.active(self.elapsed) {
-                period = Duration::from_millis(40);
-            }
         }
-        self.deadline = running.then_some(now + period);
     }
 
     fn tiles(&mut self, game: &Game) -> Vec<Tile> {
@@ -248,70 +281,32 @@ impl Island {
         &mut self,
         game: &Game,
         p: Projection,
-        tiles: &[Tile],
+        tiles: Vec<Tile>,
         selected: Option<usize>,
         background: Rgb,
     ) -> Option<BoardImage> {
         let land = self.land.as_ref()?;
-        if self
-            .ground
-            .as_ref()
-            .is_none_or(|g| g.projection != p || g.background != background || g.tiles != tiles)
-        {
-            self.animation = None;
-            self.picture = None;
-            self.ground = None;
-            let [width, height] = p.size;
-            let mut scene = Scene::new(Canvas::new(width, height, background)?, p.camera())?;
-            land.draw(&mut scene);
-            let motion = tiles::terrain(&mut scene, land, tiles, game.width());
-            land.stream.draw(&mut scene, tiles);
-            self.ground = Some(Arc::new(Ground {
-                projection: p,
-                background,
-                tiles: tiles.to_vec(),
-                scene,
-                motion,
-                land: land.clone(),
-            }));
-        }
-        let ground = self.ground.as_ref()?;
-        let dimmed = self.options.cursor == cursor::Cursor::Spotlight && selected.is_some();
-        let dots = self.options.dots;
-        let exploding = self.blast.as_ref().is_some_and(|blast| {
-            blast.active(self.elapsed)
-                || self
-                    .picture
-                    .as_ref()
-                    .is_some_and(|picture| blast.active(picture.elapsed))
+        self.renderer.request(Snapshot {
+            projection: p,
+            background,
+            tiles: tiles.into(),
+            dimmed: self.options.cursor == cursor::Cursor::Spotlight && selected.is_some(),
+            dots: self.options.dots,
         });
-        if exploding
-            || self.picture.as_ref().is_none_or(|picture| {
-                picture.dots != dots
-                    || picture.dimmed != dimmed
-                    || (self.deadline.is_none() && picture.elapsed != self.elapsed)
-            })
-        {
-            self.animation = None;
-            self.picture = Some(ground.paint(self.elapsed, dots, dimmed, self.blast.as_ref()));
-        }
-        let picture = self.picture.as_mut()?;
-        if !exploding && let Some(now) = self.last {
-            if self.animation.is_none() {
-                self.animation = Animation::start(ground, picture, selected);
-            }
-            self.deadline = self
-                .animation
-                .as_mut()
-                .and_then(|worker| worker.next_tick(picture, selected, now, self.elapsed));
-            if self.deadline.is_none() {
-                self.options.paused = true;
-            }
-        } else {
-            self.animation = None;
-            picture.finish();
-        }
-        Some(picture.draw(p, tiles, selected, self.options, background))
+        self.deadline = self.renderer.advance(
+            land,
+            game.width(),
+            self.elapsed,
+            self.blast.as_ref(),
+            selected,
+            self.last.is_some(),
+        );
+        let front = self.renderer.frame.as_mut()?;
+        Some(
+            front
+                .picture
+                .draw(p, &front.state.tiles, selected, self.options, background),
+        )
     }
 
     pub fn render(
@@ -378,7 +373,7 @@ impl Island {
         frame.render_widget(fallback, p.area);
         let (world, window) = p.backing(game, area, grid);
         self.visible = Some(world.view(p.area, window));
-        if let Some(mut image) = self.render_image(game, world, &tiles, selected, background) {
+        if let Some(mut image) = self.render_image(game, world, tiles, selected, background) {
             image.clip(window);
             frame.render_widget(&image, p.area);
         }

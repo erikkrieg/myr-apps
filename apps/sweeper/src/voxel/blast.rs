@@ -10,6 +10,7 @@ use std::{f32::consts::TAU, time::Duration};
 const WAVE: f32 = 0.35;
 const LIFETIME: f32 = 1.28;
 
+#[derive(Clone)]
 pub(super) struct Blast {
     waves: Vec<Vec<usize>>,
     start: Option<Duration>,

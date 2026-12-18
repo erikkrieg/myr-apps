@@ -1,0 +1,88 @@
+use super::*;
+use crate::voxel::{BoardImage, Island, tests::projection};
+use myrsweeper::{Difficulty, Game};
+
+fn controlled() -> (Worker, Receiver<Job>, SyncSender<Output>) {
+    let (tx, jobs) = mpsc::sync_channel(1);
+    let (done, rx) = mpsc::sync_channel(1);
+    let worker = Worker {
+        channels: Some((tx, rx)),
+        ..Worker::default()
+    };
+    (worker, jobs, done)
+}
+
+fn draw(island: &mut Island, game: &Game) -> Option<BoardImage> {
+    let tiles = island.tiles(game);
+    let p = projection(game, 0, Rect::new(0, 0, 54, 24));
+    island.render_image(game, p, tiles, None, [30, 30, 46])
+}
+
+fn finish(job: Job, results: &SyncSender<Output>, land: &Arc<Landscape>, game: &Game) {
+    let state = job.state.clone();
+    let paint = job.draw(&mut None, land, game.width());
+    assert!(paint.is_some());
+    results.try_send(Output { state, paint }).unwrap();
+}
+
+#[test]
+fn cell_work_can_overtake_animation_and_replaced_jobs_cannot_undo_input() {
+    let mut game = Game::new(Difficulty::Beginner, 42);
+    let mut island = Island::default();
+    let (edits, patches, changed) = controlled();
+    let (scenery, layers, animated) = controlled();
+    island.renderer.edits = edits;
+    island.renderer.scenery = scenery;
+
+    assert!(draw(&mut island, &game).is_none());
+    let land = island.land.clone().unwrap();
+    finish(layers.try_recv().unwrap(), &animated, &land, &game);
+    let initial = draw(&mut island, &game).unwrap();
+    island.elapsed = INTERVAL;
+    island.last = Some(Instant::now());
+    assert!(draw(&mut island, &game).unwrap() == initial);
+    let delayed = layers.try_recv().unwrap();
+
+    game.toggle_flag(0);
+    island.cells_changed(&game);
+    let first = patches.try_recv().expect("patch requested before drawing");
+    assert!(draw(&mut island, &game).unwrap() == initial);
+    assert!(first.region.is_some());
+    game.toggle_flag(1);
+    island.cells_changed(&game);
+    game.toggle_flag(0);
+    island.cells_changed(&game);
+    assert!(patches.try_recv().is_err());
+    assert!(!island.renderer.poll());
+
+    finish(first, &changed, &land, &game);
+    assert!(island.renderer.poll());
+    assert!(draw(&mut island, &game).unwrap() == initial);
+    assert!(!island.cells_ready());
+    let newest = patches.try_recv().unwrap();
+    assert!(newest.state.tiles.as_ref() == island.tiles(&game));
+    finish(newest, &changed, &land, &game);
+    let current = draw(&mut island, &game).unwrap();
+    assert!(initial != current && island.cells_ready());
+
+    finish(delayed, &animated, &land, &game);
+    island.last = None;
+    assert!(draw(&mut island, &game).unwrap() == current);
+    assert!(island.cells_ready() && island.deadline.is_none());
+    assert!(game.cells()[1].flagged && game.flags() == 1);
+}
+
+#[test]
+fn disconnected_worker_leaves_text_available_without_a_poll_loop() {
+    let game = Game::new(Difficulty::Beginner, 42);
+    let mut island = Island::default();
+    let (scenery, _jobs, done) = controlled();
+    island.renderer.scenery = scenery;
+    assert!(draw(&mut island, &game).is_none());
+    drop(done);
+    assert!(island.renderer.poll());
+    assert!(draw(&mut island, &game).is_none());
+    assert!(island.deadline.is_none());
+    assert!(island.renderer.tiles().is_some());
+    assert!(island.renderer.scenery.channels.is_none());
+}

@@ -39,13 +39,22 @@ impl Burst {
         *count += 1;
     }
 
-    fn presented(&mut self, now: Instant, cursor: usize) {
-        if let Some((start, previous, moves)) = self.pending.take() {
+    fn presented(&mut self, now: Instant, frame: &Submission) {
+        if let Some((start, previous, moves)) = frame.moves {
             self.accepted += moves;
-            self.shown += usize::from(cursor != previous);
+            self.shown += usize::from(frame.cursor != previous);
             self.slowest = self.slowest.max(now.saturating_duration_since(start));
         }
     }
+}
+
+struct Submission {
+    cursor: usize,
+    moves: Option<(Instant, usize, usize)>,
+    edit: Option<Instant>,
+    meter_only: bool,
+    #[cfg(feature = "voxel")]
+    scene: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -54,6 +63,29 @@ struct Summary {
     mean: Duration,
     peak: Duration,
     bytes: usize,
+}
+
+impl Summary {
+    fn frame_times(&self) -> String {
+        // The narrowest panel leaves ten columns after the frame label.
+        let compact = |time: Duration| {
+            let ms = time.as_secs_f64() * 1000.;
+            if ms < 9.95 {
+                format!("{ms:.1}")
+            } else {
+                format!("{ms:.0}")
+            }
+        };
+        if self.peak.as_millis() >= 999 {
+            format!(
+                "{:.1}/{:.1} s",
+                self.mean.as_secs_f64(),
+                self.peak.as_secs_f64()
+            )
+        } else {
+            format!("{}/{} ms", compact(self.mean), compact(self.peak))
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -77,6 +109,9 @@ pub struct Meter {
     last_scene: Option<Duration>,
     summary: Summary,
     burst: Burst,
+    submitted: Option<Submission>,
+    edit_started: Option<Instant>,
+    last_edit: Option<Duration>,
     refresh: Option<Instant>,
     input: bool,
     meter_only: bool,
@@ -99,23 +134,50 @@ impl Meter {
         }
     }
 
+    pub fn edit(&mut self, when: Instant) {
+        self.edit_started.get_or_insert(when);
+    }
+
+    // More input can arrive while the terminal is flushing this frame.
+    pub fn drawn(&mut self, cursor: usize, cells_ready: bool, scene: Option<Duration>) {
+        #[cfg(not(feature = "voxel"))]
+        let _ = scene;
+        self.submitted = Some(Submission {
+            cursor,
+            moves: self.burst.pending.take(),
+            edit: if cells_ready {
+                self.edit_started.take()
+            } else {
+                None
+            },
+            meter_only: std::mem::take(&mut self.meter_only) && !self.input,
+            #[cfg(feature = "voxel")]
+            scene,
+        });
+        self.input = false;
+    }
+
     #[cfg(feature = "voxel")]
-    pub fn scene(&mut self, elapsed: Option<Duration>, now: Instant) {
+    fn scene(&mut self, elapsed: Option<Duration>, now: Instant) {
         if self.view == Display::Voxel && elapsed.is_some() && elapsed != self.last_scene {
             self.last_scene = elapsed;
             self.scenes.push_back(now);
         }
     }
 
-    pub fn presented(&mut self, frame: FrameStats, cursor: usize) {
-        self.input = false;
-        // A redraw requested solely to update this line must not sustain its own FPS.
-        if (std::mem::take(&mut self.meter_only) && frame.graphics_bytes == 0)
-            || self.view == Display::Hidden
-        {
+    pub fn presented(&mut self, frame: FrameStats) {
+        let Some(sent) = self.submitted.take() else {
+            return;
+        };
+        if self.view == Display::Hidden || sent.meter_only && frame.graphics_bytes == 0 {
             return;
         }
-        self.burst.presented(frame.finished, cursor);
+        self.burst.presented(frame.finished, &sent);
+        if let Some(start) = sent.edit {
+            self.last_edit = Some(frame.finished.saturating_duration_since(start));
+        }
+        #[cfg(feature = "voxel")]
+        self.scene(sent.scene, frame.finished);
         self.refresh.get_or_insert(frame.finished + REFRESH);
         self.frames.push_back(frame);
     }
@@ -176,8 +238,12 @@ impl Meter {
         let mut rows = vec![
             ("cursor", ratio, role),
             ("move max", latency, Role::Strong),
-            ("frame avg", ms(s.mean), Role::Text),
-            ("frame max", ms(s.peak), Role::Text),
+            (
+                "last edit",
+                self.last_edit.map_or_else(|| "--".to_owned(), ms),
+                Role::Strong,
+            ),
+            ("frame", s.frame_times(), Role::Text),
         ];
         if self.view != Display::Text {
             let bytes = s.bytes as f64 / 1024.;
@@ -333,9 +399,11 @@ mod tests {
         for i in 0..8 {
             meter.input(at(i as u64), i, i + 1);
         }
-        meter.presented(frame(8, 11, 120), 8);
+        meter.drawn(8, true, None);
+        meter.presented(frame(8, 11, 120));
         meter.input(at(30), 8, 7);
-        meter.presented(frame(31, 32, 280), 7);
+        meter.drawn(7, true, None);
+        meter.presented(frame(31, 32, 280));
         assert!(!meter.tick(at(200), false));
         assert!(meter.tick(at(270), true));
         assert_eq!((meter.burst.shown, meter.burst.accepted), (2, 9));
@@ -344,16 +412,20 @@ mod tests {
         assert_eq!(meter.summary.mean, Duration::from_millis(2));
         assert_eq!(meter.summary.peak, Duration::from_millis(3));
         assert_eq!(meter.summary.bytes, 400);
-        meter.presented(frame(270, 275, 20), 7);
+        meter.drawn(7, true, None);
+        meter.presented(frame(270, 275, 20));
         assert!(meter.tick(at(600), false));
-        meter.presented(frame(600, 608, 0), 7);
+        meter.drawn(7, true, None);
+        meter.presented(frame(600, 608, 0));
         assert_eq!(meter.frames.len(), 3);
         assert!(meter.tick(at(1300), false));
-        meter.presented(frame(1300, 1302, 0), 7);
+        meter.drawn(7, true, None);
+        meter.presented(frame(1300, 1302, 0));
         assert_eq!(meter.summary.fps, 0);
         assert!(meter.deadline().is_none());
         meter.input(at(1400), 7, 6);
-        meter.presented(frame(1401, 1404, 0), 6);
+        meter.drawn(6, true, None);
+        meter.presented(frame(1401, 1404, 0));
         assert_eq!((meter.burst.shown, meter.burst.accepted), (1, 1));
         assert_eq!(meter.burst.slowest, Duration::from_millis(4));
     }
@@ -371,15 +443,12 @@ mod tests {
             Some(Duration::ZERO),
             Some(REFRESH),
         ] {
-            meter.scene(time, now);
-            meter.presented(
-                FrameStats {
-                    started: now,
-                    finished: now,
-                    graphics_bytes: 1024,
-                },
-                0,
-            );
+            meter.drawn(0, true, time);
+            meter.presented(FrameStats {
+                started: now,
+                finished: now,
+                graphics_bytes: 1024,
+            });
         }
         assert!(meter.tick(later, false));
         let wide = meter.compact(Theme::new(false), 140).to_string();
@@ -390,20 +459,68 @@ mod tests {
     }
 
     #[test]
+    fn a_late_flush_never_gets_credit_for_newer_moves_or_unpainted_cells() {
+        let mut meter = Meter::default();
+        meter.view(Display::Text);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let frame = |begin, end| FrameStats {
+            started: at(begin),
+            finished: at(end),
+            graphics_bytes: 10,
+        };
+        meter.input(at(0), 0, 1);
+        meter.drawn(1, true, None);
+        meter.input(at(3), 1, 2);
+        meter.edit(at(4));
+        meter.presented(frame(1, 6));
+        assert_eq!((meter.burst.shown, meter.burst.accepted), (1, 1));
+        assert_eq!(meter.last_edit, None);
+        meter.drawn(2, false, None);
+        meter.presented(frame(7, 12));
+        assert_eq!((meter.burst.shown, meter.burst.accepted), (2, 2));
+        assert_eq!(meter.burst.slowest, Duration::from_millis(9));
+        assert_eq!(meter.last_edit, None);
+        meter.drawn(2, true, None);
+        meter.edit(at(16));
+        meter.presented(frame(14, 19));
+        assert_eq!(meter.last_edit, Some(Duration::from_millis(15)));
+        meter.drawn(2, true, None);
+        meter.presented(frame(20, 24));
+        assert_eq!(meter.last_edit, Some(Duration::from_millis(8)));
+    }
+
+    #[test]
+    fn frame_times_leave_room_for_the_label_in_a_narrow_panel() {
+        for (mean, peak, expected) in [
+            (400, 2_100, "0.4/2.1 ms"),
+            (9_990, 18_200, "10/18 ms"),
+            (16_200, 280_000, "16/280 ms"),
+            (305_000, 1_500_000, "0.3/1.5 s"),
+        ] {
+            let summary = Summary {
+                mean: Duration::from_micros(mean),
+                peak: Duration::from_micros(peak),
+                ..Summary::default()
+            };
+            assert_eq!(summary.frame_times(), expected);
+            assert!("frame ".len() + expected.len() <= 16);
+        }
+    }
+
+    #[test]
     fn compact_readings_keep_the_cursor_count_and_never_wrap() {
         let mut meter = Meter::default();
         meter.view(Display::Text);
         let now = Instant::now();
         meter.input(now, 0, 1);
         meter.input(now, 1, 0);
-        meter.presented(
-            FrameStats {
-                started: now,
-                finished: now + Duration::from_millis(38),
-                graphics_bytes: 0,
-            },
-            0,
-        );
+        meter.drawn(0, true, None);
+        meter.presented(FrameStats {
+            started: now,
+            finished: now + Duration::from_millis(38),
+            graphics_bytes: 0,
+        });
         assert_eq!((meter.burst.shown, meter.burst.accepted), (0, 2));
         let theme = Theme::new(false);
         for width in [20, 30, 42, 60, 80, 120, 170] {

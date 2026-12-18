@@ -1,8 +1,12 @@
 """Check the optional board graphics over a real PTY with a synthetic game."""
 from base64 import b64decode
+import fcntl
 from pathlib import Path
 import re
+import struct
 import tempfile
+import termios
+import time
 import zlib
 
 import pyte
@@ -331,6 +335,57 @@ def expert(binary, output):
     print(f"PASS: 480 tiles, 2 initial images, {setup} bytes at startup, {movement} bytes to move")
 
 
+def blocked_output(binary, output, *, voxel=False):
+    args = ["--no-config", "--difficulty", "expert", "--seed", "6", "--perf"]
+    if voxel:
+        args.append("--voxel")
+    # The standalone Kitty build transmits RGB without zlib. Start it at a
+    # whole-tile scale so the stalled zoom fits the same 16 MiB PTY budget.
+    width, height, fit = (170, 60, "68%") if voxel else (100, 40, "43%")
+    ui = Session(binary=binary, width=width, height=height, args=args, ready="fps",
+                 env_overrides={"TERM_PROGRAM": "rex"}, stream_factory=GraphicsStream)
+    g = ui.stream
+    try:
+        ui.send("m=" if voxel else "=")
+        ui.wait_for_frame("Expert Fit", lambda t: fit in t and g.complete)
+        before = g.upload_pixels
+        ui._write(":zoomIn\r")
+        end = time.monotonic() + 4
+        while not (g.sync and g.upload_pixels > before):
+            assert time.monotonic() < end, "never saw an in-flight upload"
+            ui.read(.001)
+
+        # Leave the upload incomplete. The PTY's output buffer fills while the
+        # input side stays available. A synchronous writer cannot read the keys.
+        ui._write("flflfllf")
+        end = time.monotonic() + 2
+        while struct.unpack("I", fcntl.ioctl(ui.slave, termios.FIONREAD, bytes(4)))[0]:
+            assert time.monotonic() < end, "output blocked the controls"
+            time.sleep(.005)
+
+        def edited(text):
+            return ("Flags 4/99" in text and "row 1 · col 5 " in text
+                    and re.search(r"last edit +[\d.]+ ms", text) and g.complete)
+
+        ui.wait_for_frame("all four edits after the stalled frame", edited)
+        assert "fps" not in ui.screen.display[-1] and "NORMAL" in ui.screen.display[-1]
+        marked = g.board()[1].tobytes()
+        ui.send("fhhfhfhf")
+        ui.wait_for_frame("clear the flags", lambda t: "Flags 0/99" in t and "col 1 " in t and g.complete)
+        assert g.board()[1].tobytes() != marked
+        ui.send("flflfllf")
+        ui.wait_for_frame("repeat the edits", lambda t: edited(t) and g.board()[1].tobytes() == marked)
+        if output:
+            capture(ui.screen, output / "input-during-upload.png", images=g.tiles())
+        ui.send("q")
+        ui.process.wait(timeout=3)
+        ui.read()
+        assert not g.images and not g.placements
+    finally:
+        ui.close()
+    print("PASS: input during a blocked upload, ordered cell edits and visible edit timing")
+
+
 def preference(binary, output):
     with tempfile.TemporaryDirectory(prefix="myrsweeper-graphics-") as folder:
         config = Path(folder) / "ui.myr"
@@ -428,5 +483,6 @@ if __name__ == "__main__":
     check(args.binaries["myrsweeper"], args.capture)
     fine_zoom(args.binaries["myrsweeper"], args.capture)
     expert(args.binaries["myrsweeper"], args.capture)
+    blocked_output(args.binaries["myrsweeper"], args.capture)
     preference(args.binaries["myrsweeper"], args.capture)
     fallback(args.binaries["myrsweeper"])

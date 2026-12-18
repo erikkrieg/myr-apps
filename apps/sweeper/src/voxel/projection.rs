@@ -307,6 +307,18 @@ impl Projection {
         }
     }
 
+    pub fn cell_bounds(self, tiles: &[Tile], index: usize) -> Rect {
+        // Include the vegetation, visible cliff, neighboring shadows and
+        // the clue on the tile above, which may move as the rim recedes.
+        let [left, top, right, _] = self.surface(tiles, index);
+        let u = self.unit;
+        let x = (left - u * 0.3).floor() as u16;
+        let y = (top - u).floor() as u16;
+        let end = (right + u * 0.3).ceil() as u16;
+        let bottom = (top + u * 2.7).ceil() as u16;
+        Rect::new(x, y, end.saturating_sub(x), bottom.saturating_sub(y))
+    }
+
     pub fn camera(self) -> Camera {
         Camera::new(self.origin, self.unit, tilt())
     }

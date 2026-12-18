@@ -193,13 +193,19 @@ impl Stream {
                         continue;
                     }
                     let tile = tiles[y as usize * self.width + center as usize];
-                    if !tile.channel || tile.depth > 0 || tile.face != Face::Covered {
+                    if !tile.channel || tile.depth > 0 {
                         continue;
                     }
                     let shore = tint([78, 132, 82], rng.i32(-9..10));
+                    // Consume the same samples when a flag hides a stone so
+                    // changing one cell cannot recolor the stream downstream.
+                    let stone =
+                        (rng.usize(0..3) == 0).then(|| tint([135, 160, 147], rng.i32(-22..22)));
+                    if tile.face != Face::Covered {
+                        continue;
+                    }
                     patch(scene, [center - 0.0625, y, z - 0.006], 0.125, STEP, shore);
-                    if rng.usize(0..3) == 0 {
-                        let color = tint([135, 160, 147], rng.i32(-22..22));
+                    if let Some(color) = stone {
                         square(scene, [center, y + 0.081, z], 0.116, 0.055, color);
                         square(
                             scene,

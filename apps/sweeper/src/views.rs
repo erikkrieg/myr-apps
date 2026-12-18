@@ -67,6 +67,13 @@ pub struct BoardView {
 }
 
 impl BoardView {
+    #[cfg(feature = "voxel")]
+    pub fn cells_changed(&mut self, game: &Game) {
+        if self.island_visible && !self.grid.area.is_empty() {
+            self.island.cells_changed(game);
+        }
+    }
+
     pub fn resize(&mut self) {
         self.grid.area = Rect::default();
         self.pixels = None;
@@ -435,7 +442,17 @@ impl Widget for Board<'_> {
             self.state
                 .island
                 .render(frame, view, self.game, self.state.cursor, layout, heading);
+            if let Some(meter) = &mut self.meter {
+                meter.drawn(
+                    self.state.cursor,
+                    self.state.island.cells_ready(),
+                    self.state.island.completed_time(),
+                );
+            }
             return;
+        }
+        if let Some(meter) = &mut self.meter {
+            meter.drawn(self.state.cursor, true, None);
         }
         let style = "Text";
         #[cfg(feature = "kitty")]

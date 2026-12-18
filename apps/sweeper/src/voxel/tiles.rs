@@ -325,9 +325,13 @@ pub(super) fn terrain(
     land: &Landscape,
     tiles: &[Tile],
     width: usize,
+    visible: impl Fn(usize) -> bool,
 ) -> Vec<Motion> {
     let mut motion = Vec::new();
     for (i, tile) in tiles.iter().copied().enumerate() {
+        if !visible(i) {
+            continue;
+        }
         let mut rng = Rng::with_seed(land.seed ^ (i as u64).wrapping_mul(0xa512_d243_c931_f219));
         let x = (i % width) as f32;
         let y = (i / width) as f32;
@@ -522,11 +526,11 @@ const INKS: [Rgb; 8] = [
     [66, 70, 82],
 ];
 
-fn clue(canvas: &mut Canvas, [l, t, r, b]: [f32; 4], n: u8, dots: bool) {
+fn clue(canvas: &mut Canvas, [l, t, r, b]: [f32; 4], n: u8, dots: bool, origin: [u32; 2]) {
     let i = n as usize - 1;
     let (cx, cy) = (
-        ((l + r) * 0.5).round() as i32,
-        ((t + b) * 0.5).round() as i32,
+        ((l + r) * 0.5).round() as i32 - origin[0] as i32,
+        ((t + b) * 0.5).round() as i32 - origin[1] as i32,
     );
     // Steep slopes leave a shorter face. Reserve the perimeter for the cursor.
     let unit = (r - l).min((b - t) * 1.18);
@@ -555,12 +559,18 @@ fn clue(canvas: &mut Canvas, [l, t, r, b]: [f32; 4], n: u8, dots: bool) {
     }
 }
 
-pub(super) fn labels(canvas: &mut Canvas, p: Projection, tiles: &[Tile], dots: bool) {
+pub(super) fn labels(
+    canvas: &mut Canvas,
+    p: Projection,
+    tiles: &[Tile],
+    dots: bool,
+    origin: [u32; 2],
+) {
     for (i, &tile) in tiles.iter().enumerate() {
         if tile.depth == 0
             && let Face::Open(n @ 1..=8) = tile.face
         {
-            clue(canvas, p.surface(tiles, i), n, dots);
+            clue(canvas, p.surface(tiles, i), n, dots, origin);
         }
     }
 }
@@ -588,9 +598,9 @@ mod tests {
                     tile(x - w as f32, y),
                     tile(x + w as f32, y),
                 ] {
-                    clue(&mut clues, face, 8, false);
-                    clue(&mut clues, face, 8, true);
-                    clue(&mut clues, face, 7, true);
+                    clue(&mut clues, face, 8, false, [0; 2]);
+                    clue(&mut clues, face, 8, true, [0; 2]);
+                    clue(&mut clues, face, 7, true, [0; 2]);
                 }
                 let painted: Vec<_> = clues
                     .pixels_mut()

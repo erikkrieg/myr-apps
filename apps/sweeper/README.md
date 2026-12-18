@@ -110,8 +110,9 @@ Hold a movement key and compare the same path in each view.
 | --- | --- |
 | **fps** | Game frames that Myr flushed to the terminal in the last second. An idle text board can show zero. |
 | **cursor** | Distinct cursor updates sent / accepted moves. For example, `6/8` means eight moves produced six visible position changes in the output. |
-| **move** | Longest time from handling the first move in a frame to flushing it. The count and time stay visible until the next move after a one-second pause. |
-| **frame** | Average and maximum time to draw and flush a frame. Compact windows show the average. |
+| **move max** | Longest time from handling the first move in a frame to flushing it. The count and time stay visible until the next move after a one-second pause. |
+| **last edit** | Time from handling a flag, reveal or chord until the frame with the changed cells finishes flushing. If several edits share a frame, timing starts with the first. |
+| **frame** | Average / maximum time to draw and flush a frame. |
 | **Kitty** | Graphics bytes sent per second, including uploads, placements and deletions. |
 | **scene** | Completed island updates per second. The game can send one update in several frames to keep the cursor responsive. |
 
@@ -168,6 +169,11 @@ craters appear immediately. Replaying resumes motion.
 You can also click the motion, clue, cursor and replay controls along the
 bottom of the board. A paused island shows a highlighted resume control at the
 top. While a dialog is open, the island stays visible and still behind it.
+
+When the terminal reports focus loss, island animation stops. Switching
+back resumes motion unless you paused it with `m`. During a game, the
+clock keeps time while you are away. A terminal that opens a tab in the
+background may send no initial focus event, so motion can start there too.
 
 [Minesweeper's app settings](src/app.myr) prefer Kitty when the terminal
 supports it and fall back to text elsewhere. To start in text even on a
@@ -249,10 +255,17 @@ When you move the cursor, the game restores the patches at the old position
 and draws the cursor at the new one. Kitty reuses the unchanged images.
 Each upload stays within 4,096,000 pixels.
 
-The island keeps the terrain in memory as you pan. A background thread
-draws the next frame of wind and water. The game sends those changes in
-small batches so it can handle input between them. Clues, cursors and
-mouse targets follow the visible tile surfaces.
+The game loop owns the board and applies input in order. In graphical
+terminals the app opts into `Application::background_output`. Myr sends
+one frame at a time through a background writer. While it encodes and
+flushes images, the game can keep accepting input and updating the board.
+
+The island keeps terrain in memory as you pan. Its
+[renderer](src/voxel/animation.rs) gives cell edits and landscape animation
+separate workers. A flag or reveal redraws the affected region without
+waiting for the next wind or water update. Workers read snapshots, and the
+game discards stale results so an older frame can't undo a move. Clues,
+cursors and mouse targets follow the visible tile surfaces.
 
 The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
 borrows it for rendering and emits domain messages for reveals, flags and clearing.

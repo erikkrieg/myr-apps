@@ -3,7 +3,6 @@ use myr::ratatui::layout::Rect;
 
 pub(super) struct Picture {
     pub elapsed: Duration,
-    pub dots: bool,
     pub dimmed: bool,
     canvas: Canvas,
     plain: BoardImage,
@@ -15,7 +14,6 @@ impl Picture {
         mut canvas: Canvas,
         p: Projection,
         elapsed: Duration,
-        dots: bool,
         dimmed: bool,
         background: Rgb,
     ) -> Self {
@@ -28,11 +26,50 @@ impl Picture {
         };
         Self {
             elapsed,
-            dots,
             dimmed,
             canvas,
             plain,
             transition: None,
+        }
+    }
+
+    pub fn damage(&self, p: Projection, before: &[Tile], after: &[Tile]) -> Option<Rect> {
+        let change = before
+            .iter()
+            .zip(after)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, _)| p.cell_bounds(before, i).union(p.cell_bounds(after, i)))
+            .reduce(Rect::union)?;
+        self.plain
+            .regions()
+            .map(|rect| p.source(rect))
+            .filter(|rect| rect.intersects(change))
+            .reduce(Rect::union)
+    }
+
+    pub fn apply(&mut self, p: Projection, area: Rect, mut patch: Canvas, background: Rgb) {
+        let stride = self.canvas.size()[0] as usize;
+        let pixels = self.canvas.pixels_mut();
+        for (y, row) in
+            (area.y..area.bottom()).zip(patch.pixels_mut().chunks_exact(usize::from(area.width)))
+        {
+            let start = usize::from(y) * stride + usize::from(area.x);
+            pixels[start..start + row.len()].copy_from_slice(row);
+        }
+        if self.dimmed {
+            cursor::spotlight(&mut patch, [0; 4], background);
+        }
+        let mut update = |image: &mut BoardImage| {
+            image.update(|rect| {
+                let source = p.source(rect);
+                (source.intersection(area) == source)
+                    .then(|| p.patch(&mut patch, rect, area.as_position()))
+            })
+        };
+        update(&mut self.plain);
+        if let Some((previous, _)) = &mut self.transition {
+            update(previous);
         }
     }
 
