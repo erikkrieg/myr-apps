@@ -1,3 +1,5 @@
+mod board;
+mod cli;
 mod config;
 #[cfg(feature = "kitty")]
 mod graphics;
@@ -11,6 +13,7 @@ mod views;
 mod voxel;
 mod zoom;
 
+use board::{BoardView, Display, Style};
 use myr::{
     Widget,
     actions::ActionCatalog,
@@ -29,82 +32,24 @@ use myr::{
         widgets::Paragraph,
     },
     scroll::ScrollState,
-    table::{SelectionEvent, SelectionTable},
+    table::SelectionEvent,
     terminal::{self, Application},
     theme::{Role, Theme},
-    widget::{Event as WidgetEvent, WidgetRef},
+    widget::Event as WidgetEvent,
 };
 use myrsweeper::{Difficulty, Game, Phase};
-use std::{
-    error::Error,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
 
 pub enum Message {
-    #[cfg(feature = "voxel")]
-    CycleView,
+    Show(Style),
     Reveal(usize),
     Flag(usize),
     Chord(usize),
     Difficulty(SelectionEvent<Difficulty>),
     Utility(UtilityMessage),
 }
-struct ViewState {
-    show_perf: bool,
-    now: Duration,
-    #[cfg(feature = "kitty")]
-    graphics: myr::graphics::Mode,
-}
 
-struct Widgets {
-    perf: Option<perf::Meter>,
-    board: BoardView,
-    #[cfg(feature = "kitty")]
-    art: graphics::BoardArt,
-    status: ScrollState,
-    choices: SelectionTable<Difficulty>,
-    utilities: UtilityPanes,
-}
-impl Widgets {
-    fn select<'a>(
-        &'a mut self,
-        id: PaneId,
-        game: &'a Game,
-        view: ViewState,
-    ) -> WidgetRef<'a, Message> {
-        if let Some(widget) = self.utilities.widget(id) {
-            return WidgetRef::new(widget, Message::Utility);
-        }
-        match id {
-            NEW_GAME => WidgetRef::new(&mut self.choices, Message::Difficulty),
-            STATUS => WidgetRef::new(
-                Status {
-                    game,
-                    scroll: &mut self.status,
-                    now: view.now,
-                    #[cfg(feature = "voxel")]
-                    island: view.graphics == myr::graphics::Mode::Graphics
-                        && self.board.island.options.enabled,
-                },
-                |m| m,
-            ),
-            _ => WidgetRef::new(
-                Board {
-                    game,
-                    state: &mut self.board,
-                    meter: self.perf.as_mut().filter(|_| view.show_perf),
-                    #[cfg(feature = "kitty")]
-                    graphics: view.graphics,
-                    #[cfg(feature = "kitty")]
-                    art: &mut self.art,
-                },
-                |m| m,
-            ),
-        }
-    }
-}
 struct App {
     configuration: ConfigRuntime,
     screen: ResolvedScreen,
@@ -113,6 +58,7 @@ struct App {
     input: InputDispatcher,
     actions: ActionCatalog,
     widgets: Widgets,
+    prefer_voxel: bool,
     game: Game,
     random: fastrand::Rng,
     clock: Instant,
@@ -161,11 +107,10 @@ impl App {
             host: PaneHost::default(),
             input,
             actions,
+            prefer_voxel: false,
             widgets: Widgets {
                 perf: None,
                 board: BoardView::default(),
-                #[cfg(feature = "kitty")]
-                art: graphics::BoardArt::default(),
                 status: ScrollState::default(),
                 choices,
                 utilities: UtilityPanes::new(HELP, COMMANDS, BOARD, theme)?,
@@ -186,8 +131,7 @@ impl App {
         ViewState {
             show_perf: false,
             now: self.clock.elapsed(),
-            #[cfg(feature = "kitty")]
-            graphics: self.configuration.session().graphics(),
+            display: Display::new(self.configuration.session().graphics(), self.prefer_voxel),
         }
     }
     fn context(&mut self) -> Context {
@@ -233,25 +177,9 @@ impl App {
             (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
             (_, STATUS) if self.host.floating() == Some(STATUS) => &[(Action::Escape, "close")],
             (_, BOARD | STATUS) => &[
-                #[cfg(feature = "voxel")]
                 (
                     Action::Custom("cycleView"),
-                    if self.configuration.session().graphics() != myr::graphics::Mode::Graphics {
-                        "tiles"
-                    } else if self.widgets.board.island.options.enabled {
-                        "text"
-                    } else {
-                        "voxel"
-                    },
-                ),
-                #[cfg(all(feature = "kitty", not(feature = "voxel")))]
-                (
-                    Action::Custom("graphics"),
-                    if self.configuration.session().graphics() == myr::graphics::Mode::Graphics {
-                        "text"
-                    } else {
-                        "graphics"
-                    },
+                    self.view_state().display.next.map_or("view", Style::hint),
                 ),
                 (Action::FocusPane(NEW_GAME), "new"),
                 (Action::Help, "help"),
@@ -346,18 +274,11 @@ impl App {
         );
         let now = self.clock.elapsed();
         match message {
-            #[cfg(feature = "voxel")]
-            Message::CycleView => {
-                let options = &mut self.widgets.board.island.options;
-                let graphics = self.configuration.session().graphics();
-                if graphics == myr::graphics::Mode::Graphics && !options.enabled {
-                    options.enabled = true;
-                } else {
-                    options.enabled = false;
-                    self.configuration
-                        .session_mut()
-                        .action(Action::Custom("graphics"));
-                }
+            Message::Show(style) => {
+                self.prefer_voxel = style == Style::Voxel;
+                self.configuration
+                    .session_mut()
+                    .set_graphics(style.preference());
             }
             Message::Reveal(index) => self.game.reveal(index, now),
             Message::Flag(index) => self.game.toggle_flag(index),
@@ -455,9 +376,8 @@ impl App {
     }
 }
 impl Application for App {
-    #[cfg(feature = "kitty")]
     fn background_output(&self) -> bool {
-        true
+        cfg!(feature = "kitty")
     }
 
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
@@ -511,7 +431,7 @@ impl Application for App {
             && self.error.is_none()
             && panes.error().is_none();
         if !show_perf && let Some(meter) = &mut self.widgets.perf {
-            meter.view(perf::Display::Hidden);
+            meter.view(None);
         }
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane, show_perf)
@@ -634,56 +554,12 @@ impl Application for App {
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut difficulty = Difficulty::Beginner;
-    #[cfg(feature = "voxel")]
-    let mut voxel = false;
-    let mut perf = false;
-    let mut seed = fastrand::u64(..);
-    let mut config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|p| p.join("myrsweeper/ui.myr"));
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            #[cfg(feature = "voxel")]
-            "--voxel" => voxel = true,
-            "--perf" => perf = true,
-            "--no-config" => config = None,
-            "--config" => config = Some(args.next().ok_or("--config requires a path")?.into()),
-            "--seed" => seed = args.next().ok_or("--seed requires a number")?.parse()?,
-            "--difficulty" => {
-                let name = args
-                    .next()
-                    .ok_or("--difficulty requires beginner, intermediate or expert")?;
-                difficulty = Difficulty::ALL
-                    .into_iter()
-                    .find(|d| d.label().eq_ignore_ascii_case(&name))
-                    .ok_or("Unknown difficulty")?;
-            }
-            "--help" | "-h" => {
-                println!(
-                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--perf] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nThe title shows time, flags and safe cells. Press t for status and Esc to return.\nDrag the slider or run :zoomIn or :zoomOut. Click Fit or press = to fit the board.\nUse --perf to start with performance metrics or :perf to toggle them.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
-                );
-                #[cfg(all(feature = "kitty", not(feature = "voxel")))]
-                println!(
-                    "Kitty graphics start automatically on supported terminals. Use :graphics to switch views, or v on the board."
-                );
-                #[cfg(feature = "voxel")]
-                println!(
-                    "Use --voxel to start in Voxel Island on a supported terminal. Press v on the board to cycle tiles, voxel and text. In Voxel Island, m pauses motion, d changes clues, u cycles cursors and r replays a loss."
-                );
-                return Ok(());
-            }
-            _ => return Err(format!("Unknown argument {arg}").into()),
-        }
-    }
-    let mut app = App::new(difficulty, seed, config)?;
-    app.widgets.perf = perf.then(perf::Meter::default);
-    #[cfg(feature = "voxel")]
-    {
-        app.widgets.board.island.options.enabled = voxel;
-    }
+    let Some(args) = cli::parse()? else {
+        return Ok(());
+    };
+    let mut app = App::new(args.difficulty, args.seed, args.config)?;
+    app.widgets.perf = args.perf.then(perf::Meter::default);
+    app.prefer_voxel = args.voxel;
     terminal::run(&mut app)?;
     Ok(())
 }

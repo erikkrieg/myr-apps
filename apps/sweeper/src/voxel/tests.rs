@@ -49,9 +49,9 @@ fn the_flag_flutters_in_projection_and_its_pole_stays_planted() {
     let silhouettes = [0., 0.25, 0.5, 0.75].map(|time| {
         let mut scene = Scene::new(Canvas::new(w, h, [0; 3]).unwrap(), p.camera()).unwrap();
         flags::standing(&mut scene, [0.; 3], time);
-        let mut canvas = scene.into_canvas();
+        let canvas = scene.into_canvas();
         canvas
-            .pixels_mut()
+            .pixels()
             .iter()
             .map(|&c| c != [0; 3])
             .collect::<Vec<_>>()
@@ -124,7 +124,7 @@ fn cursor_patches_match_whole_canvas_drawing_at_edges_and_on_slopes() {
     base.fill_rect(1, 1, w - 2, h - 2, [100, 134, 106]);
     loop {
         let cursor = options.cursor;
-        let mut picture = picture::Picture::new(
+        let picture = picture::Picture::new(
             base.clone(),
             p,
             Duration::ZERO,
@@ -139,7 +139,7 @@ fn cursor_patches_match_whole_canvas_drawing_at_edges_and_on_slopes() {
             }
             cursor.draw(&mut full, surface, 0., background);
             let result = picture.draw(p, &tiles, Some(i), options, background);
-            assert!(result == p.image(&mut full), "{cursor:?} at {i}");
+            assert!(result == p.image(&full), "{cursor:?} at {i}");
         }
         options.cursor = cursor.next();
         if options.cursor == cursor::Cursor::default() {
@@ -245,7 +245,7 @@ fn a_terrace_meets_the_next_tiles_recessed_rim_without_exposing_the_background()
             None,
         )
         .unwrap();
-        let mut canvas = ground.scene.clone().into_canvas();
+        let canvas = ground.scene.clone().into_canvas();
         let width = p.size[0] as usize;
         for col in 0..game.width() {
             let [left, top, right, _] = p.surface(&ground.tiles, col);
@@ -254,7 +254,7 @@ fn a_terrace_meets_the_next_tiles_recessed_rim_without_exposing_the_background()
                 let start = row * width + left.ceil() as usize;
                 let end = row * width + right.floor() as usize;
                 assert!(
-                    !canvas.pixels_mut()[start..end].contains(&ground.background),
+                    !canvas.pixels()[start..end].contains(&ground.background),
                     "gap at {col} y={row}"
                 );
             }
@@ -404,7 +404,7 @@ fn cell_edits_match_the_full_scene_for_flags_rivers_and_floods() {
                 .unwrap()
                 .canvas(t, false, None);
             picture.apply(p, area, patch, background);
-            let mut check = render(&next);
+            let check = render(&next);
             let got = picture.draw(p, &next, None, island.options, background);
             let expected = check.draw(p, &next, None, island.options, background);
             assert!(

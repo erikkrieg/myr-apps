@@ -122,7 +122,7 @@ fn expert_blast_patches_match_full_frames_across_waves_and_cleanup() {
     let mut previous = 0;
     renderer.frame = Some(snapshot(previous).0);
     for age in [170, 380, 1100, 2050, 2930, 3500] {
-        let (mut expected, effect) = snapshot(age);
+        let (expected, effect) = snapshot(age);
         renderer.frame.as_mut().unwrap().picture.elapsed =
             clock - Duration::from_millis(age - previous);
         let state = expected.state.clone();
@@ -143,7 +143,7 @@ fn expert_blast_patches_match_full_frames_across_waves_and_cleanup() {
             paint,
         });
         renderer.collect(true, true);
-        let shown = renderer.frame.as_mut().unwrap();
+        let shown = renderer.frame.as_ref().unwrap();
         let options = Default::default();
         let actual = shown
             .picture

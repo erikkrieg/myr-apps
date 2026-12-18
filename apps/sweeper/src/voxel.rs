@@ -21,9 +21,9 @@ use self::{
     tiles::{Motion, Tile},
 };
 use crate::{
+    board::{CellText, Face},
     graphics::BoardImage,
     grid::{CellPixels, Grid, Scale},
-    views::{CellText, Face},
 };
 use myr::{
     graphics::{Canvas, Rgb, Scene},
@@ -44,7 +44,6 @@ use std::{
 
 #[derive(Default, Clone, Copy)]
 pub struct Options {
-    pub enabled: bool,
     pub paused: bool,
     pub dots: bool,
     cursor: cursor::Cursor,
@@ -327,7 +326,7 @@ impl Island {
             selected,
             self.last.is_some(),
         );
-        let front = self.renderer.frame.as_mut()?;
+        let front = self.renderer.frame.as_ref()?;
         Some(
             front
                 .picture
@@ -400,7 +399,7 @@ impl Island {
         let land = self
             .land
             .get_or_insert_with(|| Arc::new(Landscape::new(game)));
-        let mut title = theme.line("Voxel Island", Role::Accent);
+        let mut title = theme.line(crate::board::Style::Voxel.title(), Role::Accent);
         let gap = if heading.width < 40 { "  " } else { " · " };
         let room = usize::from(heading.width);
         let sep = gap.chars().count();

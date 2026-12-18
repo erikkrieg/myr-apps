@@ -217,7 +217,11 @@ class Commands:
                    if not packages or package in packages]
         if len(matches) != 1 or not args:
             return
-        source = (self.root / matches[0]).read_text(encoding="utf-8")
+        entry = self.root / matches[0]
+        source = entry.read_text(encoding="utf-8")
+        cli = entry.with_name("cli.rs")
+        if re.search(r"^mod cli;$", source, re.M) and cli.is_file():
+            source += "\n" + cli.read_text(encoding="utf-8")
         if "--config" in args and "--no-config" in args:
             yield "--config and --no-config are alternatives"
         actions = re.findall(rf'(?:^|"|\\n){re.escape(name)} ([a-z][\w-]*) [A-Z]+\b', source, re.M)

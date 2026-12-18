@@ -1,8 +1,8 @@
 mod patches;
 
-use crate::{grid::Grid, views::Face};
+use crate::{board::Face, grid::Grid};
 use myr::{
-    graphics::Image,
+    graphics::{Image, Rgb},
     ratatui::layout::{Rect, Size},
     theme::Palette,
 };
@@ -18,7 +18,6 @@ type Tile = (Face, bool);
 pub struct BoardArt {
     style: Option<(Palette, Size)>,
     tiles: HashMap<Tile, Image>,
-    sprites: HashMap<Tile, Vec<Rgb>>,
     mosaic: Option<Mosaic>,
 }
 
@@ -32,7 +31,7 @@ struct TileGrid<'a> {
     size: Size,
     columns: u16,
     faces: &'a [Tile],
-    sprites: &'a HashMap<Tile, Vec<Rgb>>,
+    tiles: &'a HashMap<Tile, Image>,
 }
 
 impl TileGrid<'_> {
@@ -55,10 +54,12 @@ impl TileGrid<'_> {
         for y in rect.y..rect.bottom() {
             let mut x = rect.x;
             while x < rect.right() {
-                let sprite = &self.sprites[&self.faces[self.index(x, y)]];
+                let pixels_for_tile = self.tiles[&self.faces[self.index(x, y)]].pixels();
                 let start = usize::from(y % height * width + x % width);
                 let count = (width - x % width).min(rect.right() - x);
-                pixels.extend_from_slice(sprite[start..start + usize::from(count)].as_flattened());
+                pixels.extend_from_slice(
+                    pixels_for_tile[start..start + usize::from(count)].as_flattened(),
+                );
                 x += count;
             }
         }
@@ -67,22 +68,10 @@ impl TileGrid<'_> {
     }
 }
 
-fn sprite(palette: Palette, size: Size, (face, cursor): Tile) -> Vec<Rgb> {
-    let draw = tile(palette, size, face, cursor);
-    let mut pixels = Vec::with_capacity(usize::from(size.width * size.height));
-    for y in 0..size.height {
-        for x in 0..size.width {
-            pixels.push(draw(u32::from(x), u32::from(y)));
-        }
-    }
-    pixels
-}
-
 impl BoardArt {
     fn prepare(&mut self, palette: Palette, size: Size) {
         if self.style != Some((palette, size)) {
             self.tiles.clear();
-            self.sprites.clear();
             self.mosaic = None;
             self.style = Some((palette, size));
         }
@@ -111,15 +100,13 @@ impl BoardArt {
         let columns = grid.columns();
         let cells = grid.area.as_size();
         for &key in &faces {
-            self.sprites
-                .entry(key)
-                .or_insert_with(|| sprite(palette, size, key));
+            self.cached_tile(palette, size, key);
         }
         let sheet = TileGrid {
             size,
             columns,
             faces: &faces,
-            sprites: &self.sprites,
+            tiles: &self.tiles,
         };
         if let Some(previous) = &mut self.mosaic
             && previous.columns == columns
@@ -150,21 +137,21 @@ impl BoardArt {
 
     pub fn image(&mut self, palette: Palette, size: Size, face: Face, selected: bool) -> Image {
         self.prepare(palette, size);
-        self.tiles
-            .entry((face, selected))
-            .or_insert_with(|| {
-                Image::from_fn(
-                    u32::from(size.width),
-                    u32::from(size.height),
-                    tile(palette, size, face, selected),
-                )
-                .expect("bounded tile dimensions fit in an RGB image")
-            })
-            .clone()
+        self.cached_tile(palette, size, (face, selected)).clone()
+    }
+
+    fn cached_tile(&mut self, palette: Palette, size: Size, key: Tile) -> &Image {
+        self.tiles.entry(key).or_insert_with(|| {
+            let (face, selected) = key;
+            Image::from_fn(
+                u32::from(size.width),
+                u32::from(size.height),
+                tile(palette, size, face, selected),
+            )
+            .expect("bounded tile dimensions fit in an RGB image")
+        })
     }
 }
-
-type Rgb = [u8; 3];
 
 pub(super) fn mix(a: Rgb, b: Rgb, percent: i32) -> Rgb {
     std::array::from_fn(|i| {

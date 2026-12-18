@@ -1,3 +1,4 @@
+use crate::board::Style;
 use myr::{
     ratatui::{
         Frame,
@@ -88,20 +89,9 @@ impl Summary {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub enum Display {
-    #[default]
-    Hidden,
-    Text,
-    #[cfg(feature = "kitty")]
-    Tiles,
-    #[cfg(feature = "voxel")]
-    Voxel,
-}
-
 #[derive(Default)]
 pub struct Meter {
-    view: Display,
+    view: Option<Style>,
     frames: VecDeque<FrameStats>,
     #[cfg(feature = "voxel")]
     scenes: VecDeque<Instant>,
@@ -118,7 +108,7 @@ pub struct Meter {
 }
 
 impl Meter {
-    pub fn view(&mut self, view: Display) {
+    pub fn view(&mut self, view: Option<Style>) {
         if self.view != view {
             *self = Self {
                 view,
@@ -159,7 +149,7 @@ impl Meter {
 
     #[cfg(feature = "voxel")]
     fn scene(&mut self, elapsed: Option<Duration>, now: Instant) {
-        if self.view == Display::Voxel && elapsed.is_some() && elapsed != self.last_scene {
+        if self.view == Some(Style::Voxel) && elapsed.is_some() && elapsed != self.last_scene {
             self.last_scene = elapsed;
             self.scenes.push_back(now);
         }
@@ -169,7 +159,10 @@ impl Meter {
         let Some(sent) = self.submitted.take() else {
             return;
         };
-        if self.view == Display::Hidden || sent.meter_only && frame.graphics_bytes == 0 {
+        let Some(view) = self.view else { return };
+        // Polling a worker can submit the previous image. Only a frame with
+        // graphics traffic can change the board in an image view.
+        if frame.graphics_bytes == 0 && (sent.meter_only || view != Style::Text) {
             return;
         }
         self.burst.presented(frame.finished, &sent);
@@ -245,7 +238,7 @@ impl Meter {
             ),
             ("frame", s.frame_times(), Role::Text),
         ];
-        if self.view != Display::Text {
+        if self.view != Some(Style::Text) {
             let bytes = s.bytes as f64 / 1024.;
             let rate = if bytes >= 1024. {
                 format!("{:.1} MiB/s", bytes / 1024.)
@@ -255,7 +248,7 @@ impl Meter {
             rows.push(("Kitty", rate, Role::Accent2));
         }
         #[cfg(feature = "voxel")]
-        if self.view == Display::Voxel {
+        if self.view == Some(Style::Voxel) {
             rows.push(("scene", format!("{} Hz", self.scenes.len()), Role::Text));
         }
         rows
@@ -388,7 +381,7 @@ mod tests {
     #[test]
     fn measures_completed_moves_and_excludes_idle_refreshes() {
         let mut meter = Meter::default();
-        meter.view(Display::Text);
+        meter.view(Some(Style::Text));
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let frame = |begin, end, bytes| FrameStats {
@@ -430,11 +423,31 @@ mod tests {
         assert_eq!(meter.burst.slowest, Duration::from_millis(4));
     }
 
+    #[test]
+    fn graphics_fps_skips_worker_polls_and_counts_presented_patches() {
+        let mut meter = Meter::default();
+        meter.view(Some(Style::Tiles));
+        let start = Instant::now();
+        for (i, graphics_bytes) in [200, 0, 0, 120, 0].into_iter().enumerate() {
+            let started = start + Duration::from_millis(i as u64 * 10);
+            meter.drawn(0, true, None);
+            meter.presented(FrameStats {
+                started,
+                finished: started + Duration::from_millis(2),
+                graphics_bytes,
+            });
+        }
+        assert!(meter.tick(start + REFRESH * 2, false));
+        assert_eq!(meter.summary.fps, 2);
+        assert_eq!(meter.summary.bytes, 320);
+        assert_eq!(meter.summary.mean, Duration::from_millis(2));
+    }
+
     #[cfg(feature = "voxel")]
     #[test]
     fn only_completed_island_updates_count_as_scenes() {
         let mut meter = Meter::default();
-        meter.view(Display::Voxel);
+        meter.view(Some(Style::Voxel));
         let now = Instant::now();
         let later = now + Duration::from_millis(500);
         for time in [
@@ -453,7 +466,7 @@ mod tests {
         assert!(meter.tick(later, false));
         let wide = meter.compact(Theme::new(false), 140).to_string();
         assert!(wide.contains("4 fps") && wide.contains("scene 2 Hz") && wide.contains("4 KiB/s"));
-        meter.view(Display::Tiles);
+        meter.view(Some(Style::Tiles));
         assert!(meter.scenes.is_empty());
         assert!(meter.frames.is_empty());
     }
@@ -461,7 +474,7 @@ mod tests {
     #[test]
     fn a_late_flush_never_gets_credit_for_newer_moves_or_unpainted_cells() {
         let mut meter = Meter::default();
-        meter.view(Display::Text);
+        meter.view(Some(Style::Text));
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let frame = |begin, end| FrameStats {
@@ -511,7 +524,7 @@ mod tests {
     #[test]
     fn compact_readings_keep_the_cursor_count_and_never_wrap() {
         let mut meter = Meter::default();
-        meter.view(Display::Text);
+        meter.view(Some(Style::Text));
         let now = Instant::now();
         meter.input(now, 0, 1);
         meter.input(now, 1, 0);
@@ -528,7 +541,7 @@ mod tests {
             assert!(line.width() <= usize::from(width));
             assert!(line.to_string().contains("cursor 0/2"));
         }
-        meter.view(Display::Hidden);
+        meter.view(None);
         assert!(meter.deadline().is_none());
     }
 }

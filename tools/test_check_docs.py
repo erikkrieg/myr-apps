@@ -189,6 +189,16 @@ cargo test -p sample -- --ignored
             "README.md:6: sample needs a value for --config",
         ])
 
+    def test_flags_in_a_separate_cli_module(self):
+        self.write("apps/demo/Cargo.toml", '[package]\nname = "demo"')
+        self.write("apps/demo/src/main.rs", "mod cli;")
+        self.write("apps/demo/src/cli.rs", 'let flags = ["--help", "--tiles"];')
+        self.assertEqual(self.errors("""```sh
+cargo run -p demo -- --tiles
+cargo run -p demo -- --tile
+```
+"""), ["README.md:3: unknown demo argument --tile"])
+
     def test_rust_fence_lines_and_fragments(self):
         self.assertEqual(self.errors("""> A long note with a nested quotation
 > > detail

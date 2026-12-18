@@ -5,7 +5,7 @@ use super::{
     paint::{block, cliff, patch, shadow, square, tint},
     projection::Projection,
 };
-use crate::{graphics::DIGITS, views::Face};
+use crate::{board::Face, graphics::DIGITS};
 use fastrand::Rng;
 use myr::graphics::{Canvas, Rgb, Scene};
 
@@ -603,7 +603,7 @@ mod tests {
                     clue(&mut clues, face, 7, true, [0; 2]);
                 }
                 let painted: Vec<_> = clues
-                    .pixels_mut()
+                    .pixels()
                     .iter()
                     .enumerate()
                     .filter_map(|(i, &pixel)| (pixel != [0; 3]).then_some(i))
@@ -612,7 +612,7 @@ mod tests {
                 for _ in 0..6 {
                     let mut selection = Canvas::new(w + 2 * pad, h + 2 * pad, [0; 3]).unwrap();
                     cursor.draw(&mut selection, surface, 0., [0; 3]);
-                    let pixels = selection.pixels_mut();
+                    let pixels = selection.pixels();
                     if painted.iter().any(|&i| pixels[i] != [0; 3]) {
                         collisions.push((cursor, w, h));
                     }

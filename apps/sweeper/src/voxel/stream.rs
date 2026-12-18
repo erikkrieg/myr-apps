@@ -3,7 +3,7 @@ use super::{
     relief,
     tiles::Tile,
 };
-use crate::views::Face;
+use crate::board::Face;
 use fastrand::Rng;
 use myr::graphics::Scene;
 use std::f32::consts::TAU;

@@ -122,7 +122,7 @@ impl Projection {
         best
     }
 
-    pub fn image(self, canvas: &mut Canvas) -> BoardImage {
+    pub fn image(self, canvas: &Canvas) -> BoardImage {
         let size = self
             .compact
             .map_or(self.size, |axes| axes.map(|axis| axis.output));
@@ -142,11 +142,11 @@ impl Projection {
         Rect::new(left, top, right - left, bottom - top)
     }
 
-    pub fn patch(self, canvas: &mut Canvas, region: Rect, origin: Position) -> Image {
+    pub fn patch(self, canvas: &Canvas, region: Rect, origin: Position) -> Image {
         let width = u32::from(region.width);
         let height = u32::from(region.height);
         let stride = canvas.size()[0];
-        let pixels = canvas.pixels_mut();
+        let pixels = canvas.pixels();
         let image = if let Some([xs, ys]) = self.compact {
             Image::from_fn(width, height, |x, y| {
                 let x = xs.sample(u32::from(region.x) + x) - u32::from(origin.x);

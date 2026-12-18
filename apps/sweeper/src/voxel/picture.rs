@@ -11,7 +11,7 @@ pub(super) struct Picture {
 
 impl Picture {
     pub fn new(
-        mut canvas: Canvas,
+        canvas: Canvas,
         p: Projection,
         elapsed: Duration,
         dimmed: bool,
@@ -20,9 +20,9 @@ impl Picture {
         let plain = if dimmed {
             let mut dark = canvas.clone();
             cursor::spotlight(&mut dark, [0; 4], background);
-            p.image(&mut dark)
+            p.image(&dark)
         } else {
-            p.image(&mut canvas)
+            p.image(&canvas)
         };
         Self {
             elapsed,
@@ -56,7 +56,7 @@ impl Picture {
         let stride = self.canvas.size()[0] as usize;
         let pixels = self.canvas.pixels_mut();
         for (y, row) in
-            (area.y..area.bottom()).zip(patch.pixels_mut().chunks_exact(usize::from(area.width)))
+            (area.y..area.bottom()).zip(patch.pixels().chunks_exact(usize::from(area.width)))
         {
             let start = usize::from(y) * stride + usize::from(area.x);
             pixels[start..start + row.len()].copy_from_slice(row);
@@ -64,11 +64,11 @@ impl Picture {
         if self.dimmed {
             cursor::spotlight(&mut patch, [0; 4], background);
         }
-        let mut update = |image: &mut BoardImage| {
+        let update = |image: &mut BoardImage| {
             image.update(|rect| {
                 let source = p.source(rect);
                 (source.intersection(area) == source)
-                    .then(|| p.patch(&mut patch, rect, area.as_position()))
+                    .then(|| p.patch(&patch, rect, area.as_position()))
             })
         };
         update(&mut self.plain);
@@ -103,7 +103,7 @@ impl Picture {
     }
 
     pub fn draw(
-        &mut self,
+        &self,
         p: Projection,
         tiles: &[Tile],
         selected: Option<usize>,
@@ -147,7 +147,7 @@ impl Picture {
         };
         let stride = self.canvas.size()[0] as usize;
         let x = usize::from(region.x);
-        let source = self.canvas.pixels_mut();
+        let source = self.canvas.pixels();
         for (y, row) in (region.y..region.bottom()).zip(
             local
                 .pixels_mut()
@@ -168,7 +168,7 @@ impl Picture {
         result.update(|rect| {
             p.source(rect)
                 .intersects(cursor_area)
-                .then(|| p.patch(&mut local, rect, region.as_position()))
+                .then(|| p.patch(&local, rect, region.as_position()))
         });
         result
     }

@@ -1,10 +1,12 @@
 use super::*;
+use crate::board::Face;
 use myr::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     focus::Mode,
     layout,
     ratatui::{Terminal, backend::TestBackend},
 };
+use std::time::Duration;
 fn draw(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| terminal::draw(app, frame)).unwrap();
@@ -576,8 +578,43 @@ fn pointer(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
 }
 
 #[test]
-fn wheel_and_fit_are_scoped_to_the_playable_board() {
+fn graphical_zoom_keeps_its_fraction_when_switching_to_text_and_back() {
     let mut app = app();
+    if !app.configuration.session().graphics().is_available() {
+        return;
+    }
+    draw(&mut app, 120, 40);
+    let center = app.widgets.board.grid.rect(4, 4);
+    pointer(&mut app, MouseEventKind::ScrollUp, center.x, center.y);
+    draw(&mut app, 120, 40);
+    let zoom = app.widgets.board.scale;
+    assert_eq!(app.widgets.board.grid.area.as_size(), Size::new(29, 10));
+    assert!(
+        app.configuration
+            .session_mut()
+            .set_graphics(layout::GraphicsPreference::Text)
+    );
+    draw(&mut app, 120, 40);
+    assert_eq!(app.widgets.board.grid.area.as_size(), Size::new(27, 9));
+    assert!(
+        app.configuration
+            .session_mut()
+            .set_graphics(layout::GraphicsPreference::Kitty)
+    );
+    draw(&mut app, 120, 40);
+    assert_eq!(app.widgets.board.grid.area.as_size(), Size::new(29, 10));
+    assert_eq!(app.widgets.board.scale, zoom);
+    pointer(&mut app, MouseEventKind::ScrollDown, center.x, center.y);
+    draw(&mut app, 120, 40);
+    assert_eq!(app.widgets.board.scale, grid::Scale::default());
+}
+
+#[test]
+fn text_wheel_and_fit_are_scoped_to_the_playable_board() {
+    let mut app = app();
+    app.configuration
+        .session_mut()
+        .set_graphics(layout::GraphicsPreference::Text);
     draw(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('f'));
     key(&mut app, KeyCode::Char('l'));
