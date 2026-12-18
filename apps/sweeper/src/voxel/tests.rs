@@ -403,7 +403,7 @@ fn cell_edits_match_the_full_scene_for_flags_rivers_and_floods() {
             let patch = Ground::build(p, background, &land, &next, game.width(), Some(area))
                 .unwrap()
                 .canvas(t, false, None);
-            picture.apply(p, area, patch, background);
+            picture.apply(p, area, patch, background, t);
             let check = render(&next);
             let got = picture.draw(p, &next, None, island.options, background);
             let expected = check.draw(p, &next, None, island.options, background);
@@ -414,4 +414,36 @@ fn cell_edits_match_the_full_scene_for_flags_rivers_and_floods() {
             tiles = next;
         }
     }
+}
+
+#[test]
+fn a_local_effect_finishes_even_while_the_backdrop_is_in_flight() {
+    let game = Game::new(Difficulty::Expert, 42);
+    let p = projection(&game, 0, Rect::new(0, 0, 120, 43));
+    let [w, h] = p.size;
+    let background = [30, 30, 46];
+    let layer = |color, time| {
+        picture::Picture::new(
+            Canvas::new(w, h, color).unwrap(),
+            p,
+            time,
+            false,
+            background,
+        )
+    };
+    let mut picture = layer(background, Duration::ZERO);
+    picture.replace(layer([3, 22, 55], Duration::from_millis(125)));
+    assert!(!picture.step(true));
+    assert_eq!(picture.completed_time(), None);
+
+    let area = picture.covering(p, Rect::new(10, 10, 1, 1)).unwrap();
+    let patch = Canvas::new(area.width.into(), area.height.into(), [255, 190, 80]).unwrap();
+    let stamp = Duration::from_millis(142);
+    picture.apply(p, area, patch, background, stamp);
+    assert!(picture.transferring());
+    assert_eq!(picture.completed_time(), Some(stamp));
+    assert!(!picture.step(true));
+    assert_eq!(picture.completed_time(), Some(stamp));
+    picture.replace(layer([3, 22, 60], Duration::from_millis(250)));
+    assert_eq!(picture.completed_time(), None);
 }

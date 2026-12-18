@@ -1,12 +1,18 @@
 use super::{BoardImage, Canvas, Duration, Face, Options, Projection, Rgb, Tile, cursor};
 use myr::ratatui::layout::Rect;
 
+struct Transfer {
+    visible: BoardImage,
+    next_patch: usize,
+    local_update: bool,
+}
+
 pub(super) struct Picture {
     pub elapsed: Duration,
     pub dimmed: bool,
     canvas: Canvas,
     plain: BoardImage,
-    transition: Option<(BoardImage, usize)>,
+    transition: Option<Transfer>,
 }
 
 impl Picture {
@@ -52,7 +58,14 @@ impl Picture {
             .reduce(Rect::union)
     }
 
-    pub fn apply(&mut self, p: Projection, area: Rect, mut patch: Canvas, background: Rgb) {
+    pub fn apply(
+        &mut self,
+        p: Projection,
+        area: Rect,
+        mut patch: Canvas,
+        background: Rgb,
+        elapsed: Duration,
+    ) {
         let stride = self.canvas.size()[0] as usize;
         let pixels = self.canvas.pixels_mut();
         for (y, row) in
@@ -72,21 +85,29 @@ impl Picture {
             })
         };
         update(&mut self.plain);
-        if let Some((previous, _)) = &mut self.transition {
-            update(previous);
+        if let Some(transfer) = &mut self.transition {
+            update(&mut transfer.visible);
+            transfer.local_update = true;
         }
+        self.elapsed = elapsed;
     }
 
     pub fn replace(&mut self, next: Self) {
         let previous = std::mem::replace(self, next);
-        let displayed = previous.transition.map_or(previous.plain, |(last, _)| last);
-        self.transition = Some((displayed, 0));
+        self.transition = Some(Transfer {
+            visible: previous.transition.map_or(previous.plain, |t| t.visible),
+            next_patch: 0,
+            local_update: false,
+        });
     }
 
     pub fn step(&mut self, moving: bool) -> bool {
         let pixels = if moving { 65_000 } else { 380_000 };
-        if let Some((last, count)) = &mut self.transition {
-            if !last.advance(&self.plain, count, pixels) {
+        if let Some(transfer) = &mut self.transition {
+            if !transfer
+                .visible
+                .advance(&self.plain, &mut transfer.next_patch, pixels)
+            {
                 return false;
             }
             self.transition = None;
@@ -94,8 +115,17 @@ impl Picture {
         true
     }
 
+    pub fn transferring(&self) -> bool {
+        self.transition.is_some()
+    }
+
     pub fn completed_time(&self) -> Option<Duration> {
-        self.transition.is_none().then_some(self.elapsed)
+        // A local effect reaches both images immediately, even if the
+        // surrounding scenery still has patches left to send.
+        self.transition
+            .as_ref()
+            .is_none_or(|t| t.local_update)
+            .then_some(self.elapsed)
     }
 
     pub fn finish(&mut self) {
@@ -113,7 +143,7 @@ impl Picture {
         let mut result = self
             .transition
             .as_ref()
-            .map_or(&self.plain, |(image, _)| image)
+            .map_or(&self.plain, |t| &t.visible)
             .clone();
         let Some(i) = selected else {
             return result;

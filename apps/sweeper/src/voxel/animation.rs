@@ -260,10 +260,13 @@ impl Renderer {
             match paint {
                 Some(Paint::Cells(area, canvas, elapsed)) => {
                     if let Some(frame) = &mut self.frame {
-                        frame
-                            .picture
-                            .apply(state.projection, area, canvas, state.background);
-                        frame.picture.elapsed = elapsed;
+                        frame.picture.apply(
+                            state.projection,
+                            area,
+                            canvas,
+                            state.background,
+                            elapsed,
+                        );
                         if exploding {
                             frame.picture.step(true);
                         }
@@ -376,10 +379,7 @@ impl Renderer {
             || self.scenery.ready.is_some()
             || self.scenery.pending.is_some()
             || elapsed.saturating_sub(self.ambient) < INTERVAL
-            || self
-                .frame
-                .as_ref()
-                .is_none_or(|f| f.picture.completed_time().is_none())
+            || self.frame.as_ref().is_none_or(|f| f.picture.transferring())
         {
             return;
         }
