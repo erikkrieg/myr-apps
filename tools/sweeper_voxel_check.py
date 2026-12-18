@@ -504,19 +504,33 @@ def controls(binary, output):
     print("PASS voxel: motion, flat cursor, pointer mapping, clues, three views and modal")
 
 
+def uninterrupted_island(graphics):
+    assert graphics.placements, "voxel board disappeared between frames"
+    x, y, w, h = graphics.bounds()
+    assert sum(width * height for _, _, width, height in graphics.placements.values()) == w * h
+    for row, line in enumerate(graphics.screen.display):
+        outside = line[:x] + line[x + w:] if y <= row < y + h else line
+        assert "■" not in outside, "new text grid extends beyond the visible island"
+
+
 def new_game(binary, output):
     ui = start(binary)
     try:
-        _, initial = island(ui)
+        area, initial = island(ui)
         g = ui.stream
         ui.send("fl ")
         ui.wait_for("Safe 48/71")
         ui.wait_for("Flags 1/10")
-        ui.send("n\r")
+        ui.send("n")
+        check_dialog(ui, area, "new game")
+        count = g.frames
+        g.on_present = uninterrupted_island
+        ui.send("\r")
         ui.wait_for("Ready")
-        assert island(ui)[1].tobytes() != initial.tobytes()
+        assert island(ui, after=count)[1].tobytes() != initial.tobytes()
         count = g.frames
         ui.wait_for_frame("new island is animated", lambda _: g.frames >= count + 2)
+        g.on_present = None
         assert "Flags 1/10" not in ui.text() and "row 1 · col 1" in ui.text()
         save(ui, output, "new-island")
         old_area, _ = island(ui)
@@ -530,9 +544,12 @@ def new_game(binary, output):
         ui.wait_for_frame("resized picker", lambda text: "Click a row to start" in text
                           and "Safe 0/71" in text and g.placements and not g.tail
                           and set(g.placements.values()) != previous)
+        previous_area = g.bounds()
+        g.on_present = uninterrupted_island
         click_hint(ui, "Intermediate")
         ui.wait_for("Flags 0/40")
-        island(ui)
+        island(ui, moved_from=previous_area)
+        g.on_present = None
         assert "Safe 0/216" in ui.text() and "Ready" in ui.text()
         count = g.frames
         ui.wait_for_frame("motion after switching difficulty", lambda _: g.frames >= count + 2)
@@ -582,9 +599,12 @@ def replay(binary, output):
         ui.send("jjjjjjl ")
         ui.wait_for("Mine hit")
         _, crater = island(ui)
+        count = ui.stream.frames
+        ui.stream.on_present = uninterrupted_island
         click_hint(ui, "r replay", beside="row 7 · col 3")
         ui.wait_for("m pause motion")
-        _, replay = island(ui)
+        _, replay = island(ui, after=count)
+        ui.stream.on_present = None
         assert replay.tobytes() != crater.tobytes()
         save(ui, output, "replay")
         assert "Flags 1/10" in ui.text() and "Safe 48/71" in ui.text()

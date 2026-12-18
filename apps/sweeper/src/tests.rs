@@ -441,6 +441,50 @@ fn status_focus_is_a_live_user_setting() {
 }
 
 #[cfg(feature = "voxel")]
+fn settle_paused_island(app: &mut App) {
+    let limit = Instant::now() + Duration::from_secs(5);
+    while let Some(deadline) = app.next_tick() {
+        assert!(Instant::now() < limit, "paused island did not settle");
+        if app.tick(deadline) {
+            draw(app, 120, 38);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(app.widgets.board.island.completed_time().is_some());
+}
+
+#[cfg(feature = "voxel")]
+#[test]
+fn changing_levels_ignores_stale_pointer_targets_and_accepts_keyboard_input() {
+    let mut app = app();
+    if app.configuration.session().graphics() != myr::graphics::Mode::Graphics {
+        return;
+    }
+    key(&mut app, KeyCode::Char('v'));
+    key(&mut app, KeyCode::Char('m'));
+    draw(&mut app, 120, 38);
+    settle_paused_island(&mut app);
+
+    key(&mut app, KeyCode::Char('n'));
+    draw(&mut app, 120, 38);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Enter);
+    let first = draw(&mut app, 120, 38);
+    assert_eq!(app.game.width(), 16);
+    assert!(!first.contains('■'));
+    let cell = app.widgets.board.grid.rect(0, 0);
+    let flag = MouseEventKind::Down(MouseButton::Right);
+    pointer(&mut app, flag, cell.x, cell.y);
+    assert_eq!(app.game.flags(), 0);
+    key(&mut app, KeyCode::Char('f'));
+    draw(&mut app, 120, 38);
+    settle_paused_island(&mut app);
+    assert!(app.game.cells()[0].flagged);
+    pointer(&mut app, flag, cell.x, cell.y);
+    assert_eq!(app.game.flags(), 0);
+}
+
+#[cfg(feature = "voxel")]
 #[test]
 fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
     let mut app = app();
@@ -473,15 +517,7 @@ fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
     }
     assert!(app.game.cells()[1].flagged);
     draw(&mut app, 120, 38);
-    let limit = Instant::now() + Duration::from_secs(5);
-    while let Some(deadline) = app.next_tick() {
-        assert!(Instant::now() < limit, "paused island did not settle");
-        if app.tick(deadline) {
-            draw(&mut app, 120, 38);
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert!(app.widgets.board.island.completed_time().is_some());
+    settle_paused_island(&mut app);
     key(&mut app, KeyCode::Char('n'));
     draw(&mut app, 120, 38);
     key(&mut app, KeyCode::Enter);

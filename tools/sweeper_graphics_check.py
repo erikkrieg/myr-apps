@@ -30,6 +30,7 @@ class GraphicsStream:
         self.frames = 0
         self.sync = False
         self.control_tail = ""
+        self.on_present = None
         self.uploaded = False
         self.compressed = 0
         self.upload_pixels = 0
@@ -49,6 +50,8 @@ class GraphicsStream:
             controls = self.control_tail + prefix
             for state in re.findall(r"\x1b\[\?2026([hl])", controls):
                 self.sync = state == "h"
+                if not self.sync and self.on_present is not None:
+                    self.on_present(self)
                 if not self.sync and self.uploaded:
                     self.frames += 1
                     self.uploaded = False

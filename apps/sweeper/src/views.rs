@@ -67,6 +67,15 @@ pub struct BoardView {
 }
 
 impl BoardView {
+    pub fn new_game(&mut self) {
+        *self = Self {
+            scale: self.scale,
+            #[cfg(feature = "voxel")]
+            island: self.island.next_game(),
+            ..Self::default()
+        };
+    }
+
     #[cfg(feature = "voxel")]
     pub fn cells_changed(&mut self, game: &Game) {
         if self.island_visible && !self.grid.area.is_empty() {
@@ -84,10 +93,8 @@ impl BoardView {
 
     fn cell_at(&self, pos: Position, width: usize) -> Option<usize> {
         #[cfg(feature = "voxel")]
-        if self.island_visible
-            && let Some(index) = self.island.cell_at(self.grid, pos)
-        {
-            return Some(index);
+        if self.island_visible {
+            return self.island.cell_at(self.grid, pos, width);
         }
         self.grid.cell_at(pos, width)
     }
@@ -386,19 +393,30 @@ impl Widget for Board<'_> {
                 .grid
                 .layout(area, self.game, self.state.cursor, self.state.scale, pixels);
         #[cfg(feature = "voxel")]
-        let island = {
+        let (grid, island_area) = {
             self.state.island_visible = self.graphics == myr::graphics::Mode::Graphics
                 && self.state.island.options.enabled
                 && grid.raster.width != 0
                 && !grid.area.is_empty();
-            self.state.island_visible.then(|| {
-                self.state
-                    .island
-                    .layout(self.game, area, grid, self.state.scale, pixels)
-            })
+            if self.state.island_visible {
+                let layout =
+                    self.state
+                        .island
+                        .layout(self.game, area, grid, self.state.scale, pixels);
+                let grid = layout.grid;
+                let occupied = self.state.island.render_board(
+                    frame,
+                    view,
+                    self.game,
+                    self.state.cursor,
+                    layout,
+                );
+                (grid, Some(occupied))
+            } else {
+                self.state.island.hide();
+                (grid, None)
+            }
         };
-        #[cfg(feature = "voxel")]
-        let grid = island.as_ref().map_or(grid, |layout| layout.grid);
         self.state.grid = grid;
         if grid.area.is_empty() {
             self.state.zoom = ZoomBar::default();
@@ -431,17 +449,21 @@ impl Widget for Board<'_> {
                     display
                 };
             #[cfg(feature = "voxel")]
-            let (display, occupied) = island.as_ref().map_or((display, occupied), |layout| {
-                (Display::Voxel, layout.area())
-            });
+            let (display, occupied) =
+                island_area.map_or((display, occupied), |area| (Display::Voxel, area));
             meter.view(display);
             meter.render(frame, view, occupied, &mut heading);
         }
         #[cfg(feature = "voxel")]
-        if let Some(layout) = island {
-            self.state
-                .island
-                .render(frame, view, self.game, self.state.cursor, layout, heading);
+        if island_area.is_some() {
+            self.state.island.render_controls(
+                frame,
+                view,
+                self.game,
+                self.state.cursor,
+                grid,
+                heading,
+            );
             if let Some(meter) = &mut self.meter {
                 meter.drawn(
                     self.state.cursor,

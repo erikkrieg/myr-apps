@@ -55,10 +55,9 @@ pub struct IslandLayout {
     projection: Projection,
 }
 
-impl IslandLayout {
-    pub fn area(&self) -> Rect {
-        self.projection.area
-    }
+struct Surface {
+    area: Rect,
+    image: BoardImage,
 }
 
 struct Ground {
@@ -142,10 +141,26 @@ pub struct Island {
     elapsed: Duration,
     land: Option<Arc<Landscape>>,
     visible: Option<Projection>,
+    surface: Option<Surface>,
     blast: Option<Blast>,
 }
 
 impl Island {
+    pub fn next_game(&mut self) -> Self {
+        // Keep only the displayed pixels. The new game owns its terrain and workers.
+        Self {
+            options: self.options,
+            backgrounded: self.backgrounded,
+            surface: self.surface.take(),
+            ..Self::default()
+        }
+    }
+
+    pub fn hide(&mut self) {
+        self.surface = None;
+        self.visible = None;
+    }
+
     pub fn layout(
         &mut self,
         game: &Game,
@@ -192,8 +207,12 @@ impl Island {
         self.controls.clear();
     }
 
-    pub fn cell_at(&self, grid: Grid, pos: Position) -> Option<usize> {
-        self.visible?.cell_at(grid, self.renderer.tiles()?, pos)
+    pub fn cell_at(&self, grid: Grid, pos: Position, width: usize) -> Option<usize> {
+        let projection = self.visible?;
+        if self.surface.is_none() {
+            return grid.cell_at(pos, width);
+        }
+        projection.cell_at(grid, self.renderer.tiles()?, pos)
     }
 
     pub fn control_at(&self, pos: Position) -> Option<&'static str> {
@@ -309,23 +328,68 @@ impl Island {
         )
     }
 
-    pub fn render(
+    pub fn render_board(
         &mut self,
         frame: &mut Frame,
         view: View,
         game: &Game,
         cursor: usize,
         layout: IslandLayout,
+    ) -> Rect {
+        let IslandLayout { grid, projection } = layout;
+        self.advance(game, Instant::now(), view.focused);
+        let selected = view.focused.then_some(cursor);
+        let background = view.theme.palette().background.rgb_or([24, 26, 39]);
+        let tiles = self.tiles(game);
+        let (world, window) = projection.backing(game, view.area, grid);
+        let area = projection.area;
+        if let Some(mut image) = self.render_image(game, world, tiles, selected, background) {
+            image.clip(window);
+            self.surface = Some(Surface { area, image });
+        } else if self.deadline.is_some() {
+            // A missing placement deletes the old Kitty image. Reuse it until
+            // the replacement is ready, without exposing the new text grid.
+            self.visible = None;
+            if let Some(previous) = &self.surface
+                && previous.area.intersection(view.area) == previous.area
+                && previous.area.y > view.area.y
+                && previous.area.bottom() < view.area.bottom()
+            {
+                frame.render_widget(&previous.image, previous.area);
+                return previous.area;
+            }
+            return area;
+        } else {
+            self.surface = None;
+        }
+        self.visible = Some(world.view(area, window));
+        frame.render_widget(
+            BoardText {
+                game,
+                grid,
+                selected,
+                theme: view.theme,
+            },
+            area,
+        );
+        if let Some(surface) = &self.surface {
+            frame.render_widget(&surface.image, area);
+        }
+        area
+    }
+
+    pub fn render_controls(
+        &mut self,
+        frame: &mut Frame,
+        view: View,
+        game: &Game,
+        cursor: usize,
+        grid: Grid,
         heading: Rect,
     ) {
         self.controls.clear();
         let area = view.area;
         let theme = view.theme;
-        let IslandLayout {
-            grid,
-            projection: p,
-        } = layout;
-        self.advance(game, Instant::now(), view.focused);
         let land = self
             .land
             .get_or_insert_with(|| Arc::new(Landscape::new(game)));
@@ -361,22 +425,6 @@ impl Island {
             }
         }
         frame.render_widget(Paragraph::new(title), heading);
-        let selected = view.focused.then_some(cursor);
-        let background = theme.palette().background.rgb_or([24, 26, 39]);
-        let tiles = self.tiles(game);
-        let fallback = BoardText {
-            game,
-            grid,
-            selected,
-            theme,
-        };
-        frame.render_widget(fallback, p.area);
-        let (world, window) = p.backing(game, area, grid);
-        self.visible = Some(world.view(p.area, window));
-        if let Some(mut image) = self.render_image(game, world, tiles, selected, background) {
-            image.clip(window);
-            frame.render_widget(&image, p.area);
-        }
         let mut position = grid.position(cursor, game, theme, area.width);
         if view.focused {
             let compact = position.width()

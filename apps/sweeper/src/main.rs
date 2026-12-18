@@ -365,15 +365,7 @@ impl App {
             Message::Difficulty(SelectionEvent::Changed(_)) => {}
             Message::Difficulty(SelectionEvent::Activated(difficulty)) => {
                 self.game = Game::new(difficulty, self.random.u64(..));
-                #[cfg(feature = "voxel")]
-                let options = self.widgets.board.island.options;
-                let scale = self.widgets.board.scale;
-                self.widgets.board = BoardView::default();
-                self.widgets.board.scale = scale;
-                #[cfg(feature = "voxel")]
-                {
-                    self.widgets.board.island.options = options;
-                }
+                self.widgets.board.new_game();
                 self.widgets.status = ScrollState::default();
                 self.focus_pane(BOARD);
             }
