@@ -54,13 +54,18 @@ struct Submission {
     moves: Option<(Instant, usize, usize)>,
     edit: Option<Instant>,
     meter_only: bool,
-    #[cfg(feature = "voxel")]
     scene: Option<Duration>,
+}
+
+struct Sample {
+    stats: FrameStats,
+    scene_changed: bool,
 }
 
 #[derive(Default)]
 struct Summary {
     fps: usize,
+    scenes: usize,
     mean: Duration,
     peak: Duration,
     bytes: usize,
@@ -92,10 +97,7 @@ impl Summary {
 #[derive(Default)]
 pub struct Meter {
     view: Option<Style>,
-    frames: VecDeque<FrameStats>,
-    #[cfg(feature = "voxel")]
-    scenes: VecDeque<Instant>,
-    #[cfg(feature = "voxel")]
+    frames: VecDeque<Sample>,
     last_scene: Option<Duration>,
     summary: Summary,
     burst: Burst,
@@ -130,8 +132,6 @@ impl Meter {
 
     // More input can arrive while the terminal is flushing this frame.
     pub fn drawn(&mut self, cursor: usize, cells_ready: bool, scene: Option<Duration>) {
-        #[cfg(not(feature = "voxel"))]
-        let _ = scene;
         self.submitted = Some(Submission {
             cursor,
             moves: self.burst.pending.take(),
@@ -141,18 +141,9 @@ impl Meter {
                 None
             },
             meter_only: std::mem::take(&mut self.meter_only) && !self.input,
-            #[cfg(feature = "voxel")]
             scene,
         });
         self.input = false;
-    }
-
-    #[cfg(feature = "voxel")]
-    fn scene(&mut self, elapsed: Option<Duration>, now: Instant) {
-        if self.view == Some(Style::Voxel) && elapsed.is_some() && elapsed != self.last_scene {
-            self.last_scene = elapsed;
-            self.scenes.push_back(now);
-        }
     }
 
     pub fn presented(&mut self, frame: FrameStats) {
@@ -169,10 +160,17 @@ impl Meter {
         if let Some(start) = sent.edit {
             self.last_edit = Some(frame.finished.saturating_duration_since(start));
         }
-        #[cfg(feature = "voxel")]
-        self.scene(sent.scene, frame.finished);
+
+        let scene_changed =
+            view == Style::Voxel && sent.scene.is_some() && sent.scene != self.last_scene;
+        if scene_changed {
+            self.last_scene = sent.scene;
+        }
         self.refresh.get_or_insert(frame.finished + REFRESH);
-        self.frames.push_back(frame);
+        self.frames.push_back(Sample {
+            stats: frame,
+            scene_changed,
+        });
     }
 
     pub fn deadline(&self) -> Option<Instant> {
@@ -187,18 +185,19 @@ impl Meter {
         while self
             .frames
             .front()
-            .is_some_and(|f| now.saturating_duration_since(f.finished) >= WINDOW)
+            .is_some_and(|f| now.saturating_duration_since(f.stats.finished) >= WINDOW)
         {
             self.frames.pop_front();
         }
-        #[cfg(feature = "voxel")]
-        self.scenes
-            .retain(|&time| now.saturating_duration_since(time) < WINDOW);
+
         self.refresh = (!self.frames.is_empty()).then_some(now + REFRESH);
         let mut total = Duration::ZERO;
         let mut peak = Duration::ZERO;
         let mut bytes = 0;
-        for frame in &self.frames {
+        let mut scenes = 0;
+        for sample in &self.frames {
+            let frame = &sample.stats;
+            scenes += usize::from(sample.scene_changed);
             let time = frame.finished.saturating_duration_since(frame.started);
             total += time;
             peak = peak.max(time);
@@ -207,6 +206,7 @@ impl Meter {
         let fps = self.frames.len();
         self.summary = Summary {
             fps,
+            scenes,
             mean: total.checked_div(fps as u32).unwrap_or_default(),
             peak,
             bytes,
@@ -247,9 +247,9 @@ impl Meter {
             };
             rows.push(("Kitty", rate, Role::Accent2));
         }
-        #[cfg(feature = "voxel")]
+
         if self.view == Some(Style::Voxel) {
-            rows.push(("scene", format!("{} Hz", self.scenes.len()), Role::Text));
+            rows.push(("scene", format!("{} Hz", s.scenes), Role::Text));
         }
         rows
     }
@@ -443,7 +443,6 @@ mod tests {
         assert_eq!(meter.summary.mean, Duration::from_millis(2));
     }
 
-    #[cfg(feature = "voxel")]
     #[test]
     fn only_completed_island_updates_count_as_scenes() {
         let mut meter = Meter::default();
@@ -466,8 +465,20 @@ mod tests {
         assert!(meter.tick(later, false));
         let wide = meter.compact(Theme::new(false), 140).to_string();
         assert!(wide.contains("4 fps") && wide.contains("scene 2 Hz") && wide.contains("4 KiB/s"));
+
+        meter.drawn(0, true, Some(REFRESH * 2));
+        meter.presented(FrameStats {
+            started: later,
+            finished: later,
+            graphics_bytes: 1024,
+        });
+        let between = meter.compact(Theme::new(false), 140).to_string();
+        assert_eq!(between, wide, "rates must use the same sample window");
+        assert!(meter.tick(later + REFRESH, false));
+        let next = meter.compact(Theme::new(false), 140).to_string();
+        assert!(next.contains("5 fps") && next.contains("scene 3 Hz") && next.contains("5 KiB/s"));
         meter.view(Some(Style::Tiles));
-        assert!(meter.scenes.is_empty());
+        assert_eq!(meter.summary.scenes, 0);
         assert!(meter.frames.is_empty());
     }
 
