@@ -505,3 +505,101 @@ fn right_and_middle_clicks_use_framework_focus_and_respect_floating_panes() {
         assert_eq!(app.game.cells(), cells);
     }
 }
+
+fn pointer(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
+    terminal::dispatch(
+        app,
+        Event::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+}
+
+#[test]
+fn wheel_and_fit_are_scoped_to_the_playable_board() {
+    let mut app = app();
+    draw(&mut app, 120, 40);
+    key(&mut app, KeyCode::Char('f'));
+    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::Enter);
+    let cells = app.game.cells().to_vec();
+    draw(&mut app, 120, 40);
+    let step = |app: &App| app.widgets.board.grid.step;
+    let center = app.widgets.board.grid.rect(4, 4);
+    pointer(&mut app, MouseEventKind::ScrollLeft, center.x, center.y);
+    pointer(&mut app, MouseEventKind::ScrollDown, 101, 10);
+    draw(&mut app, 120, 40);
+    assert_eq!(step(&app), Size::new(3, 1));
+    pointer(&mut app, MouseEventKind::ScrollUp, center.x, center.y);
+    draw(&mut app, 120, 40);
+    assert_eq!(step(&app), Size::new(4, 2));
+    pointer(&mut app, MouseEventKind::ScrollDown, center.x, center.y);
+    draw(&mut app, 120, 40);
+    assert_eq!(step(&app), Size::new(3, 1));
+    key(&mut app, KeyCode::Char('n'));
+    draw(&mut app, 120, 40);
+    pointer(&mut app, MouseEventKind::ScrollUp, 10, 10);
+    assert_eq!(app.active(), NEW_GAME);
+    key(&mut app, KeyCode::Esc);
+    draw(&mut app, 120, 40);
+    assert_eq!(step(&app), Size::new(3, 1));
+    key(&mut app, KeyCode::Char('='));
+    draw(&mut app, 120, 40);
+    assert_eq!(step(&app), Size::new(7, 3));
+    terminal::dispatch(&mut app, Event::Resize(80, 24));
+    draw(&mut app, 80, 24);
+    assert_eq!(step(&app), Size::new(3, 1));
+    key(&mut app, KeyCode::Char('-'));
+    draw(&mut app, 80, 24);
+    terminal::dispatch(&mut app, Event::Resize(120, 40));
+    draw(&mut app, 120, 40);
+    assert_eq!(step(&app), Size::new(2, 1));
+    assert_eq!(app.widgets.board.cursor, 1);
+    assert_eq!(app.game.cells(), cells);
+}
+
+#[test]
+fn zoom_drag_captures_until_release_or_interruption_without_touching_cells() {
+    use MouseButton::Left;
+    use MouseEventKind::{Down, Drag, Up};
+    let mut app = app();
+    let screen = draw(&mut app, 120, 40);
+    let point = |needle| {
+        let i = screen.chars().position(|c| c == needle).unwrap() as u16;
+        (i % 120, i / 120)
+    };
+    let (x, y) = point('●');
+    let tile = app.widgets.board.grid.rect(0, 0);
+    let cells = app.game.cells().to_vec();
+    pointer(&mut app, Down(Left), x, y);
+    assert_eq!(app.input.captured_pointer(), Some((BOARD, Left)));
+    pointer(&mut app, Drag(Left), 100, tile.y);
+    draw(&mut app, 120, 40);
+    assert_eq!(app.widgets.board.grid.step, Size::new(7, 3));
+    pointer(&mut app, Drag(Left), tile.x, tile.y);
+    pointer(&mut app, Up(Left), tile.x, tile.y);
+    assert_eq!(app.input.captured_pointer(), None);
+    draw(&mut app, 120, 40);
+    assert_eq!(app.widgets.board.grid.step, Size::new(1, 1));
+
+    for event in [Event::FocusLost, Event::Resize(120, 40)] {
+        pointer(&mut app, Down(Left), x, y);
+        terminal::dispatch(&mut app, event);
+        assert_eq!(app.input.captured_pointer(), None);
+        draw(&mut app, 120, 40);
+        pointer(&mut app, Drag(Left), 100, tile.y);
+        pointer(&mut app, Up(Left), 100, tile.y);
+        draw(&mut app, 120, 40);
+        assert_eq!(app.widgets.board.grid.step, Size::new(3, 1));
+    }
+    let (x, y) = point('F');
+    pointer(&mut app, Down(Left), x, y);
+    pointer(&mut app, Up(Left), x, y);
+    draw(&mut app, 120, 40);
+    assert_eq!(app.widgets.board.scale, grid::Scale::Fit);
+    assert_eq!(app.game.cells(), cells);
+    assert_eq!(app.widgets.board.cursor, 0);
+}

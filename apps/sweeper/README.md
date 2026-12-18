@@ -54,7 +54,9 @@ new seeds. Games are kept in memory for the current session.
 | Input | Action |
 | --- | --- |
 | `hjkl` / arrows | Move the board cursor |
-| `+` / `-` / `=` | Zoom in, zoom out or restore the default scale |
+| Scroll up / down over the board, or press `+` / `-` | Zoom in / out one step |
+| Click or drag the slider above the board | Set the size directly |
+| Click **Fit**, press `=` or run `:zoomReset` | Fit the whole board and keep it fitted on resize |
 | `Enter`, `Space`, left-click | Reveal a cell; on a revealed number, clear neighbors if its flags match |
 | `f` / right-click | Flag or unflag a covered cell |
 | `c` / middle-click | Clear neighbors of a revealed number when adjacent flags match |
@@ -70,13 +72,18 @@ Incorrect flags can cause a mine to be revealed when clearing neighbors. After a
 loss, `*` shows a mine and `x` marks an incorrect flag. On small terminals, the
 board viewport follows the cursor. The header keeps the timer and flag count visible
 when the status pane is omitted. The status pane displays information only.
-Clicks leave keyboard focus unchanged, and pane navigation skips it. Brackets
-mark the text cursor even without color. At the smallest scale, a single `›`
-points to it.
+Clicks leave keyboard focus unchanged, and pane navigation skips it. The text cursor uses brackets, a single `›`
+at two columns, and reverse video at one column. These work without color.
 
-Each board cell takes up 2 × 1, 3 × 1 (default), 5 × 2 or 7 × 3 terminal
-cells. Changing views keeps the grid and mouse targets in place. New games
-keep the current zoom until you quit.
+All three views share seven tile sizes from 1 × 1 to 7 × 3 terminal cells.
+The game starts at 3 × 1. Scroll with a mouse wheel or a two-finger trackpad
+gesture over the board. On narrow panes, the slider gives way to **Fit**.
+
+**Fit** is underlined while active. It uses the largest size that shows the
+whole board within the terminal and image limits. If the board still doesn't
+fit, the viewport follows the cursor. Manual zoom takes over from the fitted
+size. Changing views preserves tile positions and mouse targets. Starting a
+new game keeps your zoom setting and refits if **Fit** is active.
 
 ## Optional graphics
 
@@ -109,11 +116,12 @@ like grass tiles. A small bridge keeps a clue readable over moving water.
 | `m` | Pause or resume motion while the game clock keeps running |
 | `r` after a loss | Replay the blast without changing the result |
 
-Use `hjkl` or the arrow keys to move, or click a tile. **Beacon** marks
-the selected tile with a bright pink frame edged in white and dark ink.
+Use `hjkl` or the arrow keys to move, or click a tile. **Halo** marks
+the selected tile with an ivory outline, gold corners and a dark edge.
+Covered tiles catch a little light. Flags and open clues keep their colors.
 Press `u` to try **Amber** (gold), **Compass** (four pointers),
 **Spotlight** (dim surroundings), **Glove** (pixel hand) and **Tracer**
-(moving dashes). Press again to return to Beacon. All six frame the tile
+(moving dashes). Press again to return to Halo. All six frame the tile
 without raising it. Your choice lasts through new games and view changes
 until you quit. Pausing motion also stops Tracer.
 

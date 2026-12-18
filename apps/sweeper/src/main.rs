@@ -7,10 +7,12 @@ mod tests;
 mod views;
 #[cfg(feature = "voxel")]
 mod voxel;
+mod zoom;
 
 use myr::{
+    Widget,
     actions::ActionCatalog,
-    crossterm::event::{Event, KeyEventKind},
+    crossterm::event::{Event, KeyEventKind, MouseButton},
     focus::{Context, Focus, Mode, PaneId},
     interaction::{
         ActiveInput, InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes,
@@ -286,6 +288,13 @@ impl App {
         focus.replace_targets(screen.layout().panes())?;
         let actions = config::actions(self.configuration.path().is_some(), &screen);
         let keymap = config::keymap(&actions)?;
+        let view = self.view_state();
+        self.configuration
+            .session_mut()
+            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .cancel_pointer(Instant::now(), |id| {
+                self.widgets.select(id, &self.game, view)
+            });
         self.focus = focus;
         self.screen = screen;
         self.actions = actions;
@@ -452,12 +461,6 @@ impl Application for App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.terminal_size = area.as_size();
-        let rows = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(area);
         let theme = self.theme();
         let mut heading = vec![theme.line(
             format!("myrsweeper · {}", self.game.difficulty.label()),
@@ -484,6 +487,12 @@ impl Application for App {
                 heading.push(theme.line(format!("{seconds:03}s · {flags}"), Role::Muted));
             }
         }
+        let rows = Layout::vertical([
+            Constraint::Length(heading.len() as u16),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .split(area);
         frame.render_widget(Paragraph::new(heading), rows[0]);
         let anchor = (self.host.floating() == Some(NEW_GAME)).then_some(BOARD);
         let panes = self.host.prepare_anchored(
@@ -562,10 +571,19 @@ impl Application for App {
     fn capture_mouse(&self) -> bool {
         true
     }
-    #[cfg(feature = "voxel")]
     fn mouse_tracking(&self) -> terminal::MouseTracking {
-        // Drag reporting also delivers terminal focus changes, so a hidden island can sleep.
         terminal::MouseTracking::Drag
+    }
+    fn pointer_cancelled(&mut self, pane: PaneId, button: MouseButton) -> bool {
+        let view = self.view_state();
+        let result = self
+            .widgets
+            .select(pane, &self.game, view)
+            .event(WidgetEvent::PointerCancelled(button), Instant::now());
+        if let Some(message) = result.message() {
+            self.message(message);
+        }
+        true
     }
     fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
         self.configuration.take_editor_request()
@@ -609,7 +627,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nUse + and - to zoom the board, and = to reset.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
+                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nScroll on the board, drag the slider or press +/- to zoom. Click Fit or press = to fit the board.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
                 );
                 #[cfg(all(feature = "kitty", not(feature = "voxel")))]
                 println!(

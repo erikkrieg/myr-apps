@@ -4,7 +4,7 @@ use myr::graphics::{Canvas, Rgb};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Cursor {
     #[default]
-    Beacon,
+    Halo,
     Amber,
     Compass,
     Spotlight,
@@ -15,18 +15,18 @@ pub(super) enum Cursor {
 impl Cursor {
     pub(super) fn next(self) -> Self {
         match self {
-            Self::Beacon => Self::Amber,
+            Self::Halo => Self::Amber,
             Self::Amber => Self::Compass,
             Self::Compass => Self::Spotlight,
             Self::Spotlight => Self::Glove,
             Self::Glove => Self::Tracer,
-            Self::Tracer => Self::Beacon,
+            Self::Tracer => Self::Halo,
         }
     }
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Beacon => "Beacon",
+            Self::Halo => "Halo",
             Self::Amber => "Amber",
             Self::Compass => "Compass",
             Self::Spotlight => "Spotlight",
@@ -50,7 +50,7 @@ impl Cursor {
 
     fn accent(self) -> Rgb {
         match self {
-            Self::Beacon => [255, 16, 139],
+            Self::Halo => [255, 252, 219],
             Self::Amber => [255, 196, 9],
             Self::Compass => [0, 224, 255],
             Self::Spotlight => [174, 252, 56],
@@ -77,7 +77,20 @@ impl Cursor {
                 if !(-margin..inset).contains(&edge) {
                     continue;
                 }
-                let color = if edge < -margin + outline || edge >= inset - (inset / 3).max(1) {
+                let color = if self == Self::Halo {
+                    let corner = dx.max(dy) < (b - t).min(r - l) / 4;
+                    let thickness = if corner { margin / 2 } else { outline };
+                    if edge < -thickness - outline || edge >= thickness + outline {
+                        let surface = canvas.pixel(x, y).unwrap_or(INK);
+                        mix(surface, [20, 29, 33], 36)
+                    } else if edge < -thickness || edge >= thickness {
+                        [24, 32, 39]
+                    } else if corner && edge >= 0 {
+                        [255, 191, 63]
+                    } else {
+                        accent
+                    }
+                } else if edge < -margin + outline || edge >= inset - (inset / 3).max(1) {
                     INK
                 } else if self == Self::Tracer {
                     dash([left, t, right, b], x, y, time, accent)
@@ -87,6 +100,23 @@ impl Cursor {
                     accent
                 };
                 canvas.set(x, y, color);
+            }
+        }
+    }
+}
+
+pub(super) fn illuminate(canvas: &mut Canvas, surface: [f32; 4], water: bool) {
+    let light = if water {
+        [130, 244, 255]
+    } else {
+        [255, 233, 113]
+    };
+    let [l, t, r, b] = surface.map(|v| v.round() as i32);
+    for y in t..b {
+        let glow = 34 - 14 * (y - t) / (b - t);
+        for x in l..r {
+            if let Some(color) = canvas.pixel(x, y) {
+                canvas.set(x, y, mix(color, light, glow));
             }
         }
     }

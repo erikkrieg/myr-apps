@@ -1,31 +1,61 @@
-use myr::ratatui::layout::{Position, Rect, Size};
+use myr::{
+    ratatui::{
+        layout::{Position, Rect, Size},
+        text::Line,
+    },
+    theme::{Role, Theme},
+};
 use myrsweeper::Game;
 
-const STEPS: [Size; 4] = [
+const STEPS: [Size; 7] = [
+    Size::new(1, 1),
     Size::new(2, 1),
     Size::new(3, 1),
+    Size::new(4, 2),
     Size::new(5, 2),
+    Size::new(6, 3),
     Size::new(7, 3),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Scale(usize);
+pub enum Scale {
+    Fixed(usize),
+    Fit,
+}
 
 impl Default for Scale {
     fn default() -> Self {
-        Self(1)
+        Self::Fixed(2)
     }
 }
 
 impl Scale {
-    pub fn change(&mut self, action: &str, pixels: CellPixels) -> bool {
-        self.0 = match action {
-            "zoomIn" => (self.0 + 1).min(pixels.limit()),
-            "zoomOut" => self.0.min(pixels.limit()).saturating_sub(1),
-            "zoomReset" => Self::default().0,
+    pub fn level(self, grid: Grid, pixels: CellPixels) -> usize {
+        match self {
+            Self::Fixed(level) => level.min(pixels.limit()),
+            Self::Fit => STEPS
+                .iter()
+                .position(|step| *step == grid.step)
+                .unwrap_or(0),
+        }
+    }
+
+    pub fn change(&mut self, action: &str, grid: Grid, pixels: CellPixels) -> bool {
+        match action {
+            "zoomIn" => self.nudge(1, grid, pixels),
+            "zoomOut" => self.nudge(-1, grid, pixels),
+            "zoomReset" => *self = Self::Fit,
             _ => return false,
         };
         true
+    }
+
+    pub fn nudge(&mut self, direction: isize, grid: Grid, pixels: CellPixels) {
+        let current = self.level(grid, pixels);
+        let next = current.saturating_add_signed(direction).min(pixels.limit());
+        if current != next {
+            *self = Self::Fixed(next);
+        }
     }
 }
 
@@ -74,7 +104,7 @@ impl CellPixels {
         w.div_ceil(9).max(h.div_ceil(8))
     }
 
-    fn limit(self) -> usize {
+    pub fn limit(self) -> usize {
         STEPS
             .iter()
             .rposition(|&step| self.unit(step) <= MAX_UNIT)
@@ -100,7 +130,28 @@ impl Grid {
         scale: Scale,
         pixels: CellPixels,
     ) -> Self {
-        let step = STEPS[scale.0.min(pixels.limit())];
+        let limit = pixels.limit();
+        match scale {
+            Scale::Fixed(level) => {
+                self.at_step(pane, game, cursor, STEPS[level.min(limit)], pixels)
+            }
+            Scale::Fit => STEPS[..=limit]
+                .iter()
+                .map(|&step| self.at_step(pane, game, cursor, step, pixels))
+                // Ties go to the larger scale, including when even one cell per tile needs panning.
+                .max_by_key(|grid| grid.columns() * grid.rows())
+                .unwrap(),
+        }
+    }
+
+    fn at_step(
+        self,
+        pane: Rect,
+        game: &Game,
+        cursor: usize,
+        step: Size,
+        pixels: CellPixels,
+    ) -> Self {
         let unit = pixels.unit(step);
         let raster = if unit <= MAX_UNIT {
             Size::new(9 * unit, 8 * unit)
@@ -140,26 +191,23 @@ impl Grid {
         }
     }
 
-    pub fn show_zoom(
-        self,
-        line: &mut myr::ratatui::text::Line<'_>,
-        theme: myr::theme::Theme,
-        width: u16,
-    ) {
-        let hint = format!(" · {}×{} cells", self.step.width, self.step.height);
-        if self.step != STEPS[Scale::default().0]
-            && line.width() + hint.chars().count() <= usize::from(width)
-        {
-            line.spans.push(theme.span(hint, myr::theme::Role::Muted));
+    pub fn position(self, cursor: usize, game: &Game, theme: Theme, width: u16) -> Line<'static> {
+        let row = cursor / game.width() + 1;
+        let column = cursor % game.width() + 1;
+        let mut line = theme.line(format!("row {row} · col {column}"), Role::Muted);
+        let size = format!("  {}×{}", self.step.width, self.step.height);
+        if line.width() + size.chars().count() <= usize::from(width) {
+            line.spans.push(theme.span(size, Role::Muted));
         }
+        line
     }
 
     pub fn columns(self) -> u16 {
-        self.area.width / self.step.width
+        self.area.width.checked_div(self.step.width).unwrap_or(0)
     }
 
     pub fn rows(self) -> u16 {
-        self.area.height / self.step.height
+        self.area.height.checked_div(self.step.height).unwrap_or(0)
     }
 
     pub fn rect(self, col: u16, row: u16) -> Rect {
@@ -193,6 +241,43 @@ mod tests {
     use myrsweeper::Difficulty;
 
     #[test]
+    fn fit_uses_the_largest_whole_board_and_follows_the_cursor_only_if_needed() {
+        let mut grid = Grid::default();
+        for (difficulty, pane, step) in [
+            (Difficulty::Expert, (49, 20), (1, 1)),
+            (Difficulty::Expert, (80, 36), (2, 1)),
+            (Difficulty::Intermediate, (76, 36), (4, 2)),
+            (Difficulty::Beginner, (68, 29), (5, 2)),
+            (Difficulty::Beginner, (68, 35), (7, 3)),
+        ] {
+            let game = Game::new(difficulty, 77);
+            let last = game.cells().len() - 1;
+            let tiny = Rect::new(9, 4, 20, 10);
+            let pixels = CellPixels::default();
+            grid = grid.layout(tiny, &game, last, Scale::Fit, pixels);
+            assert!(grid.cells(game.width()).count() < game.cells().len());
+            assert_eq!(grid.cells(game.width()).last().unwrap().0, last);
+            let pane = Rect::new(9, 4, pane.0, pane.1);
+            grid = grid.layout(pane, &game, last, Scale::Fit, pixels);
+            assert_eq!(grid.cells(game.width()).count(), game.cells().len());
+            assert_eq!((grid.top, grid.left), (0, 0));
+            assert_eq!(grid.step, Size::new(step.0, step.1));
+            assert_eq!(pane.intersection(grid.area), grid.area);
+        }
+        let game = Game::new(Difficulty::Expert, 80);
+        // A 4×2 board would need 30 × 90 pixels across, beyond the frame budget.
+        let grid = grid.layout(
+            Rect::new(0, 0, 300, 100),
+            &game,
+            0,
+            Scale::Fit,
+            CellPixels::default(),
+        );
+        assert_eq!(grid.step, Size::new(3, 1));
+        assert_eq!(grid.cells(game.width()).count(), game.cells().len());
+    }
+
+    #[test]
     fn shared_cells_zoom_to_a_native_ceiling_then_pan_instead_of_stretching() {
         let board = Game::new(Difficulty::Beginner, 16);
         let pane = Rect::new(12, 3, 120, 44);
@@ -201,13 +286,17 @@ mod tests {
         let mut grid = Grid::default();
         for (action, step, native) in [
             ("zoomOut", (2, 1), (54, 48)),
-            ("zoomOut", (2, 1), (54, 48)),
-            ("zoomReset", (3, 1), (72, 64)),
+            ("zoomOut", (1, 1), (54, 48)),
+            ("zoomOut", (1, 1), (54, 48)),
+            ("zoomIn", (2, 1), (54, 48)),
+            ("zoomIn", (3, 1), (72, 64)),
+            ("zoomIn", (4, 2), (108, 96)),
             ("zoomIn", (5, 2), (126, 112)),
-            ("zoomIn", (7, 3), (171, 152)),
+            ("zoomIn", (6, 3), (162, 144)),
+            ("zoomReset", (7, 3), (171, 152)),
             ("zoomIn", (7, 3), (171, 152)),
         ] {
-            assert!(scale.change(action, pixels));
+            assert!(scale.change(action, grid, pixels));
             grid = grid.layout(pane, &board, 40, scale, pixels);
             assert_eq!(grid.step, Size::new(step.0, step.1));
             assert_eq!(grid.raster, Size::new(native.0, native.1));
@@ -226,8 +315,8 @@ mod tests {
         }
         let huge = CellPixels::measure(4000, 4000, 100, 50).unwrap();
         let grid = grid.layout(pane, &board, 40, scale, huge);
-        assert_eq!(grid.step, Size::new(3, 1));
-        assert!(grid.raster.width >= 120 && grid.raster.height >= 80);
+        assert_eq!(grid.step, Size::new(4, 2));
+        assert_eq!(grid.raster, Size::new(180, 160));
         let extreme = CellPixels::measure(12000, 12000, 100, 50).unwrap();
         assert_eq!(
             grid.layout(pane, &board, 40, scale, extreme).raster,

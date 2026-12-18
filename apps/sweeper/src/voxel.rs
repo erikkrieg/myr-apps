@@ -176,9 +176,12 @@ impl Island {
         let mut image = scene.into_canvas();
         tiles::labels(&mut image, p, &ground.tiles, self.options.dots);
         if let Some(i) = selected {
-            self.options
-                .cursor
-                .draw(&mut image, p.surface(&ground.tiles, i), t, background);
+            let surface = p.surface(&ground.tiles, i);
+            if self.options.cursor == cursor::Cursor::Halo && ground.tiles[i].face == Face::Covered
+            {
+                cursor::illuminate(&mut image, surface, ground.tiles[i].channel);
+            }
+            self.options.cursor.draw(&mut image, surface, t, background);
         }
         Some(image.into_image())
     }
@@ -190,6 +193,7 @@ impl Island {
         game: &Game,
         cursor: usize,
         grid: Grid,
+        heading: Rect,
     ) {
         self.controls.clear();
         let area = view.area;
@@ -198,25 +202,25 @@ impl Island {
         self.advance(game, Instant::now(), view.focused);
         let land = self.land.get_or_insert_with(|| Landscape::new(game));
         let mut title = theme.line("Voxel Island", Role::Accent);
+        let gap = if heading.width < 40 { "  " } else { " · " };
+        let room = usize::from(heading.width);
+        let sep = gap.chars().count();
         if self.options.paused {
-            let hint = "motion paused · m resume";
-            let label =
-                if title.width() + 6 + hint.chars().count() + self.options.cursor.label().len()
-                    <= usize::from(area.width)
-                {
-                    hint
-                } else {
-                    "motion paused"
-                };
-            if title.width() + 3 + label.len() <= usize::from(area.width) {
-                title.spans.push(theme.span(" · ", Role::Muted));
+            let remaining =
+                room.saturating_sub(title.width() + 2 * sep + self.options.cursor.label().len());
+            let label = ["motion paused · m resume", "motion paused", "paused"]
+                .into_iter()
+                .find(|label| label.chars().count() <= remaining)
+                .unwrap_or("motion paused");
+            if title.width() + sep + label.len() <= room {
+                title.spans.push(theme.span(gap, Role::Muted));
             } else {
                 title.spans.clear();
             }
-            let x = area.x + title.width() as u16;
+            let x = heading.x + title.width() as u16;
             let width = label.chars().count() as u16;
             self.controls.push((
-                Rect::new(x, area.y, width.min(area.right() - x), 1),
+                Rect::new(x, heading.y, width.min(heading.right() - x), 1),
                 "motion",
             ));
             title.spans.push(theme.span(label, Role::Warning));
@@ -226,16 +230,13 @@ impl Island {
             land.name(),
             game.phase().label(),
         ] {
-            if title.width() + 3 + label.len() <= usize::from(area.width) {
+            if title.width() + sep + label.len() <= room {
                 title
                     .spans
-                    .push(theme.span(format!(" · {label}"), Role::Muted));
+                    .push(theme.span(format!("{gap}{label}"), Role::Muted));
             }
         }
-        frame.render_widget(
-            Paragraph::new(title),
-            Rect::new(area.x, area.y, area.width, 1),
-        );
+        frame.render_widget(Paragraph::new(title), heading);
         let selected = view.focused.then_some(cursor);
         let background = theme.palette().background.rgb_or([24, 26, 39]);
         let tiles = self.tiles(game);
@@ -248,15 +249,7 @@ impl Island {
         let layer = Graphic::new(fallback)
             .image(|| self.render_image(game, p, &tiles, selected, background));
         frame.render_widget(layer, p.area);
-        let mut position = theme.line(
-            format!(
-                "row {} · col {}",
-                cursor / game.width() + 1,
-                cursor % game.width() + 1
-            ),
-            Role::Muted,
-        );
-        grid.show_zoom(&mut position, theme, area.width);
+        let mut position = grid.position(cursor, game, theme, area.width);
         if view.focused {
             let compact = position.width()
                 + " · m pause motion · u cursor · d digits".chars().count()

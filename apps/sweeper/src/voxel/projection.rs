@@ -132,9 +132,8 @@ mod tests {
             ] {
                 let pane = Rect::new(3, 4, w, h);
                 let pixels = CellPixels::measure(cw * 100, ch * 50, 100, 50).unwrap();
-                let mut scale = Scale::default();
-                for action in ["zoomOut", "zoomReset", "zoomIn", "zoomIn"] {
-                    scale.change(action, pixels);
+                let levels = (0..=pixels.limit()).map(Scale::Fixed);
+                for scale in levels.chain([Scale::Fit]) {
                     for i in (0..game.cells().len()).chain((0..game.cells().len()).rev()) {
                         grid = grid.layout(pane, &game, i, scale, pixels);
                         let p = Projection::fit(&game, pane, grid);

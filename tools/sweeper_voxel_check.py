@@ -19,11 +19,12 @@ def start(binary, width=120, height=40, difficulty="beginner", graphics=True):
                    env_overrides=env)
 
 
-def island(ui, *, after=0):
+def island(ui, *, after=0, moved_from=None):
     g = ui.stream
     ui.wait_for_frame("voxel island", lambda text:
                       "Voxel Island" in text and g.frames > after and not g.tail
-                      and len(g.placements) == 1 and len(g.images) == 1)
+                      and len(g.placements) == 1 and len(g.images) == 1
+                      and moved_from not in g.placements.values())
     area, image = g.tiles()[0]
     # The PTY reports no pixel size, so check the fallback raster per terminal cell.
     assert image.width >= area[2] * 20 and image.height >= area[3] * 40
@@ -84,9 +85,11 @@ def zoom(binary, output):
         origin = island(ui)[0]
         for keys, w, h, raster in [
             ("-", 2, 1, (45, 40)),
-            ("=", 3, 1, (63, 56)),
+            ("+", 3, 1, (63, 56)),
+            ("+", 4, 2, (90, 80)),
             ("+", 5, 2, (108, 96)),
-            ("++", 7, 3, (144, 128)),
+            ("+", 6, 3, (135, 120)),
+            ("=", 7, 3, (144, 128)),
         ]:
             # Text coordinates can arrive while the previous Kitty frame is still placed.
             before = ui.stream.frames
@@ -99,7 +102,7 @@ def zoom(binary, output):
             assert points == [tuple((x + w * col, y + h * row) for col in range(9))
                               for row in range(9)]
             assert w * 20 <= raster[0] and h * 40 <= raster[1]
-            if keys == "=":
+            if w == 3:
                 assert area == origin
             ui.send("v")
             ui.wait_for("v tiles")
@@ -134,6 +137,111 @@ def zoom(binary, output):
     print("PASS voxel: shared zoom, keyboard, pointer targets, view cycling and new game")
 
 
+def zoom_pointer(binary, output):
+    ui = start(binary)
+    try:
+        ui.send("mlllljjjj")
+        ui.wait_for("row 5 · col 5")
+        area, initial = island(ui)
+        x, y = cells(ui, area)[4][4]
+        top, header = next((i, line) for i, line in enumerate(ui.screen.display) if "●" in line)
+        thumb, fit = header.index("●"), header.index("Fit")
+
+        def wheel(button):
+            ui.send(f"\x1b[<{button};{x + 1};{y + 1}M")
+
+        def zoomed(w, h):
+            points = cells(ui, island(ui)[0])
+            assert points[0][1][0] - points[0][0][0] == w
+            assert points[1][0][1] - points[0][0][1] == h
+            assert "row 5 · col 5" in ui.text() and "0 / 71 safe cells" in ui.text()
+
+        wheel(64)
+        ui.wait_for("4×2")
+        zoomed(4, 2)
+        before = ui.stream.frames
+        wheel(65)
+        ui.wait_for("3×1")
+        assert island(ui, after=before)[1].tobytes() == initial.tobytes()
+
+        ui.send(f"\x1b[<0;{thumb + 1};{top + 1}M")
+        ui.send(f"\x1b[<32;115;{y + 1}M")
+        ui.wait_for("7×3")
+        zoomed(7, 3)
+        ui.send(f"\x1b[<32;{x + 1};{y + 1}M")
+        ui.send(f"\x1b[<0;{x + 1};{y + 1}m")
+        ui.wait_for("1×1")
+        zoomed(1, 1)
+        mouse(ui, 0, fit + 1, top)
+        ui.wait_for("7×3")
+        zoomed(7, 3)
+        save(ui, output, "fit")
+        large, _ = island(ui)
+        ui.resize(80, 24)
+        ui.wait_for("3×1")
+        island(ui, moved_from=large)
+        zoomed(3, 1)
+        save(ui, output, "fit-narrow")
+
+        ui.send("v")
+        ui.wait_for("v tiles")
+        wheel(64)
+        ui.wait_for("4×2")
+        ui.send("v")
+        ui.wait_for_frame("zoomed tiles", lambda _: len(ui.stream.placements) == 72)
+        wheel(65)
+        ui.wait_for_frame("restored tiles", lambda _: len(ui.stream.placements) == 81)
+        assert all(p[2:] == (3, 1) for p in ui.stream.placements.values())
+        ui.send("v")
+        zoomed(3, 1)
+        assert island(ui)[1].tobytes() == initial.tobytes()
+        finish(ui)
+    finally:
+        ui.close()
+    print("PASS voxel: wheel in each view, slider capture, Fit on resize and unchanged play")
+
+
+def fit_expert(binary, output):
+    ui = start(binary, 80, 24, "expert")
+    try:
+        ui.send("m=")
+        ui.wait_for("1×1")
+        (x, y, w, h), _ = island(ui)
+        covered = [(i, j) for j, line in enumerate(ui.screen.display)
+                   for i, glyph in enumerate(line) if glyph == "■"]
+        assert len(covered) == 480
+        left, top = covered[0]
+        assert covered == [(left + col, top + row) for row in range(16) for col in range(30)]
+        assert x <= left and y < top and left + 30 <= x + w and top + 16 < y + h
+        last = covered[-1]
+        mouse(ui, 2, *last)
+        ui.wait_for("row 16 · col 30")
+        ui.wait_for("1 / 99 flags")
+        save(ui, output, "fit-expert")
+        ui.send("+")
+        ui.wait_for("2×1")
+        assert "row 16 · col 30" in ui.text()
+        ui.send(":zoomReset\r")
+        ui.wait_for("1×1")
+        assert ui.screen.display[last[1]][last[0]] == "F"
+        ui.send("v")
+        ui.wait_for("v tiles")
+        assert ui.screen.display[top - 1][left:last[0] + 1].split() == ["1", "5", "10", "15", "20", "25", "30"]
+        assert ui.screen.display[last[1]][last[0]] == "F"
+        ui.send("v")
+        ui.wait_for_frame("one-cell Expert tiles", lambda _: len(ui.stream.placements) == 480)
+        assert set(ui.stream.placements.values()) == {(x, y, 1, 1) for x, y in covered}
+        ui.send("v")
+        island(ui)
+        mouse(ui, 2, *last)
+        ui.wait_for("0 / 99 flags")
+        assert "0 / 381 safe cells" in ui.text()
+        finish(ui)
+    finally:
+        ui.close()
+    print("PASS voxel: whole Expert board, last-cell flag, pan and command reset at 80x24")
+
+
 def cursors(binary, output):
     ui = start(binary, 80, 24)
     try:
@@ -143,9 +251,9 @@ def cursors(binary, output):
         ui.wait_for("row 6 · col 7")
         ui.wait_for("48 / 71 safe cells")
         area, original = island(ui)
-        assert "Beacon" in ui.text()
-        save(ui, output, "beacon")
-        seen = {"Beacon": sha256(original.tobytes()).digest()}
+        assert "Halo" in ui.text()
+        save(ui, output, "halo")
+        seen = {"Halo": sha256(original.tobytes()).digest()}
         for name in ("Amber", "Compass", "Spotlight", "Glove", "Tracer"):
             before = ui.stream.frames
             ui.send("u")
@@ -162,7 +270,7 @@ def cursors(binary, output):
         ui.read(0.31)
         assert ui.stream.frames == count, "Tracer ignored pause"
         click_hint(ui, "u cursor", beside="row 6 · col 7")
-        ui.wait_for("Beacon")
+        ui.wait_for("Halo")
         assert island(ui, after=count)[1].tobytes() == original.tobytes()
         ui.send(":cursor\r")
         ui.wait_for("Amber")
@@ -176,7 +284,7 @@ def cursors(binary, output):
         ui.send("n\r")
         ui.wait_for("row 1 · col 1")
         ui.wait_for("0 / 10 flags")
-        ui.send("+")
+        ui.send("++")
         ui.wait_for("5×2")
         assert any("u cursor" in line and "row 1" in line for line in ui.screen.display)
         assert "Amber" in ui.text() and "motion paused" in ui.text()
@@ -288,13 +396,17 @@ def new_game(binary, output):
         ui.wait_for_frame("new island is animated", lambda _: g.frames >= count + 2)
         assert "1 / 10 flags" not in ui.text() and "row 1 · col 1" in ui.text()
         save(ui, output, "new-island")
+        old_area, _ = island(ui)
         ui.resize(166, 58)
-        area, larger = island(ui)
+        area, larger = island(ui, moved_from=old_area)
         assert larger.size == initial.size
         ui.send("n")
         check_dialog(ui, area, "new game")
+        previous = set(g.placements.values())
         ui.resize(94, 32)
-        ui.wait_for_frame("resized picker", lambda text: "Click a row to start" in text and "Board controls" in text)
+        ui.wait_for_frame("resized picker", lambda text: "Click a row to start" in text
+                          and "Board controls" in text and g.placements and not g.tail
+                          and set(g.placements.values()) != previous)
         click_hint(ui, "Intermediate")
         ui.wait_for("0 / 40 flags")
         island(ui)
@@ -401,5 +513,5 @@ def compact(binary, output):
 
 if __name__ == "__main__":
     args = arguments("myrsweeper")
-    for check in (controls, new_game, chain, replay, compact, zoom, cursors):
+    for check in (controls, new_game, chain, replay, compact, zoom, zoom_pointer, fit_expert, cursors):
         check(args.binaries["myrsweeper"], args.capture)
