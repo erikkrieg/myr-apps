@@ -627,7 +627,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nScroll on the board, drag the slider or press +/- to zoom. Click Fit or press = to fit the board.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
+                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nDrag the slider or run :zoomIn or :zoomOut. Click Fit or press = to fit the board.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
                 );
                 #[cfg(all(feature = "kitty", not(feature = "voxel")))]
                 println!(

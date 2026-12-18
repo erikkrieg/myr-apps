@@ -5,6 +5,7 @@ use crate::{
 };
 use myr::{
     Widget,
+    commands::Command,
     crossterm::event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Kind, PaneId},
     graphics::Graphic,
@@ -201,8 +202,6 @@ impl Widget for Board<'_> {
         for (key, action, label) in [
             (Key::code(REVEAL), "reveal", REVEAL_HINT),
             (Key::char(' '), "reveal", REVEAL_HINT),
-            (Key::char('+'), "zoomIn", "Zoom in one step"),
-            (Key::char('-'), "zoomOut", "Zoom out one step"),
             (Key::char('='), "zoomReset", "Fit the board to the pane"),
             (Key::char(FLAG), "flag", "Flag / unflag cell"),
             (
@@ -257,6 +256,12 @@ impl Widget for Board<'_> {
             );
         }
         bindings
+    }
+    fn commands(&self) -> Vec<Command> {
+        vec![
+            Command::new("zoomIn", "Zoom in one step", Action::Custom("zoomIn")),
+            Command::new("zoomOut", "Zoom out one step", Action::Custom("zoomOut")),
+        ]
     }
     fn captures_pointer(&self, button: MouseButton) -> bool {
         button == MouseButton::Left
@@ -508,7 +513,7 @@ impl Widget for Status<'_> {
                 "/ middle click  open unflagged neighbors",
             )]),
         ];
-        lines.push(t.hint_line(&[("+/-", "zoom"), ("=", "fit")]));
+        lines.push(t.hint_line(&[("scroll", "zoom"), ("=", "fit")]));
         if let Some(key) = PANES.get(NEW_GAME).shortcut() {
             lines.push(t.hint_line(&[(&key.to_string(), "new game")]));
         }

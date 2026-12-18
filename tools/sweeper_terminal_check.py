@@ -22,7 +22,13 @@ def check(binary, output):
             def centers():
                 return [(x,y) for y,line in enumerate(ui.screen.display)
                         for x,c in enumerate(line) if c == "■"]
-            for key, width, height in [('-',2,1), ('+',3,1), ('+',4,2), ('=',5,2), ('--',3,1)]:
+            for key, position in [('+l', 'col 2'), ('-h', 'col 1')]:
+                ui.send(key)
+                ui.wait_for(f"row 1 · {position}  3×1")
+            for key, width, height in [
+                (':zoomOut\r', 2, 1), (':zoomIn\r', 3, 1), (':zoomIn\r', 4, 2),
+                ('=', 5, 2), (':zoomOut\r', 4, 2), (':zoomOut\r', 3, 1),
+            ]:
                 ui.send(key)
                 ui.wait_for_frame("board zoom", lambda _: len(centers()) == 81
                                   and centers()[1][0] - centers()[0][0] == width
@@ -132,7 +138,7 @@ def compact(binary, output):
     ui = Session(**options)
     try:
         ui.wait_for('[■]')
-        ui.send('--')
+        ui.send(':zoomOut\r:zoomOut\r')
         ui.wait_for("1×1")
         def text_cursor():
             active = [(x, y) for y, row in enumerate(ui.screen.display) for x, glyph in enumerate(row)
@@ -142,7 +148,7 @@ def compact(binary, output):
         x, y = text_cursor()
         ui.send("l")
         assert text_cursor() == (x + 1, y)
-        ui.send("h++")
+        ui.send("h:zoomIn\r:zoomIn\r")
         ui.wait_for("[■]")
         assert 'Ready' in ui.screen.display[0], ui.text()
         assert ui.screen.display[1].strip() == '000s · 0 / 10 flags', ui.text()

@@ -84,7 +84,7 @@ def zoom(binary, output):
         ui.wait_for("motion paused")
         origin = island(ui)[0]
         for keys, w, h, raster in [
-            ("-", 2, 1, (45, 40)),
+            ("−", 2, 1, (45, 40)),
             ("+", 3, 1, (63, 56)),
             ("+", 4, 2, (90, 80)),
             ("+", 5, 2, (108, 96)),
@@ -93,7 +93,10 @@ def zoom(binary, output):
         ]:
             # Text coordinates can arrive while the previous Kitty frame is still placed.
             before = ui.stream.frames
-            ui.send(keys)
+            if keys == "=":
+                ui.send(keys)
+            else:
+                click_hint(ui, keys, beside="Fit")
             area, image = island(ui, after=before)
             points = cells(ui, area)
             x, y = points[0][0]
@@ -218,7 +221,7 @@ def fit_expert(binary, output):
         ui.wait_for("row 16 · col 30")
         ui.wait_for("1 / 99 flags")
         save(ui, output, "fit-expert")
-        ui.send("+")
+        ui.send(":zoomIn\r")
         ui.wait_for("2×1")
         assert "row 16 · col 30" in ui.text()
         ui.send(":zoomReset\r")
@@ -284,7 +287,7 @@ def cursors(binary, output):
         ui.send("n\r")
         ui.wait_for("row 1 · col 1")
         ui.wait_for("0 / 10 flags")
-        ui.send("++")
+        ui.send(":zoomIn\r:zoomIn\r")
         ui.wait_for("5×2")
         assert any("u cursor" in line and "row 1" in line for line in ui.screen.display)
         assert "Amber" in ui.text() and "motion paused" in ui.text()

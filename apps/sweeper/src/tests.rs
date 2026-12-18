@@ -552,8 +552,18 @@ fn wheel_and_fit_are_scoped_to_the_playable_board() {
     terminal::dispatch(&mut app, Event::Resize(80, 24));
     draw(&mut app, 80, 24);
     assert_eq!(step(&app), Size::new(3, 1));
-    key(&mut app, KeyCode::Char('-'));
-    draw(&mut app, 80, 24);
+    for ch in ['-', '+'] {
+        key(&mut app, KeyCode::Char(ch));
+        draw(&mut app, 80, 24);
+        assert_eq!(app.widgets.board.scale, grid::Scale::Fit);
+    }
+    for (command, expected) in [("zoomOut", 2), ("zoomIn", 3), ("zoomOut", 2)] {
+        key(&mut app, KeyCode::Char(':'));
+        terminal::dispatch(&mut app, Event::Paste(command.into()));
+        key(&mut app, KeyCode::Enter);
+        draw(&mut app, 80, 24);
+        assert_eq!(step(&app).width, expected);
+    }
     terminal::dispatch(&mut app, Event::Resize(120, 40));
     draw(&mut app, 120, 40);
     assert_eq!(step(&app), Size::new(2, 1));

@@ -54,7 +54,7 @@ new seeds. Games are kept in memory for the current session.
 | Input | Action |
 | --- | --- |
 | `hjkl` / arrows | Move the board cursor |
-| Scroll up / down over the board, or press `+` / `-` | Zoom in / out one step |
+| Scroll over the board or run `:zoomIn` / `:zoomOut` | Zoom in / out one step |
 | Click or drag the slider above the board | Set the size directly |
 | Click **Fit**, press `=` or run `:zoomReset` | Fit the whole board and keep it fitted on resize |
 | `Enter`, `Space`, left-click | Reveal a cell; on a revealed number, clear neighbors if its flags match |
