@@ -256,11 +256,7 @@ impl Island {
             ));
             title.spans.push(theme.span(label, Role::Warning));
         }
-        for label in [
-            self.options.cursor.label(),
-            land.name(),
-            game.phase().label(),
-        ] {
+        for label in [self.options.cursor.label(), land.name()] {
             if title.width() + sep + label.len() <= room {
                 title
                     .spans

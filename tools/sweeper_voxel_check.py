@@ -125,21 +125,21 @@ def zoom(binary, output):
             assert island(ui)[1].tobytes() == image.tobytes()
         mouse(ui, 2, *points[6][3])
         ui.wait_for("row 7 · col 4")
-        ui.wait_for("1 / 10 flags")
+        ui.wait_for("Flags 1/10")
         ui.send("v")
         ui.wait_for("[F]")
         ui.send("f")
-        ui.wait_for("0 / 10 flags")
+        ui.wait_for("Flags 0/10")
         ui.send("v")
         ui.wait_for("57%")
         mouse(ui, 2, *points[6][3])
-        ui.wait_for("1 / 10 flags")
+        ui.wait_for("Flags 1/10")
         assert "row 7 · col 4" in ui.text()
         ui.send("v")
         island(ui)
         ui.send("n\r")
         ui.wait_for("row 1 · col 1  57%")
-        ui.wait_for("0 / 10 flags")
+        ui.wait_for("Flags 0/10")
         assert cells(ui, island(ui)[0]) == points
         finish(ui)
     finally:
@@ -167,7 +167,7 @@ def zoom_pointer(binary, output):
             first_x, first_y = points[0][0]
             last_x, last_y = points[-1][-1]
             assert (last_x - first_x, last_y - first_y) == distance
-            assert "0 / 71 safe cells" in ui.text()
+            assert "Safe 0/71" in ui.text()
             return bounds, image
 
         ui.send("+l")
@@ -234,7 +234,7 @@ def fit_expert(binary, output):
     ui = start(binary, 80, 24, "expert")
     try:
         ui.send("m=")
-        ui.wait_for("18%")
+        ui.wait_for("29%")
         (x, y, w, h), image = island(ui)
         assert_framed(image)
         covered = [(i, j) for j, line in enumerate(ui.screen.display)
@@ -242,34 +242,58 @@ def fit_expert(binary, output):
         assert len(covered) == 480
         left, top = covered[0]
         last = covered[-1]
-        assert (last[0] - left, last[1] - top) == (36, 15)
+        assert (last[0] - left, last[1] - top) == (58, 15)
         assert x < left and y < top and last[0] < x + w - 1 and last[1] < y + h - 1
+        header = ui.screen.display[0]
+        assert header.startswith("myrsweeper · Expert · 30 × 16")
+        assert header.endswith("Ready  00:00  Flags 0/99  Safe 0/381")
+        assert "Board controls" not in ui.text()
+        save(ui, output, "title-voxel")
+        ui.send("t")
+        ui.wait_for("Board controls")
+        assert "0 / 381 safe cells" in ui.text() and ui.screen.display[0] == header
+        save(ui, output, "title-status")
+        ui.send("\x1b")
+        assert island(ui)[0] == (x, y, w, h)
         mouse(ui, 2, *last)
         ui.wait_for("row 16 · col 30")
-        ui.wait_for("1 / 99 flags")
+        ui.wait_for("Flags 1/99")
         save(ui, output, "fit-expert")
         ui.send(":zoomIn\r")
-        ui.wait_for("row 16 · col 30  21%")
+        ui.wait_for("row 16 · col 30  32%")
         ui.send(":zoomReset\r")
-        ui.wait_for("row 16 · col 30  18%")
+        ui.wait_for("row 16 · col 30  29%")
         assert ui.screen.display[last[1]][last[0]] == "F"
         ui.send("v")
         ui.wait_for("v tiles")
-        assert "1×1" in ui.text()
-        axes = next(line for line in ui.screen.display if "20" in line and "25" in line and "30" in line)
-        assert axes.strip("│ ").split()[:7] == ["1", "5", "10", "15", "20", "25", "30"]
+        flagged = header.replace("Flags 0/99", "Flags 1/99")
+        assert ui.screen.display[0] == flagged
+        assert "2×1" in ui.text() and ui.text().count("■") == 479
+        def check_axes():
+            assert ui.screen.display[3].strip("│ ").split() == ["1", "5", "10", "15", "20", "25", "30"]
+
+        check_axes()
+        save(ui, output, "title-text")
+        ui.resize(53, 24)
+        ui.wait_for("1×1")
+        check_axes()
         assert any("■" * 29 + "F" in row for row in ui.screen.display)
+        ui.resize(80, 24)
+        ui.wait_for("2×1")
         ui.send("v")
         ui.wait_for_frame("fractional Expert tiles", lambda t:
-                          "21%" in t and len(ui.stream.placements) == 1 and not ui.stream.tail)
+                          "32%" in t and len(ui.stream.placements) == 1 and not ui.stream.tail)
         (_, _, cols, rows), tiles = ui.stream.tiles()[0]
-        assert (cols, rows) == (45, 16) and tiles.size == (1350, 640)
+        assert (cols, rows) == (67, 16) and tiles.size == (1350, 640)
+        assert ui.screen.display[0] == flagged and ui.text().count("■") == 479
+        check_axes()
+        save(ui, output, "title-tiles")
         ui.send("v")
-        ui.wait_for("18%")
+        ui.wait_for("29%")
         island(ui)
         mouse(ui, 2, *last)
-        ui.wait_for("0 / 99 flags")
-        assert "0 / 381 safe cells" in ui.text()
+        ui.wait_for("Flags 0/99")
+        assert "Safe 0/381" in ui.text()
         finish(ui)
     finally:
         ui.close()
@@ -283,7 +307,7 @@ def cursors(binary, output):
         assert any("u cursor" in line and "row 1" in line for line in ui.screen.display)
         ui.send("mfl llllljjjjj")
         ui.wait_for("row 6 · col 7")
-        ui.wait_for("48 / 71 safe cells")
+        ui.wait_for("Safe 48/71")
         area, original = island(ui)
         assert "Halo" in ui.text()
         save(ui, output, "halo")
@@ -297,8 +321,8 @@ def cursors(binary, output):
             digest = sha256(image.tobytes()).digest()
             assert digest not in seen.values()
             seen[name] = digest
-            assert "row 6 · col 7" in ui.text() and "1 / 10 flags" in ui.text()
-            assert "48 / 71 safe cells" in ui.text()
+            assert "row 6 · col 7" in ui.text() and "Flags 1/10" in ui.text()
+            assert "Safe 48/71" in ui.text()
         save(ui, output, "tracer")
         count = ui.stream.frames
         ui.read(0.31)
@@ -317,7 +341,7 @@ def cursors(binary, output):
         assert sha256(island(ui)[1].tobytes()).digest() == seen["Amber"]
         ui.send("n\r")
         ui.wait_for("row 1 · col 1")
-        ui.wait_for("0 / 10 flags")
+        ui.wait_for("Flags 0/10")
         ui.send(":zoomIn\r:zoomIn\r")
         ui.wait_for("50%")
         assert any("u cursor" in line and "row 1" in line for line in ui.screen.display)
@@ -365,11 +389,11 @@ def controls(binary, output):
         ui.send("h")
         assert island(ui)[1].tobytes() == resting.tobytes()
         mouse(ui, 0, area[0], area[1])
-        assert "Ready" in ui.text() and "0 / 71 safe cells" in ui.text()
+        assert "Ready" in ui.text() and "Safe 0/71" in ui.text()
         mouse(ui, 2, *board[0][0])
         mouse(ui, 0, *board[0][1])
-        ui.wait_for("48 / 71 safe cells")
-        ui.wait_for("1 / 10 flags")
+        ui.wait_for("Safe 48/71")
+        ui.wait_for("Flags 1/10")
         _, playing = island(ui)
         save(ui, output, "digits")
         click_hint(ui, "d dots")
@@ -381,7 +405,7 @@ def controls(binary, output):
         ui.wait_for("v tiles")
         assert " F [·]" in ui.text() and not g.images
         ui.send("v")
-        ui.wait_for_frame("pixel tiles", lambda text: "Playing · Kitty" in text and len(g.placements) == 81)
+        ui.wait_for_frame("pixel tiles", lambda text: "Playing" in text and "Kitty tiles" in text and len(g.placements) == 81)
         ui.send("v")
         assert island(ui)[1].tobytes() == playing.tobytes()
         ui.send(":graphics text\r")
@@ -399,7 +423,7 @@ def controls(binary, output):
         ui.wait_for("m pause motion")
         count = g.frames
         ui.wait_for_frame("motion after clicking resume", lambda _: g.frames >= count + 2)
-        assert "1 / 10 flags" in ui.text() and "48 / 71 safe cells" in ui.text()
+        assert "Flags 1/10" in ui.text() and "Safe 48/71" in ui.text()
         ui.send("n")
         check_dialog(ui, area, "new game")
         count = g.frames
@@ -421,14 +445,14 @@ def new_game(binary, output):
         _, initial = island(ui)
         g = ui.stream
         ui.send("fl ")
-        ui.wait_for("48 / 71 safe cells")
-        ui.wait_for("1 / 10 flags")
+        ui.wait_for("Safe 48/71")
+        ui.wait_for("Flags 1/10")
         ui.send("n\r")
         ui.wait_for("Ready")
         assert island(ui)[1].tobytes() != initial.tobytes()
         count = g.frames
         ui.wait_for_frame("new island is animated", lambda _: g.frames >= count + 2)
-        assert "1 / 10 flags" not in ui.text() and "row 1 · col 1" in ui.text()
+        assert "Flags 1/10" not in ui.text() and "row 1 · col 1" in ui.text()
         save(ui, output, "new-island")
         old_area, _ = island(ui)
         ui.resize(166, 58)
@@ -439,12 +463,12 @@ def new_game(binary, output):
         previous = set(g.placements.values())
         ui.resize(94, 32)
         ui.wait_for_frame("resized picker", lambda text: "Click a row to start" in text
-                          and "Board controls" in text and g.placements and not g.tail
+                          and "Safe 0/71" in text and g.placements and not g.tail
                           and set(g.placements.values()) != previous)
         click_hint(ui, "Intermediate")
-        ui.wait_for("0 / 40 flags")
+        ui.wait_for("Flags 0/40")
         island(ui)
-        assert "0 / 216 safe cells" in ui.text() and "Ready" in ui.text()
+        assert "Safe 0/216" in ui.text() and "Ready" in ui.text()
         count = g.frames
         ui.wait_for_frame("motion after switching difficulty", lambda _: g.frames >= count + 2)
         save(ui, output, "intermediate")
@@ -460,7 +484,7 @@ def chain(binary, output):
         area, _ = island(ui)
         board = cells(ui, area)
         ui.send("fl ")
-        ui.wait_for("48 / 71 safe cells")
+        ui.wait_for("Safe 48/71")
         ui.send("\x1b[O")
         island(ui)
         count = ui.stream.frames
@@ -477,7 +501,7 @@ def chain(binary, output):
         assert ui.stream.frames >= count + 3
         island(ui)
         save(ui, output, "crater")
-        assert "1 / 10 flags" in ui.text() and "48 / 71 safe cells" in ui.text()
+        assert "Flags 1/10" in ui.text() and "Safe 48/71" in ui.text()
         finish(ui)
     finally:
         ui.close()
@@ -489,7 +513,7 @@ def replay(binary, output):
     try:
         ui.send("mfl ")
         ui.wait_for("motion paused")
-        ui.wait_for("48 / 71 safe cells")
+        ui.wait_for("Safe 48/71")
         ui.send("jjjjjjl ")
         ui.wait_for("Mine hit")
         _, crater = island(ui)
@@ -498,7 +522,7 @@ def replay(binary, output):
         _, replay = island(ui)
         assert replay.tobytes() != crater.tobytes()
         save(ui, output, "replay")
-        assert "1 / 10 flags" in ui.text() and "48 / 71 safe cells" in ui.text()
+        assert "Flags 1/10" in ui.text() and "Safe 48/71" in ui.text()
         ui.send("v")
         ui.wait_for("[*]")
         assert not ui.stream.images
@@ -521,14 +545,14 @@ def compact(binary, output):
                           and next(iter(ui.stream.placements.values())) != before)
         ui.send("l" * 30 + "j" * 16 + "f")
         ui.wait_for("row 16 · col 30")
-        ui.wait_for("1 / 99 flags")
+        ui.wait_for("F1/99")
         (x, y, w, h), _ = island(ui)
         assert x + w <= 42 and y + h <= 15
         assert "F" in "\n".join(row[x:x+w] for row in ui.screen.display[y:y+h])
         ui.resize(150, 46)
         ui.wait_for("Expert")
         island(ui)
-        assert "row 16 · col 30" in ui.text() and "1 / 99 flags" in ui.text()
+        assert "row 16 · col 30" in ui.text() and "Flags 1/99" in ui.text()
         save(ui, output, "expert")
         finish(ui)
     finally:

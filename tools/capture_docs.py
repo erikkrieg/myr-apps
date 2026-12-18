@@ -101,11 +101,11 @@ def sweeper(binary, output):
     with closing(Session(binary=binary, width=90, height=27, args=args)) as ui:
         ui.wait_for("Ready")
         ui.send("lllfjjlllf")
-        ui.wait_for("2 / 10 flags")
+        ui.wait_for("Flags 2/10")
         ui.send("kkhhhhhh ")
         ui.wait_for("Playing")
-        frame(ui, output, "sweeper", "[·]", "000 seconds", "2 / 10 flags",
-              "Board controls", "hjkl move", footer="n new · ? help")
+        frame(ui, output, "sweeper", "[·]", "Playing  00:00  Flags 2/10  Safe 29/71",
+              "hjkl move", footer="n new · ? help · t status")
 
 
 def todo(binary, output):

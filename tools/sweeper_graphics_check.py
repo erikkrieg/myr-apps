@@ -99,7 +99,8 @@ def check(binary, output):
         return [line[x:x + 27] for line in ui.screen.display[y:y + 9]]
 
     try:
-        ui.wait_for("Ready · Kitty")
+        ui.wait_for("Kitty tiles")
+        ui.wait_for("Ready")
         ui.wait_for("v text")
         ui.wait_for_frame("full beginner board", lambda _: len(graphics.placements) == 81)
         assert len(graphics.images) == 2 and len(graphics.placements) == 81
@@ -115,8 +116,8 @@ def check(binary, output):
         ui.send("l")
         assert 0 < graphics.commands - count <= 4 and visible == set(graphics.images)
         ui.send("hfl ")
-        ui.wait_for("48 / 71 safe cells")
-        ui.wait_for("1 / 10 flags")
+        ui.wait_for("Safe 48/71")
+        ui.wait_for("Flags 1/10")
         cells = board(x, y)
         assert cells[0].startswith(" F [·]")
         assert len(graphics.images) == 7, "Expected closed, flag, cursor, empty and three numbers"
@@ -129,9 +130,11 @@ def check(binary, output):
         check_flag((30, 30, 46), (249, 226, 175))
         save("graphics")
         count = graphics.commands
-        clock = re.compile(r"(\d+) seconds")
-        tick = int(clock.search(ui.text())[1])
-        ui.wait_for_frame("next clock tick", lambda frame: int(clock.search(frame)[1]) > tick)
+        def clock():
+            minutes, seconds = re.search(r"(\d+):(\d{2})", ui.screen.display[0]).groups()
+            return int(minutes) * 60 + int(seconds)
+        tick = clock()
+        ui.wait_for_frame("next clock tick", lambda _: clock() > tick)
         assert graphics.commands == count, "Clock redrew the board"
         ui.send(":graphics\r")
         ui.wait_for("v graphics")
@@ -148,7 +151,7 @@ def check(binary, output):
         check_flag((239, 241, 245), (137, 87, 18))
         save("light")
         mouse(ui, 2, x + 1, y)
-        ui.wait_for("0 / 10 flags")
+        ui.wait_for("Flags 0/10")
         ui.wait_for("row 1 · col 1")
         ui.send("?")
         ui.wait_for("Reveal cell")
@@ -169,7 +172,7 @@ def check(binary, output):
         assert all(x + w <= 24 and y + h <= 16 for x, y, w, h in graphics.placements.values())
         save("compact")
         ui.resize(120, 38)
-        ui.wait_for("Board controls")
+        ui.wait_for("Safe 48/71")
         assert len(graphics.placements) == 81
         ui.send("n")
         ui.wait_for("Difficulty")
@@ -204,7 +207,7 @@ def fine_zoom(binary, output):
         assert w * 20 <= first.width and h * 40 <= first.height
         mouse(ui, 2, x + w - 1, y + h - 1)
         ui.wait_for("row 9 · col 9  46%")
-        ui.wait_for("1 / 10 flags")
+        ui.wait_for("Flags 1/10")
         assert graphics.tiles()[0][1].tobytes() != first.tobytes()
         if output:
             capture(ui.screen, output / "fine-zoom.png", images=graphics.tiles())
@@ -221,7 +224,7 @@ def fine_zoom(binary, output):
         ui.wait_for_frame("fitted tiles", lambda t: "64%" in t and len(graphics.placements) == 1)
         (_, _, w, h), fitted = graphics.tiles()[0]
         assert (w, h) == (40, 15) and fitted.size == (810, 720)
-        assert "row 9 · col 9" in ui.text() and "1 / 10 flags" in ui.text()
+        assert "row 9 · col 9" in ui.text() and "Flags 1/10" in ui.text()
         ui.send("q")
         ui.process.wait(timeout=3)
         ui.read()
@@ -237,7 +240,8 @@ def expert(binary, output):
                  env_overrides={"TERM_PROGRAM": "other", "MYR_KITTY": "1"}, stream_factory=GraphicsStream)
     graphics = ui.stream
     try:
-        ui.wait_for("Ready · Kitty")
+        ui.wait_for("Kitty tiles")
+        ui.wait_for("Ready")
         ui.wait_for_frame("full expert board", lambda _: len(graphics.placements) == 480)
         assert len(graphics.images) == 2, "Identical cells should share a single image"
         setup = ui.received
@@ -262,7 +266,8 @@ def expert(binary, output):
 def preference(binary, output):
     with tempfile.TemporaryDirectory(prefix="myrsweeper-graphics-") as folder:
         config = Path(folder) / "ui.myr"
-        saved = "// Keep this comment\napp {graphics:'text'}\npane status {focusable:true}\n"
+        saved = ("// Keep this comment\napp {graphics:'text'}\npane status {focusable:true}\n"
+                 "screen game {floating:['newGame','help','commands']} [board board status]\n")
         config.write_text(saved)
         args = ("--seed", "42", "--config", str(config))
 
@@ -276,14 +281,15 @@ def preference(binary, output):
             ui.wait_for("v graphics")
             assert graphics.commands == 0
             ui.send("fl ")
-            ui.wait_for("48 / 71 safe cells")
+            ui.wait_for("Safe 48/71")
             ui.send("\t")
             assert "[·]" not in ui.text()
             ui.send(":graphics kitty\r")
-            ui.wait_for("Playing · Kitty")
+            ui.wait_for("Kitty tiles")
+            ui.wait_for("Playing")
             ui.wait_for_frame("full board from status", lambda _: len(graphics.placements) == 81)
             ui.send("v")
-            assert "Playing · Kitty" in ui.text() and len(graphics.placements) == 81
+            assert "Playing" in ui.text() and "Kitty tiles" in ui.text() and len(graphics.placements) == 81
             if output:
                 capture(ui.screen, output / "from-status.png", images=graphics.tiles())
             assert config.read_text() == saved
@@ -292,20 +298,21 @@ def preference(binary, output):
             ui.wait_for("status updated")
             assert len(graphics.placements) == 81
             ui.send(":graphics\r")
-            ui.wait_for_frame("text from status", lambda frame: "· Kitty" not in frame and not graphics.images)
+            ui.wait_for_frame("text from status", lambda frame: "Kitty tiles" not in frame and not graphics.images)
             assert config.read_text() == changed
             config.write_text(changed.replace("'text'", "'kitty'"))
             ui.wait_for_frame("reload to Kitty", lambda _: len(graphics.placements) == 81)
             ui.send(":graphics text\r")
-            ui.wait_for_frame("text command", lambda frame: "· Kitty" not in frame and not graphics.images)
+            ui.wait_for_frame("text command", lambda frame: "Kitty tiles" not in frame and not graphics.images)
             ui.send("\t")
             ui.wait_for("[·]")
-            ui.wait_for("1 / 10 flags")
-            ui.wait_for("48 / 71 safe cells")
+            ui.wait_for("Flags 1/10")
+            ui.wait_for("Safe 48/71")
             config.write_text(saved)
             ui.wait_for_frame("original config", lambda frame: "status updated" not in frame)
             ui.send(":graphics kitty\r")
-            ui.wait_for("Playing · Kitty")
+            ui.wait_for("Kitty tiles")
+            ui.wait_for("Playing")
             ui.send("q")
             ui.process.wait(timeout=3)
             ui.read()
@@ -332,7 +339,7 @@ def fallback(binary):
         graphics = ui.stream
         try:
             ui.wait_for("[■]")
-            assert not any(hint in ui.text() for hint in ("v graphics", "v text", "· Kitty"))
+            assert not any(hint in ui.text() for hint in ("v graphics", "v text", "Kitty tiles"))
             ui.send("vf")
             ui.wait_for("[F]")
             ui.send("?")

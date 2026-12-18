@@ -22,9 +22,26 @@ fn key(app: &mut App, code: KeyCode) {
 fn app() -> App {
     App::new(Difficulty::Beginner, 42, None).unwrap()
 }
+fn dock_status(app: &mut App, enabled: bool) {
+    let profile = format!(
+        "pane status {{ focusable: {enabled} }}
+        screen game {{ floating: ['newGame', 'help', 'commands'] }} [board board status]
+        cols < 80 || rows < 22 [board]"
+    );
+    let document = layout::parse("user.myr", &profile).unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&document.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn keyboard_mouse_and_commands_act_on_the_same_board() {
     let mut app = app();
+    dock_status(&mut app, false);
     draw(&mut app, 100, 30);
     key(&mut app, KeyCode::Char('l'));
     key(&mut app, KeyCode::Char('j'));
@@ -146,7 +163,7 @@ fn compact_difficulty_picker_preserves_play_until_enter() {
     assert_eq!(app.game.cells(), cells);
     assert_eq!(app.widgets.board.cursor, 1);
     assert!(board.contains("Playing"), "{board}");
-    assert!(board.contains("1 / 10 flags"), "{board}");
+    assert!(board.contains("F1/10"), "{board}");
 
     key(&mut app, KeyCode::Char('n'));
     assert!(draw(&mut app, 24, 16).contains("Intermediate"));
@@ -155,7 +172,7 @@ fn compact_difficulty_picker_preserves_play_until_enter() {
     assert_eq!(app.active(), BOARD);
     assert_eq!(app.game.difficulty, Difficulty::Intermediate);
     assert!(board.contains("Ready"), "{board}");
-    assert!(board.contains("0 / 40 flags"), "{board}");
+    assert!(board.contains("F0/40"), "{board}");
     assert!(board.contains("[■]"), "{board}");
 }
 
@@ -190,9 +207,10 @@ fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
 #[test]
 fn passive_status_and_fixed_difficulty_use_normal_pane_lifecycle() {
     let mut app = app();
+    dock_status(&mut app, false);
     draw(&mut app, 50, 20);
     key(&mut app, KeyCode::Char('t'));
-    assert!(draw(&mut app, 50, 20).contains("seconds"));
+    assert!(draw(&mut app, 50, 20).contains("00:00"));
     assert!(app.host.floating().is_none());
     assert_eq!(app.active(), BOARD);
     key(&mut app, KeyCode::Esc);
@@ -250,11 +268,15 @@ fn finished_games_render_the_result_and_ignore_further_play() {
         assert_eq!(app.game.phase(), expected);
         let output = draw(&mut app, 100, 30);
         assert!(output.contains(expected.label()));
-        assert!(output.contains(if win {
+        key(&mut app, KeyCode::Char('t'));
+        let details = draw(&mut app, 100, 30);
+        assert_eq!(app.active(), STATUS);
+        assert!(details.contains(if win {
             "Every safe cell"
         } else {
             "incorrect flag"
         }));
+        key(&mut app, KeyCode::Esc);
         let compact = draw(&mut app, 24, 16);
         assert!(compact.contains(expected.label()), "{compact}");
         let cells = app.game.cells().to_vec();
@@ -323,7 +345,7 @@ fn app_prefers_kitty_and_accepts_a_live_text_override_in_any_build() {
         layout::GraphicsPreference::Text
     );
     let screen = draw(&mut app, 100, 30);
-    assert!(!screen.contains("· Kitty"));
+    assert!(!screen.contains("Kitty tiles"));
     assert!(app.game.cells()[0].flagged);
     assert_eq!(app.widgets.board.cursor, 1);
 }
@@ -337,7 +359,7 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     let screen = draw(&mut app, 100, 30);
     if mode(&app) == Graphics::Unavailable {
         assert!(!screen.contains("v graphics") && !screen.contains("v text"));
-        assert!(!screen.contains("· Kitty"));
+        assert!(!screen.contains("Kitty tiles"));
         key(&mut app, KeyCode::Char('v'));
         assert_eq!(mode(&app), Graphics::Unavailable);
         return;
@@ -348,7 +370,7 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     } else {
         "v text"
     };
-    assert!(screen.contains(next) && screen.contains("Ready · Kitty"));
+    assert!(screen.contains(next) && screen.contains("Ready") && screen.contains("Kitty tiles"));
     for ch in "fl ".chars() {
         key(&mut app, KeyCode::Char(ch));
     }
@@ -372,7 +394,7 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     } else {
         "v graphics"
     };
-    assert!(screen.contains(next) && !screen.contains("· Kitty"));
+    assert!(screen.contains(next) && !screen.contains("Kitty tiles"));
     assert!(app.next_tick().is_none());
     assert_eq!(mode(&app), Graphics::Text);
     assert_eq!(grid, app.widgets.board.grid.area);
@@ -394,7 +416,8 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     terminal::dispatch(&mut app, Event::Paste("graphics".into()));
     key(&mut app, KeyCode::Enter);
     assert_eq!(mode(&app), Graphics::Graphics);
-    assert!(draw(&mut app, 100, 30).contains("Playing · Kitty"));
+    let output = draw(&mut app, 100, 30);
+    assert!(output.contains("Playing") && output.contains("Kitty tiles"));
     assert_eq!(app.widgets.board.cursor, cursor);
     assert_eq!(app.game.cells(), cells);
     assert_eq!(app.game.phase(), Phase::Playing);
@@ -406,15 +429,7 @@ fn status_focus_is_a_live_user_setting() {
     draw(&mut app, 100, 30);
     key(&mut app, KeyCode::Char('f'));
     for enabled in [true, false, true, false] {
-        let document =
-            layout::parse("user.myr", &format!("pane status {{focusable:{enabled}}}")).unwrap();
-        app.apply_config(
-            config::definition()
-                .unwrap()
-                .resolve(&document.overrides)
-                .unwrap(),
-        )
-        .unwrap();
+        dock_status(&mut app, enabled);
         draw(&mut app, 100, 30);
         if enabled {
             key(&mut app, KeyCode::Tab);
@@ -473,14 +488,7 @@ fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
 fn right_and_middle_clicks_use_framework_focus_and_respect_floating_panes() {
     for button in [MouseButton::Right, MouseButton::Middle] {
         let mut app = app();
-        let document = layout::parse("user.myr", "pane status {focusable:true}").unwrap();
-        app.apply_config(
-            config::definition()
-                .unwrap()
-                .resolve(&document.overrides)
-                .unwrap(),
-        )
-        .unwrap();
+        dock_status(&mut app, true);
         draw(&mut app, 100, 30);
         app.focus_pane(STATUS);
         draw(&mut app, 100, 30);
@@ -530,7 +538,7 @@ fn wheel_and_fit_are_scoped_to_the_playable_board() {
     let step = |app: &App| app.widgets.board.grid.rect(0, 0).as_size();
     let center = app.widgets.board.grid.rect(4, 4);
     pointer(&mut app, MouseEventKind::ScrollLeft, center.x, center.y);
-    pointer(&mut app, MouseEventKind::ScrollDown, 101, 10);
+    pointer(&mut app, MouseEventKind::ScrollDown, 101, 0);
     draw(&mut app, 120, 40);
     assert_eq!(step(&app), Size::new(3, 1));
     pointer(&mut app, MouseEventKind::ScrollUp, center.x, center.y);
@@ -578,15 +586,15 @@ fn zoom_drag_captures_until_release_or_interruption_without_touching_cells() {
     let mut app = app();
     let screen = draw(&mut app, 120, 40);
     let point = |needle| {
-        let i = screen.chars().position(|c| c == needle).unwrap() as u16;
+        let i = screen[..screen.find(needle).unwrap()].chars().count() as u16;
         (i % 120, i / 120)
     };
-    let (x, y) = point('●');
+    let (x, y) = point("●");
     let tile = app.widgets.board.grid.rect(0, 0);
     let cells = app.game.cells().to_vec();
     pointer(&mut app, Down(Left), x, y);
     assert_eq!(app.input.captured_pointer(), Some((BOARD, Left)));
-    pointer(&mut app, Drag(Left), 100, tile.y);
+    pointer(&mut app, Drag(Left), 119, tile.y);
     draw(&mut app, 120, 40);
     assert_eq!(app.widgets.board.grid.rect(0, 0).as_size(), Size::new(7, 3));
     pointer(&mut app, Drag(Left), tile.x, tile.y);
@@ -600,16 +608,54 @@ fn zoom_drag_captures_until_release_or_interruption_without_touching_cells() {
         terminal::dispatch(&mut app, event);
         assert_eq!(app.input.captured_pointer(), None);
         draw(&mut app, 120, 40);
-        pointer(&mut app, Drag(Left), 100, tile.y);
-        pointer(&mut app, Up(Left), 100, tile.y);
+        pointer(&mut app, Drag(Left), 119, tile.y);
+        pointer(&mut app, Up(Left), 119, tile.y);
         draw(&mut app, 120, 40);
         assert_eq!(app.widgets.board.grid.rect(0, 0).as_size(), Size::new(3, 1));
     }
-    let (x, y) = point('F');
+    let (x, y) = point("Fit");
     pointer(&mut app, Down(Left), x, y);
     pointer(&mut app, Up(Left), x, y);
     draw(&mut app, 120, 40);
     assert_eq!(app.widgets.board.scale, grid::Scale::Fit);
     assert_eq!(app.game.cells(), cells);
     assert_eq!(app.widgets.board.cursor, 0);
+}
+
+#[test]
+fn title_line_preserves_expert_space_and_live_progress_at_narrow_widths() {
+    let mut expert = App::new(Difficulty::Expert, 42, None).unwrap();
+    let screen = draw(&mut expert, 80, 24);
+    let header: String = screen.chars().take(80).collect();
+    assert!(header.starts_with("myrsweeper · Expert · 30 × 16"));
+    assert!(header.ends_with("Ready  00:00  Flags 0/99  Safe 0/381"));
+    assert!(!screen.contains("Board controls"));
+    key(&mut expert, KeyCode::Char('='));
+    assert_eq!(draw(&mut expert, 80, 24).matches('■').count(), 480);
+    key(&mut expert, KeyCode::Char('t'));
+    assert!(draw(&mut expert, 80, 24).contains("Board controls"));
+    key(&mut expert, KeyCode::Esc);
+    assert_eq!(draw(&mut expert, 80, 24).matches('■').count(), 480);
+    assert_eq!(expert.active(), BOARD);
+
+    let mut beginner = app();
+    beginner.game.toggle_flag(0);
+    beginner.game.reveal(1, Duration::from_secs(10));
+    let line = |width| {
+        title::line(
+            &beginner.game,
+            Duration::from_secs(94),
+            beginner.theme(),
+            width,
+        )
+    };
+    assert!(
+        line(80)
+            .to_string()
+            .ends_with("Playing  01:24  Flags 1/10  Safe 48/71")
+    );
+    assert_eq!(line(24).to_string(), "Playing 01:24 F1/10 S48");
+    for width in 18..=120 {
+        assert!(line(width).width() <= usize::from(width));
+    }
 }

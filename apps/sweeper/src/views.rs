@@ -35,7 +35,7 @@ pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
 pub const PANES: myr::pane_hotkeys::PaneSet<5> = myr::pane_set![
     (BOARD, "board", 'b'),
-    (STATUS, "status"),
+    (STATUS, "status", 't'),
     (NEW_GAME, "new game", 'n'),
     (HELP, "help"),
     (COMMANDS, "commands"),
@@ -400,30 +400,28 @@ impl Widget for Board<'_> {
                 .render(frame, view, self.game, self.state.cursor, layout, heading);
             return;
         }
-        let difficulty = self.game.difficulty.label();
-        let mut title = theme.line(
-            format!(
-                "{difficulty} · {} mines · {}",
-                self.game.mines(),
-                self.game.phase().label()
-            ),
-            Role::Accent,
-        );
+        let style = "Text";
         #[cfg(feature = "kitty")]
-        if self.graphics == myr::graphics::Mode::Graphics
-            && grid.raster.width != 0
-            && title.width() + " · Kitty".chars().count() <= usize::from(heading.width)
+        let style = if self.graphics == myr::graphics::Mode::Graphics && grid.raster.width != 0 {
+            "Kitty tiles"
+        } else {
+            style
+        };
+        let difficulty = self.game.difficulty.label();
+        let label = if usize::from(frame.area().width)
+            < crate::title::FULL_STATS_WIDTH + 2 + difficulty.len()
         {
-            title.spans.push(theme.span(" · Kitty", Role::Muted));
-        }
-        if title.width() > usize::from(heading.width) {
-            title = theme.line(difficulty, Role::Accent);
-        }
-        frame.render_widget(Paragraph::new(title), heading);
+            difficulty
+        } else {
+            style
+        };
+        frame.render_widget(theme.line(label, Role::Accent), heading);
+        let label_spacing = if self.game.width() >= 10 { 3 } else { 2 };
+        let sparse_labels = grid.area.width < label_spacing * grid.columns();
         for col in 0..grid.columns() {
             let rect = grid.rect(col, 0);
             let number = grid.left + usize::from(col) + 1;
-            if grid.area.width < 2 * grid.columns() && number != 1 && !number.is_multiple_of(5) {
+            if sparse_labels && number != 1 && !number.is_multiple_of(5) {
                 continue;
             }
             let x = rect.x + rect.width / 2 - 1;

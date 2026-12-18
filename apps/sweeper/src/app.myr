@@ -1,12 +1,8 @@
 app { startScreen: 'game', theme: 'catppuccin-mocha', graphics: 'kitty' }
 pane board { title: 'board', floating: { width: 100, height: 30 } }
-pane status { title: 'status', focusable: false }
+pane status { title: 'status', floating: { width: 52, height: 23 } }
 pane newGame { title: 'new game', floating: { width: 36, height: 8 } }
 pane help { title: 'help', floating: { width: 92, height: 28 } }
 pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
 
-screen game { floating: ['newGame', 'help', 'commands'] } [
-  board board status
-] cols < 80 || rows < 22 [
-  board
-]
+screen game { floating: ['newGame', 'help', 'commands', 'status'] } [board]

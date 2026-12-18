@@ -4,6 +4,7 @@ mod graphics;
 mod grid;
 #[cfg(test)]
 mod tests;
+mod title;
 mod views;
 #[cfg(feature = "voxel")]
 mod voxel;
@@ -224,6 +225,7 @@ impl App {
             (Mode::Filter, _) => &[(Action::Accept, "apply"), (Action::Escape, "cancel")],
             (_, NEW_GAME) => &[(Action::Accept, "start"), (Action::Escape, "cancel")],
             (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
+            (_, STATUS) if self.host.floating() == Some(STATUS) => &[(Action::Escape, "close")],
             (_, BOARD | STATUS) => &[
                 #[cfg(feature = "voxel")]
                 (
@@ -247,6 +249,7 @@ impl App {
                 ),
                 (Action::FocusPane(NEW_GAME), "new"),
                 (Action::Help, "help"),
+                (Action::FocusPane(STATUS), "status"),
                 (Action::Commands, "commands"),
             ],
             _ => &[(Action::Accept, "choose"), (Action::Escape, "cancel")],
@@ -462,38 +465,14 @@ impl Application for App {
         let area = frame.area();
         self.terminal_size = area.as_size();
         let theme = self.theme();
-        let mut heading = vec![theme.line(
-            format!("myrsweeper · {}", self.game.difficulty.label()),
-            Role::Strong,
-        )];
-        if !self
-            .screen
-            .layout()
-            .select(self.terminal_size)
-            .panes()
-            .any(|pane| pane.id == STATUS)
-        {
-            let phase = self.game.phase().label();
-            let seconds = self.game.elapsed(self.clock.elapsed()).as_secs();
-            let flags = format!("{} / {} flags", self.game.flags(), self.game.mines());
-            let status = theme.line(
-                format!("{phase} · {seconds:03} seconds · {flags}"),
-                Role::Muted,
-            );
-            if status.width() <= usize::from(area.width) {
-                heading.push(status);
-            } else {
-                heading[0] = theme.line(format!("myrsweeper · {phase}"), Role::Strong);
-                heading.push(theme.line(format!("{seconds:03}s · {flags}"), Role::Muted));
-            }
-        }
+        let heading = title::line(&self.game, self.clock.elapsed(), theme, area.width);
         let rows = Layout::vertical([
-            Constraint::Length(heading.len() as u16),
+            Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
         .split(area);
-        frame.render_widget(Paragraph::new(heading), rows[0]);
+        frame.render_widget(heading, rows[0]);
         let anchor = (self.host.floating() == Some(NEW_GAME)).then_some(BOARD);
         let panes = self.host.prepare_anchored(
             &self.screen,
@@ -627,7 +606,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             "--help" | "-h" => {
                 println!(
-                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nDrag the slider or run :zoomIn or :zoomOut. Click Fit or press = to fit the board.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
+                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nThe title shows time, flags and safe cells. Press t for status and Esc to return.\nDrag the slider or run :zoomIn or :zoomOut. Click Fit or press = to fit the board.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
                 );
                 #[cfg(all(feature = "kitty", not(feature = "voxel")))]
                 println!(

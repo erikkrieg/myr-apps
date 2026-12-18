@@ -15,7 +15,7 @@ Reveal the safe cells, flag the mines, and keep the same game while rearranging 
 
 </details>
 
-![A partially cleared Minesweeper board beside the game status and controls.](../../docs/assets/sweeper.png)
+![A partially cleared board with the timer, flags and safe-cell progress in the title line.](../../docs/assets/sweeper.png)
 
 ## Play
 
@@ -62,6 +62,7 @@ new seeds. Games are kept in memory for the current session.
 | `c` / middle-click | Clear neighbors of a revealed number when adjacent flags match |
 | `n` / `:newGame` | Choose a difficulty with `j/k` and `Enter`, or click a row to start. `Esc` cancels. |
 | `b` | Focus board |
+| `t` | Open detailed status and controls. Press `Esc` to return to the board. |
 | Shift+H/J/K/L | Move focus between interactive panes when several are visible |
 | `Tab` / `Shift-Tab` | Cycle visible interactive panes |
 | `?` / `:` | Contextual help / commands |
@@ -70,10 +71,15 @@ new seeds. Games are kept in memory for the current session.
 
 Incorrect flags can cause a mine to be revealed when clearing neighbors. After a
 loss, `*` shows a mine and `x` marks an incorrect flag. On small terminals, the
-board viewport follows the cursor. The header keeps the timer and flag count visible
-when the status pane is omitted. The status pane displays information only.
-Clicks leave keyboard focus unchanged, and pane navigation skips it. The text cursor uses brackets, a single `›`
+board viewport follows the cursor. The text cursor uses brackets, a single `›`
 at two columns, and reverse video at one column. These work without color.
+When adjacent column numbers would touch, text and tile views label column 1
+and every fifth column.
+
+Text, Kitty tiles and Voxel Island use the same single title line. It shows
+the game state, elapsed minutes and seconds, flags placed out of total mines,
+and safe cells cleared out of all safe cells. Narrow windows use `F` and `S`
+and omit totals when space runs out. Press `t` for the full counts.
 
 The game starts at 3 × 1 terminal cells per tile. Scroll over the board or
 click the ends of the slider to zoom one step. On narrow panes the slider
@@ -180,10 +186,10 @@ configuration leaves the previous layout active and shows the error in the foote
 Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` to edit effective
 settings in `$EDITOR`. Accepting a theme saves it to the user configuration.
 
-`board`, `newGame`, `help`, and `commands` can be arranged in the grid or
-listed as floating panes. Status defaults to `focusable: false`: it stays in the
-grid but is skipped by focus navigation and the pane chooser. Override it with
-`pane status { focusable: true }` to enable focus, scrolling and floating access.
+By default the board uses the full width. The status, new game, help and
+command panes float over it on demand. The example above docks status below
+the board and sets `focusable: false` to skip it during focus navigation.
+Remove that setting to focus and scroll through the docked pane.
 Myr's `themes` and `panes` widgets are also available.
 For example, move `newGame` into the grid and remove it from the `floating` list to
 keep difficulty choices visible. A selection starts a new game only when accepted.
@@ -220,9 +226,8 @@ surfaces. The shared grid keeps the controls steady as tiles open.
 
 The [game model](src/lib.rs) does not use Myr. The [board widget](src/views.rs)
 borrows it for rendering and emits domain messages for reveals, flags and clearing.
-The app applies those messages. Status opts out of focus through its `.myr` pane
-settings; the user can override that choice. The difficulty table uses a framework
-widget.
+The app applies those messages. The title and optional status pane read the
+same game state and clock. The difficulty table uses a framework widget.
 
 Myr routes left, right and middle mouse presses through pane focus before the
 board interprets them. The app supplies cell hit-testing and game actions.
