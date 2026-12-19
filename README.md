@@ -18,6 +18,18 @@ cargo run --locked -p myr-monitor -- --demo --no-config
 Press `?` for help and `q` to quit in normal mode. The demo uses fictional
 readings. Run the commands in each app's guide from the repository root.
 
+With [direnv](https://direnv.net/) hooked into your shell and Nix flakes
+enabled, run `direnv allow` once in the checkout. The shell loads Rust and
+`just` automatically. Use `just list`, `just` or `just run` to see the available
+apps. To launch one, pass its name and any options after `just run`.
+
+```sh
+just list
+just run myrsweeper
+just run myr-monitor --demo --no-config
+just run myread README.md
+```
+
 ## Choose an app
 
 | Guide | Try it | Source |

@@ -5,6 +5,11 @@
 These notes cover the development line. See the [release policy](docs/release-policy.md)
 to reproduce a build or update the locked Myr revision.
 
+### Running the apps
+
+- [Load the Nix shell with direnv](README.md#run), discover apps with
+  `just list` and launch one with `just run myrsweeper`.
+
 ### Drawing with Myr
 
 - All six apps use Myr’s rendering API for custom drawing and previews.

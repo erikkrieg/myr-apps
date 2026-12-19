@@ -1,4 +1,6 @@
 /target/
 /.cargo-home/
+/.direnv/
+.DS_Store
 /result
 /test-output/
