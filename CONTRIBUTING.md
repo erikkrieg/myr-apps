@@ -13,6 +13,9 @@ Keep sampling, files, data models, save decisions and app defaults here.
 marks across a filter belongs in the table. Deciding whether a bulk edit
 may change the marked tasks belongs in Todo.
 
+Use `myr::render`, `myr::chart` and `myr::graphics` for drawing in every
+sample. Use `render::Surface` for in-memory previews.
+
 If an app needs a framework change, describe the limitation with a small
 fictional example. Review the reusable behavior in Myr first. Link related
 public changes in the body of the app proposal. Use the public API through

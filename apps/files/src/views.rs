@@ -1,10 +1,10 @@
 use crate::fs::{self, Entry, FileId, Kind};
-use myr::ratatui::Frame;
 use myr::{
     Widget,
     focus::{Context, Kind as PaneKind, Mode, PaneId},
     keys::Binding,
     picker::{Item, Picker},
+    render::Frame,
     request::{RequestId, Resource},
     scroll::ScrollState,
     table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},

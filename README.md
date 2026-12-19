@@ -32,6 +32,11 @@ readings. Run the commands in each app's guide from the repository root.
 `--no-config` skips saved UI settings. Use the guides' demo commands to
 keep personal files and live readings out of the examples.
 
+For custom drawing, start with [Myr’s rendering guide](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/ui-styling.md#draw-in-terminal-cells).
+[Monitor](src/views.rs) plots network history with `myr::chart`.
+[Myrsweeper](apps/sweeper/src/perf.rs) uses `myr::render::Readout`
+to fit performance readings around the board.
+
 ## Try Myr interactions
 
 - Shift+H/J/K/L moves between panes. Enter activates the current item.

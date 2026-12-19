@@ -1,16 +1,11 @@
 use crate::metrics::{Interface, Model, Sample, Volume, percent};
-use myr::ratatui::{
-    Frame,
-    layout::{Position, Rect},
-    symbols::Marker,
-    text::{Line, Span},
-    widgets::{Axis, Chart, Dataset, GraphType, Paragraph},
-};
 use myr::{
     Widget,
+    chart::{Axis, Chart, Dataset, GraphType, Marker},
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
     picker::{Item, Picker},
+    render::{Frame, Line, Paragraph, Position, Rect, Span},
     table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
     theme::{Role, Theme, ThemeColor},
     widget::{Event, Outcome, View},
@@ -846,7 +841,7 @@ fn render_table(table: &mut TableWidget<String>, frame: &mut Frame, view: View) 
 mod gradient_tests {
     use super::*;
     use myr::{
-        ratatui::{Terminal, backend::TestBackend, style::Color},
+        render::{Color, Surface},
         theme::BuiltinTheme,
     };
 
@@ -862,14 +857,12 @@ mod gradient_tests {
             (BuiltinTheme::Lavender, false),
         ] {
             let theme = Theme::builtin(palette, color);
-            let mut terminal = Terminal::new(TestBackend::new(32, 9)).unwrap();
-            terminal
-                .draw(|frame| {
-                    theme.background(frame, frame.area());
-                    network_history(frame, area, &down, &up, (60.0, 60.0), 100.0, theme)
-                })
-                .unwrap();
-            let buffer = terminal.backend().buffer();
+            let mut terminal = Surface::new(32, 9);
+            terminal.draw(|frame| {
+                theme.background(frame, frame.area());
+                network_history(frame, area, &down, &up, (60.0, 60.0), 100.0, theme)
+            });
+            let buffer = terminal.buffer();
             let row = |y| (2..30).map(|x| buffer[(x, y)].symbol()).collect::<String>();
             assert!(row(1).starts_with("Down"));
             assert!(row(4).starts_with("Up"));
@@ -915,21 +908,19 @@ mod gradient_tests {
     #[test]
     fn gradient_meter_keeps_labels_separate_and_encodes_the_value_in_its_length() {
         let theme = Theme::builtin(BuiltinTheme::Paper, true);
-        let mut terminal = Terminal::new(TestBackend::new(16, 1)).unwrap();
-        terminal
-            .draw(|frame| {
-                theme.background(frame, frame.area());
-                meter(
-                    frame,
-                    frame.area(),
-                    50.0,
-                    "load".into(),
-                    theme,
-                    [ThemeColor::Rgb(0, 0, 0), ThemeColor::Rgb(180, 90, 0)],
-                );
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
+        let mut terminal = Surface::new(16, 1);
+        terminal.draw(|frame| {
+            theme.background(frame, frame.area());
+            meter(
+                frame,
+                frame.area(),
+                50.0,
+                "load".into(),
+                theme,
+                [ThemeColor::Rgb(0, 0, 0), ThemeColor::Rgb(180, 90, 0)],
+            );
+        });
+        let buffer = terminal.buffer();
         assert_eq!(buffer[(0, 0)].symbol(), "l");
         assert_eq!(buffer[(0, 0)].fg, Color::Rgb(41, 43, 56));
         assert_eq!(buffer[(6, 0)].symbol(), "█");
@@ -944,23 +935,20 @@ mod gradient_tests {
     fn gradient_meter_handles_narrow_areas_and_no_color() {
         let theme = Theme::builtin(BuiltinTheme::Lavender, false);
         for width in [1, 2, 3, 16] {
-            let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
-            terminal
-                .draw(|frame| {
-                    theme.background(frame, frame.area());
-                    meter(
-                        frame,
-                        frame.area(),
-                        150.0,
-                        "load".into(),
-                        theme,
-                        [theme.palette().accent2, theme.palette().accent],
-                    );
-                })
-                .unwrap();
+            let mut terminal = Surface::new(width, 1);
+            terminal.draw(|frame| {
+                theme.background(frame, frame.area());
+                meter(
+                    frame,
+                    frame.area(),
+                    150.0,
+                    "load".into(),
+                    theme,
+                    [theme.palette().accent2, theme.palette().accent],
+                );
+            });
             assert!(
                 terminal
-                    .backend()
                     .buffer()
                     .content
                     .iter()

@@ -2,11 +2,7 @@ use super::{Board, CellText, Face, MOVES, Style};
 use crate::{grid::CellPixels, zoom::ZoomBar};
 use myr::{
     graphics::Graphic,
-    ratatui::{
-        Frame,
-        layout::Rect,
-        widgets::{Paragraph, Wrap},
-    },
+    render::{Frame, Paragraph, Rect, Wrap},
     theme::{Role, Theme},
     widget::View,
 };

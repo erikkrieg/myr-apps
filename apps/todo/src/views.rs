@@ -7,12 +7,7 @@ use myr::{
     form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption},
     keys::{Action, Binding, Key},
     picker::{Item, Picker},
-    ratatui::{
-        Frame,
-        layout::Rect,
-        text::Line,
-        widgets::{Paragraph, Wrap},
-    },
+    render::{Frame, Line, Paragraph, Rect, Wrap},
     table::{Column, Direction, Table, TableSession, TableWidget},
     theme::Role,
     widget::{Event, Outcome, View},

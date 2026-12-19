@@ -2,31 +2,20 @@ mod interaction;
 mod layouts;
 
 use super::*;
-use myr::crossterm::event::{KeyCode, KeyModifiers};
-use myr::layout;
 use myr::{
-    crossterm::event::{KeyEvent, MouseButton, MouseEventKind},
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind},
     focus::Mode,
     keys::CommandScope,
-    ratatui::{Terminal, backend::TestBackend},
+    layout,
+    render::Surface,
 };
 
 const EXAMPLE_LAYOUT: &str = include_str!("../apps/monitor/examples/monitor.myr");
 
 fn render(app: &mut App, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|frame| {
-            terminal::draw(app, frame);
-        })
-        .unwrap();
-    terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect()
+    let mut terminal = Surface::new(width, height);
+    terminal.draw(|frame| terminal::draw(app, frame));
+    terminal.text()
 }
 fn key(app: &mut App, code: KeyCode) {
     terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
@@ -780,7 +769,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
 
 #[test]
 fn configured_theme_recolors_charts_gauges_and_cached_tables() {
-    use myr::ratatui::style::Color;
+    use myr::render::Color;
     let mut app = App::new(true, None, false).unwrap();
     app.configuration =
         ConfigRuntime::load(config::definition().unwrap(), None, None, true).unwrap();
@@ -796,13 +785,9 @@ fn configured_theme_recolors_charts_gauges_and_cached_tables() {
         app.configuration.configuration().app().theme_name.value,
         "custom"
     );
-    let mut terminal = Terminal::new(TestBackend::new(140, 42)).unwrap();
-    terminal
-        .draw(|frame| {
-            terminal::draw(&mut app, frame);
-        })
-        .unwrap();
-    let buffer = terminal.backend().buffer();
+    let mut terminal = Surface::new(140, 42);
+    terminal.draw(|frame| terminal::draw(&mut app, frame));
+    let buffer = terminal.buffer();
     assert_eq!(buffer[(0, 0)].bg, Color::Rgb(245, 241, 233));
     for (name, rgb, bounds) in [
         ("cpu", Color::Rgb(18, 52, 86), (0, 105, 2, 21)),

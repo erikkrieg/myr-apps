@@ -1,7 +1,7 @@
 use super::*;
 use myr::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
-    ratatui::{Terminal, backend::TestBackend, buffer::Buffer},
+    render::{Buffer, Surface},
 };
 use std::fs;
 
@@ -15,9 +15,9 @@ fn chapter(text: &str) -> (tempfile::TempDir, App) {
 }
 
 fn draw(app: &mut App, width: u16, height: u16) -> Buffer {
-    let mut screen = Terminal::new(TestBackend::new(width, height)).unwrap();
-    screen.draw(|frame| terminal::draw(app, frame)).unwrap();
-    screen.backend().buffer().clone()
+    Surface::new(width, height)
+        .draw(|frame| terminal::draw(app, frame))
+        .clone()
 }
 
 fn text(buffer: &Buffer) -> String {

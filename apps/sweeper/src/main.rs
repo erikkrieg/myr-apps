@@ -25,12 +25,7 @@ use myr::{
     keys::Action,
     layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
     pane::{Footer, Pane, PaneHost, PaneRender},
-    ratatui::{
-        Frame,
-        layout::{Constraint, Layout, Size},
-        text::Line,
-        widgets::Paragraph,
-    },
+    render::{Constraint, Frame, Layout, Line, Paragraph, Size},
     scroll::ScrollState,
     table::SelectionEvent,
     terminal::{self, Application},

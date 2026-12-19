@@ -6,13 +6,7 @@ use myr::{
     focus::{Context, Kind, PaneId},
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
     picker::{Item, Picker},
-    ratatui::{
-        Frame,
-        layout::{Position, Rect},
-        style::{Color, Style},
-        text::{Line, Span},
-        widgets::Paragraph,
-    },
+    render::{Color, Frame, Line, Paragraph, Position, Rect, Span, Style},
     table::{
         Column, SelectionEvent, SelectionTable, Table, TableOptions, TableSession, TableWidget,
     },

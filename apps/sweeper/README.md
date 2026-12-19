@@ -259,7 +259,8 @@ graphics. You can follow one cell without reading the 3D renderer.
    as `Message::Flag(index)`. [`App::message`](src/main.rs) applies it to
    [`Game`](src/lib.rs), whose rules have no Myr dependency.
 2. [`Face::visible`](src/board/cell.rs) decides what the player can see.
-   `CellText` renders that face, including the cursor, on every tile draw.
+   `CellText` implements `myr::render::Drawable` to draw that face and
+   the cursor in terminal cells.
 3. [`Graphic::new`](src/board/render.rs) pairs the text widget with a lazy
    image. The [tile cache](src/graphics.rs) uses `Image::from_fn` to build
    missing artwork. Switch to text and Myr skips the image closure.
@@ -277,6 +278,7 @@ those widgets appear.
 | Board coordinate mapping, cursor and viewport | Widget input composition and modal pane navigation |
 | [Tile artwork](src/graphics.rs) and visible cell state | `Graphic` pairs each text cell with an optional image and handles placement and cleanup |
 | [Voxel Island](src/voxel.rs), its scenery, animations and hit-testing | A depth-tested `Scene`, a `Canvas` for overlays, compressed Kitty frames and a wake-up deadline |
+| [Frame timing, cursor latency and panel placement](src/perf.rs) | `render::Readout` draws a themed panel or fits the same data into the heading |
 | New-game semantics | Table selection, contextual help and commands |
 | Game state shared by board and status widgets | Responsive layouts, floating panes, themes and live configuration |
 

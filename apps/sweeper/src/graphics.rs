@@ -3,7 +3,7 @@ mod patches;
 use crate::{board::Face, grid::Grid};
 use myr::{
     graphics::{Image, Rgb},
-    ratatui::layout::{Rect, Size},
+    render::{Rect, Size},
     theme::Palette,
 };
 use myrsweeper::Game;

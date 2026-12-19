@@ -5,12 +5,7 @@ use myr::{
     focus::{Context, Mode, PaneId},
     form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption, SubmissionMode},
     keys::{Action, Binding},
-    ratatui::{
-        Frame,
-        layout::{Position, Rect},
-        style::{Color, Style},
-        widgets::{Paragraph, Wrap},
-    },
+    render::{Color, Frame, Paragraph, Position, Rect, Style, Wrap},
     theme::Role,
     widget::{Event, Outcome, View},
 };

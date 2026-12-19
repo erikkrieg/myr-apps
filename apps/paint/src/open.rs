@@ -10,12 +10,7 @@ use myr::{
     focus::{Context, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
     picker::{Item, Picker},
-    ratatui::{
-        Frame,
-        layout::{Position, Rect},
-        style::{Color, Style},
-        widgets::{Paragraph, Wrap},
-    },
+    render::{Color, Frame, Paragraph, Position, Rect, Style, Wrap},
     table::{
         Column, SelectionEvent, SelectionTable, Table, TableOptions, TableSession, TableWidget,
     },

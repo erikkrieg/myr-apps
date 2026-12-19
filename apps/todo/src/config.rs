@@ -7,7 +7,7 @@ use myr::{
     interaction::CommandDialog,
     keys::{Action, Binding, CommandScope, DefaultBindings, Key, Keymap},
     layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
-    ratatui::layout::Size,
+    render::Size,
     table::TableOptions,
     text::TextSettings,
 };

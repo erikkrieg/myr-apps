@@ -7,10 +7,7 @@ use myr::{
     focus::{Context, Kind, Mode, PaneId},
     interaction::{UtilityMessage, UtilityPanes},
     picker::{Item, Picker},
-    ratatui::{
-        Frame,
-        widgets::{Paragraph, Wrap},
-    },
+    render::{Frame, Paragraph, Wrap},
     table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
     theme::Role,
     widget::{View, WidgetRef},

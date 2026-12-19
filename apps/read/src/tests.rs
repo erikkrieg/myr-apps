@@ -166,18 +166,15 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
 
 #[test]
 fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
-    use myr::{
-        layout,
-        ratatui::{Terminal, backend::TestBackend},
-    };
+    use myr::{layout, render::Surface};
     let mut app = App::new(Library::demo(), None, None).unwrap();
     let library_visit = app.router.current_id();
     app.navigate(Location::Document(
         Source::Demo("welcome.md".into()),
         String::new(),
     ));
-    let mut terminal = Terminal::new(TestBackend::new(110, 32)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let mut terminal = Surface::new(110, 32);
+    terminal.draw(|frame| app.draw(frame));
     app.router
         .current_mut()
         .state
@@ -200,7 +197,7 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
         panic!("Expected library")
     };
     assert!(!table.options().sorting);
-    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal.draw(|frame| app.draw(frame));
     assert_eq!(
         app.router
             .current()
@@ -217,7 +214,7 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
         Source::Demo("field-guide.md".into()),
         String::new(),
     ));
-    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal.draw(|frame| app.draw(frame));
     assert_eq!(
         app.router
             .current()
@@ -232,7 +229,7 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
     );
     app.action(Action::Back);
     assert_eq!(app.router.current().state.page().unwrap().anchor, anchor);
-    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal.draw(|frame| app.draw(frame));
     assert_eq!(
         app.router
             .current()
@@ -249,15 +246,15 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
 
 #[test]
 fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
-    use myr::ratatui::{Terminal, backend::TestBackend};
+    use myr::render::Surface;
     let mut app = App::new(
         Library::demo(),
         Some(Source::Demo("welcome.md".into())),
         None,
     )
     .unwrap();
-    let mut terminal = Terminal::new(TestBackend::new(110, 32)).unwrap();
-    terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
+    let mut terminal = Surface::new(110, 32);
+    terminal.draw(|f| terminal::draw(&mut app, f));
     assert_eq!(app.context().mode, Mode::Normal);
     let visit = app.router.current_id();
     let page = app.router.current().state.page().unwrap().page;
@@ -285,7 +282,7 @@ fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
             .is_none()
     );
     key(&mut app, KeyCode::Enter);
-    terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
+    terminal.draw(|f| terminal::draw(&mut app, f));
     assert_eq!(
         app.configuration().unwrap().input.clipboard().take_copy(),
         Some(text)

@@ -1,5 +1,5 @@
 use super::*;
-use myr::{Widget, crossterm::event::MouseEvent, ratatui::layout::Position};
+use myr::{Widget, crossterm::event::MouseEvent, render::Position};
 
 const EN1: &str = "en1\t78.1 KiB/s\t11.7 KiB/s";
 const TUNNEL: &str = "utun0\t0 B/s\t0 B/s";
@@ -94,13 +94,13 @@ fn device_yanks_follow_display_order_and_never_fall_back_to_the_chart() {
 fn yank_flash_stays_inside_the_marked_device_cells() {
     for by_command in [false, true] {
         let mut app = App::new(true, None, false).unwrap();
-        let mut terminal = Terminal::new(TestBackend::new(140, 42)).unwrap();
-        terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
+        let mut terminal = Surface::new(140, 42);
+        terminal.draw(|f| terminal::draw(&mut app, f));
         for c in "nj j".chars() {
             press(&mut app, c);
         }
-        terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
-        let baseline = terminal.backend().buffer().clone();
+        terminal.draw(|f| terminal::draw(&mut app, f));
+        let baseline = terminal.buffer().clone();
         let cells = app.views.network.copy_regions().unwrap();
         assert_eq!(cells.len(), 3);
         for cell in &cells {
@@ -120,8 +120,8 @@ fn yank_flash_stays_inside_the_marked_device_cells() {
         } else {
             press(&mut app, 'y');
         }
-        terminal.draw(|f| terminal::draw(&mut app, f)).unwrap();
-        let copied = terminal.backend().buffer();
+        terminal.draw(|f| terminal::draw(&mut app, f));
+        let copied = terminal.buffer();
         assert_ne!(copied, &baseline);
         for pos in baseline.area.positions() {
             if copied[pos] != baseline[pos] {

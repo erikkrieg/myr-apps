@@ -27,12 +27,7 @@ use crate::{
 };
 use myr::{
     graphics::{Canvas, Rgb, Scene},
-    ratatui::{
-        Frame,
-        buffer::Buffer,
-        layout::{Position, Rect},
-        widgets::{Paragraph, Widget},
-    },
+    render::{Buffer, Drawable, Frame, Paragraph, Position, Rect},
     theme::{Role, Theme},
     widget::View,
 };
@@ -490,7 +485,7 @@ struct BoardText<'a> {
     theme: Theme,
 }
 
-impl Widget for BoardText<'_> {
+impl Drawable for BoardText<'_> {
     fn render(self, _: Rect, buf: &mut Buffer) {
         for (i, target) in self.grid.cells(self.game.width()) {
             CellText {

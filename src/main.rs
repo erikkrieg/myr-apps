@@ -8,20 +8,15 @@ mod views;
 use config::Settings;
 use diagnostics::Diagnostics;
 use metrics::{Control, Model, Sampler};
-use myr::crossterm::event::{Event, KeyEventKind};
-use myr::ratatui::{
-    Frame,
-    layout::{Constraint, Layout, Size},
-    text::Line,
-    widgets::{Paragraph, Wrap},
-};
 use myr::{
     actions::ActionCatalog,
+    crossterm::event::{Event, KeyEventKind},
     focus::{Context, Focus, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
     layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
     pane::{Pane, PaneHost, PaneRender},
+    render::{Constraint, Frame, Layout, Line, Paragraph, Size, Wrap},
     terminal::{self, Application},
     theme::{Role, Theme},
     widget::Event as WidgetEvent,
@@ -467,7 +462,7 @@ impl Application for App {
                     .theme()
                     .line(uptime, Role::Muted),
             )
-            .alignment(myr::ratatui::layout::Alignment::Right),
+            .alignment(myr::render::Alignment::Right),
             header[1],
         );
         let panes = self

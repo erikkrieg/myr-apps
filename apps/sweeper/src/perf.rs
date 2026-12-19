@@ -1,13 +1,8 @@
 use crate::board::Style;
 use myr::{
-    ratatui::{
-        Frame,
-        layout::Rect,
-        text::Line,
-        widgets::{Block, Borders, Padding, Paragraph},
-    },
+    render::{Frame, Readout, Rect},
     terminal::FrameStats,
-    theme::{Role, Theme},
+    theme::Role,
     widget::View,
 };
 use std::{
@@ -214,7 +209,7 @@ impl Meter {
         true
     }
 
-    fn readings(&self) -> Vec<(&'static str, String, Role)> {
+    fn readout(&self) -> Readout<'static> {
         let s = &self.summary;
         let b = &self.burst;
         let ms = |time: Duration| format!("{:.1} ms", time.as_secs_f64() * 1000.);
@@ -228,16 +223,16 @@ impl Meter {
         } else {
             ms(b.slowest)
         };
-        let mut rows = vec![
-            ("cursor", ratio, role),
-            ("move max", latency, Role::Strong),
-            (
+        let mut panel = Readout::new(format!("{} fps", s.fps))
+            .hint(":perf", "hide")
+            .row("cursor", ratio, role)
+            .row("move max", latency, Role::Strong)
+            .row(
                 "last edit",
                 self.last_edit.map_or_else(|| "--".to_owned(), ms),
                 Role::Strong,
-            ),
-            ("frame", s.frame_times(), Role::Text),
-        ];
+            )
+            .row("frame", s.frame_times(), Role::Text);
         if self.view != Some(Style::Text) {
             let bytes = s.bytes as f64 / 1024.;
             let rate = if bytes >= 1024. {
@@ -245,89 +240,25 @@ impl Meter {
             } else {
                 format!("{bytes:.0} KiB/s")
             };
-            rows.push(("Kitty", rate, Role::Accent2));
+            panel = panel.row("Kitty", rate, Role::Accent2);
         }
 
         if self.view == Some(Style::Voxel) {
-            rows.push(("scene", format!("{} Hz", s.scenes), Role::Text));
+            panel = panel.row("scene", format!("{} Hz", s.scenes), Role::Text);
         }
-        rows
-    }
-
-    fn fps(&self, theme: Theme) -> Line<'static> {
-        theme.line(format!("{} fps", self.summary.fps), Role::Accent)
-    }
-
-    fn compact(&self, theme: Theme, width: u16) -> Line<'static> {
-        let mut line = self.fps(theme);
-        for (label, value, role) in self.readings() {
-            if line.width() + 4 + label.len() + value.len() <= usize::from(width) {
-                line.spans.push(theme.span(" · ", Role::Muted));
-                line.spans.push(theme.span(format!("{label} "), Role::Text));
-                line.spans.push(theme.span(value, role));
-            }
-        }
-        line
+        panel
     }
 
     pub fn render(&self, frame: &mut Frame, view: View, occupied: Rect, heading: &mut Rect) {
-        let theme = view.theme;
-        let palette = theme.palette();
-        let surface = theme
-            .base_style()
-            .bg(theme.gradient(palette.background, palette.focus).at(0.65));
-        let rows = self.readings();
-        let height = rows.len() as u16 + 1;
-        if let Some(panel) = panel_area(view.area, occupied, height) {
-            let width = usize::from(panel.width) - 3;
-            let mut head = self.fps(theme);
-            let hide = theme.hint_line(&[(":perf", "hide")]);
-            if head.width() + hide.width() < width {
-                head.spans
-                    .push(" ".repeat(width - head.width() - hide.width()).into());
-                head.spans.extend(hide.spans);
-            }
-            let mut lines = vec![head];
-            for (label, value, role) in rows {
-                let space = width.saturating_sub(value.len() + 1);
-                let label = if label.len() <= space {
-                    label
-                } else {
-                    label.split_once(' ').map_or("", |(_, short)| short)
-                };
-                let mut line = theme.line(format!("{label:<space$} "), Role::Text);
-                line.spans.push(theme.span(value, role));
-                lines.push(line);
-            }
-            frame.render_widget(
-                Paragraph::new(lines)
-                    .style(surface)
-                    .block(panel_border(theme)),
-                panel,
-            );
+        let panel = self.readout();
+        if let Some(space) = panel_area(view.area, occupied, panel.height()) {
+            panel.draw(frame, space, view.theme);
         } else {
-            // A zoomed board can fill every row below the heading. Keep the
-            // zoom targets fixed and reserve part of the title for a badge.
-            let available = heading.width.saturating_sub(15).max(10).min(heading.width);
-            let line = self.compact(theme, available.saturating_sub(3));
-            let width = (line.width() as u16 + 3).min(available);
-            let badge = Rect::new(heading.right() - width, heading.y, width, 1);
-            heading.width = heading.width.saturating_sub(width + 1);
-            frame.render_widget(
-                Paragraph::new(line)
-                    .style(surface)
-                    .block(panel_border(theme)),
-                badge,
-            );
+            // Keep the zoom targets fixed when the board fills the pane.
+            let limit = heading.width.saturating_sub(15).max(10);
+            *heading = panel.draw_inline(frame, *heading, limit, view.theme);
         }
     }
-}
-
-fn panel_border(theme: Theme) -> Block<'static> {
-    Block::new()
-        .borders(Borders::LEFT)
-        .border_style(theme.style(Role::Accent))
-        .padding(Padding::horizontal(1))
 }
 
 fn panel_area(pane: Rect, occupied: Rect, height: u16) -> Option<Rect> {
@@ -360,6 +291,7 @@ fn panel_area(pane: Rect, occupied: Rect, height: u16) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use myr::theme::Theme;
 
     #[test]
     fn floating_panels_avoid_play_and_the_control_rows() {
@@ -463,7 +395,7 @@ mod tests {
             });
         }
         assert!(meter.tick(later, false));
-        let wide = meter.compact(Theme::new(false), 140).to_string();
+        let wide = meter.readout().compact(Theme::new(false), 140).to_string();
         assert!(wide.contains("4 fps") && wide.contains("scene 2 Hz") && wide.contains("4 KiB/s"));
 
         meter.drawn(0, true, Some(REFRESH * 2));
@@ -472,10 +404,10 @@ mod tests {
             finished: later,
             graphics_bytes: 1024,
         });
-        let between = meter.compact(Theme::new(false), 140).to_string();
+        let between = meter.readout().compact(Theme::new(false), 140).to_string();
         assert_eq!(between, wide, "rates must use the same sample window");
         assert!(meter.tick(later + REFRESH, false));
-        let next = meter.compact(Theme::new(false), 140).to_string();
+        let next = meter.readout().compact(Theme::new(false), 140).to_string();
         assert!(next.contains("5 fps") && next.contains("scene 3 Hz") && next.contains("5 KiB/s"));
         meter.view(Some(Style::Tiles));
         assert_eq!(meter.summary.scenes, 0);
@@ -548,7 +480,7 @@ mod tests {
         assert_eq!((meter.burst.shown, meter.burst.accepted), (0, 2));
         let theme = Theme::new(false);
         for width in [20, 30, 42, 60, 80, 120, 170] {
-            let line = meter.compact(theme, width);
+            let line = meter.readout().compact(theme, width);
             assert!(line.width() <= usize::from(width));
             assert!(line.to_string().contains("cursor 0/2"));
         }

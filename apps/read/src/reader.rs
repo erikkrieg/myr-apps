@@ -4,13 +4,7 @@ use myr::{
     crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, Key},
-    ratatui::{
-        Frame,
-        layout::Rect,
-        style::Modifier,
-        text::{Line, Span},
-        widgets::Paragraph,
-    },
+    render::{Frame, Line, Modifier, Paragraph, Rect, Span},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -385,32 +379,24 @@ impl Widget for Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myr::ratatui::{Terminal, backend::TestBackend};
+    use myr::render::Surface;
     use myr::theme::Theme;
 
     fn draw(reader: &mut Reader, width: u16, height: u16, color: bool) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| {
-                reader.render(
-                    frame,
-                    View {
-                        area: frame.area(),
-                        outer: frame.area(),
-                        focused: true,
-                        bordered: false,
-                        theme: Theme::new(color),
-                    },
-                )
-            })
-            .unwrap();
-        terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect()
+        let mut terminal = Surface::new(width, height);
+        terminal.draw(|frame| {
+            reader.render(
+                frame,
+                View {
+                    area: frame.area(),
+                    outer: frame.area(),
+                    focused: true,
+                    bordered: false,
+                    theme: Theme::new(color),
+                },
+            )
+        });
+        terminal.text()
     }
 
     #[test]

@@ -20,11 +20,7 @@ use myr::{
         ConfigRuntime, ConfigView, Configuration, ScreenNavigation, ScreenSession, WatchOptions,
     },
     pane::{PaneHost, PaneRender},
-    ratatui::{
-        Frame,
-        layout::{Constraint, Layout, Size},
-        widgets::Paragraph,
-    },
+    render::{Constraint, Frame, Layout, Paragraph, Size},
     screen::{Route, Router},
     terminal::{self, Application},
     theme::{Role, Theme},

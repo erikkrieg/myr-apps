@@ -1,5 +1,5 @@
 use myr::{
-    ratatui::text::{Line, Span},
+    render::{Line, Span},
     theme::{Role, Theme},
 };
 use myrsweeper::{Game, Phase};
