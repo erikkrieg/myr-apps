@@ -13,60 +13,64 @@
 ## Choose a suite
 
 The [workflow](../.github/workflows/checks.yml) calls [the same script](../tools/ci.sh)
-for pull requests to `main`, pushes to `main` and manual checks. Use a clean,
-trusted checkout with Git and Nix flakes. From the repository root, run one
-suite at a time. Inside the development shell, use just the final
-`bash tools/ci.sh …` part.
+for pull requests to `main`, pushes to `main` and manual checks.
+The two `terminal` jobs build the terminal binaries on Linux and Apple
+silicon macOS. You can run the apps yourself from the [app guides](../README.md#choose-an-app).
+The other jobs run on Ubuntu.
 
-```sh
-nix develop --no-update-lock-file --no-write-lock-file --command bash tools/ci.sh rust
-nix develop --no-update-lock-file --no-write-lock-file --command bash tools/ci.sh terminal
-nix develop --no-update-lock-file --no-write-lock-file --command bash tools/ci.sh advisories
-nix develop --no-update-lock-file --no-write-lock-file --command bash tools/ci.sh pair
-```
-
-| Suite | What it exercises |
+| Suite | What it checks |
 | --- | --- |
-| `rust` | Rust 1.90 formatting, strict Clippy, all-feature workspace tests with simulated Kitty support, Python tests, Markdown links and standalone Rust snippets, then each of the six packages built individually. |
-| `terminal` | All six apps with temporary data and configuration, documentation views, [filter drafts](filter-focus.md), [terminal journeys](testing.md) and the [Kitty tile and voxel builds](../apps/sweeper/README.md#optional-graphics). |
-| `advisories` | The [exception deadline](dependencies.md) and a live RustSec database check with the locked dependency graph. |
-| `pair` | Independent source verification, locked workspace tests, exported catalogs and navigation with each app. |
-| `stable` | Locked workspace tests with current stable Rust, independently of the pinned shell. |
+| `terminal` | Build the six apps with default features and with all graphics features. |
+| `rust` | Format, lint and run the Rust tests with all features on Rust 1.90. Check repository tools, Markdown links and standalone Rust snippets. |
+| `stable` | Run all-feature workspace tests on current stable Rust. |
+| `advisories` | Check the [exception deadline](dependencies.md) and the locked graph against RustSec. |
+| `pair` | Verify the Myr revision and source, then type-check the apps against the committed locks. |
+| `proposed` | Repeat the pair check with freshly resolved locks in a disposable checkout. |
 
-For the stable check, use a clean environment with rustup and Python 3.
-Use a separate Cargo target directory when changing compilers.
+For the app builds, run `bash tools/ci.sh terminal` from the repository
+root with Rust and Git. For the stable job, use a separate Cargo target
+directory when changing compilers.
 
 ```sh
 rustup toolchain install stable --profile minimal --no-self-update
 rustup run stable bash tools/ci.sh stable
 ```
 
-The terminal suite runs on Ubuntu and Apple silicon macOS. The other jobs run on Ubuntu.
-A job definition alone does not establish [platform support](release-policy.md).
+For repository maintenance, the `checks` shell adds cargo-deny and the
+Python interpreter used by the existing policy and documentation tools.
+Run the suites one at a time in that shell.
+
+```sh
+nix develop .#checks --no-update-lock-file --no-write-lock-file
+bash tools/ci.sh rust
+bash tools/ci.sh advisories
+bash tools/ci.sh pair
+```
+
+Builds alone do not establish [platform support](release-policy.md).
 
 ## Compare the committed and proposed pairs
 
 The `pair` job checks the committed locks. It clones public Myr history,
 verifies the locked commit, timestamp, revision count and Nix source hash
 against the tracked bytes, and compares the toolchain and compiler minimums.
-It builds `myr-config` from that same commit to read the app catalogs. Both
-jobs need anonymous HTTPS access to the framework. Do not supply private
-credentials to a pull request.
+Both jobs need anonymous HTTPS access to the framework. Keep private
+credentials out of pull request checks.
 
 The independent `proposed` job starts with the committed app tree and refreshes
 both locks in a new directory. CI stages just the proposed locks in the
-copy and checks that the tests leave both its index and its files intact.
+copy and checks that the checks leave both its index and its files intact.
 Run these steps outside the development shell.
 
 ```sh
 set -eu
 candidate="$(mktemp -d)/apps"
-nix develop --no-update-lock-file --no-write-lock-file --command \
+nix develop .#checks --no-update-lock-file --no-write-lock-file --command \
   python3 -B tools/propose_pair.py "$candidate"
 git -C "$candidate" diff -- Cargo.lock flake.lock
 (
   cd "$candidate"
-  nix develop --no-update-lock-file --no-write-lock-file --command bash tools/ci.sh pair
+  nix develop .#checks --no-update-lock-file --no-write-lock-file --command bash tools/ci.sh pair
 )
 ```
 
@@ -76,12 +80,10 @@ Keep the original pair available for [rollback](release-policy.md).
 
 ## Investigate a failure
 
-Start with the failing suite, test name, compiler and executable digest.
-See the [terminal guide](testing.md) to rerun one view. A changed terminal
-image needs human inspection. Generate [screenshots](assets/README.md)
-only on request and outside the checkout. Finish with a clean
-`git status --porcelain`. CI uses disposable runners, two build jobs and
-two Rust test threads. Jobs time out and superseded runs are canceled.
+Start with the failing suite and compiler version. For a visual change,
+try the affected app with demo data and inspect the screen. Keep logs
+outside the checkout. CI uses disposable runners, two build jobs and two
+Rust test threads. Superseded runs are canceled.
 
 Checks use read-only repository access, immutable action revisions and
 synthetic fixtures. The [title check](commits.md) reads its validator from

@@ -1,5 +1,7 @@
 # Myr Paint
 
+[All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
+
 Draw pixel art with a mouse or keyboard. Myr Paint is a small canvas app that uses Myr for modal input, configurable panes, themes and pointer capture.
 
 <details>
@@ -15,14 +17,13 @@ Draw pixel art with a mouse or keyboard. Myr Paint is a small canvas app that us
 
 </details>
 
-![Myr Paint with a mountain landscape, pencil and eraser tools, and eight drawing colors.](../../docs/assets/paint.png)
+![Myr Paint with a mountain landscape, pencil and eraser tools, and eight drawing colors.](docs/paint.png)
 
 ## Draw
 
-From the repository root, enter the [development shell](../../README.md#run) and launch the app.
+From the repository root, use [Rust or the Nix shell](../../README.md#run).
 
 ```sh
-nix develop
 cargo run --locked -p myr-paint
 ```
 
@@ -30,14 +31,19 @@ This opens an empty 48 × 24 canvas. Choose a color, then click and drag to draw
 Select **Eraser** to return cells to the checkerboard. Each pixel occupies two
 terminal columns so it appears approximately square.
 
-Try the editable sample landscape:
+To try the sample landscape with a temporary folder for saves and exports,
+run the following command.
 
 ```sh
-cargo run --locked -p myr-paint -- --demo --no-config
+art=$(mktemp -d) &&
+  cargo run --locked -p myr-paint -- --demo --no-config \
+    --documents-dir "$art"
 ```
 
-With Rust 1.90+ installed, the Cargo commands also work without Nix.
-Use `Ctrl-s` to save your drawing as an editable `.myrpaint` document.
+Drag to draw or press `P` then `l` to paint one cell to the right.
+Press `u` to undo. Use Ctrl-S to save an editable `.myrpaint` file, or
+press `q` and choose **Discard changes**. Saved files stay in the
+temporary directory after you quit.
 
 ## Save, open and export
 
@@ -73,7 +79,7 @@ Use `/` to filter names, `Backspace` to go up a folder, and `Ctrl-r` to refresh.
 returns from the path form to the list; another `Esc` restores your working canvas.
 On narrow terminals the file list sits below the canvas.
 
-![A focused file displayed on the main canvas beside the document list.](../../docs/assets/paint-open.png)
+![A focused file displayed on the main canvas beside the document list.](docs/paint-open.png)
 
 In a file pane, `i` edits the path; `Enter` leaves input mode. Click the submit
 button or press `s` to finish. `:w` saves without closing a save/export pane;
@@ -185,7 +191,7 @@ Resizing keeps the upper-left artwork and adds empty cells when growing. Shrinki
 crops the right and bottom edges. **Undo restores the old dimensions and cropped
 pixels**, in the same history as strokes.
 
-![Color picker with a saturation/brightness field, hue strip, RGB preview and hex input.](../../docs/assets/paint-color.png)
+![Color picker with a saturation/brightness field, hue strip, RGB preview and hex input.](docs/paint-color.png)
 
 Enter `#8b5cf6`, `#08f`, `rgb(139, 92, 246)` or `139,92,246`, or click and drag the
 hue strip and saturation/brightness field. Text and picker stay synchronized.
@@ -283,17 +289,9 @@ in [editors.rs](src/editors.rs) translates the host pane's dispatched actions to
 
 ## Checks
 
-Inside the development shell:
-
 ```sh
 cargo test --locked -p myr-paint
-cargo clippy --locked -p myr-paint --all-targets -- -D warnings
-cargo build --locked -p myr-paint
-python3 -B tools/paint_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
-Tests cover document round trips, guarded quit/open, atomic writes, export decoding,
-brush footprints, crop/resize history, color parsing, form routing,
-focus/capture, cancellation, small viewports and configuration retention. Terminal
-checks exercise the binary with a disposable configuration and restore terminal modes on exit. PNG capture requires
-Menlo on macOS, like the other sample capture scripts.
+When changing the document format, save a copy of the sample landscape,
+reopen it and compare the colors and canvas size.

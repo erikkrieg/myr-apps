@@ -1,5 +1,7 @@
 # myrsweeper
 
+[All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
+
 Minesweeper with mouse controls, Vim-style movement, and Myr's configurable panes.
 The same game works in text, as pixel tiles and on a 3D island. To see how
 Myr draws each view, [follow a cell through the example](#inside-the-sample).
@@ -17,18 +19,15 @@ Myr draws each view, [follow a cell through the example](#inside-the-sample).
 
 </details>
 
-![A partially cleared board with the timer, flags and safe-cell progress in the title line.](../../docs/assets/sweeper.png)
+![A partially cleared board with the timer, flags and safe-cell progress in the title line.](docs/sweeper.png)
 
 ## Play
 
-From the repository root, enter the [development shell](../../README.md#run) and launch the app.
+With [Rust or the Nix shell](../../README.md#run), run this from the repository root.
 
 ```sh
-nix develop
 cargo run --locked -p myrsweeper
 ```
-
-With Rust 1.90+ installed, the Cargo command also works without Nix.
 
 Try Expert, or use a fixed seed and ignore saved UI settings.
 
@@ -37,7 +36,9 @@ cargo run --locked -p myrsweeper -- --difficulty expert
 cargo run --locked -p myrsweeper -- --seed 42 --no-config
 ```
 
-The first reveal and its neighboring cells contain no mines. Numbers count mines
+Press Enter to reveal the first cell. Move with the arrow keys or `hjkl`
+and press `f` to flag a covered cell. The same seed and first reveal reproduce
+the board. The first reveal and its neighboring cells contain no mines. Numbers count mines
 in the eight adjacent cells. You win when you reveal every safe cell. Flags
 are optional reminders. The timer starts on the first reveal and stops on
 win or loss. It keeps running while help or another pane is open.
@@ -117,7 +118,7 @@ cargo run --release --locked -p myrsweeper --features voxel -- --voxel --seed 42
 
 | Kitty tiles | Voxel Island |
 | --- | --- |
-| ![A flagged pixel board with 48 safe cells open.](../../docs/assets/sweeper-tiles.png) | ![The same 48 open cells on a grassy island with a stream.](../../docs/assets/sweeper-island.png) |
+| ![A flagged pixel board with 48 safe cells open.](docs/sweeper-tiles.png) | ![The same 48 open cells on a grassy island with a stream.](docs/sweeper-island.png) |
 
 To reproduce the board above with seed 42, press `f` to flag the first cell,
 move right once, then press `Enter`.
@@ -321,30 +322,14 @@ renders, including restarts during and after the explosion.
 
 ## Checks
 
-Run the text checks in the development shell.
+Run the Rust tests for the build you're changing.
 
 ```sh
 cargo test --locked -p myrsweeper
-cargo clippy --locked -p myrsweeper --all-targets -- -D warnings
-cargo build --locked -p myrsweeper
-python3 -B tools/sweeper_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
-```
-
-Run each graphics check against its matching build. The terminal scripts
-simulate a compatible terminal. To run the graphical session tests on a
-headless machine, use the [Rust suite](../../docs/ci.md#choose-a-suite).
-
-```sh
 cargo test --locked -p myrsweeper --features kitty
-cargo build --locked -p myrsweeper --features kitty
-python3 -B tools/sweeper_graphics_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
-
 cargo test --locked -p myrsweeper --features voxel
-cargo build --locked -p myrsweeper --features voxel
-python3 -B tools/sweeper_voxel_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
 ```
 
-Tests use fixed board fixtures and seeded generation. The terminal check covers
-mouse/keyboard interaction, utility panes, themes, layout reload, small viewports
-and terminal restoration. See the [capture instructions](../../docs/assets/README.md)
-to render images locally.
+For a visual comparison, start the [seeded island](#optional-graphics)
+and press `v` to cycle views. The cursor, flags and open cells should stay
+in place while the artwork changes.

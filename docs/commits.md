@@ -25,8 +25,8 @@ The checker rejects `Add a shortcut` (missing type), `fix(UI): align rows`
 
 ## Check and land
 
-From the repository root with Python 3.9 or later and Git, check a proposed title
-or audit all subjects reachable from a complete local `main` history.
+Use `nix develop .#checks` or a local Python 3.9+ and Git to check a proposed
+title or audit the full local history of `main`.
 
 ```sh
 printf '%s\n' 'fix(table): copy the focused row' | python3 -I -B tools/check_subject.py title

@@ -52,17 +52,16 @@ pair explicitly. Avoid global Git URL rewrites.
 
 ## Update the Myr dependency
 
-1. Record the working pair. Keep both locks and run the
-   [synthetic terminal checks](testing.md) on all six apps. Try a temporary
-   configuration and one interaction per app.
+1. Record the working pair. Keep both locks and build the
+   [workspace](../README.md#development). Use the [app guides](../README.md#choose-an-app)
+   for a demo of any interaction affected by the update.
 2. In a separate candidate, resolve Cargo and Nix to the same reviewed
    Myr commit. Regenerate both locks together. Verify the locked source
    hash against the fetched tree and compare toolchain files and Rust
    minimums. Compare full revisions even when the branch names match.
 3. Check the candidate independently. Build all six apps with the locks
-   intact and repeat the same configurations and interactions. Include
-   [filter and focus](filter-focus.md) when input changes. Record both results
-   in the review. See [CI checks](ci.md).
+   intact and try the same demo with the new dependency.
+   See [CI checks](ci.md) to compare the committed and proposed locks.
 4. Before claiming anonymous installation, repeat from an empty environment
    over HTTPS with no user Git configuration, credentials or SSH agent,
    no cached Cargo dependencies and no preloaded Nix inputs. Review
@@ -72,7 +71,7 @@ pair explicitly. Avoid global Git URL rewrites.
 ## Test migration and rollback
 
 Retain the last working source, locks, settings and documents. Test the
-new pair with fictional data. Try an [external layout](../examples/README.md),
+new pair with fictional data. Try an [external layout](../apps/files/README.md#try-a-layout),
 change a setting, and check it after restart. Exercise save and reopen.
 [Todo](../apps/todo/README.md#your-task-file) and [Paint](../apps/paint/README.md)
 have separate version 1 file formats. Try an unknown version in a

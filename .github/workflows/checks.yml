@@ -58,7 +58,9 @@ jobs:
           SUITE: ${{ matrix.suite }}
         shell: bash
         run: |
-          develop=(nix develop --no-update-lock-file --no-write-lock-file --command)
+          shell='.#checks'
+          if [[ "$SUITE" == terminal ]]; then shell='.#default'; fi
+          develop=(nix develop "$shell" --no-update-lock-file --no-write-lock-file --command)
           if [[ "$SUITE" == proposed ]]; then
             copy="$RUNNER_TEMP/proposed"
             "${develop[@]}" python3 -B tools/propose_pair.py "$copy"

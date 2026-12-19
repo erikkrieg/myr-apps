@@ -1,5 +1,7 @@
 # Myr Monitor
 
+[All apps](../../README.md#choose-an-app) · [Source](../../src/main.rs)
+
 A small btop-style system monitor built with [Myr](https://github.com/erikkrieg/myr). Watch CPU cores, memory, disks, and network traffic in live, rearrangeable panes.
 
 <details>
@@ -8,31 +10,31 @@ A small btop-style system monitor built with [Myr](https://github.com/erikkrieg/
 - [Run](#run)
 - [Controls](#controls)
 - [Configure](#configure)
+- [Try a layout](#try-a-layout)
 - [Metric meanings](#metric-meanings)
 - [Development](#development)
 
 </details>
 
-![CPU history and core gauges, memory and swap, disk capacity and throughput, and network history](assets/monitor.png)
+![CPU history and core gauges, memory and swap, disk capacity and throughput, and network history](docs/monitor.png)
 
 ## Run
 
-From the repository root, start the [development shell](../README.md#run) and the live monitor.
+From the repository root, use [Rust or the Nix shell](../../README.md#run)
+to start with fictional readings.
 
 ```sh
-nix develop
-cargo run --locked
+cargo run --locked -p myr-monitor -- --demo --no-config
 ```
 
-Four panes appear in a sufficiently large terminal. Readings update once a second. CPU and throughput measurements need a second sample before they become available.
+1. Look for **myr monitor · demo** and press `n` to focus **network**.
+   At 80 columns the table opens in a floating pane.
+2. Type `/en1` and press Enter. The filter stays active as samples arrive.
+3. Press `s` to see sort choices and Esc to cancel. If the pane is
+   floating, Esc closes it. Press `q` to quit.
 
-To explore with synthetic metrics:
-
-```sh
-cargo run --locked -- --demo --no-config
-```
-
-With Rust 1.90 or newer already installed, the same Cargo commands work without Nix. Verified on Apple Silicon macOS; other platforms have not been exercised here.
+To sample this computer, run `cargo run --locked -p myr-monitor`.
+Readings update once a second. CPU and throughput need a second sample.
 
 ## Controls
 
@@ -139,10 +141,7 @@ The built-in themes are `terminal`, `lavender`, `slate`, `paper`,
 | `showHistory: true` | Show the history chart in the CPU, memory or network pane. |
 
 Myr's `title`, `border` and `floating` settings control pane presentation.
-See the [built-in configuration](../src/app.myr) for each pane's defaults.
-
-Try the [tested configuration example](../examples/README.md#system-monitor) for
-a layout with logs in the main grid.
+See the [built-in configuration](../../src/app.myr) for each pane's defaults.
 
 Custom palettes and reusable JSON5 theme files use Myr's
 [theme configuration](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/recipes/themes.md).
@@ -157,6 +156,22 @@ disables palette colors.
 cargo run --locked -- --config /tmp/monitor.myr
 ```
 
+## Try a layout
+
+[monitor.myr](examples/monitor.myr) uses Catppuccin Mocha, keeps two
+minutes of history and puts the logs beside the disk and network tables.
+
+```sh
+sample_config=$(mktemp -d) &&
+  cp apps/monitor/examples/monitor.myr "$sample_config/ui.myr" &&
+  cargo run --locked -p myr-monitor -- --demo --config "$sample_config/ui.myr"
+```
+
+Open `:logs` to focus diagnostics. In the temporary copy, set
+`intervalMs: 0`. The app keeps the last working layout and logs an error.
+Type `/config` to filter the log. Restore `1000` to clear the error
+on the next reload.
+
 ## Metric meanings
 
 - **CPU:** average usage across logical cores, individual core gauges, and 1/5/15-minute load averages. History uses elapsed seconds, not sample counts.
@@ -168,9 +183,14 @@ An em dash means a rate is not yet available, including the first sample or a co
 
 ## Development
 
-This repository consumes Myr through Git, outside the framework workspace. Sampling and bounded histories belong to the app; Myr supplies modal input, tables, pane focus, responsive layouts, help, commands, and configuration editing/reload.
+Monitor is the root Cargo package. Start with [main.rs](../../src/main.rs),
+then follow a sample from [metrics.rs](../../src/metrics.rs) to the
+[network table](../../src/views.rs). The [framework assessment](docs/framework-feedback.md)
+explains how the app uses Myr for focus, tables and configuration.
 
-[Framework assessment](framework-feedback.md) records what worked and where integration required extra code.
+```sh
+cargo test --locked -p myr-monitor
+```
 
 To profile changing synthetic network snapshots, run the ignored measurement
 separately in the release test binary.
@@ -184,15 +204,3 @@ reallocations. The counter wraps the system allocator only in release tests.
 Table construction includes formatting and rank creation. Applying cached
 ranks, matching, painting and key-to-frame timings use an in-memory terminal.
 Compare repeated runs on the same target and profile.
-
-Inside `nix develop`, run these serially:
-
-```sh
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
-cargo build --locked
-python3 -B tools/terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
-python3 -B tools/framework_panes_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
-```
-
-The terminal check exercises the built binary, validates terminal restoration, checks live configuration changes, and regenerates the synthetic screenshot. PNG rendering uses macOS Menlo. It also briefly samples live metrics without saving a live screenshot. Dependencies and build output stay in `.cargo-home` and `target`.

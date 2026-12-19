@@ -77,8 +77,7 @@ fn sample_and_default_grids_fit_their_breakpoints_and_keep_actionable_rows() {
     for example in [true, false] {
         let mut app = App::new(true, None, false).unwrap();
         if example {
-            app.apply_config(resolve(include_str!("../../examples/monitor.myr")))
-                .unwrap();
+            app.apply_config(resolve(EXAMPLE_LAYOUT)).unwrap();
         }
         for (cols, rows) in [(29, 12), (30, 11)] {
             let output = render(&mut app, cols, rows);
@@ -134,8 +133,7 @@ fn sample_and_default_grids_fit_their_breakpoints_and_keep_actionable_rows() {
 #[test]
 fn resize_and_chooser_keep_the_device_and_return_from_help() {
     let mut app = App::new(true, None, false).unwrap();
-    app.apply_config(resolve(include_str!("../../examples/monitor.myr")))
-        .unwrap();
+    app.apply_config(resolve(EXAMPLE_LAYOUT)).unwrap();
     render(&mut app, 90, 30);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('j'));

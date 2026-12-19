@@ -1,8 +1,8 @@
 # Building a system monitor with Myr
 
-This is an independent consumer exercise: one screen with CPU, memory, disk, and network widgets. It uses Myr's public Git dependency without path patches. Cargo and Nix lock the same Myr revision.
+[Monitor](../README.md) combines CPU, memory, disk and network widgets on one screen. It uses Myr's public Git dependency without path patches. Cargo and Nix lock the same Myr revision.
 
-**Result:** the model boundary works well. Most integration effort went into connecting interaction components. The observations below are evidence from this app, not an approved feature plan.
+Most integration effort went into connecting interactive components. These notes describe how Monitor uses the framework.
 
 ## What worked
 
@@ -13,7 +13,7 @@ This is an independent consumer exercise: one screen with CPU, memory, disk, and
 | Responsive layouts | Flat cell grids and size conditions cover the dashboard. `PaneHost` opens omitted panes without introducing screen history. |
 | Retained table state | Replacing live projections preserves the selected device, query, and sort. Tests cover cursor identity even when numeric sorting moves rows. |
 | Configuration | Typed app and widget settings validate before application. Reload changes presentation while preserving the model and table state. Invalid files keep the previous configuration. |
-| Terminal lifecycle | The terminal runner handles raw mode, mouse capture, shutdown, and editor integration. PTY checks verify restoration after both normal quit and Ctrl-C. |
+| Terminal lifecycle | The terminal runner handles raw mode, mouse capture, shutdown, and editor integration. |
 
 ## Composition now shared
 
@@ -117,6 +117,4 @@ The app owns diagnostic collection/retention and sampling policy; Myr supplies t
 ## Validation
 
 - Rust tests cover rate calculations and counter resets, bounded history, numeric sorting, filter retention, configuration validation, hidden-pane retention, help, and command dispatch.
-- PTY checks exercise the compiled binary with synthetic metrics, followed by a brief live sampling check on Apple Silicon macOS.
-- The screenshot is rendered from terminal cells produced by the binary. Live machine details are not saved in it.
-- Myr composition and routing have focused framework coverage; this app validates them through a Git dependency. Other operating systems have not been tested.
+- The [demo image](monitor.png) uses fictional readings. Start with `--demo` to explore the same layout.

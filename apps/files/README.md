@@ -1,5 +1,7 @@
 # Myr Files
 
+[All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
+
 Browse directories with a sortable file list, a text preview, and file details.
 Bookmark useful locations and open a selected file in your own editor.
 
@@ -9,12 +11,13 @@ Bookmark useful locations and open a selected file in your own editor.
 - [Run](#run)
 - [Controls](#controls)
 - [Configure](#configure)
+- [Try a layout](#try-a-layout)
 - [Preview behavior](#preview-behavior)
 - [Framework integration](#framework-integration)
 
 </details>
 
-![File browser with the README selected, its preview, and metadata.](../../docs/assets/files.png)
+![File browser with the README selected, its preview, and metadata.](docs/files.png)
 
 ## Run
 
@@ -29,6 +32,10 @@ Omit the path to browse the current directory. To try disposable sample files:
 ```sh
 cargo run --locked -p myr-files -- --demo --no-config
 ```
+
+In the demo, type `/README` and press Enter. Press `v` to preview the
+**Aster workspace** file. The demo uses a temporary directory and keeps
+bookmarks in memory.
 
 The browser does not rename, delete, copy, or modify browsed files. Pressing `e`
 explicitly opens a regular file in `$EDITOR` (or `$VISUAL` if `EDITOR` is unset);
@@ -68,6 +75,10 @@ can still affect what it opens.
 Click to focus a pane. The preview follows the selected row. On a narrow terminal,
 `v`, `d`, `b`, or `:panes` opens content that does not fit as a floating pane.
 Escape closes it after finishing any active filter or sort interaction.
+
+While typing a filter, click Preview to leave the draft open. Click Files
+or press `f` to return. Press Enter to keep the draft or Esc to restore
+the previous query, cursor and marks. Hidden marks still count when copying.
 
 Use `:cd directory notes` to open the literal name `directory notes`. For a name
 that starts with a space, use a relative path such as `:cd ./ notes`. For names
@@ -113,10 +124,24 @@ cells, repeated names for spans, and terminal-size conditions. Files and bookmar
 expose `filtering` and `sorting`; preview and details expose `wrap`. Columns remain
 app-defined. `help`, `commands`, and Myr's `themes` and `panes` panes can also be placed and configured.
 
-Try the [tested configuration example](../../examples/README.md#file-browser)
-with a disposable demo workspace.
+Use `:editConfig`, `:editScreenConfig` or `:editPaneConfig` to edit settings
+at different scopes.
 
-Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` for Myr's scoped editor.
+## Try a layout
+
+[files.myr](examples/files.myr) uses Catppuccin Latte, puts bookmarks
+beside the directory list and disables wrapping in the preview. Try it
+on a temporary copy so theme changes stay out of your usual settings.
+
+```sh
+sample_config=$(mktemp -d) &&
+  cp apps/files/examples/files.myr "$sample_config/ui.myr" &&
+  cargo run --locked -p myr-files -- --demo --config "$sample_config/ui.myr"
+```
+
+Press `b` for bookmarks and `v` for preview. Try filtering either table.
+Only the files table supports sorting in this layout. Narrow the terminal
+and open `:panes` to reach omitted views.
 
 ## Preview behavior
 

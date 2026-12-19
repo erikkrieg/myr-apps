@@ -8,16 +8,16 @@
     in {
       devShells = each (system: let
         pkgs = import myr.inputs.nixpkgs { inherit system; };
-      in {
-        default = myr.devShells.${system}.app.overrideAttrs (old: {
-          nativeBuildInputs = (old.nativeBuildInputs or []) ++ [
-            pkgs.cargo-deny
-            (pkgs.python3.withPackages (p: [ p.pyte p.pillow ]))
-          ];
+        app = myr.devShells.${system}.app.overrideAttrs (_: {
           shellHook = ''
             export CARGO_HOME="$PWD/.cargo-home"
             export CARGO_TARGET_DIR="$PWD/target"
           '';
+        });
+      in {
+        default = app;
+        checks = app.overrideAttrs (old: {
+          nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-deny pkgs.python3 ];
         });
       });
     };
