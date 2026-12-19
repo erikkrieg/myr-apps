@@ -52,21 +52,29 @@ pair explicitly. Avoid global Git URL rewrites.
 
 ## Update the Myr dependency
 
-1. Record the working pair. Keep both locks and build the
-   [workspace](../README.md#development). Use the [app guides](../README.md#choose-an-app)
-   for a demo of any interaction affected by the update.
-2. In a separate candidate, resolve Cargo and Nix to the same reviewed
-   Myr commit. Regenerate both locks together. Verify the locked source
-   hash against the fetched tree and compare toolchain files and Rust
-   minimums. Compare full revisions even when the branch names match.
-3. Check the candidate independently. Build all six apps with the locks
-   intact and try the same demo with the new dependency.
-   See [CI checks](ci.md) to compare the committed and proposed locks.
-4. Before claiming anonymous installation, repeat from an empty environment
-   over HTTPS with no user Git configuration, credentials or SSH agent,
-   no cached Cargo dependencies and no preloaded Nix inputs. Review
-   [dependency checks](dependencies.md), [notices](../THIRD_PARTY.md),
-   paths and images. Keep local state out of the source.
+Start on a clean branch and keep the previous commit for rollback.
+Try the affected [demo](../README.md#choose-an-app) before updating.
+From the repository root in `nix develop .#checks`, refresh the Myr input
+and use that exact revision for Cargo.
+
+```sh
+nix flake update myr --refresh
+revision=$(jq -er '.nodes.myr.locked.rev' flake.lock)
+cargo update -p myr --precise "$revision"
+nix eval --offline --file tools/check-locks.nix
+git diff -- Cargo.lock flake.lock
+```
+
+Review both diffs, including transitive changes. Compare the printed revision
+with the Myr commit you intended to adopt and check the compiler minimums.
+Re-enter the checks shell with the new locks. Run the [project checks](ci.md)
+and try the same demo before committing both locks together.
+
+Before claiming anonymous installation, repeat from an empty environment
+over HTTPS with no user Git configuration, credentials or SSH agent,
+no cached Cargo dependencies and no preloaded Nix inputs. Review
+[dependency checks](dependencies.md), [notices](../THIRD_PARTY.md),
+paths and images. Keep local state out of the source.
 
 ## Test migration and rollback
 

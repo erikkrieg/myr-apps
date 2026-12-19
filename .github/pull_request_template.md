@@ -12,7 +12,7 @@ Link relevant public issues or companion changes. Omit private identifiers. -->
 <!-- Give a synthetic example, commands, results and gaps.
 See [CI checks](../docs/ci.md).
 Name the app, Myr revision, terminal size, mode and input.
-For a pin update, report the committed and proposed results separately.
+For a pin update, include the old and new Myr revisions and what you tried.
 Remove private paths, local configuration and real data from examples and images. -->
 
 ## Compatibility and rollback

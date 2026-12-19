@@ -32,8 +32,6 @@ jobs:
           - { suite: terminal, os: ubuntu-24.04 }
           - { suite: terminal, os: macos-15 }
           - { suite: advisories, os: ubuntu-24.04 }
-          - { suite: pair, os: ubuntu-24.04 }
-          - { suite: proposed, os: ubuntu-24.04 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -56,26 +54,12 @@ jobs:
       - name: Run the isolated check
         env:
           SUITE: ${{ matrix.suite }}
+          DEV_SHELL: ${{ matrix.suite == 'terminal' && '.#default' || '.#checks' }}
         shell: bash
         run: |
-          shell='.#checks'
-          if [[ "$SUITE" == terminal ]]; then shell='.#default'; fi
-          develop=(nix develop "$shell" --no-update-lock-file --no-write-lock-file --command)
-          if [[ "$SUITE" == proposed ]]; then
-            copy="$RUNNER_TEMP/proposed"
-            "${develop[@]}" python3 -B tools/propose_pair.py "$copy"
-            cd "$copy"
-            git diff --stat -- Cargo.lock flake.lock
-            git add -- Cargo.lock flake.lock
-            SUITE=pair
-          fi
-          git diff --quiet
-          test -z "$(git ls-files --others --exclude-standard)"
-          expected_tree=$(git write-tree)
-          "${develop[@]}" bash tools/ci.sh "$SUITE"
-          test "$expected_tree" = "$(git write-tree)"
-          git diff --quiet
-          test -z "$(git ls-files --others --exclude-standard)"
+          nix develop "$DEV_SHELL" --no-update-lock-file --no-write-lock-file \
+            --command bash tools/ci.sh "$SUITE"
+          test -z "$(git status --porcelain)"
 
   stable:
     name: stable / ubuntu-24.04

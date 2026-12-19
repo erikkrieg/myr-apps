@@ -56,6 +56,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Building the apps
 
+- CI checks the committed Myr pins and local Markdown links in the Rust job.
+  [Update both locks](docs/release-policy.md#update-the-myr-dependency)
+  when you want to try a new Myr revision.
 - The optional [commit hook](docs/commits.md) now uses Bash and jq.
   Keep jq on your Git client's `PATH` if you use the hook.
 - Cargo and Nix track Myr over HTTPS. Keep both committed locks when
