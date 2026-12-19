@@ -55,7 +55,7 @@ can still affect what it opens.
 | Key or command | Action |
 | --- | --- |
 | `j` / `k`, arrows, wheel | Move through files; scroll preview/details when focused |
-| `l` or `Enter` in Files | Enter the selected directory or focus the selected file's preview |
+| `l` or `Enter` in Files | Open the selected directory. On a file, keep the selection and focus in Files. |
 | `h` in Files or `:parent` | Go up one level and select the directory you just left |
 | `Esc` | Cancel the current interaction, leave a secondary pane or go back to the previous visit |
 | `Ctrl-o` / `:back` | Restore the previous directory visit, including its filter and selection |

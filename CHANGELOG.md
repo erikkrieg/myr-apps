@@ -56,9 +56,10 @@ to reproduce a build or update the locked Myr revision.
 
 ### Navigation and selection
 
-- In Files, `h` goes up and selects the directory you left. `l` opens
-  the selected directory or focuses the file preview. `Esc` cancels,
-  leaves a secondary pane or goes back through directory history.
+- In Files, `h` goes up and selects the directory you left. `l` and
+  `Enter` open directories and leave focus in Files when you select a file.
+  Use `v` to focus Preview. `Esc` cancels, leaves a secondary pane or goes
+  back through directory history.
 - All six apps now start in their primary pane. Shift+H/J/K/L moves
   between panes. Use `:navigationKeys escapeEnter` for the previous Todo
   and myread controls or `:navigationKeys hl` for the other apps' previous

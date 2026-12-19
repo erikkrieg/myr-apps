@@ -46,6 +46,28 @@ fn up_selects_the_child_and_escape_traverses_visits() {
 }
 
 #[test]
+fn file_activation_keeps_focus_and_selection_in_files() {
+    let demo = fs::demo().unwrap();
+    for width in [120, 40] {
+        let mut app = App::demo(demo.path().to_owned(), None).unwrap();
+        draw(&mut app, width);
+        settle(&mut app);
+        draw(&mut app, width);
+        let visit = app.router.current_id();
+        let file = selected(&app).to_owned();
+        for key in [KeyCode::Char('l'), KeyCode::Enter] {
+            press(&mut app, key);
+            assert_eq!(app.active(), FILES, "{key:?} on {file} at {width} columns");
+            assert!(app.ui.host.floating().is_none());
+            assert_eq!(app.router.current_id(), visit);
+            assert_eq!(selected(&app), file);
+        }
+        press(&mut app, KeyCode::Char('v'));
+        assert_eq!(app.active(), PREVIEW);
+    }
+}
+
+#[test]
 fn switching_to_hl_keeps_lowercase_directory_controls() {
     let root = tempfile::tempdir().unwrap();
     let child = root.path().join("folder");

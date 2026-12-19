@@ -83,7 +83,7 @@ pub fn screen_setup(
             .shortcut(files_key('h')),
     );
     actions.define(
-        ActionDefinition::new(Action::Accept, "Open directory or preview file")
+        ActionDefinition::new(Action::Accept, "Open selected directory")
             .scope(CommandScope::Pane)
             .shortcut(files_key('l')),
     );

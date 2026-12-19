@@ -215,8 +215,6 @@ impl App {
                 .is_some_and(|entry| entry.kind == fs::Kind::Directory)
         {
             self.navigate(Directory(path));
-        } else {
-            self.focus_pane(PREVIEW);
         }
     }
     fn edit_file(&mut self) {
