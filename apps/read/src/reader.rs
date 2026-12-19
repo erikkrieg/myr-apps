@@ -1,7 +1,7 @@
 use crate::document::{Document, Ink, Pagination, Position};
 use myr::{
     Widget,
-    crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
+    event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, Key},
     render::{Frame, Line, Modifier, Paragraph, Rect, Span},

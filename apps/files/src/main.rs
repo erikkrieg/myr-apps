@@ -10,7 +10,7 @@ mod worker;
 use content::Message;
 use myr::{
     actions::ActionCatalog,
-    crossterm::event::{Event, KeyEventKind},
+    event::WidgetEvent,
     focus::{Context, PaneId},
     interaction::{InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
@@ -25,7 +25,6 @@ use myr::{
     table::TableWidget,
     terminal::{self, Application},
     theme::{Role, Theme},
-    widget::Event as WidgetEvent,
 };
 use routes::{Catalog, Directory};
 use std::{error::Error, path::PathBuf, sync::Arc, time::Instant};
@@ -632,14 +631,7 @@ impl Application for App {
         };
         frame.render_widget(Paragraph::new(status), rows[2]);
     }
-    fn event(&mut self, event: Event) -> bool {
-        let event = match event {
-            Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
-            Event::Paste(text) => WidgetEvent::Paste(text),
-            Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
-            Event::Resize(_, _) => return true,
-            _ => return false,
-        };
+    fn input(&mut self, event: WidgetEvent) -> bool {
         self.widget_event(event)
     }
     fn tick(&mut self, _: Instant) -> bool {

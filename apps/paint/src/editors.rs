@@ -1,7 +1,7 @@
 use myr::{
     Widget,
     button::Button,
-    crossterm::event::{MouseButton, MouseEventKind},
+    event::{MouseButton, MouseEventKind},
     focus::{Context, Mode, PaneId},
     form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption, SubmissionMode},
     keys::{Action, Binding},

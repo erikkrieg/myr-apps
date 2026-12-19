@@ -12,7 +12,7 @@ use files::{Decision, FileState, Prompt};
 use myr::{
     Widget,
     actions::ActionCatalog,
-    crossterm::event::{Event, KeyEventKind, MouseButton},
+    event::{MouseButton, WidgetEvent},
     focus::{Context, Focus, Mode, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
@@ -23,7 +23,7 @@ use myr::{
     render::{Constraint, Frame, Layout, Paragraph, Size},
     terminal::{self, Application},
     theme::{Role, Theme},
-    widget::{Event as WidgetEvent, WidgetRef},
+    widget::WidgetRef,
 };
 use myr_paint::{Brush, COLORS, Canvas, Point, Rgb, Tool, color, document::MAX_CUSTOM_COLORS};
 use open::{OpenBrowser, OpenMessage};
@@ -954,18 +954,12 @@ impl Application for App {
         };
         frame.render_widget(Paragraph::new(myr::table::clip(&footer, width)), rows[2]);
     }
-    fn event(&mut self, event: Event) -> bool {
-        let event = match event {
-            Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
-            Event::Paste(text) => WidgetEvent::Paste(text),
-            Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
-            Event::Resize(_, _) => {
-                self.widgets.canvas.area = Default::default();
-                self.widgets.canvas.follow = true;
-                return true;
-            }
-            _ => return false,
-        };
+    fn resized(&mut self, _: Size) {
+        self.widgets.canvas.area = Default::default();
+        self.widgets.canvas.follow = true;
+    }
+
+    fn input(&mut self, event: WidgetEvent) -> bool {
         self.widget_event(event)
     }
     fn tick(&mut self, _: Instant) -> bool {

@@ -6,7 +6,7 @@ use crate::{
 };
 use myr::{
     Widget,
-    crossterm::event::{KeyCode, MouseButton, MouseEventKind},
+    event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Context, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
     picker::{Item, Picker},

@@ -1,6 +1,6 @@
 use super::*;
 use myr::{
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     render::{Buffer, Surface},
 };
 use std::fs;

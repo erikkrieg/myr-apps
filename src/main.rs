@@ -10,7 +10,7 @@ use diagnostics::Diagnostics;
 use metrics::{Control, Model, Sampler};
 use myr::{
     actions::ActionCatalog,
-    crossterm::event::{Event, KeyEventKind},
+    event::WidgetEvent,
     focus::{Context, Focus, PaneId},
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
@@ -19,7 +19,6 @@ use myr::{
     render::{Constraint, Frame, Layout, Line, Paragraph, Size, Wrap},
     terminal::{self, Application},
     theme::{Role, Theme},
-    widget::Event as WidgetEvent,
 };
 use std::{
     error::Error,
@@ -540,14 +539,7 @@ impl Application for App {
         }
         frame.render_widget(Paragraph::new(Line::from(status)), rows[2]);
     }
-    fn event(&mut self, event: Event) -> bool {
-        let event = match event {
-            Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
-            Event::Paste(text) => WidgetEvent::Paste(text),
-            Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
-            Event::Resize(_, _) => return true,
-            _ => return false,
-        };
+    fn input(&mut self, event: WidgetEvent) -> bool {
         self.widget_event(event)
     }
     fn tick(&mut self, _: Instant) -> bool {

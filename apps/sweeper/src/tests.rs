@@ -1,7 +1,7 @@
 use super::*;
 use crate::board::Face;
 use myr::{
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     focus::Mode,
     layout,
     render::Surface,

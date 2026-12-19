@@ -8,7 +8,7 @@ use myr::{
     actions::ActionCatalog,
     button::ActionPanelMessage,
     confirmation::Confirmation,
-    crossterm::event::{Event, KeyCode, KeyEventKind},
+    event::{KeyCode, WidgetEvent},
     focus::{Context, Focus, Kind, Mode, PaneId},
     form::SubmissionMode,
     interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
@@ -20,7 +20,7 @@ use myr::{
     render::{Constraint, Frame, Layout, Line, Paragraph, Size},
     terminal::{self, Application},
     theme::{Role, Theme},
-    widget::{Event as WidgetEvent, WidgetRef},
+    widget::WidgetRef,
 };
 use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
@@ -716,14 +716,7 @@ impl Application for App {
         let footer = self.footer(context, &actions, rows[2].width);
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
-    fn event(&mut self, event: Event) -> bool {
-        let event = match event {
-            Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
-            Event::Paste(text) => WidgetEvent::Paste(text),
-            Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
-            Event::Resize(_, _) => return true,
-            _ => return false,
-        };
+    fn input(&mut self, event: WidgetEvent) -> bool {
         self.widget_event(event)
     }
     fn tick(&mut self, _: Instant) -> bool {

@@ -4,7 +4,7 @@ mod preview_reads;
 
 use super::*;
 use myr::{
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind},
+    event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind},
     layout,
     render::Surface,
 };

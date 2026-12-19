@@ -1,7 +1,7 @@
 use super::{Interface, Picker, Sample, network_items, network_table, speed};
 use crate::{App, terminal};
 use myr::{
-    crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers},
+    event::{Event, KeyCode, KeyEvent, KeyModifiers},
     render::Surface,
 };
 use std::{

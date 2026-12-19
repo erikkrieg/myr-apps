@@ -15,7 +15,7 @@ use crate::{
 use myr::{
     Widget,
     commands::Command,
-    crossterm::event::{KeyCode, MouseButton, MouseEventKind},
+    event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Kind, PaneId},
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
     render::{Frame, Position, Rect},

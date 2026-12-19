@@ -1,5 +1,5 @@
 use super::*;
-use myr::{crossterm::event::KeyCode, render::Surface, table::Sort};
+use myr::{event::KeyCode, render::Surface, table::Sort};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,

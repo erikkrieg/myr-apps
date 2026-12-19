@@ -12,7 +12,7 @@ mod views;
 use library::{Library, Source};
 use myr::{
     actions::ActionCatalog,
-    crossterm::event::{Event, KeyEventKind},
+    event::WidgetEvent,
     focus::{Context, Mode, PaneId},
     interaction::{InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
     keys::Action,
@@ -24,7 +24,6 @@ use myr::{
     screen::{Route, Router},
     terminal::{self, Application},
     theme::{Role, Theme},
-    widget::Event as WidgetEvent,
 };
 use routes::Location;
 use std::{error::Error, path::PathBuf, time::Instant};
@@ -488,16 +487,8 @@ impl Application for App {
             rows[2],
         );
     }
-    fn event(&mut self, event: Event) -> bool {
-        match event {
-            Event::Key(k) if k.kind != KeyEventKind::Release => {
-                self.widget_event(WidgetEvent::Key(k))
-            }
-            Event::Mouse(m) => self.widget_event(WidgetEvent::Mouse(m)),
-            Event::Paste(s) => self.widget_event(WidgetEvent::Paste(s)),
-            Event::Resize(..) => true,
-            _ => false,
-        }
+    fn input(&mut self, event: WidgetEvent) -> bool {
+        self.widget_event(event)
     }
     fn tick(&mut self, _: Instant) -> bool {
         let ready = !self.context().mode.is_text();

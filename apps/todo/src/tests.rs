@@ -101,7 +101,7 @@ fn unsaved_quit_cancel_and_discard_preserve_saved_records() {
 }
 #[test]
 fn fresh_confirmation_saves_after_escape_and_after_discard() {
-    use myr::crossterm::event::KeyCode::{Char, Enter, Esc};
+    use myr::event::KeyCode::{Char, Enter, Esc};
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("tasks.json");
     let config = folder.path().join("ui.myr");
@@ -113,7 +113,7 @@ fn fresh_confirmation_saves_after_escape_and_after_discard() {
     let original = std::fs::read(&path).unwrap();
     let mut app = App::new(store, Some(config)).unwrap();
     draw(&mut app, 120, 40);
-    let press = |app: &mut App, key: myr::crossterm::event::KeyCode| {
+    let press = |app: &mut App, key: myr::event::KeyCode| {
         app.widget_event(WidgetEvent::Key(key.into()));
         draw(app, 120, 40);
     };
@@ -218,9 +218,7 @@ fn visual_selection_can_open_batch_editor_and_form_commands_win() {
     let mut app = app();
     draw(&mut app, 120, 40);
     for key in ['V', 'j', 'e'] {
-        app.widget_event(WidgetEvent::Key(
-            myr::crossterm::event::KeyCode::Char(key).into(),
-        ));
+        app.widget_event(WidgetEvent::Key(myr::event::KeyCode::Char(key).into()));
     }
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.widgets.editor.targets.len(), 2);

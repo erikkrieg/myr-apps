@@ -17,7 +17,7 @@ use board::{BoardView, Display, Style};
 use myr::{
     Widget,
     actions::ActionCatalog,
-    crossterm::event::{Event, KeyEventKind, MouseButton},
+    event::{MouseButton, WidgetEvent},
     focus::{Context, Focus, Mode, PaneId},
     interaction::{
         ActiveInput, InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes,
@@ -30,7 +30,6 @@ use myr::{
     table::SelectionEvent,
     terminal::{self, Application},
     theme::{Role, Theme},
-    widget::Event as WidgetEvent,
 };
 use myrsweeper::{Difficulty, Game, Phase};
 use std::{error::Error, path::PathBuf, time::Instant};
@@ -446,23 +445,18 @@ impl Application for App {
             meter.presented(stats);
         }
     }
-    fn event(&mut self, event: Event) -> bool {
-        let event = match event {
-            Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
-            Event::Paste(text) => WidgetEvent::Paste(text),
-            Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
-            #[cfg(feature = "voxel")]
-            Event::FocusGained | Event::FocusLost => {
-                self.widgets.board.island.backgrounded = event == Event::FocusLost;
-                self.widgets.board.island.idle();
-                return true;
-            }
-            Event::Resize(_, _) => {
-                self.widgets.board.resize();
-                return true;
-            }
-            _ => return false,
-        };
+    fn resized(&mut self, _: Size) {
+        self.widgets.board.resize();
+    }
+
+    #[cfg(feature = "voxel")]
+    fn terminal_focus_changed(&mut self, focused: bool) -> bool {
+        self.widgets.board.island.backgrounded = !focused;
+        self.widgets.board.island.idle();
+        true
+    }
+
+    fn input(&mut self, event: WidgetEvent) -> bool {
         let counts = |game: &Game| (game.flags(), game.revealed(), game.phase());
         let start = self.widgets.perf.as_ref().map(|_| {
             (

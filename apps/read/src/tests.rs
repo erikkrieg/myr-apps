@@ -1,5 +1,5 @@
 use super::*;
-use myr::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use myr::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 fn key(app: &mut App, code: KeyCode) {
     terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }

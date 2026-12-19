@@ -1,7 +1,11 @@
 mod active_help;
 
 use super::*;
-use myr::{crossterm::event::KeyCode, keys::Action, render::Surface};
+use myr::{
+    event::{Event, KeyCode},
+    keys::Action,
+    render::Surface,
+};
 use std::{
     fs as stdfs,
     time::{Duration, Instant},
@@ -324,7 +328,7 @@ fn relative_navigation_has_clean_directory_identities() {
 
 #[test]
 fn literal_directory_command_row_bookmark_and_history_agree() {
-    use myr::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use myr::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use myr::render::Position;
 
     let dir = tempfile::tempdir().unwrap();
@@ -589,7 +593,7 @@ fn utility_only_startup_still_offers_application_commands() {
 
 #[test]
 fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
-    use myr::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use myr::event::{KeyCode, KeyEvent, KeyModifiers};
     let demo = fs::demo().unwrap();
     let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
     settle(&mut app);

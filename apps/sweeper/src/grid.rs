@@ -86,7 +86,7 @@ const EIGHTHS: u16 = 8;
 impl CellPixels {
     #[cfg(feature = "kitty")]
     pub fn terminal() -> Self {
-        myr::crossterm::terminal::window_size()
+        myr::terminal::window_size()
             .ok()
             .and_then(|s| Self::measure(s.width, s.height, s.columns, s.rows))
             .unwrap_or_default()

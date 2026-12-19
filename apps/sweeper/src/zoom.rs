@@ -1,6 +1,6 @@
 use crate::grid::{CellPixels, Grid, Scale};
 use myr::{
-    crossterm::event::{MouseButton, MouseEvent, MouseEventKind},
+    event::{MouseButton, MouseEvent, MouseEventKind},
     render::{Frame, Modifier, Position, Rect, Span},
     scroll::wheel_delta,
     theme::Role,

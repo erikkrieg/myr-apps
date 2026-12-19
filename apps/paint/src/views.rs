@@ -2,7 +2,7 @@ use crate::{Ink, Message};
 use myr::{
     Widget,
     button::{ActionButton, ActionPanel, ActionPanelMessage},
-    crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
+    event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, PaneId},
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
     picker::{Item, Picker},

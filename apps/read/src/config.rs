@@ -2,7 +2,7 @@ use crate::{reader, views::*};
 use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
-    crossterm::event::KeyCode,
+    event::KeyCode,
     focus::{Kind, Mode},
     help::HelpPane,
     interaction::CommandDialog,

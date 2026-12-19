@@ -3,7 +3,7 @@ mod layouts;
 
 use super::*;
 use myr::{
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind},
+    event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind},
     focus::Mode,
     keys::CommandScope,
     layout,
@@ -190,7 +190,7 @@ fn sort_picker_binding_changes_the_actual_order() {
 
 #[test]
 fn mouse_focus_and_core_scroll_work_in_the_display_widget() {
-    use myr::crossterm::event::MouseEvent;
+    use myr::event::MouseEvent;
     let mut app = App::new(true, None, false).unwrap();
     app.model.sample.cpu = vec![25.0; 96];
     render(&mut app, 120, 40);
@@ -494,7 +494,7 @@ fn pane_shortcuts_keep_working_with_renamed_or_empty_titles() {
 
 #[test]
 fn shared_dispatch_does_not_run_a_command_when_clicking_another_pane() {
-    use myr::crossterm::event::MouseEvent;
+    use myr::event::MouseEvent;
     let mut app = App::new(true, None, false).unwrap();
     let config = layout::parse(
         "test.myr",

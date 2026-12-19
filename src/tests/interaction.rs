@@ -1,5 +1,5 @@
 use super::*;
-use myr::{Widget, crossterm::event::MouseEvent, render::Position};
+use myr::{Widget, event::MouseEvent, render::Position};
 
 const EN1: &str = "en1\t78.1 KiB/s\t11.7 KiB/s";
 const TUNNEL: &str = "utun0\t0 B/s\t0 B/s";

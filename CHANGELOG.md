@@ -10,6 +10,14 @@ to reproduce a build or update the locked Myr revision.
 - [Load the Nix shell with direnv](README.md#run), discover apps with
   `just list` and launch one with `just run myrsweeper`.
 
+### Handling input with Myr
+
+- All six apps use `Application::input` and `myr::event` for keyboard,
+  mouse and paste events. [Paint](apps/paint/src/main.rs) handles resizing
+  separately. [Myrsweeper](apps/sweeper/src/main.rs) uses terminal focus
+  reports to pause background animation and [reads the terminal's pixel
+  dimensions](apps/sweeper/src/grid.rs) through `myr::terminal`.
+
 ### Drawing with Myr
 
 - All six apps use Myr’s rendering API for custom drawing and previews.
