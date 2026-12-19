@@ -247,7 +247,7 @@ pub fn demo() -> io::Result<tempfile::TempDir> {
             "- Move with j/k. Press h to go up a folder.\n",
             "- Press l or Enter to open a folder.\n",
             "- Switch panes with Shift+H/J/K/L.\n",
-            "- Press Esc to return to your previous visit.\n",
+            "- Press Esc to go back or o to browse history.\n",
             "- Press v for preview, d for details.\n",
             "- Filter with / and sort with s.\n",
             "- Press B to bookmark this directory.\n\n",

@@ -10,6 +10,7 @@ Bookmark useful locations and open a selected file in your own editor.
 
 - [Run](#run)
 - [Controls](#controls)
+- [Directory history](#directory-history)
 - [Configure](#configure)
 - [Try a layout](#try-a-layout)
 - [Preview behavior](#preview-behavior)
@@ -17,7 +18,7 @@ Bookmark useful locations and open a selected file in your own editor.
 
 </details>
 
-![File browser with the README selected, its preview, and metadata.](docs/files.png)
+![Files with a README preview. History marks src as the Back destination, the demo root as Current and notes as Forward.](docs/files.png)
 
 ## Run
 
@@ -58,13 +59,14 @@ can still affect what it opens.
 | `l` or `Enter` in Files | Open the selected directory. On a file, keep the selection and focus in Files. |
 | `h` in Files or `:parent` | Go up one level and select the directory you just left |
 | `Esc` | Cancel the current interaction, leave a secondary pane or go back to the previous visit |
+| `o` / `:history` | Focus History or open it as a floating pane |
 | `Ctrl-o` / `:back` | Restore the previous directory visit, including its filter and selection |
 | `:forward` | Restore the next visit |
 | `:cd PATH` | Open an absolute path or a path relative to the current directory; spaces are accepted without quotes; `.` and `..` are resolved logically |
 | `f` / `v` / `d` / `b` | Focus files / preview / details / bookmarks |
 | `Tab` / `Shift-Tab` | Cycle visible panes |
 | `Shift+H` / `Shift+J` / `Shift+K` / `Shift+L` | Move focus left, down, up or right between panes |
-| `/` | Filter files or bookmarks; `Enter` accepts, `Esc` cancels |
+| `/` | Filter files, bookmarks or history. `Enter` accepts and `Esc` cancels. |
 | `s` | Pick the sort column and direction |
 | `.` | Show/hide dotfiles |
 | `B` | Bookmark/unbookmark the current directory |
@@ -74,12 +76,6 @@ can still affect what it opens.
 | `:theme` | Preview and select a Myr theme |
 | `:graphics` | Toggle between the image and its dimensions in a compatible terminal |
 | `q` / `:q!` / `Ctrl-c` | Quit |
-
-In the demo, select `src/`, press `l` to enter it, then press `h` to go up.
-The cursor lands on `src/`. In a wide window, `Shift+L` moves focus to
-Preview and `Shift+H` returns to Files with `src/` still selected.
-Press `Esc` to revisit `src/` through history. At the first visit,
-`Esc` stays in the current directory.
 
 Click to focus a pane. The preview follows the selected row. On a narrow terminal,
 `v`, `d`, `b`, or `:panes` opens content that does not fit as a floating pane.
@@ -105,6 +101,24 @@ cargo run --locked -p myr-files -- . --config /tmp/files.myr --bookmarks /tmp/bo
 UTF-8 bookmarks remain JSON strings. Other names use a platform-tagged native
 value that requires a compatible reader on the same platform.
 
+## Directory history
+
+In the demo, select `src/`, press `l` to open it and press `h` to go up.
+Files selects `src/` in the demo root. The line below the title now shows
+**Esc back to demo / src**. Press `Esc` to revisit `src/`, then again to return to
+your first visit. At the first visit, `Esc` stays in the current directory.
+
+History lists visits newest first. **Back** and **Forward** mark the visits
+on either side of **Current**. Press `o` or `Shift+J` to move from Files
+to History. On smaller screens, `o` opens it as a floating pane.
+History starts on **Back** when available. Use `j` and `k` to preview other
+paths above the panes. Press `Enter` to restore the selected visit's filter
+and selection, or `Esc` to leave History without moving.
+
+Visiting the same folder again creates a separate entry. Jumping to a visit
+keeps Forward available. Opening a new directory from there replaces the
+forward visits. History lasts until you quit.
+
 ## Configure
 
 The optional user layout lives at `~/.config/myr-files/ui.myr`, respecting
@@ -117,7 +131,7 @@ pane files { filtering: true, sorting: true }
 pane bookmarks { sorting: false }
 pane preview { wrap: false }
 
-screen browser { floating: ['help', 'commands'] } [
+screen browser { floating: ['history', 'help', 'commands'] } [
   bookmarks files files preview preview
   bookmarks files files details details
 ] cols < 80 || rows < 20 [
@@ -148,7 +162,8 @@ sample_config=$(mktemp -d) &&
   cargo run --locked -p myr-files -- --demo --config "$sample_config/ui.myr"
 ```
 
-Press `b` for bookmarks and `v` for preview. Try filtering either table.
+Press `b` for bookmarks, `v` for preview and `o` for floating history.
+Try filtering Files or Bookmarks.
 Only the files table supports sorting in this layout. Narrow the terminal
 and open `:panes` to reach omitted views.
 
@@ -189,6 +204,9 @@ Files implements `ConfiguredApplication`. `AppSession::visit` pairs the
 current `ScreenSession` with the directory and bookmarks borrowed in
 [`content.rs`](src/content.rs).
 Both tables return a path. [`main.rs`](src/main.rs) decides what to open.
+The [History pane](src/history.rs) uses Myr's `HistoryPane` with the router's
+visit IDs. `ScreenNavigation::Jump` restores the chosen visit even when two
+rows have the same directory name.
 For `:cd directory notes`, Myr restores focus and passes the entire argument
 to Files. Files resolves the path and creates a visit. Opening and closing
 Help leaves directory history alone.

@@ -33,6 +33,7 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             defaults: Default::default(),
         });
     }
+    panes.push(crate::history::Visits::spec("history", HISTORY));
     panes.extend(UtilityPanes::specs(HELP, COMMANDS));
     Ok(
         layout::parse("app.myr", include_str!("app.myr"))?
@@ -131,6 +132,10 @@ pub fn screen_setup(
         Command::new("cd", "Open directory path", Action::Custom("cd")).with_arguments(),
     ));
     actions.add_panes(screen, &PANES);
+    actions.define(
+        ActionDefinition::new(Action::FocusPane(HISTORY), "Focus directory history")
+            .command("history"),
+    );
     actions.add_standard_commands(has_config_path);
     Ok(layout::ScreenSetup::standard(actions)?.focus(FILES))
 }

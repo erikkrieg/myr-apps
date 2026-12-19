@@ -25,13 +25,15 @@ use std::{
 pub const FILES: PaneId = PaneId("files");
 pub const PREVIEW: PaneId = PaneId("preview");
 pub const DETAILS: PaneId = PaneId("details");
+pub const HISTORY: PaneId = PaneId("history");
 pub const BOOKMARKS: PaneId = PaneId("bookmarks");
 pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
-pub const PANES: myr::pane_hotkeys::PaneSet<6> = myr::pane_set![
+pub const PANES: myr::pane_hotkeys::PaneSet<7> = myr::pane_set![
     (FILES, "files", 'f'),
     (PREVIEW, "preview", 'v'),
     (DETAILS, "details", 'd'),
+    (HISTORY, "history", 'o'),
     (BOOKMARKS, "bookmarks", 'b'),
     (HELP, "help"),
     (COMMANDS, "commands"),

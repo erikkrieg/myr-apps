@@ -1,6 +1,7 @@
 mod config;
 mod content;
 mod fs;
+mod history;
 mod preview;
 mod routes;
 #[cfg(test)]
@@ -9,8 +10,10 @@ mod views;
 mod worker;
 
 use myr::{
+    Widget,
     event::WidgetEvent,
-    focus::PaneId,
+    focus::{Mode, PaneId},
+    history::HistoryResult,
     keys::Action,
     layout::{
         self, ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets,
@@ -39,6 +42,7 @@ struct App {
     ui: AppSession,
     screens: ScreenSession,
     router: Router<Directory, DirectoryView>,
+    history: history::Visits,
     directory_worker: worker::Worker<DirectoryUpdate, Option<Arc<Listing>>>,
     preview_worker: worker::Worker<Preview, bool>,
     bookmarks: fs::Bookmarks,
@@ -56,10 +60,19 @@ impl App {
         config_path: Option<PathBuf>,
         bookmark_path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::start(directory, config_path, bookmark_path, None)
+    }
+    fn start(
+        directory: PathBuf,
+        config_path: Option<PathBuf>,
+        bookmark_path: Option<PathBuf>,
+        demo_root: Option<PathBuf>,
+    ) -> Result<Self, Box<dyn Error>> {
         let mut runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
         let mut error = runtime.take_error().map(|e| e.to_string());
         let configuration = runtime.configuration();
         let router = Router::new(Directory(directory), &Catalog)?;
+        let history = history::visits(&router, demo_root.as_deref(), runtime.session().theme());
         let screens = ScreenSession::new(&router, configuration, |_, screen| {
             config::screen_setup(screen, runtime.path().is_some())
         })?;
@@ -78,6 +91,7 @@ impl App {
             ui: AppSession::new(runtime, HELP, COMMANDS, FILES)?,
             screens,
             router,
+            history,
             directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
             preview_worker: worker::Worker::new("file-preview", preview::read)?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
@@ -87,14 +101,14 @@ impl App {
             editor_owner: None,
             error,
             hint: None,
-            demo_root: None,
+            demo_root,
         };
         app.configure_widgets()?;
         app.refresh();
         Ok(app)
     }
     fn demo(root: PathBuf, config: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
-        let mut app = Self::new(root.clone(), config, None)?;
+        let mut app = Self::start(root.clone(), config, None, Some(root.clone()))?;
         let sample = if cfg!(feature = "kitty") && app.ui.runtime.session().graphics().is_enabled()
         {
             fs::DEMO_IMAGE
@@ -102,7 +116,6 @@ impl App {
             "README.md"
         };
         app.router.current_mut().state.select_on_load = Some(root.join(sample).into());
-        app.demo_root = Some(root);
         Ok(app)
     }
     fn active(&self) -> PaneId {
@@ -114,6 +127,7 @@ impl App {
             content::Widgets {
                 directory: &mut self.router.current_mut().state,
                 bookmarks: &mut self.bookmark_table,
+                history: &mut self.history,
             },
         )
     }
@@ -164,8 +178,18 @@ impl App {
             }
         }
     }
-    fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
+    fn close_navigation_panes(&mut self) {
         self.ui.host.close(&mut self.screens.focus);
+        if self.active() == HISTORY && self.screens.focus.areas().any(|(id, _)| id == FILES) {
+            self.focus_pane(FILES);
+        }
+    }
+    fn reset_history_pane(&mut self) {
+        self.history = history::visits(&self.router, self.demo_root.as_deref(), self.theme());
+        self.configure_widgets().expect("Validated settings");
+    }
+    fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
+        self.close_navigation_panes();
         let has_config = self.ui.runtime.path().is_some();
         let previous = self.router.current_id();
         let current = &self.router.current().route().0;
@@ -191,7 +215,7 @@ impl App {
                 if let Some(child) = child {
                     self.router.current_mut().state.select_on_load = Some(child);
                 }
-                self.configure_widgets().expect("Validated settings");
+                self.reset_history_pane();
                 self.refresh();
             }
             Ok(false) => (),
@@ -324,6 +348,14 @@ impl App {
                 pane.with_widget(&mut self.bookmark_table)
                     .draw(frame, area, theme);
             }
+            HISTORY => {
+                if (presentation.active || !self.history.query().is_empty())
+                    && let Some(filter) = self.history.controls(theme)
+                {
+                    pane = pane.title_right(filter);
+                }
+                pane.with_widget(&mut self.history).draw(frame, area, theme);
+            }
             _ => {
                 let mut content = FileView::new(id, state);
                 #[cfg(feature = "kitty")]
@@ -343,12 +375,14 @@ impl App {
 }
 impl Reloadable for App {
     fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
-        use myr::Widget;
         let screen = candidate
             .screen("browser")
             .ok_or("Missing browser screen")?;
         let bookmarks = *screen
             .prepare_widget(BOOKMARKS, &self.bookmark_table)
+            .map_err(|error| error.to_string())?;
+        let history = *screen
+            .prepare_widget(HISTORY, &self.history)
             .map_err(|error| error.to_string())?;
         let has_config = self.ui.runtime.path().is_some();
         self.screens.refresh_visits(
@@ -361,12 +395,13 @@ impl Reloadable for App {
             },
         )?;
         self.bookmark_table.configure(&bookmarks);
+        self.history.configure(&history);
         Ok(())
     }
 }
 
 impl ConfiguredApplication for App {
-    type Message = PathBuf;
+    type Message = content::Message;
 
     fn session(&self) -> &AppSession {
         &self.ui
@@ -379,6 +414,7 @@ impl ConfiguredApplication for App {
             content::Widgets {
                 directory: &mut self.router.current_mut().state,
                 bookmarks: &mut self.bookmark_table,
+                history: &mut self.history,
             },
         )
     }
@@ -387,8 +423,16 @@ impl ConfiguredApplication for App {
         self.error = error;
     }
 
-    fn message(&mut self, path: PathBuf) {
-        self.open(path);
+    fn message(&mut self, message: Self::Message) {
+        match message {
+            content::Message::Open(path) => self.open(path),
+            content::Message::History(HistoryResult::Jump(id))
+                if id != self.router.current_id() =>
+            {
+                self.change_visit(ScreenNavigation::Jump(id));
+            }
+            content::Message::History(_) => self.close_navigation_panes(),
+        }
     }
 
     fn on_action(&mut self, action: Action, _: usize) -> bool {
@@ -435,8 +479,15 @@ impl ConfiguredApplication for App {
     }
 
     fn on_input(&mut self, event: WidgetEvent) -> bool {
+        let browsing = (self.active() == HISTORY).then(|| self.router.current_id());
         let handled = self.widget_event(event);
         if handled {
+            if browsing == Some(self.router.current_id())
+                && self.active() != HISTORY
+                && self.ui.host.floating().is_none()
+            {
+                self.reset_history_pane();
+            }
             self.sync_preview();
         }
         handled
@@ -454,50 +505,48 @@ impl ConfiguredApplication for App {
             Constraint::Length(1),
         ])
         .split(area);
-        let path = self.router.current().route();
-        let label = self
-            .demo_root
-            .as_ref()
-            .and_then(|root| path.0.strip_prefix(root).ok())
-            .map(|relative| format!("demo / {}", fs::path_label(relative)))
-            .unwrap_or_else(|| self.router.title(&Catalog));
-        let mut title = self
-            .theme()
-            .line(format!("myr files · {label}"), Role::Strong);
-        if title.width() > usize::from(area.width)
-            && let Some((_, leaf)) = label.rsplit_once(std::path::MAIN_SEPARATOR)
-        {
-            title = self
-                .theme()
-                .line(format!("myr files · …/{leaf}"), Role::Strong);
-        }
-        let mut header = vec![myr::table::clip(&title, usize::from(area.width))];
-        if let Some(message) = self.error.as_deref().or(self.hint) {
-            header.push(self.theme().line(message.to_owned(), Role::Negative));
-        }
-        frame.render_widget(Paragraph::new(header), rows[0]);
         let panes = self.controls().prepare(rows[1]);
+        let actions = self.current_actions();
+        let context = self.controls().context();
+        let header = self.header(context, &actions, area.width);
+        frame.render_widget(Paragraph::new(header), rows[0]);
         if let Some(error) = panes.error() {
             frame.render_widget(
                 Paragraph::new(format!("Resize: {error}")).wrap(myr::render::Wrap { trim: true }),
                 rows[1],
             );
         }
-        let actions = self.current_actions();
         let context = self.draw_panes(frame, panes, Self::draw_pane);
         let status = {
             let state = &self.router.current().state;
             let listing = state.listing.value();
             let files = &state.files.session.picker;
             let mut text = self.screens.input.mode_label(context).to_string();
-            if listing.is_some() {
+            if context.pane == HISTORY {
+                let count = self.router.history().count();
+                let noun = if count == 1 { "visit" } else { "visits" };
+                text.push_str(&format!(" · {count} {noun}"));
+            } else if listing.is_some() {
                 let count = files.rows.ids().len();
                 let dotfiles = if state.show_hidden { "shown" } else { "hidden" };
                 let noun = if count == 1 { "entry" } else { "entries" };
                 text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
             }
             let hints: &[(Action, &str)] =
-                if context.pane == BOOKMARKS && self.bookmarks.paths.is_empty() {
+                if context.pane == HISTORY && context.mode == Mode::Filter {
+                    &[(Action::Accept, "keep filter"), (Action::Escape, "cancel")]
+                } else if context.pane == HISTORY
+                    && context.mode == Mode::Normal
+                    && self.history.selected().is_none()
+                {
+                    &[(Action::Filter, "filter"), (Action::Escape, "return")]
+                } else if context.pane == HISTORY && context.mode == Mode::Normal {
+                    &[
+                        (Action::Accept, "jump"),
+                        (Action::Escape, "return"),
+                        (Action::Help, "help"),
+                    ]
+                } else if context.pane == BOOKMARKS && self.bookmarks.paths.is_empty() {
                     &[
                         (Action::Help, "help"),
                         (Action::Custom("bookmark"), "bookmark directory"),

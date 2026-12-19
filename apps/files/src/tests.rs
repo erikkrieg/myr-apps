@@ -730,9 +730,13 @@ fn documented_browser_layout_preserves_preview_and_bookmark_widgets() {
             .unwrap(),
     )
     .unwrap();
+    app.resized(Size::new(120, 32));
     let output = draw(&mut app, 120);
     assert!(output.contains("bookmarks"));
     assert!(output.contains("preview"));
+    press(&mut app, KeyCode::Char('o'));
+    assert_eq!(app.ui.host.floating(), Some(HISTORY));
+    press(&mut app, KeyCode::Esc);
     app.focus_pane(PREVIEW);
     app.input(WidgetEvent::Action(Action::Last, 1));
     draw(&mut app, 45);
@@ -752,7 +756,9 @@ fn files_layout_fits_each_boundary_and_recovers_after_resize() {
         let mut app = App::new(root.path().to_owned(), path.clone(), None).unwrap();
         settle(&mut app);
         let compact_at = if path.is_some() { 80 } else { 65 };
-        for width in [22, 64, 65, 66, 79, 80, 81, 99, 100, 101, 109, 110, 111] {
+        for width in [
+            22, 64, 65, 66, 75, 76, 79, 80, 81, 99, 100, 101, 109, 110, 111,
+        ] {
             for height in [9, 19, 20, 21, 22] {
                 let text = draw_at(&mut app, width, height);
                 assert!(
@@ -762,6 +768,11 @@ fn files_layout_fits_each_boundary_and_recovers_after_resize() {
                 assert_eq!(
                     text.contains("preview"),
                     width >= compact_at && height >= 20,
+                    "{width}x{height} {path:?}: {text}"
+                );
+                assert_eq!(
+                    text.contains("┌ history "),
+                    path.is_none() && width >= 76 && height >= 20,
                     "{width}x{height} {path:?}: {text}"
                 );
                 assert_eq!(
