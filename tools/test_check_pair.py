@@ -16,7 +16,7 @@ import check_pair as pair
 REV = "a" * 40
 SRI = "sha256-" + "A" * 43 + "="
 URL = "https://github.com/erikkrieg/myr.git"
-CARGO = f'git+{URL}?branch=codex%2Fkitty-graphics#{REV}'
+CARGO = f'git+{URL}?branch=main#{REV}'
 RUST = '[toolchain]\nchannel="1.90.0"\nprofile="minimal"\ncomponents=["clippy","rustfmt"]\n'
 
 
@@ -32,7 +32,7 @@ class CheckPair(unittest.TestCase):
         self.cargo = root / "Cargo.lock"
         self.cargo.write_text(f'[[package]]\nname="myr"\nsource="{CARGO}"\n'
                               f'[[package]]\nname="myr-layout"\nsource="{CARGO}"\n')
-        origin = dict(type="git", url=URL, ref="codex/kitty-graphics")
+        origin = dict(type="git", url=URL, ref="main")
         self.lock = dict(origin, rev=REV, narHash=SRI, lastModified=1700000000, revCount=12)
         self.node = dict(original=origin, locked=self.lock)
         self.write_flake()
@@ -88,7 +88,7 @@ class CheckPair(unittest.TestCase):
 
     def test_every_cargo_source_must_match(self):
         original = self.cargo.read_text()
-        for changed in (CARGO.replace(REV, "b" * 40), CARGO.replace("codex%2Fkitty-graphics", "main"),
+        for changed in (CARGO.replace(REV, "b" * 40), CARGO.replace("main", "next"),
                         CARGO.replace(URL, "file:///other")):
             with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "myr-layout"):
                 self.cargo.write_text(original.rsplit(CARGO, 1)[0] + changed + '"\n')

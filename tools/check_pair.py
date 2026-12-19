@@ -11,13 +11,11 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import tomllib
-from urllib.parse import quote
 
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "https://github.com/erikkrieg/myr.git"
-BRANCH = "codex/kitty-graphics"
-ORIGIN = {"type": "git", "ref": BRANCH, "url": URL}
+ORIGIN = {"type": "git", "ref": "main", "url": URL}
 
 
 def toml(path):
@@ -40,7 +38,7 @@ def locked_input(apps):
     fields = {"rev", "narHash", "lastModified", "revCount"}
     origin = {k: v for k, v in lock.items() if k not in fields}
     if myr["original"] != ORIGIN or origin != ORIGIN:
-        raise ValueError(f"flake.lock must use the Myr Git URL and {BRANCH} ref")
+        raise ValueError("flake.lock must use the Myr Git URL and main ref")
     if not re.fullmatch("[0-9a-f]{40}", lock["rev"]):
         raise ValueError("invalid Myr revision in flake.lock")
     if any(type(lock[k]) is not int or lock[k] < 1 for k in ("lastModified", "revCount")):
@@ -54,7 +52,7 @@ def locked_input(apps):
 
 def locked_myr(apps):
     lock = locked_input(apps)
-    expected = f"git+{URL}?branch={quote(BRANCH, safe='')}#{lock['rev']}"
+    expected = f"git+{URL}?branch=main#{lock['rev']}"
     packages = toml(apps / "Cargo.lock")["package"]
     if not any(pkg["name"] == "myr" for pkg in packages):
         raise ValueError("Cargo.lock has no myr package")

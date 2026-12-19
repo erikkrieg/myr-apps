@@ -504,7 +504,7 @@ dependencies = [
 [[package]]
 name = "myr"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=codex%2Fkitty-graphics#18983d4c0e1412c23cb5adfa3280a18d8072575c"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#ea506eb2eb4fce6c368b5ea5c25bed30b3609066"
 dependencies = [
  "base64",
  "crossterm",
@@ -537,7 +537,7 @@ dependencies = [
 [[package]]
 name = "myr-language"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=codex%2Fkitty-graphics#18983d4c0e1412c23cb5adfa3280a18d8072575c"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#ea506eb2eb4fce6c368b5ea5c25bed30b3609066"
 dependencies = [
  "json5",
  "myr-layout",
@@ -549,7 +549,7 @@ dependencies = [
 [[package]]
 name = "myr-layout"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=codex%2Fkitty-graphics#18983d4c0e1412c23cb5adfa3280a18d8072575c"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#ea506eb2eb4fce6c368b5ea5c25bed30b3609066"
 dependencies = [
  "json5",
  "serde",
@@ -567,7 +567,7 @@ dependencies = [
 [[package]]
 name = "myr-neovim"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=codex%2Fkitty-graphics#18983d4c0e1412c23cb5adfa3280a18d8072575c"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#ea506eb2eb4fce6c368b5ea5c25bed30b3609066"
 
 [[package]]
 name = "myr-paint"
