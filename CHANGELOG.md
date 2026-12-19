@@ -12,6 +12,8 @@ to reproduce a build or update the locked Myr revision.
 
 ### Handling input with Myr
 
+- All six apps use Myr's `Reloadable` for live configuration changes. Files
+  and myread validate retained visits before updating them.
 - All six apps use `ConfiguredApplication` and `PaneControls` for focus,
   commands, themes and quit handling. [Todo](apps/todo/src/main.rs) and
   [Paint](apps/paint/src/main.rs) guard unsaved edits.

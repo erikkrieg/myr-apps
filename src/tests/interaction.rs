@@ -38,12 +38,12 @@ fn expect_copy(app: &mut App, expected: Option<&str>) {
         }
         render(app, 140, 42);
         assert_eq!(
-            app.input.clipboard().take_copy().as_deref(),
+            app.screens.input.clipboard().take_copy().as_deref(),
             expected,
             "command={by_command}"
         );
         render(app, 140, 42);
-        assert!(app.input.clipboard().take_copy().is_none());
+        assert!(app.screens.input.clipboard().take_copy().is_none());
     }
 }
 
@@ -352,7 +352,7 @@ fn plain_rows_keep_cursor_marks_and_untruncated_unicode_copy_distinct() {
     assert!(frame.contains("▐*") && frame.contains("1 marked"));
     press(&mut app, 'y');
     assert_eq!(
-        app.input.clipboard().take_copy().as_deref(),
+        app.screens.input.clipboard().take_copy().as_deref(),
         Some("東京 e\u{301} synthetic adapter\t300 B/s\t0 B/s")
     );
 }

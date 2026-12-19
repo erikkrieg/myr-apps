@@ -2,9 +2,8 @@ use crate::{WidgetMessage, metrics::Model, views::*};
 use myr::{
     actions::ActionCatalog,
     focus::{Context, PaneId},
-    interaction::UtilityPanes,
     keys::Action,
-    layout::{ConfigSession, Error, PaneWidgets, ResolvedScreen},
+    layout::PaneWidgets,
     logs::LogPane,
     widget::WidgetRef,
 };
@@ -40,34 +39,5 @@ impl PaneWidgets for Widgets<'_> {
                 .entries
                 .retain(|entry| !matches!(entry.action, Action::Left | Action::Right));
         }
-    }
-}
-
-impl Widgets<'_> {
-    pub fn configure(
-        &mut self,
-        screen: &ResolvedScreen,
-        utilities: &mut UtilityPanes,
-    ) -> Result<(), Error> {
-        let panes = || {
-            screen
-                .panes()
-                .filter(|(id, _)| !ConfigSession::owns_pane(*id))
-        };
-        for (id, pane) in panes() {
-            if let Some(widget) = utilities.widget(id) {
-                pane.widget.validate(&widget)?;
-            } else {
-                pane.widget.validate(&self.select(id))?;
-            }
-        }
-        for (id, pane) in panes() {
-            if let Some(mut widget) = utilities.widget(id) {
-                pane.widget.configure(&mut widget)?;
-            } else {
-                pane.widget.configure(&mut self.select(id))?;
-            }
-        }
-        Ok(())
     }
 }

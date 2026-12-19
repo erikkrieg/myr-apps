@@ -104,7 +104,7 @@ fn sample_and_default_grids_fit_their_breakpoints_and_keep_actionable_rows() {
             (115, 32),
         ] {
             let output = render(&mut app, cols, rows);
-            let visible = |pane| app.focus.areas().any(|(id, _)| id == pane);
+            let visible = |pane| app.screens.focus.areas().any(|(id, _)| id == pane);
             let full = if example {
                 cols >= 90 && rows >= 30
             } else {

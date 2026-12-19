@@ -7,6 +7,14 @@ use myr::{
     layout,
 };
 
+pub fn screen_setup(
+    screen: &layout::ResolvedScreen,
+    has_config: bool,
+) -> Result<layout::ScreenSetup, String> {
+    let actions = catalog(has_config, screen);
+    let keymap = keymap(&actions, screen)?;
+    Ok(layout::ScreenSetup::new(actions, keymap))
+}
 pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut catalog = ActionCatalog::default();
     let targets = screen.layout().panes();

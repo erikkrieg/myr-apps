@@ -20,7 +20,7 @@ fn assert_prompt_hidden(app: &mut App, id: PaneId, filter: &str) {
     let origin = app.active();
     choose_pane(app, filter);
     assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
-    assert!(!app.focus.is_available(id));
+    assert!(!app.screens.focus.is_available(id));
     let text = draw(app, 140, 36).to_lowercase();
     assert!(!text.contains("unsaved work"));
     assert!(!text.contains("replace file"));
@@ -39,11 +39,12 @@ fn chooser_and_direct_focus_require_a_live_decision() {
         app.focus_pane(id);
         assert_eq!(app.active(), TOOLS);
         let app = &mut app.app;
-        assert!(
-            !app.ui
-                .host
-                .open(id, app.screen.layout(), app.ui.size(), &mut app.focus)
-        );
+        assert!(!app.ui.host.open(
+            id,
+            app.screens.screen.layout(),
+            app.ui.size(),
+            &mut app.screens.focus
+        ));
         let text = draw(app, 140, 36);
         assert!(!text.contains("Replace ?"));
         assert!(!text.contains("Save your work before continuing?"));
@@ -108,7 +109,7 @@ fn chooser_opens_the_browser_and_keeps_a_row_at_compact_sizes() {
         .unwrap();
     keys(&mut app, "t");
     choose_pane(&mut app, "open");
-    assert_eq!(app.screen.name(), "documents");
+    assert_eq!(app.screens.screen.name(), "documents");
     assert_eq!(app.widgets.open.directory, dir.canonicalize().unwrap());
     finish_read(&mut app);
     for width in [80, 84, 85, 86] {
@@ -129,7 +130,7 @@ fn chooser_opens_the_browser_and_keeps_a_row_at_compact_sizes() {
         }
     }
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.screen.name(), "paint");
+    assert_eq!(app.screens.screen.name(), "paint");
     assert_eq!(app.active(), TOOLS);
     keys(&mut app, "o");
     draw(&mut app, 80, 20);

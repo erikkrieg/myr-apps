@@ -15,19 +15,18 @@ mod zoom;
 
 use board::{BoardView, Display, Style};
 use myr::{
-    actions::ActionCatalog,
     event::WidgetEvent,
-    focus::{Focus, Mode},
-    interaction::{ActiveInput, InputDispatcher},
+    focus::Mode,
+    interaction::ActiveInput,
     keys::Action,
     layout::{
-        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ResolvedScreen, WatchOptions,
+        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession, WatchOptions,
     },
     pane::{Footer, Pane, PaneRender},
     render::{Constraint, Frame, Layout, Line, Paragraph, Size},
     scroll::ScrollState,
     table::SelectionEvent,
-    terminal::{self, AppSession, Application, ConfiguredApplication},
+    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
 };
 use myrsweeper::{Difficulty, Game, Phase};
@@ -44,10 +43,7 @@ pub enum Message {
 
 struct App {
     ui: AppSession,
-    screen: ResolvedScreen,
-    focus: Focus,
-    input: InputDispatcher,
-    actions: ActionCatalog,
+    screens: ScreenSession,
     widgets: Widgets,
     prefer_voxel: bool,
     game: Game,
@@ -77,23 +73,13 @@ impl App {
             .start_screen()
             .ok_or("Missing game screen")?
             .clone();
-        let actions = config::actions(path.is_some(), &screen);
-        let input = InputDispatcher::new(config::keymap(&actions)?);
-        let targets = screen.layout().panes();
-        let initial = targets
-            .iter()
-            .find(|p| p.id == BOARD)
-            .or(targets.first())
-            .ok_or("No panes in game screen")?
-            .id;
+        let screens =
+            ScreenSession::standalone(&screen, config::screen_setup(&screen, path.is_some())?)?;
         let mut choices = difficulties();
         choices.session.picker.rows.select(&difficulty);
-        Ok(Self {
-            focus: Focus::new(targets, initial)?,
-            screen,
+        let mut app = Self {
+            screens,
             ui: AppSession::new(runtime, HELP, COMMANDS, BOARD)?,
-            input,
-            actions,
             prefer_voxel: false,
             widgets: Widgets {
                 perf: None,
@@ -106,7 +92,17 @@ impl App {
             clock: Instant::now(),
             displayed_second: 0,
             error,
-        })
+        };
+        let view = app.view_state();
+        app.ui.configure_widgets(
+            &app.screens.screen,
+            GameWidgets {
+                widgets: &mut app.widgets,
+                game: &app.game,
+                view,
+            },
+        )?;
+        Ok(app)
     }
     fn view_state(&self) -> ViewState {
         ViewState {
@@ -117,7 +113,7 @@ impl App {
     }
     fn footer(&self, active: &ActiveInput, width: u16) -> Line<'static> {
         let theme = self.theme();
-        let mode = self.input.mode_label(active.context);
+        let mode = self.screens.input.mode_label(active.context);
         if let Some(error) = &self.error {
             return theme.line(format!("{mode} · {error}"), Role::Negative);
         }
@@ -158,33 +154,9 @@ impl App {
         }
         line
     }
-    fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
-        let screen = configuration
-            .screen("game")
-            .ok_or("Missing game screen")?
-            .clone();
-        let mut focus = self.focus.clone();
-        focus.replace_targets(screen.layout().panes())?;
-        let actions = config::actions(self.ui.runtime.path().is_some(), &screen);
-        let keymap = config::keymap(&actions)?;
-        let view = self.view_state();
-        self.ui
-            .runtime
-            .session_mut()
-            .input(&mut self.input, &mut self.ui.host, &mut self.focus)
-            .cancel_pointer(Instant::now(), |id| {
-                self.widgets.select(id, &self.game, view)
-            });
-        self.focus = focus;
-        self.screen = screen;
-        self.actions = actions;
-        self.input.set_keymap(keymap);
-        self.ui.runtime.publish(configuration);
-        Ok(())
-    }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender, show_perf: bool) {
         let PaneRender { id, presentation } = render;
-        let Some(settings) = self.screen.pane(id) else {
+        let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
         if let Some(result) = render.draw_builtin(
@@ -216,6 +188,22 @@ impl App {
             .draw(frame, area, theme);
     }
 }
+impl Reloadable for App {
+    fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
+        let view = self.view_state();
+        self.ui.reload_screen(
+            &mut self.screens,
+            configuration,
+            config::screen_setup,
+            GameWidgets {
+                widgets: &mut self.widgets,
+                game: &self.game,
+                view,
+            },
+        )
+    }
+}
+
 impl ConfiguredApplication for App {
     type Message = Message;
 
@@ -225,11 +213,8 @@ impl ConfiguredApplication for App {
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
         let view = self.view_state();
-        self.ui.controls(
-            &self.screen,
-            &mut self.focus,
-            &mut self.input,
-            &self.actions,
+        self.ui.visit(
+            &mut self.screens,
             "Game",
             GameWidgets {
                 widgets: &mut self.widgets,
@@ -300,10 +285,10 @@ impl ConfiguredApplication for App {
         frame.render_widget(heading, rows[0]);
         let anchor = (self.ui.host.floating() == Some(NEW_GAME)).then_some(BOARD);
         let panes = self.ui.host.prepare_anchored(
-            &self.screen,
+            &self.screens.screen,
             self.ui.size(),
             rows[1],
-            &mut self.focus,
+            &mut self.screens.focus,
             anchor,
         );
         let active = self.controls().refresh_with_input();
@@ -398,14 +383,7 @@ impl ConfiguredApplication for App {
             changed |= self.widgets.board.island.tick(now);
         }
         self.displayed_second = second;
-        let ready = !self.controls().context().mode.is_text();
-        if let Some(result) = self.ui.runtime.poll(ready) {
-            self.error = result
-                .map_err(|e| e.to_string())
-                .and_then(|c| self.apply_config(c))
-                .err();
-            changed = true;
-        }
+        changed |= self.poll_config();
         if let Some(meter) = &mut self.widgets.perf {
             changed |= meter.tick(now, changed);
         }

@@ -803,7 +803,7 @@ fn document_browser_previews_keyboard_and_hover_selection_without_replacing_work
     assert_eq!(app.active(), UNSAVED);
     key(&mut app, KeyCode::Esc);
     assert!(current.matches(&app.canvas, &app.ink.custom));
-    assert_eq!(app.screen.name(), "paint");
+    assert_eq!(app.screens.screen.name(), "paint");
 }
 #[test]
 fn document_browser_filters_navigates_and_handles_invalid_previews() {
@@ -883,7 +883,7 @@ fn document_defaults_and_relative_names_use_the_document_folder() {
     assert_eq!(reopened.widgets.open.preview.as_ref().unwrap().painted(), 1);
     assert_eq!(reopened.canvas.painted(), 0);
     key(&mut reopened, KeyCode::Esc);
-    assert_eq!(reopened.screen.name(), "paint");
+    assert_eq!(reopened.screens.screen.name(), "paint");
     assert_eq!(reopened.canvas.painted(), 0);
 }
 #[test]
@@ -938,10 +938,10 @@ fn document_browsing_respects_screen_overrides_without_required_pane_ids() {
     )
     .unwrap();
     keys(&mut app, "o");
-    assert_eq!(app.screen.name(), "documents");
+    assert_eq!(app.screens.screen.name(), "documents");
     assert_eq!(app.active(), OPEN_FILE);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.screen.name(), "paint");
+    assert_eq!(app.screens.screen.name(), "paint");
     assert_eq!(app.active(), TOOLS);
 }
 
@@ -1175,6 +1175,7 @@ fn user_form_editor_settings_override_defaults_without_discarding_form_values() 
             .any(|a| a.command.as_ref().is_some_and(|c| c.name == "edit"))
     );
     let settings = app
+        .screens
         .screen
         .pane(BRUSH)
         .unwrap()
@@ -1223,7 +1224,14 @@ fn configuration_reaches_omitted_forms_through_the_input_widget_selector() {
     )
     .unwrap();
     for id in ids {
-        assert!(!app.screen.layout().panes().iter().any(|p| p.id == id));
+        assert!(
+            !app.screens
+                .screen
+                .layout()
+                .panes()
+                .iter()
+                .any(|p| p.id == id)
+        );
         let TestApp { app, .. } = &mut app;
         let selected = app.widgets.select(id, &app.canvas, &app.ink);
         assert!(
@@ -1278,7 +1286,7 @@ fn mismatched_widget_contract_rejects_reload_before_changing_any_widget() {
     );
     assert_eq!(app.widgets.brush.value(editors::SIZE), "7");
     assert_eq!(app.active(), BRUSH);
-    assert_ne!(app.screen.title().value, "Rejected");
+    assert_ne!(app.screens.screen.title().value, "Rejected");
     assert_eq!(
         app.ui.runtime.configuration().app().theme_name.value,
         original_theme

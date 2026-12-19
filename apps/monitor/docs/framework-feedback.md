@@ -89,8 +89,11 @@ changes placement and appearance without replacing the retained command widget.
 - Collect metrics, calculate rates and retain time series.
 - Project domain records into tables and draw CPU/memory charts.
 - Choose the retained widget for the focused pane and interpret its messages.
-- Handle pause, configuration publication and editor diagnostics.
-- Decide when focus changes should accept a filter and when config reload is safe.
+- Handle pause, sampling changes and editor diagnostics.
+- Keep the full location of a configuration error in the log.
+
+`Reloadable` defers valid updates while editing. Monitor checks sampling
+settings and calls `AppSession::reload_screen` before adjusting the sampler.
 
 Myr handles quit, pane focus and restoring the original pane after a command.
 Monitor's `on_action` handles pause and configuration reload. Its `message`

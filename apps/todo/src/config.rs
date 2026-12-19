@@ -67,6 +67,14 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             .application(&PaneCatalog::new(panes)?)?,
     )
 }
+pub fn screen_setup(
+    screen: &layout::ResolvedScreen,
+    has_config: bool,
+) -> Result<layout::ScreenSetup, String> {
+    let actions = actions(has_config, screen);
+    let keymap = keymap(&actions)?;
+    Ok(layout::ScreenSetup::new(actions, keymap))
+}
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
     actions.define(ActionDefinition::from(

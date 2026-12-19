@@ -684,20 +684,20 @@ fn zoom_drag_captures_until_release_or_interruption_without_touching_cells() {
     let tile = app.widgets.board.grid.rect(0, 0);
     let cells = app.game.cells().to_vec();
     pointer(&mut app, Down(Left), x, y);
-    assert_eq!(app.input.captured_pointer(), Some((BOARD, Left)));
+    assert_eq!(app.screens.input.captured_pointer(), Some((BOARD, Left)));
     pointer(&mut app, Drag(Left), 119, tile.y);
     draw(&mut app, 120, 40);
     assert_eq!(app.widgets.board.grid.rect(0, 0).as_size(), Size::new(7, 3));
     pointer(&mut app, Drag(Left), tile.x, tile.y);
     pointer(&mut app, Up(Left), tile.x, tile.y);
-    assert_eq!(app.input.captured_pointer(), None);
+    assert_eq!(app.screens.input.captured_pointer(), None);
     draw(&mut app, 120, 40);
     assert_eq!(app.widgets.board.grid.rect(0, 0).as_size(), Size::new(1, 1));
 
     for event in [Event::FocusLost, Event::Resize(120, 40)] {
         pointer(&mut app, Down(Left), x, y);
         terminal::dispatch(&mut app, event);
-        assert_eq!(app.input.captured_pointer(), None);
+        assert_eq!(app.screens.input.captured_pointer(), None);
         draw(&mut app, 120, 40);
         pointer(&mut app, Drag(Left), 119, tile.y);
         pointer(&mut app, Up(Left), 119, tile.y);

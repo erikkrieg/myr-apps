@@ -272,7 +272,8 @@ graphics. You can follow one cell without reading the 3D renderer.
 status pane read the same game. The [layout](src/app.myr) and
 [pane catalog](src/config.rs) describe where those widgets appear.
 The [app](src/main.rs) implements `ConfiguredApplication` and wraps
-`widget_event` in `on_input` to measure input latency.
+`widget_event` in `on_input` to measure input latency. Its `Reloadable`
+implementation updates bindings and widgets while preserving the current game.
 
 | App owns | Myr provides |
 | --- | --- |

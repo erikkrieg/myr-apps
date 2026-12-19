@@ -415,7 +415,7 @@ fn shortcuts_commands_and_help_share_available_actions() {
             .iter()
             .any(|c| matches!(c.action, Action::Sort | Action::Filter))
     );
-    let configured = actions::catalog(true, &app.screen);
+    let configured = actions::catalog(true, &app.screens.screen);
     for (name, scope) in [
         ("editPaneConfig", CommandScope::Pane),
         ("editScreenConfig", CommandScope::Screen),
@@ -995,7 +995,7 @@ fn mismatched_widget_binding_preserves_the_active_monitor_configuration() {
     assert_eq!(app.views.core_offset, 3);
     assert_eq!(app.model.cpu_history.len(), 60);
     assert_eq!(app.settings.interval_ms, interval);
-    assert_ne!(app.screen.title().value, "Rejected");
+    assert_ne!(app.screens.screen.title().value, "Rejected");
     assert_eq!(
         app.ui.runtime.configuration().app().theme_name.value,
         original_theme

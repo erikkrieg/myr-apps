@@ -19,8 +19,8 @@ use myr::{
     },
     pane::PaneRender,
     render::{Constraint, Frame, Layout, Paragraph},
-    screen::{Route, Router},
-    terminal::{self, AppSession, Application, ConfiguredApplication},
+    screen::Router,
+    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
 };
 use routes::Location;
@@ -181,34 +181,24 @@ impl App {
         let widget = self.router.current_mut().state.select(id);
         pane.with_widget(widget).draw(frame, area, theme);
     }
-    fn apply_config(&mut self, candidate: Configuration) -> Result<(), String> {
+}
+impl Reloadable for App {
+    fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
         for name in ["library", "reader"] {
             if candidate.screen(name).is_none() {
                 return Err(format!("Missing {name} screen"));
             }
         }
-        let prepared = self
-            .router
-            .history()
-            .map(|visit| {
-                let screen = candidate
-                    .screen(visit.screen.route().screen_id().0)
-                    .expect("Registered screen");
-                visit.screen.state.prepare_settings(screen)
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
         let has_config = self.ui.runtime.path().is_some();
-        self.screens.refresh(&self.router, &candidate, |route, _| {
-            config::screen_setup(route, has_config)
-        })?;
-        for (visit, apply) in self.router.screens_mut().zip(prepared) {
-            apply(&mut visit.state);
-        }
-        self.ui.runtime.publish(candidate);
-        Ok(())
+        self.screens.refresh_visits(
+            &mut self.router,
+            candidate,
+            |route, _| config::screen_setup(route, has_config),
+            Visit::prepare_settings,
+        )
     }
 }
+
 impl ConfiguredApplication for App {
     type Message = Message;
 
@@ -347,16 +337,7 @@ impl ConfiguredApplication for App {
         );
     }
     fn on_tick(&mut self, _: Instant) -> bool {
-        let ready = !self.context().mode.is_text();
-        if let Some(result) = self.ui.runtime.poll(ready) {
-            self.error = result
-                .map_err(|e| e.to_string())
-                .and_then(|c| self.apply_config(c))
-                .err();
-            true
-        } else {
-            false
-        }
+        self.poll_config()
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {

@@ -9,16 +9,14 @@ use config::Settings;
 use diagnostics::Diagnostics;
 use metrics::{Control, Model, Sampler};
 use myr::{
-    actions::ActionCatalog,
-    focus::{Context, Focus},
-    interaction::InputDispatcher,
+    focus::Context,
     keys::Action,
     layout::{
-        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ResolvedScreen, WatchOptions,
+        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession, WatchOptions,
     },
     pane::{Pane, PaneRender},
     render::{Constraint, Frame, Layout, Line, Paragraph, Wrap},
-    terminal::{self, AppSession, Application, ConfiguredApplication},
+    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::{Role, Theme},
 };
 use std::{
@@ -34,11 +32,8 @@ enum WidgetMessage {
 }
 struct App {
     ui: AppSession,
-    screen: ResolvedScreen,
+    screens: ScreenSession,
     settings: Settings,
-    focus: Focus,
-    input: InputDispatcher,
-    actions: ActionCatalog,
     utility_context: Option<(Context, Theme, &'static str)>,
     hint: Option<String>,
     model: Model,
@@ -69,13 +64,9 @@ impl App {
             .ok_or("Missing start screen")?
             .clone();
         let settings = *configuration.app().custom.get::<Settings>().unwrap();
-        let targets = screen.layout().panes();
-        let origin = targets
-            .iter()
-            .find(|target| target.focusable)
-            .ok_or("Monitor needs a focusable pane")?
-            .id;
-        let focus = Focus::new(targets, origin)?;
+        let screens =
+            ScreenSession::standalone(&screen, actions::screen_setup(&screen, path.is_some())?)?;
+        let origin = screens.focus.context().pane;
         let mut model = Model::default();
         if demo {
             for i in 0..60 {
@@ -86,8 +77,6 @@ impl App {
             }
         }
         let views = Views::new(&model.sample);
-        let actions = actions::catalog(path.is_some(), &screen);
-        let keymap = actions::keymap(&actions, &screen)?;
         let sampler = if live {
             Some(Sampler::spawn(
                 demo,
@@ -98,11 +87,8 @@ impl App {
         };
         let mut app = Self {
             ui: AppSession::new(runtime, HELP, COMMANDS, origin)?,
-            screen,
+            screens,
             settings,
-            focus,
-            input: InputDispatcher::new(keymap),
-            actions,
             utility_context: None,
             hint: None,
             model,
@@ -112,13 +98,15 @@ impl App {
             demo,
             diagnostics,
         };
-        content::Widgets {
-            logs: &mut app.diagnostics.pane,
-            views: &mut app.views,
-            model: &app.model,
-            history_seconds: app.settings.history_seconds as f64,
-        }
-        .configure(&app.screen, &mut app.ui.utilities)?;
+        app.ui.configure_widgets(
+            &app.screens.screen,
+            content::Widgets {
+                logs: &mut app.diagnostics.pane,
+                views: &mut app.views,
+                model: &app.model,
+                history_seconds: app.settings.history_seconds as f64,
+            },
+        )?;
         app.update_utilities();
         Ok(app)
     }
@@ -128,7 +116,7 @@ impl App {
     fn update_utilities(&mut self) -> Context {
         let context = self.context();
         let theme = self.theme();
-        let source = (context, theme, self.input.mode_label(context));
+        let source = (context, theme, self.screens.input.mode_label(context));
         if self.utility_context == Some(source)
             || (self.ui.utilities.owns(context.pane) && self.utility_context.is_some())
         {
@@ -144,55 +132,9 @@ impl App {
         }
         context
     }
-    fn config_result(&mut self, result: Result<Configuration, myr::layout::Error>) {
-        match result {
-            Ok(config) => {
-                let error = self.apply_config(config).err();
-                self.diagnostics.result("config", error);
-            }
-            Err(error) => self.diagnostics.config_error(error),
-        }
-    }
-    fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
-        let screen = configuration
-            .screen(self.screen.name())
-            .ok_or("The active monitor screen cannot be removed while running")?
-            .clone();
-        let settings = *configuration
-            .app()
-            .custom
-            .get::<Settings>()
-            .ok_or("Missing monitor settings")?;
-        let mut focus = self.focus.clone();
-        focus.replace_targets(screen.layout().panes())?;
-        let actions = actions::catalog(self.ui.runtime.path().is_some(), &screen);
-        let keymap = actions::keymap(&actions, &screen)?;
-        content::Widgets {
-            logs: &mut self.diagnostics.pane,
-            views: &mut self.views,
-            model: &self.model,
-            history_seconds: settings.history_seconds as f64,
-        }
-        .configure(&screen, &mut self.ui.utilities)
-        .map_err(|e| e.to_string())?;
-        self.focus = focus;
-        self.actions = actions;
-        self.utility_context = None;
-        self.input.set_keymap(keymap);
-        self.screen = screen;
-        self.settings = settings;
-        if let Some(sampler) = &self.sampler {
-            sampler.send(Control::Interval(Duration::from_millis(
-                settings.interval_ms,
-            )));
-        }
-        self.ui.runtime.publish(configuration);
-        self.input.reset();
-        Ok(())
-    }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
-        let Some(settings) = self.screen.pane(id) else {
+        let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
         if let Some(result) = render.draw_builtin(
@@ -250,6 +192,45 @@ impl App {
     }
 }
 
+impl Reloadable for App {
+    fn config_result(&mut self, result: Result<Configuration, myr::layout::Error>) {
+        match result {
+            Ok(config) => {
+                let error = self.apply_config(config).err();
+                self.diagnostics.result("config", error);
+            }
+            Err(error) => self.diagnostics.config_error(error),
+        }
+    }
+    fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
+        let settings = *configuration
+            .app()
+            .custom
+            .get::<Settings>()
+            .ok_or("Missing monitor settings")?;
+
+        self.ui.reload_screen(
+            &mut self.screens,
+            configuration,
+            actions::screen_setup,
+            content::Widgets {
+                logs: &mut self.diagnostics.pane,
+                views: &mut self.views,
+                model: &self.model,
+                history_seconds: settings.history_seconds as f64,
+            },
+        )?;
+        self.utility_context = None;
+        self.settings = settings;
+        if let Some(sampler) = &self.sampler {
+            sampler.send(Control::Interval(Duration::from_millis(
+                settings.interval_ms,
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl ConfiguredApplication for App {
     type Message = WidgetMessage;
 
@@ -258,11 +239,8 @@ impl ConfiguredApplication for App {
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
-        self.ui.controls(
-            &self.screen,
-            &mut self.focus,
-            &mut self.input,
-            &self.actions,
+        self.ui.visit(
+            &mut self.screens,
             "Screen",
             content::Widgets {
                 logs: &mut self.diagnostics.pane,
@@ -335,10 +313,12 @@ impl ConfiguredApplication for App {
                 .alignment(myr::render::Alignment::Right),
             header[1],
         );
-        let panes = self
-            .ui
-            .host
-            .prepare(&self.screen, self.ui.size(), rows[1], &mut self.focus);
+        let panes = self.ui.host.prepare(
+            &self.screens.screen,
+            self.ui.size(),
+            rows[1],
+            &mut self.screens.focus,
+        );
         let context = self.update_utilities();
         if let Some(error) = panes.error() {
             frame.render_widget(
@@ -350,7 +330,7 @@ impl ConfiguredApplication for App {
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
-        let mode = self.input.mode_label(context);
+        let mode = self.screens.input.mode_label(context);
         let mut status = vec![
             self.ui
                 .runtime
@@ -417,12 +397,7 @@ impl ConfiguredApplication for App {
         if let Some(sample) = self.sampler.as_ref().and_then(Sampler::take) {
             changed = self.receive(sample);
         }
-        let ready = !self.context().mode.is_text();
-        if let Some(result) = self.ui.runtime.poll(ready) {
-            self.config_result(result);
-            changed = true;
-        }
-        changed
+        self.poll_config() | changed
     }
     fn on_editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
         let error = self

@@ -285,6 +285,8 @@ Paint uses [`ConfiguredApplication`](src/main.rs) to share focus and
 command routing. Its `focus_pane` hook prepares editors and switches to
 the file browser. A click that switches screens stops there. `on_quit`
 checks for unsaved edits before the session can finish.
+`Reloadable` ends an active stroke when a new layout takes effect.
+Invalid widget settings leave the stroke and layout intact.
 
 Tool and palette widgets wrap Myr tables to apply selection immediately on click or
 cursor movement. The form adapter

@@ -20,7 +20,7 @@ use myr::{
     render::{Constraint, Frame, Layout, Paragraph},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
-    terminal::{self, AppSession, Application, ConfiguredApplication},
+    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
 };
 use routes::{Catalog, Directory};
@@ -105,42 +105,14 @@ impl App {
     fn context(&mut self) -> Context {
         self.controls().context()
     }
-    fn prepare_widgets(
-        &self,
-        screen: &layout::ResolvedScreen,
-    ) -> Result<impl FnOnce(&mut Self) + use<>, layout::Error> {
-        use myr::Widget;
-
-        let files = *screen.prepare_widget(FILES, &self.router.current().state.files)?;
-        for visit in self.router.history().filter(|visit| !visit.is_current) {
-            screen.prepare_widget(FILES, &visit.screen.state.files)?;
-        }
-        let bookmarks = *screen.prepare_widget(BOOKMARKS, &self.bookmark_table)?;
-        Ok(move |app: &mut Self| {
-            for visit in app.router.screens_mut() {
-                visit.state.files.configure(&files);
-            }
-            app.bookmark_table.configure(&bookmarks);
-        })
-    }
     fn configure_widgets(&mut self) -> Result<(), layout::Error> {
-        let apply = self.prepare_widgets(&self.screens.screen)?;
-        apply(self);
-        Ok(())
-    }
-    fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
-        let screen = configuration
-            .screen("browser")
-            .ok_or("Missing browser screen")?;
-        let apply = self.prepare_widgets(screen).map_err(|e| e.to_string())?;
-        let has_config = self.ui.runtime.path().is_some();
-        self.screens
-            .refresh(&self.router, &configuration, |_, screen| {
-                config::screen_setup(screen, has_config)
-            })?;
-        apply(self);
-        self.ui.runtime.publish(configuration);
-        Ok(())
+        self.ui.configure_widgets(
+            &self.screens.screen,
+            content::Widgets {
+                directory: &mut self.router.current_mut().state,
+                bookmarks: &mut self.bookmark_table,
+            },
+        )
     }
     fn refresh(&mut self) {
         let visit = self.router.current_id();
@@ -357,6 +329,30 @@ impl App {
         }
     }
 }
+impl Reloadable for App {
+    fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
+        use myr::Widget;
+        let screen = candidate
+            .screen("browser")
+            .ok_or("Missing browser screen")?;
+        let bookmarks = *screen
+            .prepare_widget(BOOKMARKS, &self.bookmark_table)
+            .map_err(|error| error.to_string())?;
+        let has_config = self.ui.runtime.path().is_some();
+        self.screens.refresh_visits(
+            &mut self.router,
+            candidate,
+            |_, screen| config::screen_setup(screen, has_config),
+            |visit, screen| {
+                let files = *screen.prepare_widget(FILES, &visit.files)?;
+                Ok(move |directory: &mut DirectoryView| directory.files.configure(&files))
+            },
+        )?;
+        self.bookmark_table.configure(&bookmarks);
+        Ok(())
+    }
+}
+
 impl ConfiguredApplication for App {
     type Message = PathBuf;
 
@@ -523,14 +519,7 @@ impl ConfiguredApplication for App {
             }
         }
         self.sync_preview();
-        let ready = !self.context().mode.is_text();
-        if let Some(result) = self.ui.runtime.poll(ready) {
-            self.error = result
-                .map_err(|e| e.to_string())
-                .and_then(|config| self.apply_config(config))
-                .err();
-            changed = true;
-        }
+        changed |= self.poll_config();
         changed
             || self.router.current().state.listing.loading()
             || self.router.current().state.preview.loading()

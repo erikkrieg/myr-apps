@@ -22,7 +22,20 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
             id,
             kind,
             minimum,
-            widget: Default::default(),
+            widget: if id == NEW_GAME {
+                layout::WidgetSettings::new(layout::Options::default(), |options| {
+                    options.only(&[])?;
+                    Ok(myr::table::TableOptions {
+                        multi_select: false,
+                        filtering: false,
+                        sorting: false,
+                        activate: true,
+                        ..Default::default()
+                    })
+                })
+            } else {
+                Default::default()
+            },
             defaults: Default::default(),
         });
     }
@@ -32,6 +45,14 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
         layout::parse("app.myr", include_str!("app.myr"))?
             .application(&PaneCatalog::new(panes)?)?,
     )
+}
+pub fn screen_setup(
+    screen: &layout::ResolvedScreen,
+    has_config: bool,
+) -> Result<layout::ScreenSetup, String> {
+    let actions = actions(has_config, screen);
+    let keymap = keymap(&actions)?;
+    Ok(layout::ScreenSetup::new(actions, keymap).focus(BOARD))
 }
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();

@@ -179,6 +179,6 @@ Myr's existing `FileBrowser` is a file-selection dialog. This app uses its gener
 `TableWidget` to support sortable metadata columns and independent preview/details
 panes without implementing another filtering or sorting interaction.
 
-`ConfigRuntime` coordinates user-file reloads and scoped editing. The app applies
-validated settings to retained views when input is idle; directory and preview
-workers remain application-owned.
+Files checks the shared bookmarks table first. `ScreenSession::refresh_visits`
+then checks each directory before updating any of them. `Reloadable` publishes
+the accepted configuration. Files owns the directory and preview workers.

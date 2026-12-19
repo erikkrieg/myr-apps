@@ -182,7 +182,8 @@ available through `d` or `:panes`.
 | Details content | Text scrolling, themes, responsive layouts and live configuration |
 
 [Todo](src/main.rs) implements `ConfiguredApplication` for one screen.
-`AppSession::controls` borrows its retained widgets. `on_quit` checks the
+A standalone `ScreenSession` keeps focus, bindings and layout together.
+`Reloadable` validates widget settings before updating that screen. `on_quit` checks the
 draft and calls `AppSession::finish` only when Todo can exit.
 
 The pane controls use `Focus::set_available` to keep the

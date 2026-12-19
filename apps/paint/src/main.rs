@@ -13,15 +13,14 @@ use myr::{
     actions::ActionCatalog,
     event::WidgetEvent,
     focus::{Context, Focus, Mode, PaneId},
-    interaction::{InputDispatcher, UtilityPanes},
     keys::Action,
     layout::{
-        ConfigRuntime, ConfigSession, Configuration, PaneControls, PaneWidgets, ResolvedScreen,
+        ConfigRuntime, ConfigSession, Configuration, PaneControls, PaneWidgets, ScreenSession,
         WatchOptions,
     },
     pane::{Pane, PaneHost, PaneRender},
     render::{Constraint, Frame, Layout, Paragraph, Size},
-    terminal::{self, AppSession, Application, ConfiguredApplication},
+    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
     widget::WidgetRef,
 };
@@ -117,37 +116,6 @@ impl Widgets {
             _ => return None,
         })
     }
-    fn configure(
-        &mut self,
-        screen: &ResolvedScreen,
-        canvas: &Canvas,
-        ink: &Ink,
-        utilities: &mut UtilityPanes,
-    ) -> Result<(), String> {
-        let panes = || {
-            screen
-                .panes()
-                .filter(|(id, _)| !ConfigSession::owns_pane(*id))
-        };
-        for (id, pane) in panes() {
-            if let Some(widget) = utilities.widget(id) {
-                pane.widget.validate(&widget)
-            } else {
-                pane.widget.validate(&self.select(id, canvas, ink))
-            }
-            .map_err(|e| e.to_string())?;
-        }
-        for (id, pane) in panes() {
-            if let Some(mut widget) = utilities.widget(id) {
-                pane.widget.configure(&mut widget)
-            } else {
-                pane.widget.configure(&mut self.select(id, canvas, ink))
-            }
-            .map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    }
-
     fn select<'a>(
         &'a mut self,
         id: PaneId,
@@ -218,10 +186,7 @@ impl PaneWidgets for PaintWidgets<'_> {
 
 struct App {
     ui: AppSession,
-    screen: ResolvedScreen,
-    focus: Focus,
-    input: InputDispatcher,
-    actions: ActionCatalog,
+    screens: ScreenSession,
     widgets: Widgets,
     canvas: Canvas,
     ink: Ink,
@@ -247,21 +212,16 @@ impl App {
             .start_screen()
             .ok_or("Missing paint screen")?
             .clone();
-        let actions = config::actions(path.is_some(), &screen);
-        let input = InputDispatcher::new(config::keymap(&actions)?);
-        let targets = screen.layout().panes();
         let initial_pane = if screen.name() == "documents" {
             OPEN_FILE
         } else {
             CANVAS
         };
-        let initial = targets
-            .iter()
-            .find(|p| p.id == initial_pane)
-            .or(targets.first())
-            .ok_or("No panes in paint screen")?
-            .id;
-
+        let screens = ScreenSession::standalone(
+            &screen,
+            config::screen_setup(&screen, path.is_some())?.focus(initial_pane),
+        )?;
+        let initial = screens.focus.context().pane;
         let canvas = if demo {
             Canvas::demo()
         } else {
@@ -272,11 +232,8 @@ impl App {
         let mut palette = Choices::palette(&ink.colors);
         palette.table.content.session.picker.rows.select(&ink.color);
         let mut app = Self {
-            focus: Focus::new(targets, initial)?,
-            screen,
+            screens,
             ui: AppSession::new(runtime, HELP, COMMANDS, CANVAS)?,
-            input,
-            actions,
             widgets: Widgets {
                 canvas: CanvasView::default(),
                 tools: Choices::tools(),
@@ -312,15 +269,21 @@ impl App {
             .utilities
             .commands
             .set_exact_name_actions(&[Action::Custom("forceQuit")]);
-        if app.screen.name() == "documents" {
+        if app.screens.screen.name() == "documents" {
             app.prepare_file_pane(OPEN_FILE);
         }
-        app.widgets
-            .configure(&app.screen, &app.canvas, &app.ink, &mut app.ui.utilities)?;
+        app.ui.configure_widgets(
+            &app.screens.screen,
+            PaintWidgets {
+                widgets: &mut app.widgets,
+                canvas: &app.canvas,
+                ink: &app.ink,
+            },
+        )?;
         Ok(app)
     }
     fn active(&self) -> PaneId {
-        self.ui.host.focus(&self.focus).context().pane
+        self.ui.host.focus(&self.screens.focus).context().pane
     }
     fn context(&mut self) -> Context {
         self.controls().context()
@@ -328,7 +291,9 @@ impl App {
 
     fn update_availability(&mut self) {
         for id in [UNSAVED, OVERWRITE] {
-            self.focus.set_available(id, self.files.available(id));
+            self.screens
+                .focus
+                .set_available(id, self.files.available(id));
         }
     }
 
@@ -393,13 +358,21 @@ impl App {
         let mut focus = Focus::new(targets, active)?;
         let mut host = PaneHost::default();
         host.open(initial, screen.layout(), self.ui.size(), &mut focus);
-        self.widgets
-            .configure(&screen, &self.canvas, &self.ink, &mut self.ui.utilities)?;
+        self.ui
+            .configure_widgets(
+                &screen,
+                PaintWidgets {
+                    widgets: &mut self.widgets,
+                    canvas: &self.canvas,
+                    ink: &self.ink,
+                },
+            )
+            .map_err(|error| error.to_string())?;
         self.ui.host = host;
-        self.focus = focus;
-        self.screen = screen;
-        self.actions = actions;
-        self.input.set_keymap(keymap);
+        self.screens.focus = focus;
+        self.screens.screen = screen;
+        self.screens.actions = actions;
+        self.screens.input.set_keymap(keymap);
         self.remember_focus();
         Ok(())
     }
@@ -420,7 +393,7 @@ impl App {
             self.open_pane(self.last_content);
             return false;
         }
-        if id == OPEN_FILE && self.screen.name() != "documents" {
+        if id == OPEN_FILE && self.screens.screen.name() != "documents" {
             self.focus_pane(OPEN_FILE);
             return false;
         }
@@ -445,36 +418,6 @@ impl App {
             Ok(false) => (),
             Err(error) => self.error = Some(error),
         }
-    }
-    fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
-        let screen = configuration
-            .screen(self.screen.name())
-            .ok_or("Missing active Paint screen")?
-            .clone();
-        let mut focus = self.focus.clone();
-        focus.replace_targets(screen.layout().panes())?;
-        let actions = config::actions(self.ui.runtime.path().is_some(), &screen);
-        let keymap = config::keymap(&actions)?;
-        self.widgets
-            .configure(&screen, &self.canvas, &self.ink, &mut self.ui.utilities)?;
-        if let Some(outcome) = self
-            .ui
-            .runtime
-            .session_mut()
-            .input(&mut self.input, &mut self.ui.host, &mut self.focus)
-            .cancel_pointer(Instant::now(), |id| {
-                self.widgets.select(id, &self.canvas, &self.ink)
-            })
-            && let Some(message) = outcome.message()
-        {
-            self.message(message);
-        }
-        self.focus = focus;
-        self.screen = screen;
-        self.actions = actions;
-        self.input.set_keymap(keymap);
-        self.ui.runtime.publish(configuration);
-        Ok(())
     }
     fn paint(&self) -> myr_paint::Pixel {
         (self.ink.tool == Tool::Pencil).then_some(self.ink.rgb())
@@ -556,7 +499,7 @@ impl App {
         if !self.files.available(id) {
             return;
         }
-        let Some(settings) = self.screen.pane(id) else {
+        let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
         if let Some(result) = render.draw_builtin(
@@ -579,7 +522,7 @@ impl App {
         if !settings.border.value {
             pane = pane.borderless();
         }
-        if id == CANVAS && self.screen.name() == "documents" && self.active() == OPEN_FILE {
+        if id == CANVAS && self.screens.screen.name() == "documents" && self.active() == OPEN_FILE {
             pane.with_widget(open::CanvasPreview(&self.widgets.open))
                 .draw(frame, area, theme);
         } else {
@@ -588,6 +531,21 @@ impl App {
         }
     }
 }
+impl Reloadable for App {
+    fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
+        self.ui.reload_screen(
+            &mut self.screens,
+            configuration,
+            config::screen_setup,
+            PaintWidgets {
+                widgets: &mut self.widgets,
+                canvas: &self.canvas,
+                ink: &self.ink,
+            },
+        )
+    }
+}
+
 impl ConfiguredApplication for App {
     type Message = Message;
 
@@ -597,11 +555,8 @@ impl ConfiguredApplication for App {
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
         self.update_availability();
-        self.ui.controls(
-            &self.screen,
-            &mut self.focus,
-            &mut self.input,
-            &self.actions,
+        self.ui.visit(
+            &mut self.screens,
             "Paint",
             PaintWidgets {
                 widgets: &mut self.widgets,
@@ -619,7 +574,7 @@ impl ConfiguredApplication for App {
         if !self.files.available(id) {
             return;
         }
-        if id == OPEN_FILE && self.screen.name() != "documents" {
+        if id == OPEN_FILE && self.screens.screen.name() != "documents" {
             self.browser_origin = self.last_content;
             match self.switch_screen("documents", OPEN_FILE) {
                 Ok(()) => self.prepare_file_pane(OPEN_FILE),
@@ -627,11 +582,11 @@ impl ConfiguredApplication for App {
             }
             return;
         }
-        if id == CANVAS && self.screen.name() == "documents" {
+        if id == CANVAS && self.screens.screen.name() == "documents" {
             self.leave_browser(CANVAS);
             return;
         }
-        let preparing = self.active() != id && self.input.editor_owner() != Some(id);
+        let preparing = self.active() != id && self.screens.input.editor_owner() != Some(id);
         if preparing {
             match id {
                 BRUSH => self.widgets.brush = Editor::brush(self.ink.brush),
@@ -645,7 +600,7 @@ impl ConfiguredApplication for App {
         }
         if !ConfigSession::owns_pane(id)
             && !self.ui.utilities.owns(id)
-            && let Some(pane) = self.screen.pane(id)
+            && let Some(pane) = self.screens.screen.pane(id)
             && let Err(error) =
                 pane.widget
                     .configure(&mut self.widgets.select(id, &self.canvas, &self.ink))
@@ -683,7 +638,7 @@ impl ConfiguredApplication for App {
         }
         if matches!(action, Action::Escape | Action::Parent)
             && self.active() == OPEN_FILE
-            && self.screen.name() == "documents"
+            && self.screens.screen.name() == "documents"
         {
             self.leave_browser(self.browser_origin);
             return true;
@@ -867,14 +822,16 @@ impl ConfiguredApplication for App {
             ]),
             rows[0],
         );
-        let panes = self
-            .ui
-            .host
-            .prepare(&self.screen, self.ui.size(), rows[1], &mut self.focus);
+        let panes = self.ui.host.prepare(
+            &self.screens.screen,
+            self.ui.size(),
+            rows[1],
+            &mut self.screens.focus,
+        );
         let actions = self.current_actions();
         self.widgets.canvas.area = Default::default();
         if panes.error().is_some() {
-            let hint = if self.screen.name() == "documents" {
+            let hint = if self.screens.screen.name() == "documents" {
                 "Open needs 24×9 or larger."
             } else {
                 "Enlarge the terminal to draw."
@@ -886,7 +843,7 @@ impl ConfiguredApplication for App {
             self.draw_pane(frame, pane)
         });
         let context = self.context();
-        let mode = self.input.mode_label(context);
+        let mode = self.screens.input.mode_label(context);
         let notice = self
             .files
             .notice
@@ -917,14 +874,7 @@ impl ConfiguredApplication for App {
 
     fn on_tick(&mut self, _: Instant) -> bool {
         let mut changed = self.poll_document();
-        let ready = !self.context().mode.is_text();
-        if let Some(result) = self.ui.runtime.poll(ready) {
-            self.error = result
-                .map_err(|e| e.to_string())
-                .and_then(|c| self.apply_config(c))
-                .err();
-            changed = true;
-        }
+        changed |= self.poll_config();
         changed
     }
     fn tracking(&self) -> terminal::MouseTracking {

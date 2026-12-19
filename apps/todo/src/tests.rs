@@ -163,9 +163,12 @@ fn inactive_dialogs_refuse_direct_and_host_focus_and_stale_decisions() {
         app.action(Action::FocusPane(id), 1);
         app.focus_pane(id);
         assert_eq!(app.active(), DETAILS);
-        app.ui
-            .host
-            .open(id, app.screen.layout(), app.ui.size(), &mut app.focus);
+        app.ui.host.open(
+            id,
+            app.screens.screen.layout(),
+            app.ui.size(),
+            &mut app.screens.focus,
+        );
         let text = draw(&mut app, 120, 40);
         assert!(!text.contains("Save this task draft"));
         assert_eq!(app.active(), DETAILS);

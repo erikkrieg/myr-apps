@@ -9,16 +9,15 @@ use myr::{
     button::ActionPanelMessage,
     confirmation::Confirmation,
     event::KeyCode,
-    focus::{Context, Focus, Kind, Mode, PaneId},
+    focus::{Context, Kind, Mode, PaneId},
     form::SubmissionMode,
-    interaction::{InputDispatcher, UtilityPanes},
     keys::{Action, Key},
     layout::{
-        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ResolvedScreen, WatchOptions,
+        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession, WatchOptions,
     },
     pane::{Pane, PaneRender},
     render::{Constraint, Frame, Layout, Line, Paragraph},
-    terminal::{self, AppSession, Application, ConfiguredApplication},
+    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
     widget::WidgetRef,
 };
@@ -64,30 +63,6 @@ impl PaneWidgets for Widgets {
     }
 }
 
-impl Widgets {
-    fn configure(
-        &mut self,
-        screen: &ResolvedScreen,
-        utilities: &mut UtilityPanes,
-    ) -> Result<(), myr::layout::Error> {
-        use myr::Widget;
-
-        let tasks = screen.prepare_widget(TASKS, &self.tasks)?;
-        let details = screen.prepare_widget(DETAILS, &self.details)?;
-        let editor = screen.prepare_widget(EDITOR, &self.editor)?;
-        let unsaved = screen.prepare_widget(UNSAVED, &self.unsaved)?;
-        let help = screen.prepare_widget(HELP, &utilities.help)?;
-        let commands = screen.prepare_widget(COMMANDS, &utilities.commands)?;
-
-        self.tasks.configure(tasks);
-        self.details.configure(details);
-        self.editor.configure(editor);
-        self.unsaved.configure(unsaved);
-        utilities.help.configure(help);
-        utilities.commands.configure(commands);
-        Ok(())
-    }
-}
 #[derive(Clone)]
 enum Intent {
     Quit,
@@ -97,10 +72,7 @@ enum Intent {
 }
 struct App {
     ui: AppSession,
-    screen: ResolvedScreen,
-    focus: Focus,
-    input: InputDispatcher,
-    actions: ActionCatalog,
+    screens: ScreenSession,
     widgets: Widgets,
     store: Store,
     pending: Option<Intent>,
@@ -126,8 +98,6 @@ impl App {
             .start_screen()
             .ok_or("Missing tasks screen")?
             .clone();
-        let actions = config::actions(path.is_some(), &screen);
-        let input = InputDispatcher::new(config::keymap(&actions)?);
         let targets = screen.layout().panes();
         let initial = targets
             .iter()
@@ -135,6 +105,10 @@ impl App {
             .or_else(|| targets.iter().find(|p| !matches!(p.id, EDITOR | UNSAVED)))
             .ok_or("No task panes")?
             .id;
+        let screens = ScreenSession::standalone(
+            &screen,
+            config::screen_setup(&screen, path.is_some())?.focus(initial),
+        )?;
         let mut editor = Editor::new(&[]);
         editor.active = false;
         let mut widgets = Widgets {
@@ -147,13 +121,10 @@ impl App {
         ui.utilities
             .commands
             .set_exact_name_actions(&[Action::Custom("forceQuit")]);
-        widgets.configure(&screen, &mut ui.utilities)?;
+        ui.configure_widgets(&screen, &mut widgets)?;
         Ok(Self {
             ui,
-            screen,
-            focus: Focus::new(targets, initial)?,
-            input,
-            actions,
+            screens,
             widgets,
             store,
             pending: None,
@@ -164,11 +135,14 @@ impl App {
         })
     }
     fn active(&self) -> PaneId {
-        self.ui.host.focus(&self.focus).context().pane
+        self.ui.host.focus(&self.screens.focus).context().pane
     }
     fn update_availability(&mut self) {
-        self.focus.set_available(EDITOR, self.widgets.editor.active);
-        self.focus
+        self.screens
+            .focus
+            .set_available(EDITOR, self.widgets.editor.active);
+        self.screens
+            .focus
             .set_available(UNSAVED, self.pending.is_some() && self.dirty_draft());
     }
     fn context(&mut self) -> Context {
@@ -233,7 +207,7 @@ impl App {
         }
     }
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
-        let mode = self.input.mode_label(context);
+        let mode = self.screens.input.mode_label(context);
         let theme = self.theme();
         if let Some(error) = &self.error {
             return theme.line(format!("{mode} · {error}"), Role::Negative);
@@ -276,25 +250,6 @@ impl App {
             self.last_content = active;
         }
     }
-    fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
-        let screen = configuration
-            .screen("tasks")
-            .ok_or("Missing tasks screen")?
-            .clone();
-        let mut focus = self.focus.clone();
-        focus.replace_targets(screen.layout().panes())?;
-        let actions = config::actions(self.ui.runtime.path().is_some(), &screen);
-        let keymap = config::keymap(&actions)?;
-        self.widgets
-            .configure(&screen, &mut self.ui.utilities)
-            .map_err(|error| error.to_string())?;
-        self.focus = focus;
-        self.screen = screen;
-        self.actions = actions;
-        self.input.set_keymap(keymap);
-        self.ui.runtime.publish(configuration);
-        Ok(())
-    }
     fn request(&mut self, intent: Intent) {
         if self.dirty_draft() {
             self.widgets.unsaved = unsaved();
@@ -321,7 +276,7 @@ impl App {
                     _ => vec![],
                 };
                 self.widgets.editor = Editor::new(&tasks);
-                if let Some(settings) = self.screen.pane(EDITOR)
+                if let Some(settings) = self.screens.screen.pane(EDITOR)
                     && let Err(e) = settings.widget.configure(&mut self.widgets.editor)
                 {
                     self.error = Some(e.to_string());
@@ -386,7 +341,7 @@ impl App {
     }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
-        let Some(settings) = self.screen.pane(id) else {
+        let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
         if let Some(result) = render.draw_builtin(
@@ -413,6 +368,17 @@ impl App {
             .draw(frame, area, theme);
     }
 }
+impl Reloadable for App {
+    fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
+        self.ui.reload_screen(
+            &mut self.screens,
+            configuration,
+            config::screen_setup,
+            &mut self.widgets,
+        )
+    }
+}
+
 impl ConfiguredApplication for App {
     type Message = Message;
 
@@ -422,14 +388,7 @@ impl ConfiguredApplication for App {
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
         self.update_availability();
-        self.ui.controls(
-            &self.screen,
-            &mut self.focus,
-            &mut self.input,
-            &self.actions,
-            "Tasks",
-            &mut self.widgets,
-        )
+        self.ui.visit(&mut self.screens, "Tasks", &mut self.widgets)
     }
 
     fn set_error(&mut self, error: Option<String>) {
@@ -572,10 +531,12 @@ impl ConfiguredApplication for App {
             ]),
             rows[0],
         );
-        let panes = self
-            .ui
-            .host
-            .prepare(&self.screen, self.ui.size(), rows[1], &mut self.focus);
+        let panes = self.ui.host.prepare(
+            &self.screens.screen,
+            self.ui.size(),
+            rows[1],
+            &mut self.screens.focus,
+        );
         self.remember_focus();
         let actions = self.current_actions();
         if panes.error().is_some() {
@@ -593,16 +554,7 @@ impl ConfiguredApplication for App {
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
     fn on_tick(&mut self, _: Instant) -> bool {
-        let ready = !self.context().mode.is_text();
-        if let Some(result) = self.ui.runtime.poll(ready) {
-            self.error = result
-                .map_err(|e| e.to_string())
-                .and_then(|c| self.apply_config(c))
-                .err();
-            true
-        } else {
-            false
-        }
+        self.poll_config()
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {

@@ -132,6 +132,8 @@ editor.
 [`ConfiguredApplication` implementation](src/main.rs) passes the current
 visit to `AppSession::visit`. A screen action turns pages and the reader
 widget handles link selection. Both contribute shortcuts to the same Help pane.
+During reload, `ScreenSession::refresh_visits` asks each visit to prepare
+its settings. A failure in forward history leaves the current view intact.
 
 Markdown parsing uses [pulldown-cmark](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/).
 The app caches parsed documents shared between retained visits and drops inactive
