@@ -8,19 +8,18 @@ use myr::{
     actions::ActionCatalog,
     button::ActionPanelMessage,
     confirmation::Confirmation,
-    event::{KeyCode, WidgetEvent},
+    event::KeyCode,
     focus::{Context, Focus, Kind, Mode, PaneId},
     form::SubmissionMode,
     interaction::{InputDispatcher, UtilityPanes},
     keys::{Action, Key},
     layout::{
-        ConfigRuntime, ConfigView, Configuration, PaneControls, PaneResult, PaneWidgets,
-        ResolvedScreen, WatchOptions,
+        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ResolvedScreen, WatchOptions,
     },
-    pane::{Pane, PaneHost, PaneRender},
-    render::{Constraint, Frame, Layout, Line, Paragraph, Size},
-    terminal::{self, Application},
-    theme::{Role, Theme},
+    pane::{Pane, PaneRender},
+    render::{Constraint, Frame, Layout, Line, Paragraph},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
+    theme::Role,
     widget::WidgetRef,
 };
 use std::{error::Error, path::PathBuf, time::Instant};
@@ -97,21 +96,17 @@ enum Intent {
     Edit(Vec<u64>),
 }
 struct App {
-    configuration: ConfigRuntime,
+    ui: AppSession,
     screen: ResolvedScreen,
     focus: Focus,
-    host: PaneHost<()>,
     input: InputDispatcher,
     actions: ActionCatalog,
     widgets: Widgets,
-    utilities: UtilityPanes,
     store: Store,
     pending: Option<Intent>,
     last_content: PaneId,
     editor_origin: PaneId,
-    terminal_size: Size,
     error: Option<String>,
-    quit: bool,
     detail_id: Option<u64>,
 }
 impl App {
@@ -148,62 +143,36 @@ impl App {
             editor,
             unsaved: unsaved(),
         };
-        let mut utilities =
-            UtilityPanes::new(HELP, COMMANDS, TASKS, configuration.session().theme())?;
-        utilities
+        let mut ui = AppSession::new(configuration, HELP, COMMANDS, TASKS)?;
+        ui.utilities
             .commands
             .set_exact_name_actions(&[Action::Custom("forceQuit")]);
-        widgets.configure(&screen, &mut utilities)?;
+        widgets.configure(&screen, &mut ui.utilities)?;
         Ok(Self {
-            configuration,
+            ui,
             screen,
             focus: Focus::new(targets, initial)?,
-            host: PaneHost::default(),
             input,
             actions,
             widgets,
-            utilities,
             store,
             pending: None,
             last_content: initial,
             editor_origin: TASKS,
-            terminal_size: Size::default(),
             error,
-            quit: false,
             detail_id: None,
         })
     }
     fn active(&self) -> PaneId {
-        self.host.focus(&self.focus).context().pane
+        self.ui.host.focus(&self.focus).context().pane
     }
     fn update_availability(&mut self) {
         self.focus.set_available(EDITOR, self.widgets.editor.active);
         self.focus
             .set_available(UNSAVED, self.pending.is_some() && self.dirty_draft());
     }
-    fn controls(&mut self) -> PaneControls<'_, &mut Widgets> {
-        self.update_availability();
-        PaneControls {
-            runtime: &mut self.configuration,
-            screen: &self.screen,
-            host: &mut self.host,
-            focus: &mut self.focus,
-            terminal: self.terminal_size,
-            input: &mut self.input,
-            actions: &self.actions,
-            scopes: ["Focused pane", "Tasks", "Application"],
-            utilities: &mut self.utilities,
-            widgets: &mut self.widgets,
-        }
-    }
     fn context(&mut self) -> Context {
         self.controls().context()
-    }
-    fn current_actions(&mut self) -> ActionCatalog {
-        self.controls().refresh().unwrap_or_else(|error| {
-            self.error = Some(error);
-            ActionCatalog::default()
-        })
     }
     fn footer_hints(&self, context: Context) -> &'static [(Action, &'static str)] {
         match (context.mode, context.pane) {
@@ -307,12 +276,6 @@ impl App {
             self.last_content = active;
         }
     }
-    fn focus_pane(&mut self, id: PaneId) {
-        if let Err(error) = self.controls().open(id) {
-            self.error = Some(error);
-        }
-        self.remember_focus();
-    }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
         let screen = configuration
             .screen("tasks")
@@ -320,16 +283,16 @@ impl App {
             .clone();
         let mut focus = self.focus.clone();
         focus.replace_targets(screen.layout().panes())?;
-        let actions = config::actions(self.configuration.path().is_some(), &screen);
+        let actions = config::actions(self.ui.runtime.path().is_some(), &screen);
         let keymap = config::keymap(&actions)?;
         self.widgets
-            .configure(&screen, &mut self.utilities)
+            .configure(&screen, &mut self.ui.utilities)
             .map_err(|error| error.to_string())?;
         self.focus = focus;
         self.screen = screen;
         self.actions = actions;
         self.input.set_keymap(keymap);
-        self.configuration.publish(configuration);
+        self.ui.runtime.publish(configuration);
         Ok(())
     }
     fn request(&mut self, intent: Intent) {
@@ -344,7 +307,7 @@ impl App {
     fn finish(&mut self, intent: Intent) {
         self.pending = None;
         match intent {
-            Intent::Quit => self.quit = true,
+            Intent::Quit => self.ui.finish(),
             Intent::Close => {
                 self.widgets.editor.active = false;
                 self.focus_pane(self.editor_origin);
@@ -421,74 +384,6 @@ impl App {
             }
         }
     }
-    fn action(&mut self, action: Action) {
-        match action {
-            Action::QUIT => self.request(Intent::Quit),
-            Action::Custom("forceQuit") => self.quit = true,
-            Action::Escape if self.active() == UNSAVED => {
-                self.message(Message::Decide(Decision::Cancel))
-            }
-            Action::Escape if self.active() == EDITOR => self.request(Intent::Close),
-            Action::Custom("newTask") => self.request(Intent::New),
-            Action::Custom("editTasks") => {
-                let rows = &mut self.widgets.tasks.content.session.picker.rows;
-                let ids = rows.action_targets();
-                if !ids.is_empty() {
-                    rows.commit_visual();
-                    self.request(Intent::Edit(ids));
-                }
-            }
-            _ => {
-                if let Err(error) = self.controls().action(action) {
-                    self.error = Some(error);
-                }
-                self.remember_focus();
-            }
-        }
-    }
-    fn message(&mut self, message: Message) {
-        match message {
-            Message::List(ActionPanelMessage::Content(id)) => self.request(Intent::Edit(vec![id])),
-            Message::List(ActionPanelMessage::Action(action)) => self.action(action),
-            Message::Editor(action) => match action {
-                Action::Save => {
-                    self.save(false);
-                }
-                Action::SaveClose | Action::Custom("submit") => {
-                    self.save(true);
-                }
-                _ => self.action(action),
-            },
-            Message::Decide(choice) => {
-                if self.active() != UNSAVED || !self.dirty_draft() {
-                    return;
-                }
-                let Some(intent) = self.pending.take() else {
-                    return;
-                };
-                if choice == Decision::Cancel {
-                    self.focus_pane(self.last_content);
-                } else if choice == Decision::Discard || self.save(false) {
-                    self.finish(intent);
-                }
-            }
-        }
-    }
-    fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        let result = self.controls().event(event, Instant::now());
-        self.remember_focus();
-        match result {
-            Ok(PaneResult::Ignored) => return false,
-            Ok(PaneResult::Handled) => (),
-            Ok(PaneResult::Message(message)) => self.message(message),
-            Ok(PaneResult::Action(action, _)) => self.action(action),
-            Ok(PaneResult::Invocation(_, _)) => {
-                self.error = Some("Unexpected command arguments".into())
-            }
-            Err(error) => self.error = Some(error),
-        }
-        true
-    }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
         let Some(settings) = self.screen.pane(id) else {
@@ -497,8 +392,8 @@ impl App {
         if let Some(result) = render.draw_builtin(
             frame,
             settings,
-            self.configuration.session_mut(),
-            Some(&mut self.utilities),
+            self.ui.runtime.session_mut(),
+            Some(&mut self.ui.utilities),
         ) {
             if let Err(error) = result {
                 self.error = Some(error.to_string());
@@ -518,20 +413,101 @@ impl App {
             .draw(frame, area, theme);
     }
 }
-impl Application for App {
-    fn configuration(&mut self) -> Option<ConfigView<'_>> {
-        Some(self.controls().configuration())
+impl ConfiguredApplication for App {
+    type Message = Message;
+
+    fn session(&self) -> &AppSession {
+        &self.ui
     }
-    fn action(&mut self, action: Action, _: usize) -> bool {
-        App::action(self, action);
+
+    fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
+        self.update_availability();
+        self.ui.controls(
+            &self.screen,
+            &mut self.focus,
+            &mut self.input,
+            &self.actions,
+            "Tasks",
+            &mut self.widgets,
+        )
+    }
+
+    fn set_error(&mut self, error: Option<String>) {
+        self.error = error;
+    }
+
+    fn on_quit(&mut self) {
+        self.request(Intent::Quit);
+    }
+
+    fn input_handled(&mut self) {
+        self.remember_focus();
+    }
+
+    fn focus_pane(&mut self, id: PaneId) {
+        let result = self.controls().open(id);
+        if let Err(error) = result {
+            self.error = Some(error);
+        }
+        self.remember_focus();
+    }
+
+    fn on_action(&mut self, action: Action, _: usize) -> bool {
+        match action {
+            Action::Custom("forceQuit") => self.ui.finish(),
+            Action::Escape if self.active() == UNSAVED => {
+                self.message(Message::Decide(Decision::Cancel))
+            }
+            Action::Escape if self.active() == EDITOR => self.request(Intent::Close),
+            Action::Custom("newTask") => self.request(Intent::New),
+            Action::Custom("editTasks") => {
+                let rows = &mut self.widgets.tasks.content.session.picker.rows;
+                let ids = rows.action_targets();
+                if !ids.is_empty() {
+                    rows.commit_visual();
+                    self.request(Intent::Edit(ids));
+                }
+            }
+            _ => return false,
+        }
         true
     }
-    fn theme(&self) -> Theme {
-        self.configuration.session().theme()
+
+    fn message(&mut self, message: Message) {
+        match message {
+            Message::List(ActionPanelMessage::Content(id)) => self.request(Intent::Edit(vec![id])),
+            Message::List(ActionPanelMessage::Action(action)) => {
+                self.action(action, 1);
+            }
+            Message::Editor(action) => match action {
+                Action::Save => {
+                    self.save(false);
+                }
+                Action::SaveClose | Action::Custom("submit") => {
+                    self.save(true);
+                }
+                _ => {
+                    self.action(action, 1);
+                }
+            },
+            Message::Decide(choice) => {
+                if self.active() != UNSAVED || !self.dirty_draft() {
+                    return;
+                }
+                let Some(intent) = self.pending.take() else {
+                    return;
+                };
+                if choice == Decision::Cancel {
+                    self.focus_pane(self.last_content);
+                } else if choice == Decision::Discard || self.save(false) {
+                    self.finish(intent);
+                }
+            }
+        }
     }
-    fn draw(&mut self, frame: &mut Frame) {
+
+    fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
-        self.terminal_size = area.as_size();
         self.update_availability();
         let rows = Layout::vertical([
             Constraint::Length(2),
@@ -597,8 +573,9 @@ impl Application for App {
             rows[0],
         );
         let panes = self
+            .ui
             .host
-            .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
+            .prepare(&self.screen, self.ui.size(), rows[1], &mut self.focus);
         self.remember_focus();
         let actions = self.current_actions();
         if panes.error().is_some() {
@@ -615,12 +592,9 @@ impl Application for App {
         let footer = self.footer(context, &actions, rows[2].width);
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
-    fn input(&mut self, event: WidgetEvent) -> bool {
-        self.widget_event(event)
-    }
-    fn tick(&mut self, _: Instant) -> bool {
+    fn on_tick(&mut self, _: Instant) -> bool {
         let ready = !self.context().mode.is_text();
-        if let Some(result) = self.configuration.poll(ready) {
+        if let Some(result) = self.ui.runtime.poll(ready) {
             self.error = result
                 .map_err(|e| e.to_string())
                 .and_then(|c| self.apply_config(c))
@@ -629,43 +603,6 @@ impl Application for App {
         } else {
             false
         }
-    }
-    fn finished(&self) -> bool {
-        self.quit
-    }
-    fn capture_mouse(&self) -> bool {
-        true
-    }
-    fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
-        self.configuration.take_editor_request().or_else(|| {
-            if self.utilities.owns(self.active()) {
-                return None;
-            }
-            self.configuration
-                .session_mut()
-                .input(&mut self.input, &mut self.host, &mut self.focus)
-                .take_editor_request(|id| self.widgets.select(id))
-        })
-    }
-    fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
-        if self.input.editor_owner().is_some() {
-            if let Some(message) = self
-                .input
-                .editor_finished(result, |id| self.widgets.select(id))
-                .and_then(|o| o.message())
-            {
-                self.message(message);
-            }
-        } else {
-            self.error = self
-                .configuration
-                .editor_finished(result)
-                .err()
-                .map(|e| e.to_string());
-        }
-    }
-    fn editor_notice(&mut self, message: &str) {
-        self.error = Some(message.into());
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {

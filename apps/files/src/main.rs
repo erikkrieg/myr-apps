@@ -8,22 +8,20 @@ mod views;
 mod worker;
 
 use myr::{
-    actions::ActionCatalog,
     event::WidgetEvent,
     focus::{Context, PaneId},
-    interaction::UtilityPanes,
     keys::Action,
     layout::{
-        self, ConfigRuntime, ConfigView, Configuration, PaneControls, PaneResult, ScreenNavigation,
+        self, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
         ScreenSession, WatchOptions,
     },
     loading::LoadStatus,
-    pane::{self, Pane, PaneHost, PaneRender},
-    render::{Constraint, Frame, Layout, Paragraph, Size},
+    pane::{self, Pane, PaneRender},
+    render::{Constraint, Frame, Layout, Paragraph},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
-    terminal::{self, Application},
-    theme::{Role, Theme},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
+    theme::Role,
 };
 use routes::{Catalog, Directory};
 use std::{error::Error, path::PathBuf, sync::Arc, time::Instant};
@@ -36,22 +34,18 @@ enum EditorOwner {
 }
 
 struct App {
-    configuration: ConfigRuntime,
+    ui: AppSession,
     screens: ScreenSession,
-    host: PaneHost<()>,
     router: Router<Directory, DirectoryView>,
     directory_worker: worker::Worker<DirectoryUpdate, Option<Arc<Listing>>>,
     preview_worker: worker::Worker<Preview>,
     bookmarks: fs::Bookmarks,
     bookmark_table: TableWidget<PathBuf>,
     bookmark_path: Option<PathBuf>,
-    utilities: UtilityPanes,
-    terminal_size: Size,
     pending_file: Option<fs::Entry>,
     editor_owner: Option<EditorOwner>,
     error: Option<String>,
     hint: Option<&'static str>,
-    quit: bool,
     demo_root: Option<PathBuf>,
 }
 impl App {
@@ -71,7 +65,6 @@ impl App {
         )?;
         let mut error = runtime.take_error().map(|e| e.to_string());
         let configuration = runtime.configuration();
-        let theme = configuration.theme(std::env::var_os("NO_COLOR").is_none());
         let router = Router::new(Directory(directory), &Catalog)?;
         let screens = ScreenSession::new(&router, configuration, |_, screen| {
             config::screen_setup(screen, config_path.is_some())
@@ -88,22 +81,18 @@ impl App {
             }
         };
         let mut app = Self {
-            configuration: runtime,
+            ui: AppSession::new(runtime, HELP, COMMANDS, FILES)?,
             screens,
-            host: PaneHost::default(),
             router,
             directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
             preview_worker: worker::Worker::new("file-preview", |path, ()| views::preview(path))?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
             bookmarks,
             bookmark_path,
-            utilities: UtilityPanes::new(HELP, COMMANDS, FILES, theme)?,
-            terminal_size: Size::default(),
             pending_file: None,
             editor_owner: None,
             error,
             hint: None,
-            quit: false,
             demo_root: None,
         };
         app.configure_widgets()?;
@@ -111,38 +100,10 @@ impl App {
         Ok(app)
     }
     fn active(&self) -> PaneId {
-        self.host.focus(&self.screens.focus).context().pane
-    }
-    fn controls(&mut self) -> PaneControls<'_, content::Widgets<'_>> {
-        PaneControls {
-            runtime: &mut self.configuration,
-            screen: &self.screens.screen,
-            host: &mut self.host,
-            focus: &mut self.screens.focus,
-            terminal: self.terminal_size,
-            input: &mut self.screens.input,
-            actions: &self.screens.actions,
-            scopes: ["Focused pane", "Directory", "Application"],
-            utilities: &mut self.utilities,
-            widgets: content::Widgets {
-                directory: &mut self.router.current_mut().state,
-                bookmarks: &mut self.bookmark_table,
-            },
-        }
+        self.ui.host.focus(&self.screens.focus).context().pane
     }
     fn context(&mut self) -> Context {
         self.controls().context()
-    }
-    fn current_actions(&mut self) -> ActionCatalog {
-        self.controls().refresh().unwrap_or_else(|error| {
-            self.error = Some(error);
-            ActionCatalog::default()
-        })
-    }
-    fn focus_pane(&mut self, id: PaneId) {
-        if let Err(error) = self.controls().open(id) {
-            self.error = Some(error);
-        }
     }
     fn prepare_widgets(
         &self,
@@ -172,13 +133,13 @@ impl App {
             .screen("browser")
             .ok_or("Missing browser screen")?;
         let apply = self.prepare_widgets(screen).map_err(|e| e.to_string())?;
-        let has_config = self.configuration.path().is_some();
+        let has_config = self.ui.runtime.path().is_some();
         self.screens
             .refresh(&self.router, &configuration, |_, screen| {
                 config::screen_setup(screen, has_config)
             })?;
         apply(self);
-        self.configuration.publish(configuration);
+        self.ui.runtime.publish(configuration);
         Ok(())
     }
     fn refresh(&mut self) {
@@ -222,14 +183,14 @@ impl App {
         }
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
-        self.host.close(&mut self.screens.focus);
-        let has_config = self.configuration.path().is_some();
+        self.ui.host.close(&mut self.screens.focus);
+        let has_config = self.ui.runtime.path().is_some();
         match self.screens.navigate(
             &mut self.router,
             navigation,
             &Catalog,
-            self.configuration.configuration(),
-            &self.host,
+            self.ui.runtime.configuration(),
+            &self.ui.host,
             |_, screen| config::screen_setup(screen, has_config),
         ) {
             Ok(true) => {
@@ -282,7 +243,7 @@ impl App {
         if self.editor_owner.is_some() {
             return None;
         }
-        if let Some(request) = self.configuration.take_editor_request() {
+        if let Some(request) = self.ui.runtime.take_editor_request() {
             self.editor_owner = Some(EditorOwner::Configuration);
             return Some(request);
         }
@@ -336,58 +297,6 @@ impl App {
             .unwrap();
         self.bookmarks = next;
     }
-    fn action(&mut self, action: Action) {
-        match self.controls().action(action) {
-            Ok(true) => return,
-            Err(error) => {
-                self.error = Some(error);
-                return;
-            }
-            Ok(false) => (),
-        }
-        match action {
-            Action::QUIT => self.quit = true,
-            Action::Parent => {
-                if let Some(parent) = Catalog.parent(self.router.current().route()) {
-                    self.navigate(parent);
-                }
-            }
-            Action::Back => self.change_visit(ScreenNavigation::Back),
-            Action::Forward => self.change_visit(ScreenNavigation::Forward),
-            Action::Custom("refresh") => self.refresh(),
-            Action::Custom("hidden") => {
-                self.router.current_mut().state.toggle_hidden();
-                self.sync_preview();
-            }
-            Action::Custom("bookmark") => self.toggle_bookmark(),
-            Action::Custom("editFile") => self.edit_file(),
-            _ => (),
-        }
-    }
-    fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        let result = self.controls().event(event, Instant::now());
-        if matches!(result, Ok(PaneResult::Ignored)) {
-            return false;
-        }
-        self.hint = None;
-        match result {
-            Ok(PaneResult::Message(path)) => self.open(path),
-            Ok(PaneResult::Action(action, _)) => self.action(action),
-            Ok(PaneResult::Invocation(Action::Custom("cd"), path)) => {
-                match Catalog.resolve(&path, self.router.current().route()) {
-                    Ok(route) => self.navigate(route),
-                    Err(error) => self.error = Some(error),
-                }
-            }
-            Ok(PaneResult::Invocation(_, _)) => {
-                self.error = Some("Unexpected command arguments".into())
-            }
-            Ok(PaneResult::Handled | PaneResult::Ignored) => (),
-            Err(error) => self.error = Some(error),
-        }
-        self.sync_preview();
-        true
-    }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
         let Some(settings) = self.screens.screen.pane(id) else {
@@ -396,8 +305,8 @@ impl App {
         if let Some(result) = render.draw_builtin(
             frame,
             settings,
-            self.configuration.session_mut(),
-            Some(&mut self.utilities),
+            self.ui.runtime.session_mut(),
+            Some(&mut self.ui.utilities),
         ) {
             if let Err(error) = result {
                 self.error = Some(error.to_string());
@@ -448,20 +357,78 @@ impl App {
         }
     }
 }
-impl Application for App {
-    fn configuration(&mut self) -> Option<ConfigView<'_>> {
-        Some(self.controls().configuration())
+impl ConfiguredApplication for App {
+    type Message = PathBuf;
+
+    fn session(&self) -> &AppSession {
+        &self.ui
     }
-    fn action(&mut self, action: Action, _: usize) -> bool {
-        App::action(self, action);
+
+    fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
+        self.ui.visit(
+            &mut self.screens,
+            "Directory",
+            content::Widgets {
+                directory: &mut self.router.current_mut().state,
+                bookmarks: &mut self.bookmark_table,
+            },
+        )
+    }
+
+    fn set_error(&mut self, error: Option<String>) {
+        self.error = error;
+    }
+
+    fn message(&mut self, path: PathBuf) {
+        self.open(path);
+    }
+
+    fn on_action(&mut self, action: Action, _: usize) -> bool {
+        match action {
+            Action::Parent if self.ui.host.floating().is_none() => {
+                if let Some(parent) = Catalog.parent(self.router.current().route()) {
+                    self.navigate(parent);
+                }
+            }
+            Action::Back => self.change_visit(ScreenNavigation::Back),
+            Action::Forward => self.change_visit(ScreenNavigation::Forward),
+            Action::Custom("refresh") => self.refresh(),
+            Action::Custom("hidden") => {
+                self.router.current_mut().state.toggle_hidden();
+                self.sync_preview();
+            }
+            Action::Custom("bookmark") => self.toggle_bookmark(),
+            Action::Custom("editFile") => self.edit_file(),
+            _ => return false,
+        }
         true
     }
-    fn theme(&self) -> Theme {
-        self.configuration.session().theme()
+
+    fn on_command(&mut self, action: Action, path: String) {
+        if action != Action::Custom("cd") {
+            self.error = Some("Unexpected command arguments".into());
+            return;
+        }
+        match Catalog.resolve(&path, self.router.current().route()) {
+            Ok(route) => self.navigate(route),
+            Err(error) => self.error = Some(error),
+        }
     }
-    fn draw(&mut self, frame: &mut Frame) {
+
+    fn input_handled(&mut self) {
+        self.hint = None;
+    }
+
+    fn on_input(&mut self, event: WidgetEvent) -> bool {
+        let handled = self.widget_event(event);
+        if handled {
+            self.sync_preview();
+        }
+        handled
+    }
+
+    fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
-        self.terminal_size = area.as_size();
         let rows = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(0),
@@ -490,9 +457,9 @@ impl Application for App {
             header.push(self.theme().line(message.to_owned(), Role::Negative));
         }
         frame.render_widget(Paragraph::new(header), rows[0]);
-        let panes = self.host.prepare(
+        let panes = self.ui.host.prepare(
             &self.screens.screen,
-            self.terminal_size,
+            self.ui.size(),
             rows[1],
             &mut self.screens.focus,
         );
@@ -538,10 +505,7 @@ impl Application for App {
         };
         frame.render_widget(Paragraph::new(status), rows[2]);
     }
-    fn input(&mut self, event: WidgetEvent) -> bool {
-        self.widget_event(event)
-    }
-    fn tick(&mut self, _: Instant) -> bool {
+    fn on_tick(&mut self, _: Instant) -> bool {
         let mut changed = false;
         while let Ok(reply) = self.directory_worker.replies.try_recv() {
             if let Some(visit) = self.router.screen_mut(reply.job.visit)
@@ -560,7 +524,7 @@ impl Application for App {
         }
         self.sync_preview();
         let ready = !self.context().mode.is_text();
-        if let Some(result) = self.configuration.poll(ready) {
+        if let Some(result) = self.ui.runtime.poll(ready) {
             self.error = result
                 .map_err(|e| e.to_string())
                 .and_then(|config| self.apply_config(config))
@@ -571,16 +535,10 @@ impl Application for App {
             || self.router.current().state.listing.loading()
             || self.router.current().state.preview.loading()
     }
-    fn finished(&self) -> bool {
-        self.quit
-    }
-    fn capture_mouse(&self) -> bool {
-        true
-    }
-    fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
+    fn editor_request(&mut self) -> Option<myr::editor::Request> {
         self.next_editor_request(myr::editor::environment)
     }
-    fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
+    fn on_editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
         match self.editor_owner.take() {
             Some(EditorOwner::File) => {
                 self.error = match result {
@@ -592,16 +550,14 @@ impl Application for App {
             }
             Some(EditorOwner::Configuration) => {
                 self.error = self
-                    .configuration
+                    .ui
+                    .runtime
                     .editor_finished(result)
                     .err()
                     .map(|e| e.to_string());
             }
             None => (),
         }
-    }
-    fn editor_notice(&mut self, message: &str) {
-        self.error = Some(message.into());
     }
 }
 fn config_dir() -> Option<PathBuf> {

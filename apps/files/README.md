@@ -164,7 +164,9 @@ and open `:panes` to reach omitted views.
 | `ConfigSession` manages the theme and pane pickers | Available application actions and directory navigation |
 | Terminal runner and scoped configuration editor | Bookmarks and explicit file-editor requests |
 
-[`content.rs`](src/content.rs) borrows the current directory and bookmarks.
+Files implements `ConfiguredApplication`. `AppSession::visit` pairs the
+current `ScreenSession` with the directory and bookmarks borrowed in
+[`content.rs`](src/content.rs).
 Both tables return a path. [`main.rs`](src/main.rs) decides what to open.
 For `:cd directory notes`, Myr restores focus and passes the entire argument
 to Files. Files resolves the path and creates a visit. Opening and closing

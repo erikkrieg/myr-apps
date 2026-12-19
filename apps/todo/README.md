@@ -181,7 +181,11 @@ available through `d` or `:panes`.
 | When the editor and confirmation are available | `PaneControls` routes focus, clicks, Help and Commands |
 | Details content | Text scrolling, themes, responsive layouts and live configuration |
 
-[Todo's pane controls](src/main.rs) use `Focus::set_available` to keep the
+[Todo](src/main.rs) implements `ConfiguredApplication` for one screen.
+`AppSession::controls` borrows its retained widgets. `on_quit` checks the
+draft and calls `AppSession::finish` only when Todo can exit.
+
+The pane controls use `Focus::set_available` to keep the
 editor out of the pane chooser until a draft exists. The confirmation needs
 a pending decision about unsaved edits. The [editor](src/views.rs) handles
 `:` locally so its form commands take precedence over the app palette.

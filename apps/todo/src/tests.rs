@@ -1,5 +1,5 @@
 use super::*;
-use myr::render::Surface;
+use myr::{event::WidgetEvent, render::Surface};
 fn app() -> App {
     App::new(Store::demo(), None).unwrap()
 }
@@ -15,7 +15,7 @@ fn batch_draft_captures_ids_and_only_applies_changed_fields() {
     app.widgets.tasks.content.session.picker.rows.mark(1);
     app.widgets.tasks.content.session.picker.rows.mark(2);
     let before = app.store.tasks.clone();
-    app.action(Action::Custom("editTasks"));
+    app.action(Action::Custom("editTasks"), 1);
     assert_eq!(app.widgets.editor.targets, vec![1, 2]);
     assert_eq!(app.widgets.editor.session.form.value(STATUS), None);
     assert!(draw(&mut app, 120, 40).contains("Mixed values"));
@@ -46,7 +46,7 @@ fn batch_draft_captures_ids_and_only_applies_changed_fields() {
 fn new_save_again_does_not_duplicate_and_failed_validation_keeps_draft() {
     let mut app = app();
     draw(&mut app, 80, 24);
-    app.action(Action::Custom("newTask"));
+    app.action(Action::Custom("newTask"), 1);
     assert!(!app.save(false));
     assert_eq!(app.store.tasks.len(), 6);
     app.widgets
@@ -89,19 +89,19 @@ fn unsaved_quit_cancel_and_discard_preserve_saved_records() {
         .form
         .set_value(TITLE, "Draft")
         .unwrap();
-    app.action(Action::Custom("quit"));
+    app.action(Action::Custom("quit"), 1);
     assert_eq!(app.active(), UNSAVED);
-    assert!(!app.quit);
-    app.widget_event(WidgetEvent::Key(KeyCode::Char('?').into()));
+    assert!(!app.finished());
+    app.input(WidgetEvent::Key(KeyCode::Char('?').into()));
     assert_eq!(app.active(), HELP);
-    app.widget_event(WidgetEvent::Key(KeyCode::Esc.into()));
+    app.input(WidgetEvent::Key(KeyCode::Esc.into()));
     assert_eq!(app.active(), UNSAVED);
     assert!(matches!(app.pending, Some(Intent::Quit)));
     app.message(Message::Decide(Decision::Cancel));
     assert_eq!(app.active(), EDITOR);
-    app.action(Action::Custom("quit"));
+    app.action(Action::Custom("quit"), 1);
     app.message(Message::Decide(Decision::Discard));
-    assert!(app.quit);
+    assert!(app.finished());
     assert_eq!(app.store.tasks, before);
 }
 #[test]
@@ -119,7 +119,7 @@ fn fresh_confirmation_saves_after_escape_and_after_discard() {
     let mut app = App::new(store, Some(config)).unwrap();
     draw(&mut app, 120, 40);
     let press = |app: &mut App, key: myr::event::KeyCode| {
-        app.widget_event(WidgetEvent::Key(key.into()));
+        app.input(WidgetEvent::Key(key.into()));
         draw(app, 120, 40);
     };
     for (title, leave) in [("Discard me", Esc), ("Keep me", Char('q'))] {
@@ -147,7 +147,7 @@ fn fresh_confirmation_saves_after_escape_and_after_discard() {
     assert_eq!(std::fs::read(&path).unwrap(), original);
     press(&mut app, Char('q'));
     press(&mut app, Enter);
-    assert!(app.quit);
+    assert!(app.finished());
     drop(app);
     let saved = Store::load(path).unwrap();
     assert_eq!(saved.tasks.len(), 1);
@@ -160,11 +160,12 @@ fn inactive_dialogs_refuse_direct_and_host_focus_and_stale_decisions() {
     app.focus_pane(DETAILS);
     let before = app.store.tasks.clone();
     for id in [UNSAVED, EDITOR] {
-        app.action(Action::FocusPane(id));
+        app.action(Action::FocusPane(id), 1);
         app.focus_pane(id);
         assert_eq!(app.active(), DETAILS);
-        app.host
-            .open(id, app.screen.layout(), app.terminal_size, &mut app.focus);
+        app.ui
+            .host
+            .open(id, app.screen.layout(), app.ui.size(), &mut app.focus);
         let text = draw(&mut app, 120, 40);
         assert!(!text.contains("Save this task draft"));
         assert_eq!(app.active(), DETAILS);
@@ -176,7 +177,7 @@ fn inactive_dialogs_refuse_direct_and_host_focus_and_stale_decisions() {
         .form
         .set_value(TITLE, "Draft")
         .unwrap();
-    app.action(Action::FocusPane(UNSAVED));
+    app.action(Action::FocusPane(UNSAVED), 1);
     assert_eq!(app.active(), EDITOR);
     app.request(Intent::Quit);
     app.message(Message::Decide(Decision::Cancel));
@@ -184,7 +185,7 @@ fn inactive_dialogs_refuse_direct_and_host_focus_and_stale_decisions() {
         app.message(Message::Decide(choice));
         assert_eq!(app.active(), EDITOR);
         assert!(app.widgets.editor.session.is_dirty());
-        assert!(!app.quit);
+        assert!(!app.finished());
         assert_eq!(app.store.tasks, before);
     }
     app.request(Intent::Close);
@@ -205,7 +206,7 @@ fn configuration_reload_preserves_draft_and_selection() {
         .form
         .set_value(PROJECT, "Draft project")
         .unwrap();
-    app.apply_config(app.configuration.configuration().clone())
+    app.apply_config(app.ui.runtime.configuration().clone())
         .unwrap();
     assert_eq!(
         app.widgets.editor.session.form.value(PROJECT),
@@ -223,15 +224,15 @@ fn visual_selection_can_open_batch_editor_and_form_commands_win() {
     let mut app = app();
     draw(&mut app, 120, 40);
     for key in ['V', 'j', 'e'] {
-        app.widget_event(WidgetEvent::Key(myr::event::KeyCode::Char(key).into()));
+        app.input(WidgetEvent::Key(myr::event::KeyCode::Char(key).into()));
     }
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.widgets.editor.targets.len(), 2);
     assert!(!app.widgets.tasks.content.session.picker.rows.is_visual());
-    app.widget_event(WidgetEvent::Action(Action::Commands, 1));
+    app.input(WidgetEvent::Action(Action::Commands, 1));
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.context().mode, myr::focus::Mode::Command);
-    app.widget_event(WidgetEvent::Action(Action::Escape, 1));
+    app.input(WidgetEvent::Action(Action::Escape, 1));
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.context().mode, myr::focus::Mode::Normal);
     let actions = app.current_actions();
@@ -269,10 +270,10 @@ fn invalid_editor_draft_prevents_quit_or_saving_old_values() {
         assert_eq!(app.active(), EDITOR);
         assert_eq!(app.store.tasks, before);
     }
-    app.action(Action::Custom("quit"));
+    app.action(Action::Custom("quit"), 1);
     assert_eq!(app.active(), UNSAVED);
     app.message(Message::Decide(Decision::Save));
-    assert!(!app.quit);
+    assert!(!app.finished());
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.store.tasks, before);
     app.widgets
@@ -280,8 +281,8 @@ fn invalid_editor_draft_prevents_quit_or_saving_old_values() {
         .session
         .action(Action::Custom("discardFormEdit"), 1);
     assert!(!app.widgets.editor.session.is_dirty());
-    app.action(Action::Custom("quit"));
-    assert!(app.quit);
+    app.action(Action::Custom("quit"), 1);
+    assert!(app.finished());
 }
 
 #[test]
@@ -406,7 +407,7 @@ fn intervening_writer_wins_first_and_existing_saves_and_draft_can_retry() {
         });
         app.request(Intent::Quit);
         app.message(Message::Decide(Decision::Save));
-        assert!(!app.quit);
+        assert!(!app.finished());
         assert!(app.pending.is_none());
         assert_eq!(app.active(), EDITOR);
         assert!(app.widgets.editor.session.is_dirty());
