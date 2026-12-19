@@ -18,7 +18,7 @@ Bookmark useful locations and open a selected file in your own editor.
 
 </details>
 
-![Files with a README preview and one line of directory history. Esc points to src, brackets mark the demo root, and notes is next.](docs/files.png)
+![Files showing the /demo path above a directory listing and README preview.](docs/files.png)
 
 ## Run
 
@@ -103,12 +103,10 @@ value that requires a compatible reader on the same platform.
 
 ## Directory history
 
-Recent visits appear on one line below the title. Brackets mark your
-current directory. The folder beside `← Esc` is where Back will take you.
-A folder to the right of `→` is the next visit in the forward history.
-Click a folder name to return to that visit.
+The line below the title shows the current path. Click a parent folder
+to open it. In the disposable demo, the path starts at `/demo`.
 
-In the demo, select `src/`, press `l` to open it and press `h` to go up.
+Select `src/` and press `l` to open `/demo/src`. Click `/demo` or press `h` to go up.
 Files selects `src/` in the demo root. Press `Esc` to revisit `src/`.
 
 Press `o` or run `:history` to browse all visits, newest first. History

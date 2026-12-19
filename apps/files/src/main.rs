@@ -1,6 +1,7 @@
 mod config;
 mod content;
 mod fs;
+mod header;
 mod history;
 mod preview;
 mod routes;
@@ -43,7 +44,7 @@ struct App {
     screens: ScreenSession,
     router: Router<Directory, DirectoryView>,
     history: history::Visits,
-    history_strip: history::Strip,
+    path_bar: header::PathBar,
     directory_worker: worker::Worker<DirectoryUpdate, Option<Arc<Listing>>>,
     preview_worker: worker::Worker<Preview, bool>,
     bookmarks: fs::Bookmarks,
@@ -73,8 +74,7 @@ impl App {
         let mut error = runtime.take_error().map(|e| e.to_string());
         let configuration = runtime.configuration();
         let router = Router::new(Directory(directory), &Catalog)?;
-        let (history, history_strip) =
-            history::visits(&router, demo_root.as_deref(), runtime.session().theme());
+        let history = history::visits(&router, demo_root.as_deref(), runtime.session().theme());
         let screens = ScreenSession::new(&router, configuration, |_, screen| {
             config::screen_setup(screen, runtime.path().is_some())
         })?;
@@ -94,7 +94,7 @@ impl App {
             screens,
             router,
             history,
-            history_strip,
+            path_bar: header::PathBar::default(),
             directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
             preview_worker: worker::Worker::new("file-preview", preview::read)?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
@@ -188,8 +188,7 @@ impl App {
         }
     }
     fn reset_history_pane(&mut self) {
-        (self.history, self.history_strip) =
-            history::visits(&self.router, self.demo_root.as_deref(), self.theme());
+        self.history = history::visits(&self.router, self.demo_root.as_deref(), self.theme());
         self.configure_widgets().expect("Validated settings");
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
@@ -198,9 +197,11 @@ impl App {
         let previous = self.router.current_id();
         let current = &self.router.current().route().0;
         let child = match &navigation {
-            ScreenNavigation::Goto(parent) if current.parent() == Some(parent.0.as_path()) => {
-                Some(current.clone().into())
-            }
+            ScreenNavigation::Goto(parent) => current
+                .strip_prefix(&parent.0)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .map(|child| parent.0.join(child).into()),
             _ => None,
         };
         match self.screens.navigate(
@@ -483,12 +484,12 @@ impl ConfiguredApplication for App {
     }
 
     fn on_input(&mut self, event: WidgetEvent) -> bool {
-        if let Some(id) = self.history_strip.clicked(&event)
+        if let Some(path) = self.path_bar.clicked(&event)
             && self.ui.host.floating().is_none()
             && self.controls().context().mode == Mode::Normal
             && !self.router.current().state.files.overlay_active()
         {
-            self.change_visit(ScreenNavigation::Jump(id));
+            self.navigate(Directory(path));
             return true;
         }
         let browsing = (self.active() == HISTORY).then(|| self.router.current_id());

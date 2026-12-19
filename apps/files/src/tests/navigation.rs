@@ -4,13 +4,17 @@ fn selected(app: &App) -> &str {
     &app.router.current().state.selected().unwrap().name
 }
 
+fn path_row(screen: &str) -> &str {
+    screen.lines().nth(1).unwrap().trim_end()
+}
+
 #[test]
 fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
     let demo = fs::demo().unwrap();
     let mut app = App::demo(demo.path().to_owned(), None).unwrap();
     settle(&mut app);
     let first = app.router.current_id();
-    assert!(!draw(&mut app, 120).contains("← Esc"));
+    assert_eq!(path_row(&draw(&mut app, 120)), "/demo");
     press(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("notes".into()));
     press(&mut app, KeyCode::Enter);
@@ -22,18 +26,12 @@ fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
     let second = app.router.current_id();
     assert_ne!(second, first);
     let browser = draw_at(&mut app, 80, 24);
-    assert!(
-        browser
-            .lines()
-            .nth(1)
-            .unwrap()
-            .starts_with("demo / · notes/ ← Esc  [demo /]")
-    );
+    assert_eq!(path_row(&browser), "/demo");
     assert!(!browser.contains("┌ history "));
     press(&mut app, KeyCode::Char('o'));
     assert_eq!(app.ui.host.floating(), Some(HISTORY));
     assert_eq!(app.history.selected(), Some(&notes));
-    assert!(draw(&mut app, 120).contains("Enter jump to demo / notes"));
+    assert!(draw(&mut app, 120).contains("Enter jump to /demo/notes"));
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Enter);
     settle(&mut app);
@@ -43,14 +41,7 @@ fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
     assert_eq!(selected(&app), "notes");
     let screen = draw(&mut app, 120);
     assert!(screen.contains("Filter: notes"));
-    assert!(
-        screen
-            .lines()
-            .nth(1)
-            .unwrap()
-            .starts_with("[demo /] → notes/")
-    );
-    assert!(!screen.contains("← Esc"));
+    assert_eq!(path_row(&screen), "/demo");
     app.action(Action::Forward, 1);
     settle(&mut app);
     assert_eq!(app.router.current_id(), notes);
@@ -72,7 +63,7 @@ fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
 }
 
 #[test]
-fn back_stays_visible_when_forward_visits_fill_the_pane() {
+fn path_is_independent_of_back_and_forward_visits() {
     let demo = fs::demo().unwrap();
     let mut app = App::demo(demo.path().to_owned(), None).unwrap();
     for name in ["notes", "src", "notes", "src", "notes", "src"] {
@@ -82,34 +73,22 @@ fn back_stays_visible_when_forward_visits_fill_the_pane() {
         app.action(Action::Back, 1);
     }
     settle(&mut app);
-    let screen = draw_at(&mut app, 76, 20);
-    assert!(
-        screen
-            .lines()
-            .nth(1)
-            .unwrap()
-            .contains("notes/ ← Esc  [src/] → notes/"),
-        "{screen}"
-    );
-    let narrow = draw_at(&mut app, 22, 9);
-    assert_eq!(
-        narrow.lines().nth(1).unwrap().trim_end(),
-        "notes/ ← Esc  [src/]"
-    );
+    for width in [76, 22] {
+        assert_eq!(path_row(&draw_at(&mut app, width, 20)), "/demo/src");
+    }
 }
 
 #[test]
-fn strip_clicks_jump_to_the_exact_visit_and_respect_modal_input() {
+fn path_clicks_open_ancestors_and_respect_modal_input() {
     use myr::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
     let demo = fs::demo().unwrap();
+    let nested = demo.path().join("notes/山/project/src");
+    stdfs::create_dir_all(&nested).unwrap();
     let mut app = App::demo(demo.path().to_owned(), None).unwrap();
-    let first = app.router.current_id();
-    app.navigate(Directory(demo.path().join("notes")));
-    let middle = app.router.current_id();
-    app.navigate(Directory(demo.path().to_owned()));
+    app.navigate(Directory(nested.clone()));
     settle(&mut app);
-    let last = app.router.current_id();
+    let visit = app.router.current_id();
     let click = |app: &mut App, column| {
         terminal::dispatch(
             app,
@@ -121,33 +100,30 @@ fn strip_clicks_jump_to_the_exact_visit_and_respect_modal_input() {
             }),
         );
     };
-    let display = draw(&mut app, 120);
-    assert!(
-        display
-            .lines()
-            .nth(1)
-            .unwrap()
-            .starts_with("demo / · notes/ ← Esc  [demo /]")
-    );
+    assert_eq!(path_row(&draw(&mut app, 120)), "/demo/notes/山/project/src");
     press(&mut app, KeyCode::Char('/'));
     click(&mut app, 1);
-    assert_eq!(app.router.current_id(), last);
+    assert_eq!(app.router.current_id(), visit);
     press(&mut app, KeyCode::Esc);
+    assert_eq!(path_row(&draw(&mut app, 16)), "…/山/project/src");
+    click(&mut app, 0);
+    click(&mut app, 13);
+    assert_eq!(app.router.current_id(), visit);
+    click(&mut app, 3);
+    settle(&mut app);
+    assert_eq!(app.router.current().route().0, demo.path().join("notes/山"));
+    assert_eq!(selected(&app), "project");
     draw(&mut app, 120);
     click(&mut app, 1);
-    assert_eq!(app.router.current_id(), first);
     settle(&mut app);
-    let display = draw(&mut app, 120);
-    assert!(
-        display
-            .lines()
-            .nth(1)
-            .unwrap()
-            .starts_with("[demo /] → notes/")
-    );
-    click(&mut app, 12);
-    assert_eq!(app.router.current_id(), middle);
-    assert_eq!(app.router.history().count(), 3);
+    assert_eq!(app.router.current().route().0, demo.path());
+    assert_eq!(selected(&app), "notes");
+    press(&mut app, KeyCode::Esc);
+    settle(&mut app);
+    assert_eq!(app.router.current().route().0, demo.path().join("notes/山"));
+    press(&mut app, KeyCode::Esc);
+    settle(&mut app);
+    assert_eq!(app.router.current_id(), visit);
 }
 
 #[test]
@@ -163,7 +139,7 @@ fn compact_history_closes_without_navigating_and_escape_tracks_real_visits() {
     settle(&mut app);
     let src = app.router.current_id();
     let screen = draw(&mut app, 44);
-    assert!(screen.contains("notes/ ← Esc  [src/]"), "{screen}");
+    assert_eq!(path_row(&screen), "/demo/src");
     press(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("history".into()));
     press(&mut app, KeyCode::Enter);
@@ -175,28 +151,28 @@ fn compact_history_closes_without_navigating_and_escape_tracks_real_visits() {
     press(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("notes".into()));
     assert_eq!(app.history.selected(), Some(&notes));
-    assert!(!draw(&mut app, 44).contains("← Esc"));
+    assert_eq!(path_row(&draw(&mut app, 44)), "/demo/src");
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.history.selected(), Some(&src));
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), FILES);
     assert_eq!(app.router.current_id(), src);
     press(&mut app, KeyCode::Char('/'));
-    assert!(!draw(&mut app, 44).contains("← Esc"));
+    assert_eq!(path_row(&draw(&mut app, 44)), "/demo/src");
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.router.current_id(), src);
     press(&mut app, KeyCode::Esc);
     settle(&mut app);
     assert_eq!(app.router.current_id(), notes);
-    assert!(draw(&mut app, 44).contains("demo / ← Esc  [notes/] → src/"));
+    assert_eq!(path_row(&draw(&mut app, 44)), "/demo/notes");
     press(&mut app, KeyCode::Esc);
     settle(&mut app);
     assert_eq!(app.router.current().route().0, demo.path());
-    assert!(!draw(&mut app, 44).contains("← Esc"));
+    assert_eq!(path_row(&draw(&mut app, 44)), "/demo");
 }
 
 #[test]
-fn back_hint_keeps_directory_context_and_disappears_during_other_actions() {
+fn path_shows_the_absolute_location_and_keeps_the_tail_on_narrow_screens() {
     let root = tempfile::tempdir().unwrap();
     let projects = root
         .path()
@@ -208,18 +184,17 @@ fn back_hint_keeps_directory_context_and_disappears_during_other_actions() {
     let mut app = App::new(previous, None, None).unwrap();
     settle(&mut app);
     draw(&mut app, 42);
-    app.navigate(Directory(next));
+    app.navigate(Directory(next.clone()));
     settle(&mut app);
-    let screen = draw(&mut app, 42);
-    assert!(screen.contains("…/project-b/src"));
-    assert!(screen.contains("project-a/src/ ← Esc  [src/]"), "{screen}");
-    press(&mut app, KeyCode::Char('s'));
-    assert!(!draw(&mut app, 42).contains("← Esc"));
-    press(&mut app, KeyCode::Esc);
-    press(&mut app, KeyCode::Char('v'));
-    assert!(!draw(&mut app, 42).contains("← Esc"));
-    press(&mut app, KeyCode::Esc);
-    assert!(draw(&mut app, 42).contains("project-a/src/ ← Esc"));
+    let wide = draw(&mut app, 240);
+    assert_eq!(wide.lines().next().unwrap().trim_end(), "myr files");
+    assert_eq!(path_row(&wide), fs::path_label(&next));
+    for key in ['s', 'v'] {
+        press(&mut app, KeyCode::Char(key));
+        assert_eq!(path_row(&draw(&mut app, 42)), "…/project-b/src");
+        press(&mut app, KeyCode::Esc);
+    }
+    assert_eq!(path_row(&draw(&mut app, 42)), "…/project-b/src");
 }
 
 #[test]

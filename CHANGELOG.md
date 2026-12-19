@@ -56,9 +56,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Navigation and selection
 
-- Files shows recent directories on one line below the title. Click a visit
-  or follow the `Esc` hint to go back. Press `o` or run `:history` to browse
-  all visits and restore a previous selection and filter.
+- Files shows the current path below the title. Click a parent folder
+  to open it. Press `o` or run `:history` to browse all visits and restore
+  a previous selection and filter.
 - In Files, `h` goes up and selects the directory you left. `l` and
   `Enter` open directories and leave focus in Files when you select a file.
   Use `v` to focus Preview. `Esc` cancels, leaves a secondary pane or goes
