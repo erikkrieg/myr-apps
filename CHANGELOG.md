@@ -56,6 +56,8 @@ to reproduce a build or update the locked Myr revision.
 
 ### Building the apps
 
+- The optional [commit hook](docs/commits.md) now uses Bash and jq.
+  Keep jq on your Git client's `PATH` if you use the hook.
 - Cargo and Nix track Myr over HTTPS. Keep both committed locks when
   reproducing a build. The default Nix shell supplies Rust and Git.
   Use `nix develop .#checks` for [repository checks](docs/ci.md).
