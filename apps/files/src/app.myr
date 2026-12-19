@@ -6,10 +6,10 @@ pane history { title: 'history', floating: {width: 90, height: 18} }
 pane bookmarks { title: 'bookmarks', floating: {width: 90, height: 22} }
 pane help { title: 'help', floating: {width: 92, height: 28} }
 pane commands { title: 'commands', input: 'reserved', floating: {width: 90, height: 24} }
-screen browser { floating: ['bookmarks', 'help', 'commands'] } [
+screen browser { floating: ['history', 'bookmarks', 'help', 'commands'] } [
   files files preview preview preview
   files files preview preview preview
-  history history details details details
+  files files details details details
 ] cols < 65 || rows < 20 [
   files
 ] cols < 76 [
@@ -18,5 +18,5 @@ screen browser { floating: ['bookmarks', 'help', 'commands'] } [
 ] cols < 100 [
   files preview
   files preview
-  history details
+  files details
 ]

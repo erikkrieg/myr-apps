@@ -770,9 +770,8 @@ fn files_layout_fits_each_boundary_and_recovers_after_resize() {
                     width >= compact_at && height >= 20,
                     "{width}x{height} {path:?}: {text}"
                 );
-                assert_eq!(
-                    text.contains("┌ history "),
-                    path.is_none() && width >= 76 && height >= 20,
+                assert!(
+                    !text.contains("┌ history "),
                     "{width}x{height} {path:?}: {text}"
                 );
                 assert_eq!(

@@ -43,6 +43,7 @@ struct App {
     screens: ScreenSession,
     router: Router<Directory, DirectoryView>,
     history: history::Visits,
+    history_strip: history::Strip,
     directory_worker: worker::Worker<DirectoryUpdate, Option<Arc<Listing>>>,
     preview_worker: worker::Worker<Preview, bool>,
     bookmarks: fs::Bookmarks,
@@ -72,7 +73,8 @@ impl App {
         let mut error = runtime.take_error().map(|e| e.to_string());
         let configuration = runtime.configuration();
         let router = Router::new(Directory(directory), &Catalog)?;
-        let history = history::visits(&router, demo_root.as_deref(), runtime.session().theme());
+        let (history, history_strip) =
+            history::visits(&router, demo_root.as_deref(), runtime.session().theme());
         let screens = ScreenSession::new(&router, configuration, |_, screen| {
             config::screen_setup(screen, runtime.path().is_some())
         })?;
@@ -92,6 +94,7 @@ impl App {
             screens,
             router,
             history,
+            history_strip,
             directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
             preview_worker: worker::Worker::new("file-preview", preview::read)?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
@@ -185,7 +188,8 @@ impl App {
         }
     }
     fn reset_history_pane(&mut self) {
-        self.history = history::visits(&self.router, self.demo_root.as_deref(), self.theme());
+        (self.history, self.history_strip) =
+            history::visits(&self.router, self.demo_root.as_deref(), self.theme());
         self.configure_widgets().expect("Validated settings");
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
@@ -479,6 +483,14 @@ impl ConfiguredApplication for App {
     }
 
     fn on_input(&mut self, event: WidgetEvent) -> bool {
+        if let Some(id) = self.history_strip.clicked(&event)
+            && self.ui.host.floating().is_none()
+            && self.controls().context().mode == Mode::Normal
+            && !self.router.current().state.files.overlay_active()
+        {
+            self.change_visit(ScreenNavigation::Jump(id));
+            return true;
+        }
         let browsing = (self.active() == HISTORY).then(|| self.router.current_id());
         let handled = self.widget_event(event);
         if handled {
@@ -508,7 +520,7 @@ impl ConfiguredApplication for App {
         let panes = self.controls().prepare(rows[1]);
         let actions = self.current_actions();
         let context = self.controls().context();
-        let header = self.header(context, &actions, area.width);
+        let header = self.header(context, rows[0]);
         frame.render_widget(Paragraph::new(header), rows[0]);
         if let Some(error) = panes.error() {
             frame.render_widget(

@@ -18,7 +18,7 @@ Bookmark useful locations and open a selected file in your own editor.
 
 </details>
 
-![Files with a README preview. History marks src as the Back destination, the demo root as Current and notes as Forward.](docs/files.png)
+![Files with a README preview and one line of directory history. Esc points to src, brackets mark the demo root, and notes is next.](docs/files.png)
 
 ## Run
 
@@ -59,7 +59,7 @@ can still affect what it opens.
 | `l` or `Enter` in Files | Open the selected directory. On a file, keep the selection and focus in Files. |
 | `h` in Files or `:parent` | Go up one level and select the directory you just left |
 | `Esc` | Cancel the current interaction, leave a secondary pane or go back to the previous visit |
-| `o` / `:history` | Focus History or open it as a floating pane |
+| `o` / `:history` | Open the searchable History list |
 | `Ctrl-o` / `:back` | Restore the previous directory visit, including its filter and selection |
 | `:forward` | Restore the next visit |
 | `:cd PATH` | Open an absolute path or a path relative to the current directory; spaces are accepted without quotes; `.` and `..` are resolved logically |
@@ -103,17 +103,18 @@ value that requires a compatible reader on the same platform.
 
 ## Directory history
 
-In the demo, select `src/`, press `l` to open it and press `h` to go up.
-Files selects `src/` in the demo root. The line below the title now shows
-**Esc back to demo / src**. Press `Esc` to revisit `src/`, then again to return to
-your first visit. At the first visit, `Esc` stays in the current directory.
+Recent visits appear on one line below the title. Brackets mark your
+current directory. The folder beside `← Esc` is where Back will take you.
+A folder to the right of `→` is the next visit in the forward history.
+Click a folder name to return to that visit.
 
-History lists visits newest first. **Back** and **Forward** mark the visits
-on either side of **Current**. Press `o` or `Shift+J` to move from Files
-to History. On smaller screens, `o` opens it as a floating pane.
-History starts on **Back** when available. Use `j` and `k` to preview other
-paths above the panes. Press `Enter` to restore the selected visit's filter
-and selection, or `Esc` to leave History without moving.
+In the demo, select `src/`, press `l` to open it and press `h` to go up.
+Files selects `src/` in the demo root. Press `Esc` to revisit `src/`.
+
+Press `o` or run `:history` to browse all visits, newest first. History
+starts on **Back** when available. Use `j` and `k` to preview a path or
+`/` to filter the list. Press `Enter` to restore the visit's filter and
+selection, or `Esc` to leave History without moving.
 
 Visiting the same folder again creates a separate entry. Jumping to a visit
 keeps Forward available. Opening a new directory from there replaces the
