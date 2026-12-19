@@ -1,6 +1,7 @@
 # Checking dependencies
 
-Run the local policy check with Python 3.11 or newer before the advisory scan.
+Use `nix develop .#checks` for the maintenance tools. Run the local policy
+check with Python 3.11 or newer before the advisory scan.
 
 ```sh
 python3 -I -B tools/check_dependencies.py || exit 1

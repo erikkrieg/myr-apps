@@ -5,7 +5,7 @@ own settings and documents. These guides explain each app's controls.
 
 | App | Where to look |
 | --- | --- |
-| [Monitor](docs/monitor.md) | Demo readings, layouts and sampling |
+| [Monitor](apps/monitor/README.md) | Demo readings, layouts and sampling |
 | [Files](apps/files/README.md) | Previews, bookmarks and opening files |
 | [Todo](apps/todo/README.md) | Selection, bulk edits and saving |
 | [myread](apps/read/README.md) | Links, navigation and reading history |
@@ -15,7 +15,7 @@ own settings and documents. These guides explain each app's controls.
 **Use fictional data.** `--no-config` skips UI settings. Todo still opens its
 task file unless you use `--demo` or specify a separate file. Monitor needs
 `--demo` to avoid live sampling. Use a temporary documents directory for Paint.
-For layout questions, try the [example layouts](examples/README.md).
+For layout questions, try the [example layouts](README.md#configuration).
 
 ## Where to ask
 

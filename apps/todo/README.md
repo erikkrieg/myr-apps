@@ -1,5 +1,7 @@
 # Myr Todo
 
+[All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
+
 Create tasks, mark a selection, and edit shared fields in one floating form.
 This sample exercises Myr's modal forms, mixed values, JSON editing, table
 selection, and configurable navigation. Task data and saving stay in the app.
@@ -17,11 +19,12 @@ selection, and configurable navigation. Task data and saving stay in the app.
 
 </details>
 
-![Batch-editing two tasks: status is shared, priority has mixed values, and project is empty.](../../docs/assets/todo.png)
+![Batch-editing two tasks: status is shared, priority has mixed values, and project is empty.](docs/todo.png)
 
 ## Run
 
-From the myr-apps checkout, enter `nix develop` once, then launch the disposable demo:
+From the repository root, use [Rust or the Nix shell](../../README.md#run)
+to launch the disposable demo.
 
 ```sh
 cargo run --locked -p myr-todo -- --demo --no-config
@@ -34,7 +37,7 @@ omit `--demo`:
 cargo run --locked -p myr-todo
 ```
 
-If you already have Rust 1.90 or later, you can skip `nix develop`.
+With `--no-config` alone, Todo still opens your task file.
 
 ## Try a batch edit
 
@@ -94,6 +97,10 @@ focus it. Input modes such as **PANE · INSERT** keep text editing local.
 | `?` | Show contextual help anywhere |
 | `q` or `Ctrl-c` | Quit from any pane with a prompt for unsaved drafts |
 | `y` or `:yank` | In Normal or Visual mode, copy selected rows or the focused row. Other panes copy their content. |
+
+A filter stays open when you click Details. Click Tasks or press `t` to
+return, then Enter to accept the query or Esc to restore the previous query
+and selection. While typing a filter, `:panes` would edit the query.
 
 Copying uses the terminal's OSC 52 clipboard support. With no table marks, `y`
 copies the focused row; hidden marks are included when copying selected rows.
@@ -182,17 +189,9 @@ Untouched batch fields are omitted, while explicit empty strings clear a value.
 
 ## Checks
 
-Inside the development shell:
-
 ```sh
 cargo test --locked -p myr-todo
-cargo clippy --locked -p myr-todo --all-targets -- -D warnings
-cargo build --locked -p myr-todo
-python3 -B tools/todo_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
-python3 -B tools/todo_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug" --only confirmations
 ```
 
-Tests use synthetic records and temporary files. The terminal workflow exercises
-batch edits, validation, saving and reopening, JSON editing, unsaved drafts, help,
-and narrow layouts. `--capture DIRECTORY` writes images from actual terminal
-output. The current visual checks run on Apple Silicon macOS.
+Use the [batch edit demo](#try-a-batch-edit) to try the form without
+changing your task file.

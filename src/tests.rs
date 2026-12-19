@@ -10,6 +10,9 @@ use myr::{
     keys::CommandScope,
     ratatui::{Terminal, backend::TestBackend},
 };
+
+const EXAMPLE_LAYOUT: &str = include_str!("../apps/monitor/examples/monitor.myr");
+
 fn render(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
@@ -971,7 +974,7 @@ fn logs_retain_filter_and_scroll_across_updates_help_and_configuration() {
 
 #[test]
 fn documented_monitor_layout_is_a_valid_configuration() {
-    let doc = layout::parse("monitor.myr", include_str!("../examples/monitor.myr")).unwrap();
+    let doc = layout::parse("monitor.myr", EXAMPLE_LAYOUT).unwrap();
     let configuration = config::definition()
         .unwrap()
         .resolve(&doc.overrides)

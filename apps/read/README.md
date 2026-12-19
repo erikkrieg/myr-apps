@@ -1,5 +1,7 @@
 # myread
 
+[All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
+
 Read Markdown as a book: turn terminal-sized pages, enter links, and follow them
 into another document. Back restores the place you left.
 
@@ -15,7 +17,7 @@ into another document. Back restores the place you left.
 
 </details>
 
-![myread with a Markdown document and its focused link.](../../docs/assets/read.png)
+![myread with a Markdown document and its focused link.](docs/read.png)
 
 ## Try it
 
@@ -136,16 +138,9 @@ pagination caches. It does not add a framework-owned document model.
 
 ## Development
 
-Inside the development shell:
-
 ```sh
-cargo test --locked -j 2 -p myread
-cargo clippy --locked -j 2 -p myread --all-targets -- -D warnings
-cargo build --locked -j 2 -p myread
-python3 -B tools/read_terminal_check.py --binary-dir "${CARGO_TARGET_DIR:-target}/debug"
+cargo test --locked -p myread
 ```
 
-The terminal workflow uses synthetic documents and temporary configuration. It
-checks links, history, pagination, resizing, contents, themes, mouse interaction,
-all three navigation profiles and terminal restoration. Captures default to
-`/tmp/myread-captures`.
+Try the [bundled documents](#try-it) when changing navigation. Follow a
+link, then press Ctrl-O and check the original reading position.

@@ -5,6 +5,18 @@
 These notes cover the development line. See the [release policy](docs/release-policy.md)
 to reproduce a build or update the locked Myr revision.
 
+### myrsweeper graphics
+
+- The [optional graphics builds](apps/sweeper/README.md#optional-graphics)
+  add pixel tiles with `kitty` and a procedurally generated island with
+  `voxel`. Press `v` on the board to switch views without restarting.
+  The default build still uses text.
+- Voxel Island adds animated streams and foliage, six cursor styles and
+  two clue styles. Press `r` after a loss to replay the chain reaction.
+  Explosions now redraw the blast area independently of the scenery.
+- The title shows time, flags and safe cells in all three views. Use `=`
+  to fit the board and `:perf` to compare frame timing and graphics traffic.
+
 ### Navigation and selection
 
 - All six apps now start in their primary pane. Shift+H/J/K/L moves
@@ -14,18 +26,18 @@ to reproduce a build or update the locked Myr revision.
 - Files uses `.` to toggle dotfiles. In Paint, press `P` then a direction
   to paint while moving. For example, `8Pl` paints eight cells to the right.
 - Myr supplies `q`, Ctrl-C and `:q`. Ordinary quit still checks unsaved work.
-- [Monitor](docs/monitor.md) accepts `:errors` as an alias for `:logs`.
+- [Monitor](apps/monitor/README.md) accepts `:errors` as an alias for `:logs`.
   In [Paint](apps/paint/README.md), `:save` aliases `:w`. Use ordinary quit
   to review unsaved work. In Todo and Paint, `:q!` discards unsaved edits.
 - In Monitor, Files and Todo, switching panes keeps a
-  [filter draft](docs/filter-focus.md) open. Return and press Enter to
+  filter draft open. Return and press Enter to
   accept or Esc to restore the original query, cursor and marks that still
   exist. Copy includes hidden marks. Check the selection before a
   [bulk edit](apps/todo/README.md#try-a-batch-edit).
 
 ### Configuration and files
 
-- Try [layout overrides](examples/README.md) on a temporary copy. Use
+- Try [layout overrides](README.md#configuration) on a temporary copy. Use
   equal cells and repeated pane names for spans. Replace nested groups
   or track sizing with terminal-size variants.
 - [Files](apps/files/README.md) keeps UTF-8 bookmarks as JSON strings.
@@ -38,5 +50,8 @@ to reproduce a build or update the locked Myr revision.
 ### Building the apps
 
 - Cargo and Nix track Myr over HTTPS. Keep both committed locks when
-  reproducing a build. The [terminal checks](docs/testing.md) use fictional
-  data. Live monitoring and screenshot capture are separate opt-in steps.
+  reproducing a build. The default Nix shell supplies Rust and Git.
+  Use `nix develop .#checks` for [repository checks](docs/ci.md).
+- Each app now owns its guide, screenshots and sample layouts. The terminal
+  jobs build the apps on Linux and macOS. Try the [demos](README.md#choose-an-app)
+  to explore keyboard, mouse and graphics behavior.

@@ -1,22 +1,21 @@
-use crate::Message;
+//! Wire the pane catalog to retained widgets and an immutable game snapshot.
+use crate::{
+    Message,
+    board::{Board, BoardView, CHORD, Display, FLAG, REVEAL, Style},
+    perf,
+};
 use myr::{
     Widget,
-    crossterm::event::{KeyCode, MouseButton, MouseEventKind},
-    focus::{Kind, PaneId},
-    keys::{Action, Binding, BindingGroup, CommandScope, Key},
+    focus::PaneId,
+    interaction::UtilityPanes,
+    keys::{Binding, Key},
     picker::{Item, Picker},
-    ratatui::{
-        Frame,
-        layout::{Position, Rect},
-        style::Modifier,
-        text::Line,
-        widgets::{Paragraph, Wrap},
-    },
+    ratatui::{Frame, text::Line},
     scroll::ScrollState,
-    table::{Column, Table, TableOptions, TableSession, TableWidget},
+    table::{Column, SelectionTable, Table, TableOptions, TableSession, TableWidget},
     text::TextView,
     theme::Role,
-    widget::{Event, Outcome, View},
+    widget::{Event, Outcome, View, WidgetRef},
 };
 use myrsweeper::{Difficulty, Game, Phase};
 use std::time::{Duration, Instant};
@@ -28,258 +27,61 @@ pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
 pub const PANES: myr::pane_hotkeys::PaneSet<5> = myr::pane_set![
     (BOARD, "board", 'b'),
-    (STATUS, "status"),
+    (STATUS, "status", 't'),
     (NEW_GAME, "new game", 'n'),
     (HELP, "help"),
     (COMMANDS, "commands"),
 ];
 
-const REVEAL: KeyCode = KeyCode::Enter;
-const FLAG: char = 'f';
-const CHORD: char = 'c';
-const REVEAL_HINT: &str = "Reveal cell or open unflagged neighbors";
-const MOVES: [(char, KeyCode, &str, &str); 4] = [
-    ('h', KeyCode::Left, "left", "Move cell left"),
-    ('j', KeyCode::Down, "down", "Move cell down"),
-    ('k', KeyCode::Up, "up", "Move cell up"),
-    ('l', KeyCode::Right, "right", "Move cell right"),
-];
+pub struct ViewState {
+    pub show_perf: bool,
+    pub now: Duration,
+    pub display: Display,
+}
 
-#[derive(Default)]
-pub struct BoardView {
-    pub cursor: usize,
-    pub area: Rect,
-    pub left: usize,
-    pub top: usize,
+pub struct Widgets {
+    pub perf: Option<perf::Meter>,
+    pub board: BoardView,
+    pub status: ScrollState,
+    pub choices: SelectionTable<Difficulty>,
+    pub utilities: UtilityPanes,
 }
-impl BoardView {
-    fn cell_at(&self, pos: Position, width: usize) -> Option<usize> {
-        self.area.contains(pos).then(|| {
-            (self.top + (pos.y - self.area.y) as usize) * width
-                + self.left
-                + ((pos.x - self.area.x) / 3) as usize
-        })
-    }
-}
-pub struct Board<'a> {
-    pub game: &'a Game,
-    pub state: &'a mut BoardView,
-}
-impl Widget for Board<'_> {
-    type Settings = ();
-    type Message = Message;
-    fn configure(&mut self, _: &()) {}
-    fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        let mut bindings = Vec::new();
-        for (key, arrow, action, label) in MOVES {
-            for key in [Key::char(key), Key::code(arrow)] {
-                bindings.push(
-                    Binding::new(vec![key], Action::Custom(action), label)
-                        .command(action)
-                        .pane(pane)
-                        .kind(Kind::Display)
-                        .command_scope(CommandScope::Pane)
-                        .group(BindingGroup::Movement),
-                );
-            }
+impl Widgets {
+    pub fn select<'a>(
+        &'a mut self,
+        id: PaneId,
+        game: &'a Game,
+        view: ViewState,
+    ) -> WidgetRef<'a, Message> {
+        if let Some(widget) = self.utilities.widget(id) {
+            return WidgetRef::new(widget, Message::Utility);
         }
-        for (key, action, label) in [
-            (Key::code(REVEAL), "reveal", REVEAL_HINT),
-            (Key::char(' '), "reveal", REVEAL_HINT),
-            (Key::char(FLAG), "flag", "Flag / unflag cell"),
-            (
-                Key::char(CHORD),
-                "chord",
-                "Open unflagged neighbors when flags match",
+        match id {
+            NEW_GAME => WidgetRef::new(&mut self.choices, Message::Difficulty),
+            STATUS => WidgetRef::new(
+                Status {
+                    game,
+                    scroll: &mut self.status,
+                    now: view.now,
+                    island: view.display.current == Style::Voxel,
+                },
+                |m| m,
             ),
-        ] {
-            bindings.push(
-                Binding::new(vec![key], Action::Custom(action), label)
-                    .command(action)
-                    .pane(pane)
-                    .kind(Kind::Display)
-                    .command_scope(CommandScope::Pane)
-                    .group(BindingGroup::Custom("Game")),
-            );
-        }
-        bindings
-    }
-    fn event(&mut self, event: Event, _: Instant) -> Outcome<Message> {
-        let width = self.game.width();
-        match event {
-            Event::Action(Action::Custom(action), count) => {
-                let (x, y) = (self.state.cursor % width, self.state.cursor / width);
-                self.state.cursor = match action {
-                    "left" => y * width + x.saturating_sub(count),
-                    "right" => y * width + x.saturating_add(count).min(width - 1),
-                    "up" => y.saturating_sub(count) * width + x,
-                    "down" => y.saturating_add(count).min(self.game.height() - 1) * width + x,
-                    "reveal" => {
-                        return Outcome::Message(
-                            if self.game.cells()[self.state.cursor].revealed {
-                                Message::Chord(self.state.cursor)
-                            } else {
-                                Message::Reveal(self.state.cursor)
-                            },
-                        );
-                    }
-                    "flag" => return Outcome::Message(Message::Flag(self.state.cursor)),
-                    "chord" => return Outcome::Message(Message::Chord(self.state.cursor)),
-                    _ => return Outcome::Ignored,
-                };
-                Outcome::Handled
-            }
-            Event::Mouse(mouse) => {
-                let MouseEventKind::Down(button) = mouse.kind else {
-                    return Outcome::Ignored;
-                };
-                let Some(index) = self
-                    .state
-                    .cell_at(Position::new(mouse.column, mouse.row), width)
-                else {
-                    return Outcome::Ignored;
-                };
-                self.state.cursor = index;
-                Outcome::Message(match button {
-                    MouseButton::Left if self.game.cells()[index].revealed => Message::Chord(index),
-                    MouseButton::Left => Message::Reveal(index),
-                    MouseButton::Right => Message::Flag(index),
-                    MouseButton::Middle => Message::Chord(index),
-                })
-            }
-            _ => Outcome::Ignored,
-        }
-    }
-    fn render(&mut self, frame: &mut Frame, view: View) {
-        let area = view.area;
-        let theme = view.theme;
-        self.state.area = Rect::default();
-        let cols = ((area.width.saturating_sub(3) / 3) as usize).min(self.game.width());
-        let rows = (area.height.saturating_sub(4) as usize).min(self.game.height());
-        if cols == 0 || rows == 0 {
-            frame.render_widget(
-                Paragraph::new("Enlarge the board pane to play.").wrap(Wrap { trim: false }),
-                area,
-            );
-            return;
-        }
-        let (x, y) = (
-            self.state.cursor % self.game.width(),
-            self.state.cursor / self.game.width(),
-        );
-        self.state.left = self
-            .state
-            .left
-            .min(x)
-            .max(x.saturating_sub(cols - 1))
-            .min(self.game.width() - cols);
-        self.state.top = self
-            .state
-            .top
-            .min(y)
-            .max(y.saturating_sub(rows - 1))
-            .min(self.game.height() - rows);
-        let grid = Rect::new(
-            area.x + 3 + (area.width - 3 - cols as u16 * 3) / 2,
-            area.y + 2 + (area.height - 4 - rows as u16) / 2,
-            cols as u16 * 3,
-            rows as u16,
-        );
-        self.state.area = grid;
-        let difficulty = self.game.difficulty.label();
-        let mut title = theme.line(
-            format!(
-                "{difficulty} · {} mines · {}",
-                self.game.mines(),
-                self.game.phase().label()
+            _ => WidgetRef::new(
+                Board {
+                    game,
+                    state: &mut self.board,
+                    meter: self.perf.as_mut().filter(|_| view.show_perf),
+                    display: view.display,
+                },
+                |m| m,
             ),
-            Role::Accent,
-        );
-        if title.width() > usize::from(area.width) {
-            title = theme.line(difficulty, Role::Accent);
         }
-        frame.render_widget(
-            Paragraph::new(title),
-            Rect::new(area.x, area.y, area.width, 1),
-        );
-        for col in 0..cols {
-            frame.render_widget(
-                Paragraph::new(
-                    theme.line(format!("{:>2}", self.state.left + col + 1), Role::Muted),
-                ),
-                Rect::new(grid.x + col as u16 * 3, grid.y - 1, 3, 1),
-            );
-        }
-        for row in 0..rows {
-            frame.render_widget(
-                Paragraph::new(theme.line(format!("{:>2}", self.state.top + row + 1), Role::Muted)),
-                Rect::new(grid.x - 3, grid.y + row as u16, 2, 1),
-            );
-            for col in 0..cols {
-                let index = (self.state.top + row) * self.game.width() + self.state.left + col;
-                let cell = self.game.cells()[index];
-                let ended = matches!(self.game.phase(), Phase::Lost | Phase::Won);
-                let (symbol, role) = if ended && cell.flagged && !cell.mine {
-                    ('x', Role::Negative)
-                } else if cell.flagged {
-                    ('F', Role::Warning)
-                } else if cell.mine && ended {
-                    ('*', Role::Negative)
-                } else if !cell.revealed {
-                    ('■', Role::Muted)
-                } else if cell.adjacent == 0 {
-                    ('·', Role::Muted)
-                } else {
-                    (
-                        char::from(b'0' + cell.adjacent),
-                        match cell.adjacent {
-                            1 => Role::Accent,
-                            2 => Role::Accent2,
-                            3 => Role::Accent3,
-                            4 => Role::Accent4,
-                            _ => Role::Strong,
-                        },
-                    )
-                };
-                let selected = index == self.state.cursor && view.focused;
-                let text = if selected {
-                    format!("[{symbol}]")
-                } else {
-                    format!(" {symbol} ")
-                };
-                let style = if cell.flagged {
-                    theme
-                        .base_style()
-                        .patch(theme.style(role))
-                        .add_modifier(Modifier::REVERSED)
-                } else if selected && theme.color {
-                    theme.cursor()
-                } else if selected {
-                    theme.style(Role::Strong)
-                } else {
-                    theme.style(role)
-                };
-                frame.render_widget(
-                    Paragraph::new(text).style(style),
-                    Rect::new(grid.x + col as u16 * 3, grid.y + row as u16, 3, 1),
-                );
-            }
-        }
-        let mut position = theme.line(format!("row {} · col {}", y + 1, x + 1), Role::Muted);
-        let keys: String = MOVES.iter().map(|entry| entry.0).collect();
-        let movement = theme.hint_line(&[(&keys, "move")]);
-        if view.focused && position.width() + 3 + movement.width() <= usize::from(area.width) {
-            position.spans.push(theme.span(" · ", Role::Muted));
-            position.spans.extend(movement.spans);
-        }
-        frame.render_widget(
-            Paragraph::new(position),
-            Rect::new(area.x, area.bottom() - 1, area.width, 1),
-        );
     }
 }
 
-pub struct Status<'a> {
+struct Status<'a> {
+    pub island: bool,
     pub game: &'a Game,
     pub scroll: &'a mut ScrollState,
     pub now: Duration,
@@ -339,8 +141,16 @@ impl Widget for Status<'_> {
                 "/ middle click  open unflagged neighbors",
             )]),
         ];
+        lines.push(t.hint_line(&[("scroll", "zoom"), ("=", "fit")]));
         if let Some(key) = PANES.get(NEW_GAME).shortcut() {
             lines.push(t.hint_line(&[(&key.to_string(), "new game")]));
+        }
+        if self.island {
+            lines.push(t.hint_line(&[("v", "switch view"), ("d", "clues")]));
+            lines.push(t.hint_line(&[("m", "motion"), ("u", "cursor")]));
+            if game.phase() == Phase::Lost {
+                lines.push(t.hint_line(&[("r", "replay blast")]));
+            }
         }
         let note = match game.phase() {
             Phase::Ready => "Your first reveal and its neighbors are safe.",
@@ -349,6 +159,9 @@ impl Widget for Status<'_> {
                 "matches the number. A wrong flag can expose a mine."
             ),
             Phase::Won => "Every safe cell is clear.",
+            Phase::Lost if self.island => {
+                "Connected mines leave stepped craters. A broken flag marks a wrong guess."
+            }
             Phase::Lost => "* mine · x incorrect flag.",
         };
         lines.push(Line::default());
@@ -357,7 +170,7 @@ impl Widget for Status<'_> {
     }
 }
 
-pub fn difficulties() -> TableWidget<Difficulty> {
+pub fn difficulties() -> SelectionTable<Difficulty> {
     let table = Table::new(
         vec![
             Column::content("Difficulty", |d: &Difficulty| d.label().into()).unsortable(),
@@ -390,5 +203,5 @@ pub fn difficulties() -> TableWidget<Difficulty> {
         activate: true,
         ..Default::default()
     });
-    widget
+    widget.with_selection_events().with_click_activation(true)
 }

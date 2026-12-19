@@ -1,0 +1,206 @@
+# Myr Monitor
+
+[All apps](../../README.md#choose-an-app) · [Source](../../src/main.rs)
+
+A small btop-style system monitor built with [Myr](https://github.com/erikkrieg/myr). Watch CPU cores, memory, disks, and network traffic in live, rearrangeable panes.
+
+<details>
+<summary>Table of contents</summary>
+
+- [Run](#run)
+- [Controls](#controls)
+- [Configure](#configure)
+- [Try a layout](#try-a-layout)
+- [Metric meanings](#metric-meanings)
+- [Development](#development)
+
+</details>
+
+![CPU history and core gauges, memory and swap, disk capacity and throughput, and network history](docs/monitor.png)
+
+## Run
+
+From the repository root, use [Rust or the Nix shell](../../README.md#run)
+to start with fictional readings.
+
+```sh
+cargo run --locked -p myr-monitor -- --demo --no-config
+```
+
+1. Look for **myr monitor · demo** and press `n` to focus **network**.
+   At 80 columns the table opens in a floating pane.
+2. Type `/en1` and press Enter. The filter stays active as samples arrive.
+3. Press `s` to see sort choices and Esc to cancel. If the pane is
+   floating, Esc closes it. Press `q` to quit.
+
+To sample this computer, run `cargo run --locked -p myr-monitor`.
+Readings update once a second. CPU and throughput need a second sample.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `c` / `m` / `d` / `n` | Focus CPU / memory / disks / network |
+| Shift+H/J/K/L | Move focus left, down, up or right |
+| `Tab` / `Shift-Tab` | Next / previous visible pane, including while editing a device filter |
+| `j` / `k`, arrows, mouse wheel | Navigate a table; `j` / `k` and wheel scroll CPU cores |
+| `/` | Filter the focused table; `Enter` accepts, `Esc` cancels |
+| `Ctrl-p` | Choose another pane while editing a device filter |
+| `s` | Choose the table's sort column and direction |
+| `Space` | Mark a row in disks/network; pause or resume sampling in other panes |
+| `V`, then `j` / `k` | Select a range in a table |
+| `y` / `:yank` | Copy selected table rows, or the focused row |
+| `:pause` | Pause / resume sampling from any pane |
+| `?` | Contextual help |
+| `:` | Commands, including `panes`, `pause`, `theme`, and `logs` |
+| `:theme` | Open the floating theme picker; focus a theme to preview the whole monitor |
+| `:logs` (or `:errors`) | Filter and scroll errors from this session |
+| `q`, `:q!`, or `Ctrl-c` | Quit |
+
+The table describes the default navigation profile. Use `:navigationKeys escapeEnter`
+to select panes with the arrow keys and enter them with `Enter`. The footer
+distinguishes screen navigation from interaction inside the pane.
+`:navigationKeys shiftHjkl` restores the default.
+
+Click a pane to focus it. On smaller terminals, use its letter or `:panes` to
+open a pane omitted by the current size variant. Switching focus by mouse,
+keyboard, chooser or resize keeps a device filter draft. Return to the table
+and press `Esc` to restore the previous query, surviving cursor and marks
+against the latest sample, or `Enter` to keep the draft. Escape cancels an
+active filter or sort before closing a floating pane.
+
+During a live range selection the starting device and cursor follow their IDs.
+The range includes the rows between them in the current sort order. If either
+endpoint disappears, the range ends and surviving explicit marks remain.
+`Space` commits a range to marks. In bordered tables `*` marks rows beside
+the cursor indicator. The footer counts explicit marks, including hidden ones.
+Copy includes all columns, with visible selections in display order followed
+by hidden marks in ID order. Only visible copied cells flash. With no selection
+and no current row, the clipboard stays unchanged.
+
+`:theme` lists Myr's built-in and configured custom themes. Use `j`/`k`, arrows,
+or a row click to preview; `/` filters the list. Enter saves `app.theme` in your
+user configuration for the next launch; Esc restores the opening theme without
+saving. While filtering, Enter or Esc first finishes or cancels the filter.
+Compare the built-in colors in Myr's [palette reference](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/reference/palettes.md).
+
+Sampling, history, selection, and table filters
+continue unchanged. Previewing does not write your configuration. A save error stays
+in the picker so you can retry or cancel. `--no-config` keeps choices for the session.
+
+## Configure
+
+Myr reads overrides from `~/.config/myr-monitor/ui.myr`, or
+`$XDG_CONFIG_HOME/myr-monitor/ui.myr` when set. The file is optional. Changes reload
+while the monitor runs. Invalid changes leave the previous configuration active.
+The footer shows the validation reason before the sampling interval and history.
+
+Use `:logs` to read the full message with its file path, line and column.
+The logs pane keeps up to 100 errors in memory for the current session, newest
+first. Use `/` to search operations and messages. Live updates keep the current
+filter and reading position. Like help and commands, logs can be floating or
+placed in the grid.
+
+```myr
+app { theme: 'slate', intervalMs: 1500, historySeconds: 120 }
+pane cpu { title: 'processor' }
+pane memory { showHistory: false }
+
+screen monitor [
+  cpu     cpu
+  memory  network
+  disks   disks
+] rows < 21 [
+  cpu
+] cols < 80 || rows < 30 [
+  cpu
+  memory
+]
+```
+
+Grids use equal cells and repeated pane names for spans. Supplying a screen layout replaces its built-in layout and size variants. Pane settings alone inherit the layout.
+The first focusable pane supplies initial focus, so `screen monitor [ network ]`
+also works. Conditions use the whole terminal. Allow three rows for the header
+and footer. Both the built-in and sample layouts start at 30×12.
+The sample with logs stacks CPU and memory from 21 rows and shows all five
+panes at 90×30. Narrow tables hide optional columns first.
+
+| Defaults in `app` | Accepted values |
+| --- | --- |
+| `theme: 'lavender'` | Any built-in theme or configured custom theme |
+| `intervalMs: 1000` | `500` to `10000` milliseconds between samples |
+| `historySeconds: 60` | `10` to `300` seconds of history |
+
+The built-in themes are `terminal`, `lavender`, `slate`, `paper`,
+`catppuccin-mocha`, `catppuccin-latte` and `dracula`.
+
+| Pane defaults | Effect |
+| --- | --- |
+| `filtering: true` | Show filter controls and enable `/` in the disk and network panes. |
+| `sorting: true` | Show sort controls and enable `s` in the disk and network panes. Disabling sorting keeps the current order. |
+| `showHistory: true` | Show the history chart in the CPU, memory or network pane. |
+
+Myr's `title`, `border` and `floating` settings control pane presentation.
+See the [built-in configuration](../../src/app.myr) for each pane's defaults.
+
+Custom palettes and reusable JSON5 theme files use Myr's
+[theme configuration](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/recipes/themes.md).
+Changes to the selected theme file reload live. Invalid edits keep the last good
+palette; an unavailable theme in the picker shows an error without changing the
+preview. A valid configuration reload reapplies the configured theme. `NO_COLOR`
+disables palette colors.
+
+`:editConfig`, `:editScreenConfig`, and `:editPaneConfig` use Myr's scoped configuration editor and `$EDITOR`. For a temporary configuration file:
+
+```sh
+cargo run --locked -- --config /tmp/monitor.myr
+```
+
+## Try a layout
+
+[monitor.myr](examples/monitor.myr) uses Catppuccin Mocha, keeps two
+minutes of history and puts the logs beside the disk and network tables.
+
+```sh
+sample_config=$(mktemp -d) &&
+  cp apps/monitor/examples/monitor.myr "$sample_config/ui.myr" &&
+  cargo run --locked -p myr-monitor -- --demo --config "$sample_config/ui.myr"
+```
+
+Open `:logs` to focus diagnostics. In the temporary copy, set
+`intervalMs: 0`. The app keeps the last working layout and logs an error.
+Type `/config` to filter the log. Restore `1000` to clear the error
+on the next reload.
+
+## Metric meanings
+
+- **CPU:** average usage across logical cores, individual core gauges, and 1/5/15-minute load averages. History uses elapsed seconds, not sample counts.
+- **Memory:** used and available RAM, total RAM, and swap usage, as reported by the operating system.
+- **Disks:** mounted volume capacity and read/write throughput where the OS exposes it. The bar represents used space. Volumes can share storage—particularly APFS volumes—so their capacities are not added together.
+- **Network:** receive/transmit rates for the selected non-loopback interface, plus cumulative interface counters when space permits. Down and Up histories use separate labeled plots with a shared time window and rate ceiling. Values are bytes per second, with binary units. Interfaces can overlap, such as a VPN and its physical interface, so there is no aggregate traffic total.
+
+An em dash means a rate is not yet available, including the first sample or a counter reset. Pause stops collection and freezes the display. Resume establishes fresh counter baselines before calculating rates again.
+
+## Development
+
+Monitor is the root Cargo package. Start with [main.rs](../../src/main.rs),
+then follow a sample from [metrics.rs](../../src/metrics.rs) to the
+[network table](../../src/views.rs). The [framework assessment](docs/framework-feedback.md)
+explains how the app uses Myr for focus, tables and configuration.
+
+```sh
+cargo test --locked -p myr-monitor
+```
+
+To profile changing synthetic network snapshots, run the ignored measurement
+separately in the release test binary.
+
+```sh
+cargo test --locked --release -p myr-monitor --bin myr-monitor views::refresh::changing_device_snapshots -- --exact --ignored --nocapture --test-threads=1
+```
+
+It reports elapsed times and allocation requests on the test thread, including
+reallocations. The counter wraps the system allocator only in release tests.
+Table construction includes formatting and rank creation. Applying cached
+ranks, matching, painting and key-to-frame timings use an in-memory terminal.
+Compare repeated runs on the same target and profile.

@@ -24,15 +24,16 @@ when adopting a new revision.
 
 1. From the checkout root, enter `nix develop` once. The shell uses local
    Cargo caches and targets. Run commands serially with at most two Cargo jobs.
-2. Start with the affected package. For a Todo edit, run
-   `cargo test --locked -p myr-todo`. For terminal behavior, build the
-   affected app and run a [focused terminal check](docs/testing.md#repeat-a-focused-check)
-   against that binary. Inspect the changed screen. Compare with the
-   [CI checks](docs/ci.md).
+2. Test the affected package, for example `cargo test --locked -p myr-todo`.
+   If the change is visual, try the demo from the [app guide](README.md#choose-an-app).
+   See [project checks](docs/ci.md) for the full workspace.
 3. Use synthetic files and demo readings. For a save change, check failure
    and reopen as well as success. Leave live sampling, personal paths,
    documents, logs and recordings out of the submission.
-4. Update the app guide and [changelog](CHANGELOG.md). Use a
+4. Keep the guide, example layouts and any demo screenshots under the
+   app's own directory in `apps/`. Link new guides from the workspace
+   [index](README.md#choose-an-app). Keep shared advice at the root.
+5. Update the [changelog](CHANGELOG.md). Use a
    [squash title](docs/commits.md) such as `fix(todo): keep the draft after a failed save`.
    Describe impact, checks and gaps, compatibility, migration and rollback.
    Reference public issues in the body. Omit private identifiers throughout.

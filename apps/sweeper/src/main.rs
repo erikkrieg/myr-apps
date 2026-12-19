@@ -1,18 +1,30 @@
+mod board;
+mod cli;
 mod config;
+#[cfg(feature = "kitty")]
+mod graphics;
+mod grid;
+mod perf;
 #[cfg(test)]
 mod tests;
+mod title;
 mod views;
+#[cfg(feature = "voxel")]
+mod voxel;
+mod zoom;
 
+use board::{BoardView, Display, Style};
 use myr::{
+    Widget,
     actions::ActionCatalog,
-    crossterm::event::{Event, KeyEventKind},
+    crossterm::event::{Event, KeyEventKind, MouseButton},
     focus::{Context, Focus, Mode, PaneId},
     interaction::{
         ActiveInput, InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes,
     },
     keys::Action,
     layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
-    pane::{Pane, PaneHost, PaneRender},
+    pane::{Footer, Pane, PaneHost, PaneRender},
     ratatui::{
         Frame,
         layout::{Constraint, Layout, Size},
@@ -20,62 +32,24 @@ use myr::{
         widgets::Paragraph,
     },
     scroll::ScrollState,
-    table::TableWidget,
+    table::SelectionEvent,
     terminal::{self, Application},
     theme::{Role, Theme},
-    widget::{Event as WidgetEvent, WidgetRef},
+    widget::Event as WidgetEvent,
 };
 use myrsweeper::{Difficulty, Game, Phase};
-use std::{
-    error::Error,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
 
 pub enum Message {
+    Show(Style),
     Reveal(usize),
     Flag(usize),
     Chord(usize),
-    NewGame(Difficulty),
+    Difficulty(SelectionEvent<Difficulty>),
     Utility(UtilityMessage),
 }
-struct Widgets {
-    board: BoardView,
-    status: ScrollState,
-    choices: TableWidget<Difficulty>,
-    utilities: UtilityPanes,
-}
-impl Widgets {
-    fn select<'a>(
-        &'a mut self,
-        id: PaneId,
-        game: &'a Game,
-        now: Duration,
-    ) -> WidgetRef<'a, Message> {
-        if let Some(widget) = self.utilities.widget(id) {
-            return WidgetRef::new(widget, Message::Utility);
-        }
-        match id {
-            NEW_GAME => WidgetRef::new(&mut self.choices, Message::NewGame),
-            STATUS => WidgetRef::new(
-                Status {
-                    game,
-                    scroll: &mut self.status,
-                    now,
-                },
-                |m| m,
-            ),
-            _ => WidgetRef::new(
-                Board {
-                    game,
-                    state: &mut self.board,
-                },
-                |m| m,
-            ),
-        }
-    }
-}
+
 struct App {
     configuration: ConfigRuntime,
     screen: ResolvedScreen,
@@ -84,6 +58,7 @@ struct App {
     input: InputDispatcher,
     actions: ActionCatalog,
     widgets: Widgets,
+    prefer_voxel: bool,
     game: Game,
     random: fastrand::Rng,
     clock: Instant,
@@ -132,7 +107,9 @@ impl App {
             host: PaneHost::default(),
             input,
             actions,
+            prefer_voxel: false,
             widgets: Widgets {
+                perf: None,
                 board: BoardView::default(),
                 status: ScrollState::default(),
                 choices,
@@ -150,20 +127,27 @@ impl App {
     fn active(&self) -> PaneId {
         self.host.focus(&self.focus).context().pane
     }
+    fn view_state(&self) -> ViewState {
+        ViewState {
+            show_perf: false,
+            now: self.clock.elapsed(),
+            display: Display::new(self.configuration.session().graphics(), self.prefer_voxel),
+        }
+    }
     fn context(&mut self) -> Context {
-        let now = self.clock.elapsed();
+        let view = self.view_state();
         self.configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
-            .context(|id| self.widgets.select(id, &self.game, now))
+            .context(|id| self.widgets.select(id, &self.game, view))
     }
     fn update_utilities(&mut self) -> ActiveInput {
-        let now = self.clock.elapsed();
+        let view = self.view_state();
         let active = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
-            .active(|id| self.widgets.select(id, &self.game, now))
+            .active(|id| self.widgets.select(id, &self.game, view))
             .expect("Valid game bindings");
         let actions = self
             .configuration
@@ -191,9 +175,15 @@ impl App {
             (Mode::Filter, _) => &[(Action::Accept, "apply"), (Action::Escape, "cancel")],
             (_, NEW_GAME) => &[(Action::Accept, "start"), (Action::Escape, "cancel")],
             (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
+            (_, STATUS) if self.host.floating() == Some(STATUS) => &[(Action::Escape, "close")],
             (_, BOARD | STATUS) => &[
+                (
+                    Action::Custom("cycleView"),
+                    self.view_state().display.next.map_or("view", Style::hint),
+                ),
                 (Action::FocusPane(NEW_GAME), "new"),
                 (Action::Help, "help"),
+                (Action::FocusPane(STATUS), "status"),
                 (Action::Commands, "commands"),
             ],
             _ => &[(Action::Accept, "choose"), (Action::Escape, "cancel")],
@@ -235,6 +225,13 @@ impl App {
         focus.replace_targets(screen.layout().panes())?;
         let actions = config::actions(self.configuration.path().is_some(), &screen);
         let keymap = config::keymap(&actions)?;
+        let view = self.view_state();
+        self.configuration
+            .session_mut()
+            .input(&mut self.input, &mut self.host, &mut self.focus)
+            .cancel_pointer(Instant::now(), |id| {
+                self.widgets.select(id, &self.game, view)
+            });
         self.focus = focus;
         self.screen = screen;
         self.actions = actions;
@@ -250,6 +247,9 @@ impl App {
         }
         match action {
             Action::QUIT => self.quit = true,
+            Action::Custom("perf") => {
+                self.widgets.perf = self.widgets.perf.is_none().then(perf::Meter::default);
+            }
             Action::FocusPane(id) => self.focus_pane(id),
             Action::Help => self.focus_pane(HELP),
             Action::Commands => self.focus_pane(COMMANDS),
@@ -267,14 +267,26 @@ impl App {
         }
     }
     fn message(&mut self, message: Message) {
+        #[cfg(feature = "voxel")]
+        let edits_cells = matches!(
+            message,
+            Message::Reveal(_) | Message::Flag(_) | Message::Chord(_)
+        );
         let now = self.clock.elapsed();
         match message {
+            Message::Show(style) => {
+                self.prefer_voxel = style == Style::Voxel;
+                self.configuration
+                    .session_mut()
+                    .set_graphics(style.preference());
+            }
             Message::Reveal(index) => self.game.reveal(index, now),
             Message::Flag(index) => self.game.toggle_flag(index),
             Message::Chord(index) => self.game.chord(index, now),
-            Message::NewGame(difficulty) => {
+            Message::Difficulty(SelectionEvent::Changed(_)) => {}
+            Message::Difficulty(SelectionEvent::Activated(difficulty)) => {
                 self.game = Game::new(difficulty, self.random.u64(..));
-                self.widgets.board = BoardView::default();
+                self.widgets.board.new_game();
                 self.widgets.status = ScrollState::default();
                 self.focus_pane(BOARD);
             }
@@ -302,15 +314,19 @@ impl App {
                 }
             }
         }
+        #[cfg(feature = "voxel")]
+        if edits_cells {
+            self.widgets.board.cells_changed(&self.game);
+        }
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        let now = self.clock.elapsed();
+        let view = self.view_state();
         let result = self
             .configuration
             .session_mut()
             .input(&mut self.input, &mut self.host, &mut self.focus)
             .event(event, Instant::now(), |id| {
-                self.widgets.select(id, &self.game, now)
+                self.widgets.select(id, &self.game, view)
             });
         match result {
             Ok(InputResult::Ignored) => return false,
@@ -325,7 +341,7 @@ impl App {
         }
         true
     }
-    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
+    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender, show_perf: bool) {
         let PaneRender { id, presentation } = render;
         let Some(settings) = self.screen.pane(id) else {
             return;
@@ -350,11 +366,20 @@ impl App {
         if !settings.border.value {
             pane = pane.borderless();
         }
-        pane.with_widget(self.widgets.select(id, &self.game, self.clock.elapsed()))
+        if id == NEW_GAME && area.height >= 8 && area.width >= 24 {
+            pane = pane.footer(Footer::new(theme.line("Click a row to start", Role::Muted)));
+        }
+        let mut view = self.view_state();
+        view.show_perf = show_perf;
+        pane.with_widget(self.widgets.select(id, &self.game, view))
             .draw(frame, area, theme);
     }
 }
 impl Application for App {
+    fn background_output(&self) -> bool {
+        cfg!(feature = "kitty")
+    }
+
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
         Some(ConfigView {
             session: self.configuration.session_mut(),
@@ -375,66 +400,111 @@ impl Application for App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.terminal_size = area.as_size();
+        let theme = self.theme();
+        let heading = title::line(&self.game, self.clock.elapsed(), theme, area.width);
         let rows = Layout::vertical([
-            Constraint::Length(2),
+            Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
         .split(area);
-        let theme = self.theme();
-        let mut heading = vec![theme.line(
-            format!("myrsweeper · {}", self.game.difficulty.label()),
-            Role::Strong,
-        )];
-        if !self
-            .screen
-            .layout()
-            .select(self.terminal_size)
-            .panes()
-            .any(|pane| pane.id == STATUS)
-        {
-            let phase = self.game.phase().label();
-            let seconds = self.game.elapsed(self.clock.elapsed()).as_secs();
-            let flags = format!("{} / {} flags", self.game.flags(), self.game.mines());
-            let status = theme.line(
-                format!("{phase} · {seconds:03} seconds · {flags}"),
-                Role::Muted,
-            );
-            if status.width() <= usize::from(area.width) {
-                heading.push(status);
-            } else {
-                heading[0] = theme.line(format!("myrsweeper · {phase}"), Role::Strong);
-                heading.push(theme.line(format!("{seconds:03}s · {flags}"), Role::Muted));
-            }
-        }
-        frame.render_widget(Paragraph::new(heading), rows[0]);
-        let panes = self
-            .host
-            .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
+        frame.render_widget(heading, rows[0]);
+        let anchor = (self.host.floating() == Some(NEW_GAME)).then_some(BOARD);
+        let panes = self.host.prepare_anchored(
+            &self.screen,
+            self.terminal_size,
+            rows[1],
+            &mut self.focus,
+            anchor,
+        );
         let active = self.update_utilities();
+        #[cfg(feature = "voxel")]
+        {
+            self.widgets.board.island.deadline = None;
+        }
         if panes.error().is_some() {
             frame.render_widget(Paragraph::new("Enlarge the terminal to play."), rows[1]);
         }
         let entered = active.context.mode != Mode::Pane;
+        let show_perf = active.context.pane == BOARD
+            && active.context.mode == Mode::Normal
+            && self.error.is_none()
+            && panes.error().is_none();
+        if !show_perf && let Some(meter) = &mut self.widgets.perf {
+            meter.view(None);
+        }
         panes.draw(frame, self.theme(), entered, |frame, pane| {
-            self.draw_pane(frame, pane)
+            self.draw_pane(frame, pane, show_perf)
         });
+        #[cfg(feature = "voxel")]
+        if self.widgets.board.island.deadline.is_none()
+            || active.context.pane != BOARD
+            || active.context.mode != Mode::Normal
+        {
+            self.widgets.board.island.idle();
+        }
         let footer = self.footer(&active, rows[2].width);
         frame.render_widget(Paragraph::new(footer), rows[2]);
+    }
+    fn frame_presented(&mut self, stats: terminal::FrameStats) {
+        if let Some(meter) = &mut self.widgets.perf {
+            meter.presented(stats);
+        }
     }
     fn event(&mut self, event: Event) -> bool {
         let event = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => WidgetEvent::Key(key),
             Event::Paste(text) => WidgetEvent::Paste(text),
             Event::Mouse(mouse) => WidgetEvent::Mouse(mouse),
-            Event::Resize(_, _) => return true,
+            #[cfg(feature = "voxel")]
+            Event::FocusGained | Event::FocusLost => {
+                self.widgets.board.island.backgrounded = event == Event::FocusLost;
+                self.widgets.board.island.idle();
+                return true;
+            }
+            Event::Resize(_, _) => {
+                self.widgets.board.resize();
+                return true;
+            }
             _ => return false,
         };
-        self.widget_event(event)
+        let counts = |game: &Game| (game.flags(), game.revealed(), game.phase());
+        let start = self.widgets.perf.as_ref().map(|_| {
+            (
+                Instant::now(),
+                self.widgets.board.cursor,
+                self.game.seed(),
+                counts(&self.game),
+            )
+        });
+        let changed = self.widget_event(event);
+        if changed
+            && let (Some(meter), Some((when, before, seed, cells))) =
+                (&mut self.widgets.perf, start)
+        {
+            meter.input(when, before, self.widgets.board.cursor);
+            if self.game.seed() == seed && counts(&self.game) != cells {
+                meter.edit(when);
+            }
+        }
+        changed
     }
-    fn tick(&mut self, _: Instant) -> bool {
+    fn next_tick(&self) -> Option<Instant> {
+        let next = self.widgets.perf.as_ref().and_then(perf::Meter::deadline);
+        #[cfg(feature = "voxel")]
+        let next = next
+            .into_iter()
+            .chain(self.widgets.board.island.deadline)
+            .min();
+        next
+    }
+    fn tick(&mut self, now: Instant) -> bool {
         let second = self.game.elapsed(self.clock.elapsed()).as_secs();
         let mut changed = self.game.phase() == Phase::Playing && second != self.displayed_second;
+        #[cfg(feature = "voxel")]
+        {
+            changed |= self.widgets.board.island.tick(now);
+        }
         self.displayed_second = second;
         let ready = !self.context().mode.is_text();
         if let Some(result) = self.configuration.poll(ready) {
@@ -444,12 +514,29 @@ impl Application for App {
                 .err();
             changed = true;
         }
+        if let Some(meter) = &mut self.widgets.perf {
+            changed |= meter.tick(now, changed);
+        }
         changed
     }
     fn finished(&self) -> bool {
         self.quit
     }
     fn capture_mouse(&self) -> bool {
+        true
+    }
+    fn mouse_tracking(&self) -> terminal::MouseTracking {
+        terminal::MouseTracking::Drag
+    }
+    fn pointer_cancelled(&mut self, pane: PaneId, button: MouseButton) -> bool {
+        let view = self.view_state();
+        let result = self
+            .widgets
+            .select(pane, &self.game, view)
+            .event(WidgetEvent::PointerCancelled(button), Instant::now());
+        if let Some(message) = result.message() {
+            self.message(message);
+        }
         true
     }
     fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
@@ -467,36 +554,12 @@ impl Application for App {
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut difficulty = Difficulty::Beginner;
-    let mut seed = fastrand::u64(..);
-    let mut config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|p| p.join("myrsweeper/ui.myr"));
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--no-config" => config = None,
-            "--config" => config = Some(args.next().ok_or("--config requires a path")?.into()),
-            "--seed" => seed = args.next().ok_or("--seed requires a number")?.parse()?,
-            "--difficulty" => {
-                let name = args
-                    .next()
-                    .ok_or("--difficulty requires beginner, intermediate or expert")?;
-                difficulty = Difficulty::ALL
-                    .into_iter()
-                    .find(|d| d.label().eq_ignore_ascii_case(&name))
-                    .ok_or("Unknown difficulty")?;
-            }
-            "--help" | "-h" => {
-                println!(
-                    "myrsweeper [--difficulty beginner|intermediate|expert] [--seed NUMBER] [--config PATH | --no-config]\n\nEnter/click reveals; f/right click flags; hjkl/arrows move; n starts a new game.\nUser configuration: $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweeper/ui.myr\nThe board lives for this session. Press ? for help; q quits."
-                );
-                return Ok(());
-            }
-            _ => return Err(format!("Unknown argument {arg}").into()),
-        }
-    }
-    terminal::run(&mut App::new(difficulty, seed, config)?)?;
+    let Some(args) = cli::parse()? else {
+        return Ok(());
+    };
+    let mut app = App::new(args.difficulty, args.seed, args.config)?;
+    app.widgets.perf = args.perf.then(perf::Meter::default);
+    app.prefer_voxel = args.voxel;
+    terminal::run(&mut app)?;
     Ok(())
 }

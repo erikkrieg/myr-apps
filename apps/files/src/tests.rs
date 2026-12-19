@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const EXAMPLE_LAYOUT: &str = include_str!("../examples/files.myr");
+
 fn settle(app: &mut App) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while app.router.current().state.listing.loading()
@@ -711,7 +713,7 @@ fn documented_browser_layout_preserves_preview_and_bookmark_widgets() {
     let demo = fs::demo().unwrap();
     let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
     settle(&mut app);
-    let doc = layout::parse("files.myr", include_str!("../../../examples/files.myr")).unwrap();
+    let doc = layout::parse("files.myr", EXAMPLE_LAYOUT).unwrap();
     app.apply_config(
         config::definition()
             .unwrap()
@@ -736,7 +738,7 @@ fn files_layout_fits_each_boundary_and_recovers_after_resize() {
     let config = tempfile::tempdir().unwrap();
     let custom = config.path().join("ui.myr");
     stdfs::write(root.path().join("report.txt"), "unique preview").unwrap();
-    stdfs::write(&custom, include_str!("../../../examples/files.myr")).unwrap();
+    stdfs::write(&custom, EXAMPLE_LAYOUT).unwrap();
     for path in [None, Some(custom)] {
         let mut app = App::new(root.path().to_owned(), path.clone(), None).unwrap();
         settle(&mut app);
