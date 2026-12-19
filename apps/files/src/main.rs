@@ -1,6 +1,7 @@
 mod config;
 mod content;
 mod fs;
+mod preview;
 mod routes;
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,7 @@ use myr::{
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
 };
+use preview::Preview;
 use routes::{Catalog, Directory};
 use std::{error::Error, path::PathBuf, sync::Arc, time::Instant};
 use views::*;
@@ -38,7 +40,7 @@ struct App {
     screens: ScreenSession,
     router: Router<Directory, DirectoryView>,
     directory_worker: worker::Worker<DirectoryUpdate, Option<Arc<Listing>>>,
-    preview_worker: worker::Worker<Preview>,
+    preview_worker: worker::Worker<Preview, bool>,
     bookmarks: fs::Bookmarks,
     bookmark_table: TableWidget<PathBuf>,
     bookmark_path: Option<PathBuf>,
@@ -77,7 +79,7 @@ impl App {
             screens,
             router,
             directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
-            preview_worker: worker::Worker::new("file-preview", |path, ()| views::preview(path))?,
+            preview_worker: worker::Worker::new("file-preview", preview::read)?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
             bookmarks,
             bookmark_path,
@@ -126,11 +128,18 @@ impl App {
         let visit = self.router.current_id();
         let state = &mut self.router.current_mut().state;
         let selected = state.files.session.picker.rows.current().cloned();
-        if selected == state.previewed {
+        let graphics = self.ui.runtime.session().graphics().is_enabled()
+            && (self.ui.host.floating() == Some(PREVIEW)
+                || self.screens.focus.areas().any(|(id, _)| id == PREVIEW));
+        let load_pixels = graphics && state.preview.value().is_some_and(Preview::needs_pixels);
+        if selected != state.previewed {
+            state.previewed = selected.clone();
+            state.reset_preview();
+        } else if load_pixels {
+            state.preview.take();
+        } else {
             return;
         }
-        state.previewed = selected.clone();
-        state.reset_preview();
         if let Some(path) = selected {
             let request = state.preview.begin();
             let job = worker::Job {
@@ -138,7 +147,7 @@ impl App {
                 request,
                 path: path.to_path_buf(),
             };
-            if let Err(error) = self.preview_worker.submit(job, ()) {
+            if let Err(error) = self.preview_worker.submit(job, graphics) {
                 state.preview.complete(request, Err(error));
             }
         }
@@ -146,6 +155,7 @@ impl App {
     fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
         self.ui.host.close(&mut self.screens.focus);
         let has_config = self.ui.runtime.path().is_some();
+        let previous = self.router.current_id();
         match self.screens.navigate(
             &mut self.router,
             navigation,
@@ -155,6 +165,10 @@ impl App {
             |_, screen| config::screen_setup(screen, has_config),
         ) {
             Ok(true) => {
+                // Revisiting a directory always schedules a fresh preview.
+                if let Some(visit) = self.router.screen_mut(previous) {
+                    visit.state.preview.take();
+                }
                 self.configure_widgets().expect("Validated settings");
                 self.refresh();
             }
@@ -291,12 +305,18 @@ impl App {
                     .draw(frame, area, theme);
             }
             _ => {
-                let mut text = FileText::new(id, state);
+                let mut content = FileView::new(id, state);
+                #[cfg(feature = "kitty")]
+                if self.ui.runtime.session().graphics().is_enabled()
+                    && let Some(label) = content.show_image()
+                {
+                    pane = pane.title_right(theme.line(label.to_owned(), Role::Muted));
+                }
                 settings
                     .widget
-                    .configure(&mut text)
+                    .configure(&mut content)
                     .expect("Validated text settings");
-                pane.with_widget(text).draw(frame, area, theme);
+                pane.with_widget(content).draw(frame, area, theme);
             }
         }
     }
@@ -395,6 +415,10 @@ impl ConfiguredApplication for App {
         handled
     }
 
+    fn use_background_output(&self) -> bool {
+        cfg!(feature = "kitty")
+    }
+
     fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
         let rows = Layout::vertical([
@@ -459,6 +483,13 @@ impl ConfiguredApplication for App {
                         (Action::Help, "help"),
                         (Action::Custom("hidden"), "show dotfiles"),
                     ]
+                } else if matches!(context.pane, FILES | PREVIEW)
+                    && state.preview.value().is_some_and(Preview::is_picture)
+                {
+                    &[
+                        (Action::Help, "help"),
+                        (Action::Custom("graphics"), "toggle image"),
+                    ]
                 } else {
                     &[(Action::Help, "help")]
                 };
@@ -483,8 +514,8 @@ impl ConfiguredApplication for App {
                     .complete(reply.job.request, reply.result);
             }
         }
-        self.sync_preview();
         changed |= self.poll_config();
+        self.sync_preview();
         changed
             || self.router.current().state.listing.loading()
             || self.router.current().state.preview.loading()

@@ -14,7 +14,7 @@ impl PaneWidgets for Widgets<'_> {
         match id {
             BOOKMARKS => WidgetRef::new(&mut *self.bookmarks, |path| path),
             FILES => WidgetRef::new(&mut self.directory.files, |path| path.to_path_buf()),
-            id => WidgetRef::new(FileText::new(id, self.directory), |never| match never {}),
+            id => WidgetRef::new(FileView::new(id, self.directory), |never| match never {}),
         }
     }
 }

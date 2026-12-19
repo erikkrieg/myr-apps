@@ -35,7 +35,7 @@ just run myread README.md
 | Guide | Try it | Source |
 | --- | --- | --- |
 | [Monitor](apps/monitor/README.md) | Filter network interfaces while the graphs update | [main.rs](src/main.rs) |
-| [Files](apps/files/README.md) | Browse a demo directory and preview text | [main.rs](apps/files/src/main.rs) |
+| [Files](apps/files/README.md) | Browse a demo directory and preview text and images | [main.rs](apps/files/src/main.rs) |
 | [Todo](apps/todo/README.md) | Edit several tasks in one form | [main.rs](apps/todo/src/main.rs) |
 | [myread](apps/read/README.md) | Follow Markdown links and return to your reading position | [main.rs](apps/read/src/main.rs) |
 | [Paint](apps/paint/README.md) | Draw pixel art and export a picture | [main.rs](apps/paint/src/main.rs) |

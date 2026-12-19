@@ -1,4 +1,7 @@
-use crate::fs::{self, Entry, FileId, Kind};
+use crate::{
+    fs::{self, Entry, FileId, Kind},
+    preview::{Preview, plain_lines},
+};
 use myr::{
     Widget,
     focus::{Context, Kind as PaneKind, Mode, PaneId},
@@ -186,26 +189,6 @@ impl DirectoryUpdate {
     }
 }
 
-pub type Preview = Vec<SemanticLine>;
-
-pub fn preview(path: &Path) -> std::io::Result<Preview> {
-    let text = fs::preview(path)?;
-    if path
-        .extension()
-        .is_some_and(|e| e == "json" || e == "json5")
-    {
-        Ok(myr::json5::semantic(&text))
-    } else {
-        Ok(plain_lines(&text))
-    }
-}
-
-fn plain_lines(text: &str) -> Vec<SemanticLine> {
-    text.lines()
-        .map(|line| SemanticLine::new(line.to_owned(), Role::Text))
-        .collect()
-}
-
 pub struct DirectoryView {
     pub listing: Resource<Arc<Listing>>,
     pub files: TableWidget<FileId>,
@@ -302,18 +285,43 @@ impl DirectoryView {
         text
     }
 }
-pub struct FileText<'a> {
+pub struct FileView<'a> {
     id: PaneId,
     directory: &'a mut DirectoryView,
     settings: TextSettings,
+    #[cfg(feature = "kitty")]
+    graphics: bool,
 }
-impl<'a> FileText<'a> {
+impl<'a> FileView<'a> {
     pub fn new(id: PaneId, directory: &'a mut DirectoryView) -> Self {
         Self {
             id,
             directory,
             settings: TextSettings::default(),
+            #[cfg(feature = "kitty")]
+            graphics: false,
         }
+    }
+
+    #[cfg(feature = "kitty")]
+    pub fn show_image(&mut self) -> Option<&str> {
+        if self.id == PREVIEW
+            && let Preview::Image(picture) = self.directory.preview.value()?
+            && picture.pixels.is_some()
+        {
+            self.graphics = true;
+            return Some(&picture.label);
+        }
+        None
+    }
+
+    fn shows_picture(&self) -> bool {
+        self.id == PREVIEW
+            && self
+                .directory
+                .preview
+                .value()
+                .is_some_and(Preview::is_picture)
     }
     fn scroll(&mut self) -> &mut ScrollState {
         if self.id == DETAILS {
@@ -323,7 +331,7 @@ impl<'a> FileText<'a> {
         }
     }
 }
-impl Widget for FileText<'_> {
+impl Widget for FileView<'_> {
     type Settings = TextSettings;
     type Message = Infallible;
     fn render(&mut self, frame: &mut Frame, view: View) {
@@ -334,8 +342,12 @@ impl Widget for FileText<'_> {
                 state.details = Some(plain_lines(&state.details()));
             }
             TextView::semantic(state.details.as_deref().unwrap(), &mut state.details_scroll)
-        } else if let Some(lines) = state.preview.value() {
-            TextView::semantic(lines, &mut state.preview_scroll)
+        } else if let Some(content) = state.preview.value() {
+            match content {
+                Preview::Text(lines) => TextView::semantic(lines, &mut state.preview_scroll),
+                #[cfg(feature = "kitty")]
+                Preview::Image(picture) => return picture.render(frame, view, self.graphics),
+            }
         } else {
             message = [if let Some(error) = state.preview.error() {
                 SemanticLine::new(error.to_owned(), Role::Negative)
@@ -350,9 +362,15 @@ impl Widget for FileText<'_> {
         text.render(frame, view);
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Infallible> {
+        if self.shows_picture() {
+            return Outcome::Ignored;
+        }
         TextView::new(&[], self.scroll()).event(event, now)
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
+        if self.shows_picture() {
+            return vec![];
+        }
         myr::text::bindings(pane)
     }
     fn context(&self, pane: PaneId) -> Option<Context> {

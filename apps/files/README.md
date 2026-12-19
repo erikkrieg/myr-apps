@@ -2,7 +2,7 @@
 
 [All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
 
-Browse directories with a sortable file list, a text preview, and file details.
+Browse directories with a sortable file list, text and image previews, and file details.
 Bookmark useful locations and open a selected file in your own editor.
 
 <details>
@@ -33,9 +33,10 @@ Omit the path to browse the current directory. To try disposable sample files:
 cargo run --locked -p myr-files -- --demo --no-config
 ```
 
-In the demo, type `/README` and press Enter. Press `v` to preview the
-**Aster workspace** file. The demo uses a temporary directory and keeps
-bookmarks in memory.
+In the demo, type `/sunset` and press Enter. Rex and Kitty show a mountain
+lake in the preview pane. Other terminals show the PNG format and dimensions.
+Press `v` if the pane is hidden. Try `/README` for a text preview instead.
+The demo uses a temporary directory and keeps bookmarks in memory.
 
 The browser does not rename, delete, copy, or modify browsed files. Pressing `e`
 explicitly opens a regular file in `$EDITOR` (or `$VISUAL` if `EDITOR` is unset);
@@ -70,6 +71,7 @@ can still affect what it opens.
 | `e` | Open the selected regular file in `$EDITOR` |
 | `?` / `:` | Contextual help / commands |
 | `:theme` | Preview and select a Myr theme |
+| `:graphics` | Toggle between the image and its dimensions in a compatible terminal |
 | `q` / `:q!` / `Ctrl-c` | Quit |
 
 Click to focus a pane. The preview follows the selected row. On a narrow terminal,
@@ -145,7 +147,19 @@ and open `:panes` to reach omitted views.
 
 ## Preview behavior
 
-- Reads run in background workers; selection changes invalidate obsolete results.
+Files recognizes PNG, JPEG, GIF and WebP by their contents. Images fit inside
+the pane and respect the photo's orientation. Transparent areas show a
+checkerboard. Animated files show their first frame.
+
+Myr detects Rex and Kitty automatically. Set `app { graphics: 'text' }` in
+`ui.myr` to start in text mode. Use `MYR_KITTY=1` to opt in on another
+compatible terminal or `MYR_KITTY=0` to disable graphics. To build without
+the decoder, run `cargo run --locked -p myr-files --no-default-features`.
+
+- Background workers read files and discard obsolete results when the selection changes.
+- Image previews use thumbnails up to **1280 px** on the longest side. Files
+  skips images over **16 MiB** on disk, **24 megapixels**, **16,384 px** per
+  side or **96 MiB** of decoded pixels.
 - UTF-8 previews read at most **64 KiB** of content. JSON/JSON5 files use Myr highlighting.
 - Empty, binary, non-UTF-8, symlink, and special files have explicit preview states.
 - Symlinks are displayed, but the preview does not follow them. Special files are not read.
@@ -172,8 +186,11 @@ For `:cd directory notes`, Myr restores focus and passes the entire argument
 to Files. Files resolves the path and creates a visit. Opening and closing
 Help leaves directory history alone.
 
-The `FileText` widget borrows each directory visit for input and drawing.
-Myr's `TextView` supplies scrolling and the app supplies file formatting.
+The [`FileView` widget](src/views.rs) borrows each directory visit for input
+and drawing. Myr's `TextView` supplies scrolling. The [preview worker](src/preview.rs)
+reads the header first and only decodes pixels for a visible graphical preview.
+[`Picture`](src/preview/picture.rs) pairs the thumbnail with a text fallback
+using `myr::graphics::Graphic`. Myr handles placement, overlays and cleanup.
 
 Myr's existing `FileBrowser` is a file-selection dialog. This app uses its generic
 `TableWidget` to support sortable metadata columns and independent preview/details

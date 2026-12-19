@@ -31,43 +31,47 @@ fn draw_at(app: &mut App, width: u16, height: u16) -> String {
     terminal.draw(|f| terminal::draw(app, f));
     terminal.text()
 }
+fn preview_text(path: &std::path::Path) -> String {
+    match preview::read(path, false).unwrap() {
+        Preview::Text(lines) => lines
+            .iter()
+            .map(|line| line.plain_text())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        #[cfg(feature = "kitty")]
+        Preview::Image(_) => panic!("expected a text preview"),
+    }
+}
 #[test]
 fn bounded_preview_handles_binary_unicode_controls_links_and_special_files() {
     let demo = fs::demo().unwrap();
-    assert!(
-        fs::preview(&demo.path().join("image.bin"))
-            .unwrap()
-            .starts_with("Binary file")
-    );
+    assert!(preview_text(&demo.path().join("image.bin")).starts_with("Binary file"));
     let path = demo.path().join("text");
     stdfs::write(&path, "Hello\tworld\n\x1b[31mred\nLiteral \\t stays").unwrap();
     assert_eq!(
-        fs::preview(&path).unwrap(),
+        preview_text(&path),
         "Hello    world\n\\u{1b}[31mred\nLiteral \\t stays"
     );
-    let long = "é".repeat(fs::PREVIEW_BYTES);
+    let long = "é".repeat(preview::PREVIEW_BYTES);
     stdfs::write(&path, long).unwrap();
-    let preview = fs::preview(&path).unwrap();
+    let preview = preview_text(&path);
     assert!(preview.ends_with("Open in $EDITOR to read more."));
-    assert!(preview.len() < fs::PREVIEW_BYTES + 100);
+    assert!(preview.len() < preview::PREVIEW_BYTES + 100);
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
         symlink("text", demo.path().join("link")).unwrap();
-        assert!(
-            fs::preview(&demo.path().join("link"))
-                .unwrap()
-                .contains("Links are not followed")
-        );
+        assert!(preview_text(&demo.path().join("link")).contains("Links are not followed"));
         let fifo = demo.path().join("pipe");
         let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        assert!(fs::preview(&fifo).unwrap().contains("Special file"));
+        assert!(preview_text(&fifo).contains("Special file"));
     }
 }
 #[test]
 fn listings_sort_by_values_and_preserve_non_utf8_identities() {
-    let demo = fs::demo().unwrap();
+    let demo = tempfile::tempdir().unwrap();
+    stdfs::create_dir(demo.path().join("notes")).unwrap();
     stdfs::write(demo.path().join("large"), vec![b'x'; 1000]).unwrap();
     stdfs::write(demo.path().join("small"), [b'x'; 2]).unwrap();
     stdfs::write(demo.path().join("empty"), []).unwrap();
@@ -142,7 +146,7 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
             .current_mut()
             .state
             .preview
-            .complete(stale, Ok(vec![]))
+            .complete(stale, Ok(Preview::Text(vec![])))
     );
     app.focus_pane(DETAILS);
     app.open(root.join("notes"));
@@ -348,10 +352,11 @@ fn literal_directory_command_row_bookmark_and_history_agree() {
     app.input(WidgetEvent::Key(KeyCode::Enter.into()));
     settle(&mut app);
     assert_eq!(app.router.current().route().0, target);
-    assert_eq!(
-        app.router.current().state.preview.value().unwrap()[0].plain_text(),
-        "directory notes"
-    );
+    match app.router.current().state.preview.value().unwrap() {
+        Preview::Text(lines) => assert_eq!(lines[0].plain_text(), "directory notes"),
+        #[cfg(feature = "kitty")]
+        Preview::Image(_) => panic!("expected the selected document"),
+    }
     app.toggle_bookmark();
     let visit = app.router.current_id();
     app.action(Action::Back, 1);

@@ -30,6 +30,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Drawing with Myr
 
+- [Files](apps/files/README.md#preview-behavior) previews PNG, JPEG, GIF
+  and WebP images using Kitty graphics. Type `:graphics` to switch to the
+  text summary. Try `/sunset` in the demo.
 - `ConfiguredApplication::draw_panes` handles built-in panes and focus
   styling. Each app draws its own content and chooses where to place
   floating panes.

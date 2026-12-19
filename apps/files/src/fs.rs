@@ -1,14 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    fs::{self, File},
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::SystemTime,
 };
 
-pub const PREVIEW_BYTES: usize = 64 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Directory,
@@ -154,60 +153,6 @@ pub fn list(path: &Path) -> io::Result<Vec<Entry>> {
     entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     Ok(entries)
 }
-pub fn preview(path: &Path) -> io::Result<String> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_symlink() {
-        return Ok(format!(
-            "Symbolic link → {}\n\nLinks are not followed by the preview.",
-            path_label(&fs::read_link(path)?)
-        ));
-    }
-    if meta.is_dir() {
-        return Ok("Directory\n\nPress Enter in files to open it.".into());
-    }
-    if !meta.is_file() {
-        return Ok("Special file\n\nOnly regular files are read for preview.".into());
-    }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // A replaced path must not follow a symlink or block on a FIFO.
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
-        return Ok("Not a regular file.".into());
-    }
-    let mut bytes = Vec::new();
-    file.take((PREVIEW_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)?;
-    let truncated = bytes.len() > PREVIEW_BYTES;
-    bytes.truncate(PREVIEW_BYTES);
-    if bytes.contains(&0) {
-        return Ok("Binary file\n\nText preview is unavailable.".into());
-    }
-    let text = match std::str::from_utf8(&bytes) {
-        Ok(text) => text,
-        Err(error) if truncated && error.error_len().is_none() => {
-            std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap()
-        }
-        Err(_) => return Ok("Non-UTF-8 file\n\nText preview is unavailable.".into()),
-    };
-    let mut result = text
-        .lines()
-        .map(|line| display(line.replace('\t', "    ")))
-        .collect::<Vec<_>>()
-        .join("\n");
-    if result.is_empty() {
-        result.push_str("Empty file");
-    }
-    if truncated {
-        result.push_str("\n\n… Preview limited to 64 KiB. Open in $EDITOR to read more.");
-    }
-    Ok(result)
-}
 #[derive(Default, Serialize, Deserialize)]
 pub struct Bookmarks {
     #[serde(with = "bookmark_paths")]
@@ -293,7 +238,7 @@ pub fn demo() -> io::Result<tempfile::TempDir> {
     fs::create_dir(root.path().join("src"))?;
     fs::write(
         root.path().join("README.md"),
-        "# Aster workspace\n\nA small collection for exploring Myr Files.\n\n- Browse with j/k; Enter opens a directory.\n- Press v for preview, d for details.\n- Filter with / and sort with s.\n- Press B to bookmark this directory.\n\nAll files in this demo are temporary.\n",
+        "# Aster workspace\n\nA small collection for exploring Myr Files.\n\n- Select sunset.png to preview a picture.\n- Browse with j/k; Enter opens a directory.\n- Press v for preview, d for details.\n- Filter with / and sort with s.\n- Press B to bookmark this directory.\n\nAll files in this demo are temporary.\n",
     )?;
     fs::write(
         root.path().join("notes/ideas.md"),
@@ -312,5 +257,9 @@ pub fn demo() -> io::Result<tempfile::TempDir> {
         "Press the period key to toggle hidden files.\n",
     )?;
     fs::write(root.path().join("image.bin"), [0, 1, 2, 3])?;
+    fs::write(
+        root.path().join("sunset.png"),
+        include_bytes!("../demo/sunset.png"),
+    )?;
     Ok(root)
 }
