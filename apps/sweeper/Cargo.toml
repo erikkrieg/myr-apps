@@ -8,7 +8,7 @@ rust-version = "1.90"
 publish = false
 
 [features]
-default = []
+default = ["voxel"]
 kitty = ["myr/kitty"]
 voxel = ["kitty", "myr/draw-3d", "myr/kitty-zlib"]
 
