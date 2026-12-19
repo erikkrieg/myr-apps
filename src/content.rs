@@ -1,62 +1,73 @@
 use crate::{WidgetMessage, metrics::Model, views::*};
 use myr::{
-    focus::PaneId,
+    actions::ActionCatalog,
+    focus::{Context, PaneId},
     interaction::UtilityPanes,
-    layout::{ConfigSession, Error, ResolvedScreen},
+    keys::Action,
+    layout::{ConfigSession, Error, PaneWidgets, ResolvedScreen},
     logs::LogPane,
     widget::WidgetRef,
 };
 
-pub fn select<'a>(
-    pane: PaneId,
-    utilities: &'a mut UtilityPanes,
-    logs: &'a mut LogPane,
-    views: &'a mut Views,
-    model: &'a Model,
-    history_seconds: f64,
-) -> WidgetRef<'a, WidgetMessage> {
-    if let Some(widget) = utilities.widget(pane) {
-        return WidgetRef::new(widget, WidgetMessage::Utility);
-    }
-    if pane == LOGS {
-        return WidgetRef::new(logs, WidgetMessage::Log);
-    }
-    WidgetRef::new(
-        MetricWidget {
-            id: pane,
-            model,
-            views,
-            history_seconds,
-        },
-        |_| WidgetMessage::Selection,
-    )
+pub(super) struct Widgets<'a> {
+    pub logs: &'a mut LogPane,
+    pub views: &'a mut Views,
+    pub model: &'a Model,
+    pub history_seconds: f64,
 }
 
-pub fn configure(
-    screen: &ResolvedScreen,
-    utilities: &mut UtilityPanes,
-    logs: &mut LogPane,
-    views: &mut Views,
-    model: &Model,
-    history_seconds: f64,
-) -> Result<(), Error> {
-    for (id, pane) in screen.panes() {
-        if !ConfigSession::owns_pane(id) {
-            pane.widget
-                .validate(&select(id, utilities, logs, views, model, history_seconds))?;
+impl PaneWidgets for Widgets<'_> {
+    type Message = WidgetMessage;
+
+    fn select(&mut self, id: PaneId) -> WidgetRef<'_, WidgetMessage> {
+        if id == LOGS {
+            return WidgetRef::new(&mut *self.logs, WidgetMessage::Log);
         }
-    }
-    for (id, pane) in screen.panes() {
-        if !ConfigSession::owns_pane(id) {
-            pane.widget.configure(&mut select(
+        WidgetRef::new(
+            MetricWidget {
                 id,
-                utilities,
-                logs,
-                views,
-                model,
-                history_seconds,
-            ))?;
+                model: self.model,
+                views: self.views,
+                history_seconds: self.history_seconds,
+            },
+            |_| WidgetMessage::Selection,
+        )
+    }
+
+    fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
+        if matches!(context.pane, CPU | MEMORY | DISKS | NETWORK) {
+            actions
+                .entries
+                .retain(|entry| !matches!(entry.action, Action::Left | Action::Right));
         }
     }
-    Ok(())
+}
+
+impl Widgets<'_> {
+    pub fn configure(
+        &mut self,
+        screen: &ResolvedScreen,
+        utilities: &mut UtilityPanes,
+    ) -> Result<(), Error> {
+        let panes = || {
+            screen
+                .panes()
+                .filter(|(id, _)| !ConfigSession::owns_pane(*id))
+        };
+        for (id, pane) in panes() {
+            if let Some(widget) = utilities.widget(id) {
+                pane.widget.validate(&widget)?;
+            } else {
+                pane.widget.validate(&self.select(id))?;
+            }
+        }
+        for (id, pane) in panes() {
+            if let Some(mut widget) = utilities.widget(id) {
+                pane.widget.configure(&mut widget)?;
+            } else {
+                pane.widget.configure(&mut self.select(id))?;
+            }
+        }
+        Ok(())
+    }
 }

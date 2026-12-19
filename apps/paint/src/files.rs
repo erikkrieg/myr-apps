@@ -1,5 +1,8 @@
 use crate::{App, Editor, Ink, preview::Drawing, views::*};
-use myr::{confirmation::Confirmation, focus::PaneId, form::Field, keys::Action};
+use myr::{
+    confirmation::Confirmation, focus::PaneId, form::Field, keys::Action,
+    terminal::ConfiguredApplication,
+};
 use myr_paint::{
     Canvas, color,
     document::{self, Document, Revision},
@@ -582,7 +585,7 @@ impl App {
     }
     fn continue_with(&mut self, intent: Intent) {
         match intent {
-            Intent::Quit => self.quit = true,
+            Intent::Quit => self.ui.finish(),
             Intent::New => {
                 let document = Document::capture(&Canvas::new(48, 24), &[]);
                 self.replace_document(document, None);

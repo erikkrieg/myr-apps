@@ -17,7 +17,7 @@ fn control(app: &mut App, c: char) {
 
 fn command(app: &mut App, name: &str) {
     press(app, ':');
-    assert_eq!(app.active(), COMMANDS);
+    assert_eq!(app.controls().active(), COMMANDS);
     terminal::dispatch(app, Event::Paste(name.into()));
     key(app, KeyCode::Enter);
 }
@@ -211,7 +211,7 @@ fn click(app: &mut App, column: u16, row: u16) {
 }
 
 fn choose(app: &mut App, name: &str) {
-    assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
+    assert_eq!(app.controls().active(), myr::pane::PANE_CHOOSER);
     filter(app, name);
     key(app, KeyCode::Enter);
     key(app, KeyCode::Enter);
@@ -238,7 +238,7 @@ fn changing_panes_keeps_the_draft_until_explicit_accept_or_cancel() {
                     choose(&mut app, "cpu");
                 }
             }
-            assert_eq!(app.active(), CPU, "{via}");
+            assert_eq!(app.controls().active(), CPU, "{via}");
             app.receive(Ok(rates(61, [100.0, 200.0, 0.0])));
             render(&mut app, 140, 42);
             match via {
@@ -254,7 +254,7 @@ fn changing_panes_keeps_the_draft_until_explicit_accept_or_cancel() {
                     choose(&mut app, "network");
                 }
             }
-            assert_eq!(app.active(), NETWORK, "{via}");
+            assert_eq!(app.controls().active(), NETWORK, "{via}");
             assert_eq!(app.context().mode, Mode::Filter);
             assert_eq!(app.views.network.session.picker.query.value(), "ut");
             key(&mut app, if accept { KeyCode::Enter } else { KeyCode::Esc });
@@ -340,8 +340,7 @@ fn first_sample_empty_and_failed_are_distinct_and_empty_yank_is_silent() {
 #[test]
 fn plain_rows_keep_cursor_marks_and_untruncated_unicode_copy_distinct() {
     let mut app = App::new(true, None, false).unwrap();
-    app.configuration =
-        ConfigRuntime::load(config::definition().unwrap(), None, None, false).unwrap();
+    app.ui.runtime = ConfigRuntime::load(config::definition().unwrap(), None, None, false).unwrap();
     let mut sample = rates(60, [300.0, 200.0, 100.0]);
     sample.network[0].name = "東京 e\u{301} synthetic adapter".into();
     sample.network.truncate(1);

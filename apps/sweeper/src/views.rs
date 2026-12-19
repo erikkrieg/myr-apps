@@ -7,8 +7,8 @@ use crate::{
 use myr::{
     Widget,
     focus::PaneId,
-    interaction::UtilityPanes,
     keys::{Binding, Key},
+    layout::PaneWidgets,
     picker::{Item, Picker},
     render::{Frame, Line},
     scroll::ScrollState,
@@ -33,6 +33,7 @@ pub const PANES: myr::pane_hotkeys::PaneSet<5> = myr::pane_set![
     (COMMANDS, "commands"),
 ];
 
+#[derive(Clone, Copy)]
 pub struct ViewState {
     pub show_perf: bool,
     pub now: Duration,
@@ -44,8 +45,22 @@ pub struct Widgets {
     pub board: BoardView,
     pub status: ScrollState,
     pub choices: SelectionTable<Difficulty>,
-    pub utilities: UtilityPanes,
 }
+
+pub struct GameWidgets<'a> {
+    pub widgets: &'a mut Widgets,
+    pub game: &'a Game,
+    pub view: ViewState,
+}
+
+impl PaneWidgets for GameWidgets<'_> {
+    type Message = Message;
+
+    fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
+        self.widgets.select(id, self.game, self.view)
+    }
+}
+
 impl Widgets {
     pub fn select<'a>(
         &'a mut self,
@@ -53,9 +68,6 @@ impl Widgets {
         game: &'a Game,
         view: ViewState,
     ) -> WidgetRef<'a, Message> {
-        if let Some(widget) = self.utilities.widget(id) {
-            return WidgetRef::new(widget, Message::Utility);
-        }
         match id {
             NEW_GAME => WidgetRef::new(&mut self.choices, Message::Difficulty),
             STATUS => WidgetRef::new(

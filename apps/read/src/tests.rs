@@ -1,5 +1,5 @@
 use super::*;
-use myr::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use myr::event::{Event, KeyCode, KeyEvent, KeyModifiers, WidgetEvent};
 fn key(app: &mut App, code: KeyCode) {
     terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
@@ -28,10 +28,10 @@ fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
     app.follow("missing.md".into());
     assert!(app.error.is_some());
     assert_eq!(app.router.history().count(), count);
-    app.action(Action::Back);
+    app.action(Action::Back, 1);
     assert_eq!(app.router.current().state.page().unwrap().anchor, position);
     assert_eq!(app.context().mode, Mode::Normal);
-    app.action(Action::Forward);
+    app.action(Action::Forward, 1);
     assert_eq!(
         app.router.current().state.page().unwrap().document.title,
         "The field guide"
@@ -98,7 +98,7 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
     app.screens
         .input
         .event(
-            &mut app.host,
+            &mut app.ui.host,
             &mut app.screens.focus,
             table.as_mut(),
             WidgetEvent::Key(KeyCode::Char('z').into()),
@@ -128,7 +128,7 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
     assert_eq!(app.screens.focus.context(), focus);
     assert_ne!(app.screens.screen.title().value, "Changed");
     assert_eq!(app.theme(), theme);
-    assert_eq!(app.configuration.configuration().theme(theme.color), theme);
+    assert_eq!(app.ui.runtime.configuration().theme(theme.color), theme);
     assert_eq!(app.screens.input.pending_label(), "z");
     assert!(
         app.screens
@@ -227,7 +227,7 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
             .width,
         40
     );
-    app.action(Action::Back);
+    app.action(Action::Back, 1);
     assert_eq!(app.router.current().state.page().unwrap().anchor, anchor);
     terminal.draw(|frame| app.draw(frame));
     assert_eq!(
@@ -289,6 +289,6 @@ fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
     );
     assert_eq!(app.router.current_id(), visit);
     assert_eq!(app.router.current().state.page().unwrap().page, page);
-    assert_eq!(app.active(), PAGE);
+    assert_eq!(app.controls().active(), PAGE);
     assert_eq!(app.context().mode, Mode::Normal);
 }

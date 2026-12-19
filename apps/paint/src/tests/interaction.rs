@@ -16,19 +16,34 @@ fn choose_pane(app: &mut App, filter: &str) {
     draw(app, 140, 36);
 }
 
+fn assert_prompt_hidden(app: &mut App, id: PaneId, filter: &str) {
+    let origin = app.active();
+    choose_pane(app, filter);
+    assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
+    assert!(!app.focus.is_available(id));
+    let text = draw(app, 140, 36).to_lowercase();
+    assert!(!text.contains("unsaved work"));
+    assert!(!text.contains("replace file"));
+    key(app, KeyCode::Esc);
+    assert_eq!(app.active(), origin);
+}
+
 #[test]
 fn chooser_and_direct_focus_require_a_live_decision() {
     let mut app = app();
     keys(&mut app, "Plt");
     for (id, filter) in [(OVERWRITE, "replace"), (UNSAVED, "unsaved")] {
-        choose_pane(&mut app, filter);
+        assert_prompt_hidden(&mut app, id, filter);
         assert_eq!(app.active(), TOOLS);
-        app.action(Action::FocusPane(id));
+        app.action(Action::FocusPane(id), 1);
         app.focus_pane(id);
         assert_eq!(app.active(), TOOLS);
         let app = &mut app.app;
-        app.host
-            .open(id, app.screen.layout(), app.terminal_size, &mut app.focus);
+        assert!(
+            !app.ui
+                .host
+                .open(id, app.screen.layout(), app.ui.size(), &mut app.focus)
+        );
         let text = draw(app, 140, 36);
         assert!(!text.contains("Replace ?"));
         assert!(!text.contains("Save your work before continuing?"));
@@ -46,7 +61,7 @@ fn chooser_and_direct_focus_require_a_live_decision() {
     keys(&mut app, "j");
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.canvas.painted(), 0);
-    choose_pane(&mut app, "unsaved");
+    assert_prompt_hidden(&mut app, UNSAVED, "unsaved");
     assert_eq!(app.active(), CANVAS);
 
     let path = app._folder.path().join("existing.myrpaint");
@@ -61,7 +76,7 @@ fn chooser_and_direct_focus_require_a_live_decision() {
     draw(&mut app, 140, 36);
     keys(&mut app, "j");
     key(&mut app, KeyCode::Enter);
-    choose_pane(&mut app, "replace");
+    assert_prompt_hidden(&mut app, OVERWRITE, "replace");
     assert_eq!(app.active(), CANVAS);
     assert_eq!(Document::load(&path).unwrap().restore().0.painted(), 0);
 }
@@ -78,7 +93,7 @@ fn chooser_leaving_save_cannot_quit_on_a_later_write() {
     command(&mut app, "saveAs");
     let path = app._folder.path().join("keep.myrpaint");
     submit_path(&mut app, &path);
-    assert!(!app.quit);
+    assert!(!app.finished());
     assert_eq!(Document::load(&path).unwrap().restore().0.painted(), 1);
 }
 

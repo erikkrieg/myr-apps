@@ -5,7 +5,7 @@ use crate::{
 use myr::{
     Widget,
     focus::{Context, Kind, Mode, PaneId},
-    interaction::{UtilityMessage, UtilityPanes},
+    layout::PaneWidgets,
     picker::{Item, Picker},
     render::{Frame, Paragraph, Wrap},
     table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
@@ -185,22 +185,17 @@ pub enum Message {
     Open(Source),
     Link(String),
     Heading(usize),
-    Utility(UtilityMessage),
 }
-pub fn select<'a>(
-    id: PaneId,
-    visit: &'a mut Visit,
-    utilities: &'a mut UtilityPanes,
-) -> WidgetRef<'a, Message> {
-    if let Some(widget) = utilities.widget(id) {
-        return WidgetRef::new(widget, Message::Utility);
-    }
-    if id == CONTENTS {
-        return WidgetRef::new(&mut visit.contents, Message::Heading);
-    }
-    match (&mut visit.body, id) {
-        (Body::Library(table), DOCUMENTS) => WidgetRef::new(table.as_mut(), Message::Open),
-        (Body::Reader(reader), PAGE) => WidgetRef::new(reader, Message::Link),
-        _ => WidgetRef::new(Guide, |never| match never {}),
+impl PaneWidgets for Visit {
+    type Message = Message;
+    fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
+        if id == CONTENTS {
+            return WidgetRef::new(&mut self.contents, Message::Heading);
+        }
+        match (&mut self.body, id) {
+            (Body::Library(table), DOCUMENTS) => WidgetRef::new(table.as_mut(), Message::Open),
+            (Body::Reader(reader), PAGE) => WidgetRef::new(reader, Message::Link),
+            _ => WidgetRef::new(Guide, |never| match never {}),
+        }
     }
 }

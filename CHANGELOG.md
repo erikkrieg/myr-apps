@@ -12,8 +12,11 @@ to reproduce a build or update the locked Myr revision.
 
 ### Handling input with Myr
 
-- All six apps use `Application::input` and `myr::event` for keyboard,
-  mouse and paste events. [Paint](apps/paint/src/main.rs) handles resizing
+- All six apps use `ConfiguredApplication` and `PaneControls` for focus,
+  commands, themes and quit handling. [Todo](apps/todo/src/main.rs) and
+  [Paint](apps/paint/src/main.rs) guard unsaved edits.
+- Apps use `myr::event` for keyboard, mouse and paste events.
+  [Paint](apps/paint/src/main.rs) handles resizing
   separately. [Myrsweeper](apps/sweeper/src/main.rs) uses terminal focus
   reports to pause background animation and [reads the terminal's pixel
   dimensions](apps/sweeper/src/grid.rs) through `myr::terminal`.

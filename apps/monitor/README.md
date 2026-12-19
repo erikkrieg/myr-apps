@@ -185,7 +185,9 @@ An em dash means a rate is not yet available, including the first sample or a co
 
 Monitor is the root Cargo package. Start with [main.rs](../../src/main.rs),
 then follow a sample from [metrics.rs](../../src/metrics.rs) to the
-[network table](../../src/views.rs). The [framework assessment](docs/framework-feedback.md)
+[network table](../../src/views.rs). Monitor implements `ConfiguredApplication`.
+Its [pane selector](../../src/content.rs) borrows the latest sample and
+retained widgets while Myr routes input. The [framework assessment](docs/framework-feedback.md)
 explains how the app uses Myr for focus, tables and configuration.
 
 ```sh

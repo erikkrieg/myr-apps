@@ -36,11 +36,11 @@ fn responsive_layout_and_hidden_pane_keep_the_same_view() {
     }
     render(&mut app, 50, 20);
     key(&mut app, KeyCode::Char('n'));
-    assert_eq!(app.access.floating(), Some(NETWORK));
+    assert_eq!(app.ui.host.floating(), Some(NETWORK));
     let selected = app.views.network.session.picker.rows.current().cloned();
     assert!(render(&mut app, 50, 20).contains("network"));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.access.floating(), None);
+    assert_eq!(app.ui.host.floating(), None);
     render(&mut app, 160, 48);
     assert_eq!(
         selected,
@@ -81,7 +81,7 @@ fn command_quit_and_help_are_reachable() {
     let mut app = App::new(true, None, false).unwrap();
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('?'));
-    assert_eq!(app.access.floating(), Some(HELP));
+    assert_eq!(app.ui.host.floating(), Some(HELP));
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("pause".into()));
@@ -100,7 +100,7 @@ fn cpu_history_does_not_depend_on_widget_visibility() {
     let mut app = App::new(true, None, false).unwrap();
     render(&mut app, 120, 40);
     let before = app.model.cpu_history.clone();
-    app.action(Action::Custom("pause"));
+    app.action(Action::Custom("pause"), 1);
     assert!(app.paused);
     for size in [(40, 12), (80, 30), (120, 40)] {
         render(&mut app, size.0, size.1);
@@ -206,24 +206,24 @@ fn mouse_focus_and_core_scroll_work_in_the_display_widget() {
         &mut app,
         event(MouseEventKind::Down(MouseButton::Left), 100, 5),
     );
-    assert_eq!(app.active(), MEMORY);
+    assert_eq!(app.controls().active(), MEMORY);
     terminal::dispatch(
         &mut app,
         event(MouseEventKind::Down(MouseButton::Left), 8, 5),
     );
-    assert_eq!(app.active(), CPU);
+    assert_eq!(app.controls().active(), CPU);
     terminal::dispatch(&mut app, event(MouseEventKind::ScrollDown, 8, 5));
     render(&mut app, 120, 40);
     assert_eq!(app.views.core_offset, 3);
     key(&mut app, KeyCode::Char('L'));
-    assert_eq!(app.active(), MEMORY);
+    assert_eq!(app.controls().active(), MEMORY);
     assert_eq!(app.context().mode, Mode::Normal);
     key(&mut app, KeyCode::Char('H'));
-    assert_eq!(app.active(), CPU);
+    assert_eq!(app.controls().active(), CPU);
     key(&mut app, KeyCode::Char('p'));
     assert_eq!(app.context().mode, Mode::Pane);
     key(&mut app, KeyCode::Char('l'));
-    assert_eq!(app.active(), MEMORY);
+    assert_eq!(app.controls().active(), MEMORY);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.context().mode, Mode::Normal);
 }
@@ -251,16 +251,16 @@ fn command_adapter_handles_paste_navigation_and_escape() {
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)),
     );
-    assert_eq!(app.active(), COMMANDS);
-    assert_eq!(app.utilities.commands.selected(), Some(1));
+    assert_eq!(app.controls().active(), COMMANDS);
+    assert_eq!(app.ui.utilities.commands.selected(), Some(1));
     terminal::dispatch(&mut app, Event::Paste("pause".into()));
     key(&mut app, KeyCode::Enter);
     assert!(app.paused);
-    assert_eq!(app.active(), CPU);
+    assert_eq!(app.controls().active(), CPU);
     key(&mut app, KeyCode::Char(':'));
     key(&mut app, KeyCode::Esc);
-    assert!(!app.quit);
-    assert_eq!(app.active(), CPU);
+    assert!(!app.finished());
+    assert_eq!(app.controls().active(), CPU);
 }
 
 #[test]
@@ -271,20 +271,20 @@ fn floating_table_handles_cancel_before_close_and_keeps_sort_state() {
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("en1".into()));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.access.floating(), Some(NETWORK));
+    assert_eq!(app.ui.host.floating(), Some(NETWORK));
     assert_eq!(app.views.network.session.picker.query.value(), "");
     key(&mut app, KeyCode::Char('s'));
     app.receive(Ok(metrics::synthetic(61, 61.0)));
     assert!(app.views.network.sort_is_open());
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.access.floating(), Some(NETWORK));
+    assert_eq!(app.ui.host.floating(), Some(NETWORK));
     key(&mut app, KeyCode::Char('p'));
     assert_eq!(app.context().mode, Mode::Pane);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.context().mode, Mode::Normal);
-    assert_eq!(app.access.floating(), Some(NETWORK));
+    assert_eq!(app.ui.host.floating(), Some(NETWORK));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.access.floating(), None);
+    assert_eq!(app.ui.host.floating(), None);
 }
 
 #[test]
@@ -338,18 +338,18 @@ fn disabled_table_settings_remove_controls_and_contextual_actions() {
 fn pane_chooser_uses_widget_filter_and_selection() {
     let mut app = App::new(true, None, false).unwrap();
     render(&mut app, 100, 35);
-    app.action(Action::Custom("panes"));
+    app.action(Action::Custom("panes"), 1);
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("network".into()));
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.active(), NETWORK);
-    app.action(Action::Custom("panes"));
+    assert_eq!(app.controls().active(), NETWORK);
+    app.action(Action::Custom("panes"), 1);
     key(&mut app, KeyCode::Char('/'));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
+    assert_eq!(app.controls().active(), myr::pane::PANE_CHOOSER);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), NETWORK);
+    assert_eq!(app.controls().active(), NETWORK);
 }
 
 #[test]
@@ -447,19 +447,19 @@ fn configured_command_pane_preserves_open_draft_clears_on_close_and_dispatches_t
     render(&mut app, 120, 40);
     app.focus_pane(NETWORK);
     key(&mut app, KeyCode::Char(':'));
-    assert_eq!(app.active(), COMMANDS);
-    assert_eq!(app.access.floating(), None);
+    assert_eq!(app.controls().active(), COMMANDS);
+    assert_eq!(app.ui.host.floating(), None);
     terminal::dispatch(&mut app, Event::Paste("sort".into()));
     let open = render(&mut app, 120, 40);
     assert!(open.contains("actions"));
     assert!(open.contains(": sort"));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), NETWORK);
+    assert_eq!(app.controls().active(), NETWORK);
     key(&mut app, KeyCode::Char(':'));
     assert!(!render(&mut app, 120, 40).contains(": sort"));
     terminal::dispatch(&mut app, Event::Paste("sort".into()));
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.active(), NETWORK);
+    assert_eq!(app.controls().active(), NETWORK);
     assert!(app.views.network.sort_is_open());
 }
 
@@ -480,9 +480,9 @@ fn pane_shortcuts_keep_working_with_renamed_or_empty_titles() {
     .unwrap();
     assert!(render(&mut app, 120, 40).contains("processor"));
     key(&mut app, KeyCode::Char('m'));
-    assert_eq!(app.active(), MEMORY);
+    assert_eq!(app.controls().active(), MEMORY);
     key(&mut app, KeyCode::Char('c'));
-    assert_eq!(app.active(), CPU);
+    assert_eq!(app.controls().active(), CPU);
     let catalog = app.current_actions();
     assert!(
         catalog
@@ -522,8 +522,8 @@ fn shared_dispatch_does_not_run_a_command_when_clicking_another_pane() {
             modifiers: KeyModifiers::NONE,
         }),
     );
-    assert_eq!(app.active(), NETWORK);
-    assert!(!app.quit);
+    assert_eq!(app.controls().active(), NETWORK);
+    assert!(!app.finished());
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("en".into()));
     key(&mut app, KeyCode::Enter);
@@ -596,7 +596,7 @@ fn successful_commands_clear_the_query_for_the_next_invocation() {
         terminal::dispatch(&mut app, Event::Paste("pause".into()));
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.paused, paused);
-        assert_eq!(app.active(), CPU);
+        assert_eq!(app.controls().active(), CPU);
     }
 }
 
@@ -604,11 +604,11 @@ fn successful_commands_clear_the_query_for_the_next_invocation() {
 fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
     let mut app = App::new(true, None, false).unwrap();
     render(&mut app, 140, 42);
-    assert_eq!(app.active(), CPU);
+    assert_eq!(app.controls().active(), CPU);
     key(&mut app, KeyCode::Char('p'));
     assert_eq!(app.context().mode, Mode::Pane);
     key(&mut app, KeyCode::Char('l'));
-    assert_eq!(app.active(), MEMORY);
+    assert_eq!(app.controls().active(), MEMORY);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.context().mode, Mode::Normal);
     for action in [
@@ -632,12 +632,12 @@ fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
         );
     }
     key(&mut app, KeyCode::Tab);
-    assert_ne!(app.active(), MEMORY);
+    assert_ne!(app.controls().active(), MEMORY);
     terminal::dispatch(
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
     );
-    assert_eq!(app.active(), MEMORY);
+    assert_eq!(app.controls().active(), MEMORY);
     key(&mut app, KeyCode::Char(' '));
     assert!(app.paused);
     key(&mut app, KeyCode::Char(' '));
@@ -664,11 +664,11 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     use myr::theme::BuiltinTheme;
     let mut app = App::new(true, None, false).unwrap();
     assert_eq!(
-        app.configuration.session().theme().palette(),
+        app.ui.runtime.session().theme().palette(),
         BuiltinTheme::Lavender.palette()
     );
     render(&mut app, 120, 40);
-    app.action(Action::Custom("pause"));
+    app.action(Action::Custom("pause"), 1);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("en1".into()));
@@ -680,70 +680,70 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     let history = app.model.cpu_history.clone();
     render(&mut app, 50, 20);
     key(&mut app, KeyCode::Char('n'));
-    assert_eq!(app.access.floating(), Some(NETWORK));
+    assert_eq!(app.ui.host.floating(), Some(NETWORK));
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("theme".into()));
     key(&mut app, KeyCode::Enter);
-    assert!(app.configuration.session().active());
-    assert_eq!(app.access.floating(), Some(myr::theme::THEMES));
+    assert!(app.ui.runtime.session().active());
+    assert_eq!(app.ui.host.floating(), Some(myr::theme::THEMES));
     key(&mut app, KeyCode::Char('/'));
     assert_eq!(app.context().mode, Mode::Filter);
     assert!(render(&mut app, 50, 20).contains("FILTER"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('j'));
     assert_eq!(
-        app.configuration.session().theme().palette(),
+        app.ui.runtime.session().theme().palette(),
         BuiltinTheme::Slate.palette()
     );
     key(&mut app, KeyCode::Char('j'));
     assert_eq!(
-        app.configuration.session().theme().palette(),
+        app.ui.runtime.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
     assert_eq!(
-        app.configuration.configuration().app().theme_name.value,
+        app.ui.runtime.configuration().app().theme_name.value,
         "lavender"
     );
     key(&mut app, KeyCode::Esc);
     assert_eq!(
-        app.configuration.session().theme().palette(),
+        app.ui.runtime.session().theme().palette(),
         BuiltinTheme::Lavender.palette()
     );
-    assert_eq!(app.active(), NETWORK);
-    app.action(Action::Custom("theme"));
+    assert_eq!(app.controls().active(), NETWORK);
+    app.action(Action::Custom("theme"), 1);
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("paper".into()));
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Enter);
     assert_eq!(
-        app.configuration.session().theme().palette(),
+        app.ui.runtime.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
-    assert_eq!(app.active(), NETWORK);
-    app.action(Action::Custom("theme"));
+    assert_eq!(app.controls().active(), NETWORK);
+    app.action(Action::Custom("theme"), 1);
     assert_eq!(
-        app.configuration.session().theme().palette(),
+        app.ui.runtime.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
     assert_eq!(
-        app.configuration.configuration().app().theme_name.value,
+        app.ui.runtime.configuration().app().theme_name.value,
         "paper"
     );
     key(&mut app, KeyCode::Char('k'));
     assert_ne!(
-        app.configuration.session().theme().palette(),
+        app.ui.runtime.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
     key(&mut app, KeyCode::Esc);
     assert_eq!(
-        app.configuration.configuration().app().theme_name.value,
+        app.ui.runtime.configuration().app().theme_name.value,
         "paper"
     );
     assert_eq!(
-        app.configuration.session().theme().palette(),
+        app.ui.runtime.session().theme().palette(),
         BuiltinTheme::Paper.palette()
     );
-    assert!(app.configuration.path().is_none());
+    assert!(app.ui.runtime.path().is_none());
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
     assert_eq!(
         app.views
@@ -758,8 +758,8 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     assert_eq!(app.views.network.session.sort, sort);
     assert_eq!(app.model.cpu_history, history);
     assert!(app.paused);
-    assert_eq!(app.active(), NETWORK);
-    assert_eq!(app.access.floating(), Some(NETWORK));
+    assert_eq!(app.controls().active(), NETWORK);
+    assert_eq!(app.ui.host.floating(), Some(NETWORK));
     app.update_utilities();
     app.focus_pane(HELP);
     key(&mut app, KeyCode::Char('/'));
@@ -771,8 +771,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
 fn configured_theme_recolors_charts_gauges_and_cached_tables() {
     use myr::render::Color;
     let mut app = App::new(true, None, false).unwrap();
-    app.configuration =
-        ConfigRuntime::load(config::definition().unwrap(), None, None, true).unwrap();
+    app.ui.runtime = ConfigRuntime::load(config::definition().unwrap(), None, None, true).unwrap();
     let document = layout::parse("colors.myr", "app {theme:'custom',themes:{custom:{base:'paper',colors:{accent:'#123456',accent2:'#234567',positive:'#345678'}}}}").unwrap();
     app.apply_config(
         config::definition()
@@ -782,7 +781,7 @@ fn configured_theme_recolors_charts_gauges_and_cached_tables() {
     )
     .unwrap();
     assert_eq!(
-        app.configuration.configuration().app().theme_name.value,
+        app.ui.runtime.configuration().app().theme_name.value,
         "custom"
     );
     let mut terminal = Surface::new(140, 42);
@@ -816,7 +815,7 @@ fn configured_theme_recolors_charts_gauges_and_cached_tables() {
     )
     .unwrap();
     assert_eq!(
-        app.configuration.configuration().app().theme_name.value,
+        app.ui.runtime.configuration().app().theme_name.value,
         "lavender"
     );
 }
@@ -838,25 +837,25 @@ fn framework_theme_pane_can_be_placed_in_monitor_layout() {
     .unwrap();
     let before = app.model.cpu_history.clone();
     assert!(render(&mut app, 120, 40).contains("appearance"));
-    app.action(Action::Custom("theme"));
+    app.action(Action::Custom("theme"), 1);
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("paper".into()));
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.access.floating(), None);
-    assert_eq!(app.active(), myr::theme::THEMES);
+    assert_eq!(app.ui.host.floating(), None);
+    assert_eq!(app.controls().active(), myr::theme::THEMES);
     assert_eq!(
-        app.configuration.session().theme().palette(),
+        app.ui.runtime.session().theme().palette(),
         myr::theme::BuiltinTheme::Paper.palette()
     );
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), CPU);
-    assert!(!app.configuration.session().active());
+    assert_eq!(app.controls().active(), CPU);
+    assert!(!app.ui.runtime.session().active());
     assert_eq!(app.model.cpu_history, before);
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("theme".into()));
     assert!(render(&mut app, 120, 40).contains("Preview and choose a theme"));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), CPU);
+    assert_eq!(app.controls().active(), CPU);
 }
 
 #[test]
@@ -881,24 +880,24 @@ fn utility_help_keeps_its_origin_through_commands_and_returns_from_fixed_placeme
     app.focus_pane(COMMANDS);
     terminal::dispatch(&mut app, Event::Paste("sort".into()));
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.active(), NETWORK);
+    assert_eq!(app.controls().active(), NETWORK);
     assert!(app.views.network.sort_is_open());
     key(&mut app, KeyCode::Esc);
     app.focus_pane(HELP);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), NETWORK);
-    assert!(app.access.floating().is_none());
+    assert_eq!(app.controls().active(), NETWORK);
+    assert!(app.ui.host.floating().is_none());
 }
 
 #[test]
 fn logs_use_normal_pane_input_without_changing_background_picker_state() {
     let mut app = App::new(true, None, false).unwrap();
     render(&mut app, 120, 40);
-    app.action(Action::Custom("panes"));
+    app.action(Action::Custom("panes"), 1);
     key(&mut app, KeyCode::Char('/'));
     app.focus_pane(LOGS);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), CPU);
+    assert_eq!(app.controls().active(), CPU);
     app.focus_pane(myr::pane::PANE_CHOOSER);
     assert_eq!(app.context().mode, Mode::Filter);
     app.focus_pane(LOGS);
@@ -908,7 +907,7 @@ fn logs_use_normal_pane_input_without_changing_background_picker_state() {
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
     );
-    assert!(app.quit);
+    assert!(app.finished());
 }
 
 #[test]
@@ -932,7 +931,7 @@ fn logs_retain_filter_and_scroll_across_updates_help_and_configuration() {
     key(&mut app, KeyCode::Char('?'));
     assert!(render(&mut app, 120, 40).contains("Filter"));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), LOGS);
+    assert_eq!(app.controls().active(), LOGS);
     let doc = layout::parse(
         "fixed.myr",
         "screen monitor {floating:['help','commands']} [cpu logs]",
@@ -947,14 +946,14 @@ fn logs_retain_filter_and_scroll_across_updates_help_and_configuration() {
     .unwrap();
     app.focus_pane(CPU);
     app.focus_pane(LOGS);
-    assert!(app.access.floating().is_none());
+    assert!(app.ui.host.floating().is_none());
     assert!(render(&mut app, 120, 40).contains("invalid option"));
     assert_eq!(app.diagnostics.pane.query(), "config");
     assert_eq!(app.diagnostics.pane.offset(), offset);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), LOGS);
+    assert_eq!(app.controls().active(), LOGS);
     key(&mut app, KeyCode::Tab);
-    assert_eq!(app.active(), CPU);
+    assert_eq!(app.controls().active(), CPU);
 }
 
 #[test]
@@ -975,7 +974,8 @@ fn mismatched_widget_binding_preserves_the_active_monitor_configuration() {
     app.views.core_offset = 3;
     let interval = app.settings.interval_ms;
     let original_theme = app
-        .configuration
+        .ui
+        .runtime
         .configuration()
         .app()
         .theme_name
@@ -997,7 +997,7 @@ fn mismatched_widget_binding_preserves_the_active_monitor_configuration() {
     assert_eq!(app.settings.interval_ms, interval);
     assert_ne!(app.screen.title().value, "Rejected");
     assert_eq!(
-        app.configuration.configuration().app().theme_name.value,
+        app.ui.runtime.configuration().app().theme_name.value,
         original_theme
     );
 }

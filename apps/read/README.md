@@ -128,9 +128,10 @@ editor.
 | Input dispatch, contextual help and commands | Page-turn and link-selection actions |
 | Floating panes and focus | Contents derived from document headings |
 
-The reader registers explicit screen-level page-turn bindings. Entered-page link
-bindings belong to the custom reader widget. Both use Myr's action discovery and
-dispatch; the app does not intercept raw navigation keys ahead of the framework.
+[Each visit](src/views.rs) implements `PaneWidgets`. The reader's
+[`ConfiguredApplication` implementation](src/main.rs) passes the current
+visit to `AppSession::visit`. A screen action turns pages and the reader
+widget handles link selection. Both contribute shortcuts to the same Help pane.
 
 Markdown parsing uses [pulldown-cmark](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/).
 The app caches parsed documents shared between retained visits and drops inactive

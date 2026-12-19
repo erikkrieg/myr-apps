@@ -268,9 +268,11 @@ graphics. You can follow one cell without reading the 3D renderer.
    mode to the views compiled into the game. The board owns `v`. Myr
    provides `:graphics` and handles terminal support.
 
-[Pane selection and status](src/views.rs) read the same game as the board.
-The [layout](src/app.myr) and [pane catalog](src/config.rs) describe where
-those widgets appear.
+[`GameWidgets`](src/views.rs) implements `PaneWidgets` so the board and
+status pane read the same game. The [layout](src/app.myr) and
+[pane catalog](src/config.rs) describe where those widgets appear.
+The [app](src/main.rs) implements `ConfiguredApplication` and wraps
+`widget_event` in `on_input` to measure input latency.
 
 | App owns | Myr provides |
 | --- | --- |
@@ -301,7 +303,7 @@ and draws the cursor at the new one. Kitty reuses the unchanged images.
 Each upload stays within 4,096,000 pixels.
 
 The game loop owns the board and applies input in order. In graphical
-terminals the app opts into `Application::background_output`. Myr sends
+terminals the app opts into `ConfiguredApplication::use_background_output`. Myr sends
 one frame at a time through a background writer. While it encodes and
 flushes images, the game can keep accepting input and updating the board.
 

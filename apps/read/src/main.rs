@@ -11,34 +11,28 @@ mod views;
 
 use library::{Library, Source};
 use myr::{
-    actions::ActionCatalog,
-    event::WidgetEvent,
-    focus::{Context, Mode, PaneId},
-    interaction::{InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
+    focus::{Context, Mode},
     keys::Action,
     layout::{
-        ConfigRuntime, ConfigView, Configuration, ScreenNavigation, ScreenSession, WatchOptions,
+        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation, ScreenSession,
+        WatchOptions,
     },
-    pane::{PaneHost, PaneRender},
-    render::{Constraint, Frame, Layout, Paragraph, Size},
+    pane::PaneRender,
+    render::{Constraint, Frame, Layout, Paragraph},
     screen::{Route, Router},
-    terminal::{self, Application},
-    theme::{Role, Theme},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
+    theme::Role,
 };
 use routes::Location;
 use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
 
 struct App {
-    configuration: ConfigRuntime,
+    ui: AppSession,
     library: Library,
     router: Router<Location, Visit>,
     screens: ScreenSession,
-    host: PaneHost<()>,
-    utilities: UtilityPanes,
-    terminal_size: Size,
     error: Option<String>,
-    quit: bool,
 }
 impl App {
     fn new(
@@ -71,15 +65,11 @@ impl App {
         })?;
         let first = screens.focus.context().pane;
         let mut app = Self {
-            utilities: UtilityPanes::new(HELP, COMMANDS, first, configuration.session().theme())?,
+            ui: AppSession::new(configuration, HELP, COMMANDS, first)?,
             router,
             library,
-            configuration,
             screens,
-            host: PaneHost::default(),
-            terminal_size: Size::default(),
             error,
-            quit: false,
         };
         app.router
             .current_mut()
@@ -88,68 +78,12 @@ impl App {
         Ok(app)
     }
     fn context(&mut self) -> Context {
-        self.configuration
-            .session_mut()
-            .input(
-                &mut self.screens.input,
-                &mut self.host,
-                &mut self.screens.focus,
-            )
-            .context(|id| {
-                views::select(
-                    id,
-                    &mut self.router.current_mut().state,
-                    &mut self.utilities,
-                )
-            })
-    }
-    fn active(&self) -> PaneId {
-        self.host.focus(&self.screens.focus).context().pane
-    }
-    fn update_utilities(&mut self) -> ActionCatalog {
-        let source = self.active();
-        let actions = self
-            .configuration
-            .session_mut()
-            .input(
-                &mut self.screens.input,
-                &mut self.host,
-                &mut self.screens.focus,
-            )
-            .active(|id| {
-                views::select(
-                    id,
-                    &mut self.router.current_mut().state,
-                    &mut self.utilities,
-                )
-            })
-            .expect("Validated reader bindings")
-            .actions(&self.screens.actions);
-        let actions = self.configuration.session().actions(actions);
-        if let Err(e) = self.utilities.refresh(
-            source,
-            &actions,
-            ["Focused pane", "Document", "Application"],
-            self.theme(),
-        ) {
-            self.error = Some(e);
-        }
-        actions
-    }
-    fn focus_pane(&mut self, id: PaneId) {
-        self.update_utilities();
-        self.host.open(
-            id,
-            self.screens.screen.layout(),
-            self.terminal_size,
-            &mut self.screens.focus,
-        );
-        self.screens.input.reset();
+        self.controls().context()
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Location>) {
         let previous = self.router.current_id();
-        let has_config = self.configuration.path().is_some();
-        let config = self.configuration.configuration();
+        let has_config = self.ui.runtime.path().is_some();
+        let config = self.ui.runtime.configuration();
         let setup = |route: &Location, _: &myr::layout::ResolvedScreen| {
             config::screen_setup(route, has_config)
         };
@@ -161,7 +95,7 @@ impl App {
                     route,
                     &self.library,
                     config,
-                    &self.host,
+                    &self.ui.host,
                     setup,
                 )
                 .map(|()| true),
@@ -170,7 +104,7 @@ impl App {
                 other,
                 &self.library,
                 config,
-                &self.host,
+                &self.ui.host,
                 setup,
             ),
         };
@@ -225,113 +159,6 @@ impl App {
             Err(e) => self.error = Some(e),
         }
     }
-    fn action(&mut self, action: Action) {
-        if self.configuration.session_mut().action(action)
-            || self.host.navigate(&mut self.screens.focus, action)
-        {
-            return;
-        }
-        self.error = None;
-        match action {
-            Action::QUIT => self.quit = true,
-            Action::FocusPane(id) => self.focus_pane(id),
-            Action::Help => self.focus_pane(HELP),
-            Action::Commands => self.focus_pane(COMMANDS),
-            Action::Parent | Action::Custom("library") => self.navigate(Location::Library),
-            Action::Back => self.change_visit(ScreenNavigation::Back),
-            Action::Forward => self.change_visit(ScreenNavigation::Forward),
-            Action::Custom("nextPage" | "previousPage") => {
-                if let Some(r) = self.router.current_mut().state.page_mut() {
-                    r.turn(action == Action::Custom("nextPage"), 1);
-                }
-            }
-            Action::Custom(command)
-                if command == "discardConfig" || command.starts_with("edit") =>
-            {
-                self.error = self
-                    .configuration
-                    .edit_command(command, self.screens.screen.name(), self.active().0)
-                    .err()
-                    .map(|e| e.to_string());
-            }
-            _ => (),
-        }
-    }
-    fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        let input = matches!(
-            event,
-            WidgetEvent::Key(_) | WidgetEvent::Action(..) | WidgetEvent::Paste(_)
-        );
-        let result = self
-            .configuration
-            .session_mut()
-            .input(
-                &mut self.screens.input,
-                &mut self.host,
-                &mut self.screens.focus,
-            )
-            .event(event, Instant::now(), |id| {
-                views::select(
-                    id,
-                    &mut self.router.current_mut().state,
-                    &mut self.utilities,
-                )
-            });
-        match result {
-            Ok(InputResult::Ignored) => return false,
-            Ok(InputResult::Handled) => {
-                if input {
-                    self.error = None;
-                }
-            }
-            Ok(InputResult::Action(a, _)) => self.action(a),
-            Ok(InputResult::Message(Message::Open(s))) => {
-                self.navigate(Location::Document(s, String::new()))
-            }
-            Ok(InputResult::Message(Message::Link(s))) => self.follow(s),
-            Ok(InputResult::Message(Message::Heading(i))) => {
-                let visit = self.router.current();
-                let heading = visit.state.page().and_then(|r| r.document.headings.get(i));
-                self.host.close(&mut self.screens.focus);
-                self.screens.input.reset();
-                if let (Location::Document(source, _), Some(heading)) = (visit.route(), heading) {
-                    self.navigate(Location::Document(source.clone(), heading.slug.clone()));
-                }
-            }
-            Ok(InputResult::Message(Message::Utility(m))) => self.utility_result(m),
-            Ok(InputResult::Focus(id, mouse)) => {
-                self.focus_pane(id);
-                self.widget_event(WidgetEvent::Mouse(mouse));
-            }
-            Err(e) => self.error = Some(e),
-        }
-        true
-    }
-    fn utility_result(&mut self, message: UtilityMessage) {
-        let intent = match self
-            .configuration
-            .session_mut()
-            .input(
-                &mut self.screens.input,
-                &mut self.host,
-                &mut self.screens.focus,
-            )
-            .complete_utility(
-                &mut self.utilities,
-                message,
-                self.screens.screen.layout(),
-                self.terminal_size,
-            ) {
-            Ok(intent) => intent,
-            Err(error) => {
-                self.error = Some(error);
-                return;
-            }
-        };
-        if let Some(UtilityIntent::Action(a) | UtilityIntent::Invocation(a, _)) = intent {
-            self.widget_event(WidgetEvent::Action(a, 1));
-        }
-    }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
         let Some(settings) = self.screens.screen.pane(id) else {
@@ -340,8 +167,8 @@ impl App {
         if let Some(result) = render.draw_builtin(
             frame,
             settings,
-            self.configuration.session_mut(),
-            Some(&mut self.utilities),
+            self.ui.runtime.session_mut(),
+            Some(&mut self.ui.utilities),
         ) {
             if let Err(error) = result {
                 self.error = Some(error.to_string());
@@ -351,11 +178,7 @@ impl App {
         let area = presentation.area;
         let theme = presentation.theme;
         let pane = presentation.pane(settings);
-        let widget = views::select(
-            id,
-            &mut self.router.current_mut().state,
-            &mut self.utilities,
-        );
+        let widget = self.router.current_mut().state.select(id);
         pane.with_widget(widget).draw(frame, area, theme);
     }
     fn apply_config(&mut self, candidate: Configuration) -> Result<(), String> {
@@ -375,38 +198,74 @@ impl App {
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        let has_config = self.configuration.path().is_some();
+        let has_config = self.ui.runtime.path().is_some();
         self.screens.refresh(&self.router, &candidate, |route, _| {
             config::screen_setup(route, has_config)
         })?;
         for (visit, apply) in self.router.screens_mut().zip(prepared) {
             apply(&mut visit.state);
         }
-        self.configuration.publish(candidate);
+        self.ui.runtime.publish(candidate);
         Ok(())
     }
 }
-impl Application for App {
-    fn configuration(&mut self) -> Option<ConfigView<'_>> {
-        Some(ConfigView {
-            session: self.configuration.session_mut(),
-            screen: &self.screens.screen,
-            host: &mut self.host,
-            focus: &mut self.screens.focus,
-            terminal: self.terminal_size,
-            input: &mut self.screens.input,
-        })
+impl ConfiguredApplication for App {
+    type Message = Message;
+
+    fn session(&self) -> &AppSession {
+        &self.ui
     }
-    fn action(&mut self, a: Action, _: usize) -> bool {
-        App::action(self, a);
+
+    fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
+        self.ui.visit(
+            &mut self.screens,
+            "Document",
+            &mut self.router.current_mut().state,
+        )
+    }
+
+    fn set_error(&mut self, error: Option<String>) {
+        self.error = error;
+    }
+
+    fn on_action(&mut self, action: Action, count: usize) -> bool {
+        match action {
+            Action::Parent if self.ui.host.floating().is_none() => self.navigate(Location::Library),
+            Action::Custom("library") => self.navigate(Location::Library),
+            Action::Back => self.change_visit(ScreenNavigation::Back),
+            Action::Forward => self.change_visit(ScreenNavigation::Forward),
+            Action::Custom("nextPage" | "previousPage") => {
+                if let Some(reader) = self.router.current_mut().state.page_mut() {
+                    reader.turn(action == Action::Custom("nextPage"), count);
+                }
+            }
+            _ => return false,
+        }
         true
     }
-    fn theme(&self) -> Theme {
-        self.configuration.session().theme()
+
+    fn input_handled(&mut self) {
+        self.error = None;
     }
-    fn draw(&mut self, frame: &mut Frame) {
+
+    fn message(&mut self, message: Message) {
+        match message {
+            Message::Open(source) => self.navigate(Location::Document(source, String::new())),
+            Message::Link(link) => self.follow(link),
+            Message::Heading(i) => {
+                let visit = self.router.current();
+                let heading = visit.state.page().and_then(|r| r.document.headings.get(i));
+                self.ui.host.close(&mut self.screens.focus);
+                self.screens.input.reset();
+                if let (Location::Document(source, _), Some(heading)) = (visit.route(), heading) {
+                    self.navigate(Location::Document(source.clone(), heading.slug.clone()));
+                }
+            }
+        }
+    }
+
+    fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
-        self.terminal_size = area.as_size();
         let rows = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(0),
@@ -425,9 +284,9 @@ impl Application for App {
             ]),
             rows[0],
         );
-        let panes = self.host.prepare(
+        let panes = self.ui.host.prepare(
             &self.screens.screen,
-            self.terminal_size,
+            self.ui.size(),
             rows[1],
             &mut self.screens.focus,
         );
@@ -444,11 +303,11 @@ impl Application for App {
             };
             frame.render_widget(Paragraph::new(hint), rows[1]);
         }
+        let actions = self.current_actions();
         let entered = self.context().mode != Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
-        let actions = self.update_utilities();
         let context = self.context();
         let mode = self.screens.input.mode_label(context);
         let bound = |action| {
@@ -487,12 +346,9 @@ impl Application for App {
             rows[2],
         );
     }
-    fn input(&mut self, event: WidgetEvent) -> bool {
-        self.widget_event(event)
-    }
-    fn tick(&mut self, _: Instant) -> bool {
+    fn on_tick(&mut self, _: Instant) -> bool {
         let ready = !self.context().mode.is_text();
-        if let Some(result) = self.configuration.poll(ready) {
+        if let Some(result) = self.ui.runtime.poll(ready) {
             self.error = result
                 .map_err(|e| e.to_string())
                 .and_then(|c| self.apply_config(c))
@@ -501,25 +357,6 @@ impl Application for App {
         } else {
             false
         }
-    }
-    fn finished(&self) -> bool {
-        self.quit
-    }
-    fn capture_mouse(&self) -> bool {
-        true
-    }
-    fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
-        self.configuration.take_editor_request()
-    }
-    fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
-        self.error = self
-            .configuration
-            .editor_finished(result)
-            .err()
-            .map(|e| e.to_string());
-    }
-    fn editor_notice(&mut self, message: &str) {
-        self.error = Some(message.into());
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {

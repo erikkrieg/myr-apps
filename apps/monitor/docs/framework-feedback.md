@@ -19,14 +19,14 @@ Most integration effort went into connecting interactive components. These notes
 
 ### Input and focus
 
-Contextual help used to omit bindings for Myr's pickers.
-`ConfigSession::input(...).active(...)` combines the active Myr widget
-with the host dispatcher so help includes those bindings.
-`Application::action` receives any app actions left unhandled.
+Monitor implements [`ConfiguredApplication`](../../../src/main.rs).
+`PaneControls::refresh` combines the active widget and host bindings,
+including those for Myr's pickers. Monitor caches the resulting hint
+until the input context or theme changes.
 
 | Earlier app code | Shared Myr interface |
 | --- | --- |
-| Manual dispatch to Myr or the app, including conversions for messages that could never arrive | `ConfiguredInput` selects the focused Myr pane or borrows an app widget on demand for context, action discovery and events. |
+| Manual dispatch between framework panes and content | `PaneControls` selects utilities and framework pickers. `PaneWidgets` borrows the active metric or log widget. |
 | Decoding keys and merging active bindings in the event loop | `InputDispatcher` applies the same binding precedence to dispatch and discovery. `PaneHost` handles navigation. |
 | Repeating host and widget mode precedence rules | `context_for` and `active_for` follow the dispatch rule. `WidgetRef` borrows the selected widget and maps its messages without repeating matches for context, bindings and events. |
 | Removing unsupported actions from the full default keymap | `Keymap::defaults` selects common controls and pane navigation. Widgets supply their own interactions. |
@@ -89,12 +89,12 @@ changes placement and appearance without replacing the retained command widget.
 - Collect metrics, calculate rates and retain time series.
 - Project domain records into tables and draw CPU/memory charts.
 - Choose the retained widget for the focused pane and interpret its messages.
-- Handle pause, quit, domain editor requests and configuration publication.
+- Handle pause, configuration publication and editor diagnostics.
 - Decide when focus changes should accept a filter and when config reload is safe.
 
-`InputDispatcher` returns unhandled actions and mouse focus requests. This leaves
-app effects and widget storage explicit while sharing key sequences, counts, text
-acceptance and widget-before-pane cancellation.
+Myr handles quit, pane focus and restoring the original pane after a command.
+Monitor's `on_action` handles pause and configuration reload. Its `message`
+method receives metric selections and log actions.
 
 ## Smaller interface observations
 

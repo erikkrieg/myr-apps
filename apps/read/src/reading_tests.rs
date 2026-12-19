@@ -159,17 +159,17 @@ fn library_and_page_fit_at_their_boundaries_and_keep_focus() {
         let screen = text(&draw(&mut app, w, 11));
         assert_eq!(screen.contains("reading guide"), w >= 90);
         assert!(screen.contains("index.md"));
-        assert_eq!(app.active(), DOCUMENTS);
+        assert_eq!(app.controls().active(), DOCUMENTS);
     }
     draw(&mut app, 89, 24);
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("panes".into()));
     key(&mut app, KeyCode::Enter);
     draw(&mut app, 89, 24);
-    assert_eq!(app.active(), myr::pane::PANE_CHOOSER);
+    assert_eq!(app.controls().active(), myr::pane::PANE_CHOOSER);
     draw(&mut app, 90, 24);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), DOCUMENTS);
+    assert_eq!(app.controls().active(), DOCUMENTS);
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn controls_follow_the_active_profile_and_contents_filter() {
     app.tick(Instant::now());
     let links = text(&draw(&mut app, 100, 30));
     assert!(links.contains("Enter follow") && !links.contains("Esc library"));
-    let actions = app.update_utilities();
+    let actions = app.current_actions();
     let commands = actions.commands().unwrap();
     assert!(
         commands
@@ -200,14 +200,14 @@ fn controls_follow_the_active_profile_and_contents_filter() {
     key(&mut app, KeyCode::Tab);
     assert!(text(&draw(&mut app, 100, 30)).contains("[2/2] #book"));
     key(&mut app, KeyCode::Char('c'));
-    assert_eq!(app.active(), CONTENTS);
+    assert_eq!(app.controls().active(), CONTENTS);
     key(&mut app, KeyCode::Char('/'));
     let filter = text(&draw(&mut app, 66, 15));
     assert!(filter.contains("FILTER") && !filter.contains("Cannot open link"));
     assert!(!filter.contains("PgUp/PgDn pages"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), PAGE);
+    assert_eq!(app.controls().active(), PAGE);
     assert_eq!(page(&app).target(), Some("#book"));
 }
 
@@ -239,7 +239,7 @@ fn anchor_cost_probe() {
                 let open = start.elapsed();
                 assert_eq!(page(&app).document.headings[n - 1].slug, last);
                 let start = Instant::now();
-                app.action(Action::Back);
+                app.action(Action::Back, 1);
                 let back = start.elapsed();
                 assert_eq!(app.router.current().route(), &Location::Library);
                 let start = Instant::now();

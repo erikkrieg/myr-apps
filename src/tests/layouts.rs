@@ -47,8 +47,8 @@ fn network_only_starts_restarts_and_reloads_with_the_same_commands() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/tests/network.myr");
     for _ in 0..2 {
         let mut app = App::new(true, Some(path.clone()), false).unwrap();
-        assert_eq!(app.active(), NETWORK);
-        assert_eq!(app.utilities.origin(), NETWORK);
+        assert_eq!(app.controls().active(), NETWORK);
+        assert_eq!(app.ui.utilities.origin(), NETWORK);
         assert!(render(&mut app, 80, 20).contains("en0"));
         assert!(
             !app.current_actions()
@@ -59,12 +59,12 @@ fn network_only_starts_restarts_and_reloads_with_the_same_commands() {
         key(&mut app, KeyCode::Char('j'));
         app.apply_config(resolve("screen monitor [ cpu ]")).unwrap();
         render(&mut app, 80, 20);
-        assert_eq!(app.active(), CPU);
+        assert_eq!(app.controls().active(), CPU);
         app.apply_config(resolve(include_str!("network.myr")))
             .unwrap();
         render(&mut app, 80, 20);
-        assert_eq!(app.active(), NETWORK);
-        assert_eq!(app.utilities.origin(), NETWORK);
+        assert_eq!(app.controls().active(), NETWORK);
+        assert_eq!(app.ui.utilities.origin(), NETWORK);
         assert_eq!(
             app.views.network.session.picker.rows.current().unwrap(),
             "en1"
@@ -138,24 +138,24 @@ fn resize_and_chooser_keep_the_device_and_return_from_help() {
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('j'));
     render(&mut app, 91, 31);
-    assert_eq!(app.active(), NETWORK);
+    assert_eq!(app.controls().active(), NETWORK);
     render(&mut app, 89, 30);
-    assert_eq!(app.active(), CPU);
-    app.action(Action::Custom("panes"));
+    assert_eq!(app.controls().active(), CPU);
+    app.action(Action::Custom("panes"), 1);
     render(&mut app, 80, 20);
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("network".into()));
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.access.floating(), Some(NETWORK));
+    assert_eq!(app.ui.host.floating(), Some(NETWORK));
     assert!(render(&mut app, 80, 20).contains("en1"));
     key(&mut app, KeyCode::Char('?'));
-    assert_eq!(app.active(), HELP);
+    assert_eq!(app.controls().active(), HELP);
     render(&mut app, 80, 20);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), NETWORK);
+    assert_eq!(app.controls().active(), NETWORK);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), CPU);
+    assert_eq!(app.controls().active(), CPU);
     render(&mut app, 90, 34);
     assert_eq!(
         app.views.network.session.picker.rows.current().unwrap(),

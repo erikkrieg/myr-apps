@@ -10,14 +10,15 @@ use diagnostics::Diagnostics;
 use metrics::{Control, Model, Sampler};
 use myr::{
     actions::ActionCatalog,
-    event::WidgetEvent,
-    focus::{Context, Focus, PaneId},
-    interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
+    focus::{Context, Focus},
+    interaction::InputDispatcher,
     keys::Action,
-    layout::{ConfigRuntime, ConfigView, Configuration, ResolvedScreen, WatchOptions},
-    pane::{Pane, PaneHost, PaneRender},
-    render::{Constraint, Frame, Layout, Line, Paragraph, Size, Wrap},
-    terminal::{self, Application},
+    layout::{
+        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ResolvedScreen, WatchOptions,
+    },
+    pane::{Pane, PaneRender},
+    render::{Constraint, Frame, Layout, Line, Paragraph, Wrap},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
     theme::{Role, Theme},
 };
 use std::{
@@ -28,29 +29,24 @@ use std::{
 use views::*;
 
 enum WidgetMessage {
-    Utility(UtilityMessage),
     Selection,
     Log(Action),
 }
 struct App {
-    configuration: ConfigRuntime,
+    ui: AppSession,
     screen: ResolvedScreen,
     settings: Settings,
     focus: Focus,
-    access: PaneHost<()>,
     input: InputDispatcher,
     actions: ActionCatalog,
     utility_context: Option<(Context, Theme, &'static str)>,
     hint: Option<String>,
     model: Model,
     views: Views,
-    utilities: UtilityPanes,
     sampler: Option<Sampler>,
     paused: bool,
     demo: bool,
     diagnostics: Diagnostics,
-    terminal_size: Size,
-    quit: bool,
 }
 impl App {
     fn new(demo: bool, path: Option<PathBuf>, live: bool) -> Result<Self, Box<dyn Error>> {
@@ -80,7 +76,6 @@ impl App {
             .ok_or("Monitor needs a focusable pane")?
             .id;
         let focus = Focus::new(targets, origin)?;
-        let theme = configuration.theme(std::env::var_os("NO_COLOR").is_none());
         let mut model = Model::default();
         if demo {
             for i in 0..60 {
@@ -102,110 +97,52 @@ impl App {
             None
         };
         let mut app = Self {
-            configuration: runtime,
+            ui: AppSession::new(runtime, HELP, COMMANDS, origin)?,
             screen,
             settings,
             focus,
-            access: PaneHost::default(),
             input: InputDispatcher::new(keymap),
             actions,
             utility_context: None,
             hint: None,
             model,
             views,
-            utilities: UtilityPanes::new(HELP, COMMANDS, origin, theme)?,
             sampler,
             paused: false,
             demo,
             diagnostics,
-            terminal_size: Size::default(),
-            quit: false,
         };
-        content::configure(
-            &app.screen,
-            &mut app.utilities,
-            &mut app.diagnostics.pane,
-            &mut app.views,
-            &app.model,
-            app.settings.history_seconds as f64,
-        )?;
+        content::Widgets {
+            logs: &mut app.diagnostics.pane,
+            views: &mut app.views,
+            model: &app.model,
+            history_seconds: app.settings.history_seconds as f64,
+        }
+        .configure(&app.screen, &mut app.ui.utilities)?;
         app.update_utilities();
         Ok(app)
     }
-    fn active(&self) -> PaneId {
-        self.access.focus(&self.focus).context().pane
-    }
     fn context(&mut self) -> Context {
-        self.configuration
-            .session_mut()
-            .input(&mut self.input, &mut self.access, &mut self.focus)
-            .context(|id| {
-                content::select(
-                    id,
-                    &mut self.utilities,
-                    &mut self.diagnostics.pane,
-                    &mut self.views,
-                    &self.model,
-                    self.settings.history_seconds as f64,
-                )
-            })
-    }
-    fn current_actions(&mut self) -> ActionCatalog {
-        let mut actions = self
-            .configuration
-            .session_mut()
-            .input(&mut self.input, &mut self.access, &mut self.focus)
-            .active(|id| {
-                content::select(
-                    id,
-                    &mut self.utilities,
-                    &mut self.diagnostics.pane,
-                    &mut self.views,
-                    &self.model,
-                    self.settings.history_seconds as f64,
-                )
-            })
-            .expect("Valid monitor bindings")
-            .actions(&self.actions);
-        if matches!(self.active(), CPU | MEMORY | DISKS | NETWORK) {
-            actions
-                .entries
-                .retain(|entry| !matches!(entry.action, Action::Left | Action::Right));
-        }
-        self.configuration.session().actions(actions)
+        self.controls().context()
     }
     fn update_utilities(&mut self) -> Context {
         let context = self.context();
         let theme = self.theme();
         let source = (context, theme, self.input.mode_label(context));
         if self.utility_context == Some(source)
-            || (self.utilities.owns(context.pane) && self.utility_context.is_some())
+            || (self.ui.utilities.owns(context.pane) && self.utility_context.is_some())
         {
             return context;
         }
-        let actions = self.current_actions();
-        if let Err(error) = self.utilities.refresh(
-            context.pane,
-            &actions,
-            ["Focused pane", "Screen", "Application"],
-            theme,
-        ) {
-            self.diagnostics.record("help", error);
-        } else {
-            self.utility_context = Some(source);
-            self.hint = actions::hint(context, &actions);
+        let result = self.controls().refresh();
+        match result {
+            Ok(actions) => {
+                self.utility_context = Some(source);
+                self.hint = actions::hint(context, &actions);
+            }
+            Err(error) => self.diagnostics.record("help", error),
         }
         context
-    }
-    fn focus_pane(&mut self, id: PaneId) {
-        self.update_utilities();
-        self.access.open(
-            id,
-            self.screen.layout(),
-            self.terminal_size,
-            &mut self.focus,
-        );
-        self.input.reset();
     }
     fn config_result(&mut self, result: Result<Configuration, myr::layout::Error>) {
         match result {
@@ -228,16 +165,15 @@ impl App {
             .ok_or("Missing monitor settings")?;
         let mut focus = self.focus.clone();
         focus.replace_targets(screen.layout().panes())?;
-        let actions = actions::catalog(self.configuration.path().is_some(), &screen);
+        let actions = actions::catalog(self.ui.runtime.path().is_some(), &screen);
         let keymap = actions::keymap(&actions, &screen)?;
-        content::configure(
-            &screen,
-            &mut self.utilities,
-            &mut self.diagnostics.pane,
-            &mut self.views,
-            &self.model,
-            settings.history_seconds as f64,
-        )
+        content::Widgets {
+            logs: &mut self.diagnostics.pane,
+            views: &mut self.views,
+            model: &self.model,
+            history_seconds: settings.history_seconds as f64,
+        }
+        .configure(&screen, &mut self.ui.utilities)
         .map_err(|e| e.to_string())?;
         self.focus = focus;
         self.actions = actions;
@@ -250,43 +186,9 @@ impl App {
                 settings.interval_ms,
             )));
         }
-        self.configuration.publish(configuration);
+        self.ui.runtime.publish(configuration);
         self.input.reset();
         Ok(())
-    }
-    fn action(&mut self, action: Action) {
-        if self.configuration.session_mut().action(action)
-            || self.access.navigate(&mut self.focus, action)
-        {
-            return;
-        }
-        match action {
-            Action::QUIT => self.quit = true,
-            Action::Custom("pause") => {
-                self.paused = !self.paused;
-                if let Some(sampler) = &self.sampler {
-                    sampler.send(Control::Pause(self.paused));
-                }
-            }
-            Action::FocusPane(id) => self.focus_pane(id),
-            Action::Help => self.focus_pane(HELP),
-            Action::Commands => self.focus_pane(COMMANDS),
-            Action::Custom("reloadConfig") => {
-                self.configuration.request_reload();
-            }
-            Action::Custom(command)
-                if command == "discardConfig" || command.starts_with("edit") =>
-            {
-                let pane = self.active();
-                let error = self
-                    .configuration
-                    .edit_command(command, self.screen.name(), pane.0)
-                    .err()
-                    .map(|e| e.to_string());
-                self.diagnostics.result("config editor", error);
-            }
-            _ => (),
-        }
     }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
@@ -296,8 +198,8 @@ impl App {
         if let Some(result) = render.draw_builtin(
             frame,
             settings,
-            self.configuration.session_mut(),
-            Some(&mut self.utilities),
+            self.ui.runtime.session_mut(),
+            Some(&mut self.ui.utilities),
         ) {
             if let Err(error) = result {
                 self.diagnostics.record("help", error.to_string());
@@ -327,38 +229,6 @@ impl App {
         })
         .draw(frame, area, theme);
     }
-    fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        let result = self
-            .configuration
-            .session_mut()
-            .input(&mut self.input, &mut self.access, &mut self.focus)
-            .event(event, Instant::now(), |id| {
-                content::select(
-                    id,
-                    &mut self.utilities,
-                    &mut self.diagnostics.pane,
-                    &mut self.views,
-                    &self.model,
-                    self.settings.history_seconds as f64,
-                )
-            });
-        if !matches!(result, Err(_) | Ok(InputResult::Ignored)) {
-            self.diagnostics.dismiss(&["input", "command"]);
-        }
-        match result {
-            Ok(InputResult::Ignored) => return false,
-            Ok(InputResult::Handled | InputResult::Message(WidgetMessage::Selection)) => (),
-            Ok(InputResult::Message(WidgetMessage::Utility(result))) => self.utility_result(result),
-            Ok(InputResult::Message(WidgetMessage::Log(action))) => self.action(action),
-            Ok(InputResult::Action(action, _)) => self.action(action),
-            Ok(InputResult::Focus(id, mouse)) => {
-                self.focus_pane(id);
-                self.widget_event(WidgetEvent::Mouse(mouse));
-            }
-            Err(error) => self.diagnostics.record("input", error),
-        }
-        true
-    }
     fn receive(&mut self, result: Result<metrics::Sample, String>) -> bool {
         match result {
             Ok(_) if self.paused => return false,
@@ -378,53 +248,64 @@ impl App {
         }
         true
     }
-    fn utility_result(&mut self, message: UtilityMessage) {
-        let intent = match self
-            .configuration
-            .session_mut()
-            .input(&mut self.input, &mut self.access, &mut self.focus)
-            .complete_utility(
-                &mut self.utilities,
-                message,
-                self.screen.layout(),
-                self.terminal_size,
-            ) {
-            Ok(intent) => intent,
-            Err(error) => {
-                self.diagnostics.record("command", error);
-                return;
-            }
-        };
-        match intent {
-            Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) => {
-                self.widget_event(WidgetEvent::Action(action, 1));
-            }
-            None => (),
-        }
-    }
 }
 
-impl Application for App {
-    fn configuration(&mut self) -> Option<ConfigView<'_>> {
-        Some(ConfigView {
-            session: self.configuration.session_mut(),
-            screen: &self.screen,
-            host: &mut self.access,
-            focus: &mut self.focus,
-            terminal: self.terminal_size,
-            input: &mut self.input,
-        })
+impl ConfiguredApplication for App {
+    type Message = WidgetMessage;
+
+    fn session(&self) -> &AppSession {
+        &self.ui
     }
-    fn action(&mut self, action: Action, _: usize) -> bool {
-        App::action(self, action);
+
+    fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
+        self.ui.controls(
+            &self.screen,
+            &mut self.focus,
+            &mut self.input,
+            &self.actions,
+            "Screen",
+            content::Widgets {
+                logs: &mut self.diagnostics.pane,
+                views: &mut self.views,
+                model: &self.model,
+                history_seconds: self.settings.history_seconds as f64,
+            },
+        )
+    }
+
+    fn set_error(&mut self, error: Option<String>) {
+        self.diagnostics.result("input", error);
+    }
+
+    fn on_action(&mut self, action: Action, _: usize) -> bool {
+        match action {
+            Action::Custom("pause") => {
+                self.paused = !self.paused;
+                if let Some(sampler) = &self.sampler {
+                    sampler.send(Control::Pause(self.paused));
+                }
+            }
+
+            Action::Custom("reloadConfig") => {
+                self.ui.runtime.request_reload();
+            }
+            _ => return false,
+        }
         true
     }
-    fn theme(&self) -> Theme {
-        self.configuration.session().theme()
+
+    fn input_handled(&mut self) {
+        self.diagnostics.dismiss(&["input", "command"]);
     }
-    fn draw(&mut self, frame: &mut Frame) {
+
+    fn message(&mut self, message: WidgetMessage) {
+        if let WidgetMessage::Log(action) = message {
+            self.action(action, 1);
+        }
+    }
+
+    fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
-        self.terminal_size = area.as_size();
         let rows = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(0),
@@ -446,27 +327,18 @@ impl Application for App {
         let header =
             Layout::horizontal([Constraint::Min(0), Constraint::Length(20)]).split(rows[0]);
         frame.render_widget(
-            Paragraph::new(
-                self.configuration
-                    .session()
-                    .theme()
-                    .line(title, Role::Strong),
-            ),
+            Paragraph::new(self.ui.runtime.session().theme().line(title, Role::Strong)),
             header[0],
         );
         frame.render_widget(
-            Paragraph::new(
-                self.configuration
-                    .session()
-                    .theme()
-                    .line(uptime, Role::Muted),
-            )
-            .alignment(myr::render::Alignment::Right),
+            Paragraph::new(self.ui.runtime.session().theme().line(uptime, Role::Muted))
+                .alignment(myr::render::Alignment::Right),
             header[1],
         );
         let panes = self
-            .access
-            .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
+            .ui
+            .host
+            .prepare(&self.screen, self.ui.size(), rows[1], &mut self.focus);
         let context = self.update_utilities();
         if let Some(error) = panes.error() {
             frame.render_widget(
@@ -480,11 +352,12 @@ impl Application for App {
         });
         let mode = self.input.mode_label(context);
         let mut status = vec![
-            self.configuration
+            self.ui
+                .runtime
                 .session()
                 .theme()
                 .span(format!("{mode}  "), Role::Muted),
-            self.configuration.session().theme().span(
+            self.ui.runtime.session().theme().span(
                 if self.views.sampling_failed {
                     "FAILED"
                 } else if self.paused {
@@ -502,7 +375,7 @@ impl Application for App {
                     Role::Positive
                 },
             ),
-            self.configuration.session().theme().span(
+            self.ui.runtime.session().theme().span(
                 format!(
                     " · {:.1}s · {}s history",
                     self.settings.interval_ms as f64 / 1000.0,
@@ -530,7 +403,7 @@ impl Application for App {
         }
         if let Some(error) = self.diagnostics.latest() {
             status.insert(2, self.theme().span(format!(" · {error}"), Role::Negative));
-        } else if !self.utilities.owns(context.pane)
+        } else if !self.ui.utilities.owns(context.pane)
             && let Some(hint) = &self.hint
             && status.iter().map(|span| span.width()).sum::<usize>() + hint.chars().count() + 3
                 <= usize::from(rows[2].width)
@@ -539,39 +412,28 @@ impl Application for App {
         }
         frame.render_widget(Paragraph::new(Line::from(status)), rows[2]);
     }
-    fn input(&mut self, event: WidgetEvent) -> bool {
-        self.widget_event(event)
-    }
-    fn tick(&mut self, _: Instant) -> bool {
+    fn on_tick(&mut self, _: Instant) -> bool {
         let mut changed = false;
         if let Some(sample) = self.sampler.as_ref().and_then(Sampler::take) {
             changed = self.receive(sample);
         }
         let ready = !self.context().mode.is_text();
-        if let Some(result) = self.configuration.poll(ready) {
+        if let Some(result) = self.ui.runtime.poll(ready) {
             self.config_result(result);
             changed = true;
         }
         changed
     }
-    fn finished(&self) -> bool {
-        self.quit
-    }
-    fn capture_mouse(&self) -> bool {
-        true
-    }
-    fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
-        self.configuration.take_editor_request()
-    }
-    fn editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
+    fn on_editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
         let error = self
-            .configuration
+            .ui
+            .runtime
             .editor_finished(result)
             .err()
             .map(|e| e.to_string());
         self.diagnostics.result("config editor", error);
     }
-    fn editor_notice(&mut self, message: &str) {
+    fn on_editor_notice(&mut self, message: &str) {
         self.diagnostics.record("config editor", message);
     }
 }

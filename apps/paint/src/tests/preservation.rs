@@ -32,7 +32,7 @@ fn save_via(app: &mut App, route: &str) {
     }
     assert_eq!(app.active(), OVERWRITE, "{route}");
     draw(app, 140, 36);
-    assert!(!app.quit);
+    assert!(!app.finished());
     assert!(app.files.dirty(&app.canvas, &app.ink));
     assert_eq!(app.canvas.pixels()[1], Some([238, 100, 100]));
 }
@@ -69,7 +69,7 @@ fn competing_saves_and_deletion_guard_every_document_route() {
             save_via(&mut local, route);
             key(&mut local, KeyCode::Enter);
             assert_eq!(local.active(), CANVAS);
-            assert!(!local.quit);
+            assert!(!local.finished());
             assert_eq!(fs::read(&path).ok(), external);
             keys(&mut local, "u");
             assert_eq!(local.canvas.painted(), 0);
@@ -79,7 +79,7 @@ fn competing_saves_and_deletion_guard_every_document_route() {
             keys(&mut local, if deleted { "jj" } else { "jjj" });
             key(&mut local, KeyCode::Enter);
             assert_eq!(fs::read(&path).unwrap(), LOCAL, "{route}");
-            assert_eq!(local.quit, matches!(route, "wq" | "quit"));
+            assert_eq!(local.finished(), matches!(route, "wq" | "quit"));
             assert!(!local.files.dirty(&local.canvas, &local.ink));
             match route {
                 "new" => assert!(local.files.path.is_none()),
@@ -107,14 +107,14 @@ fn changed_again_requires_fresh_consent_and_save_as_preserves_both_files() {
     keys(&mut local, "jjj");
     key(&mut local, KeyCode::Enter);
     assert_eq!(local.active(), OVERWRITE);
-    assert!(!local.quit);
+    assert!(!local.finished());
     assert_eq!(fs::read(&path).unwrap(), b"newer");
     draw(&mut local, 140, 36);
     keys(&mut local, "j");
     key(&mut local, KeyCode::Enter);
     assert_eq!(local.active(), SAVE_FILE);
     submit_path(&mut local, &copy);
-    assert!(local.quit);
+    assert!(local.finished());
     assert_eq!(fs::read(&path).unwrap(), b"newer");
     assert_eq!(fs::read(&copy).unwrap(), LOCAL);
 }
@@ -223,7 +223,7 @@ fn invalid_external_path_blocks_button_save_commands_and_click_until_corrected()
     let unchanged = |app: &App| {
         assert_eq!(app.active(), SAVE_FILE);
         assert!(app.files.dirty(&app.canvas, &app.ink));
-        assert!(!app.quit);
+        assert!(!app.finished());
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(!corrected.exists());
     };
@@ -255,7 +255,7 @@ fn invalid_external_path_blocks_button_save_commands_and_click_until_corrected()
     app.request_new();
     unchanged(&app);
     for action in [Action::Save, Action::SaveClose, Action::Custom("submit")] {
-        app.action(action);
+        app.action(action, 1);
         unchanged(&app);
         app.submit_file(SAVE_FILE, action);
         unchanged(&app);

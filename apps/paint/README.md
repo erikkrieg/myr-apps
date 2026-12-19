@@ -277,13 +277,17 @@ in `$EDITOR`. Accepting a theme saves the UI theme to your user configuration.
 | RGB/HSV color selection, drawing palettes and resize validation | Forms, UI themes, theme picker and live configuration reload |
 
 The [canvas model](src/lib.rs) has no Myr imports. The [canvas widget](src/views.rs)
-borrows the document and emits edit messages; the app applies them. It opts into
-left-button capture, and the app forwards Myr's cancellation notification to finish
+borrows the document and emits edit messages. It opts into left-button
+capture. Myr routes cancellation back to the canvas so Paint can finish
 an interrupted stroke.
 
+Paint uses [`ConfiguredApplication`](src/main.rs) to share focus and
+command routing. Its `focus_pane` hook prepares editors and switches to
+the file browser. A click that switches screens stops there. `on_quit`
+checks for unsaved edits before the session can finish.
+
 Tool and palette widgets wrap Myr tables to apply selection immediately on click or
-cursor movement. Layout/render setup follows the other sample apps. These are
-integration observations, not proposals for new framework features. The form adapter
+cursor movement. The form adapter
 in [editors.rs](src/editors.rs) translates the host pane's dispatched actions to
 `FormSession`'s field-focused keymap; form data and validation remain in Paint.
 

@@ -50,7 +50,7 @@ fn keyboard_mouse_and_commands_act_on_the_same_board() {
     assert!(app.game.cells()[10].flagged);
     app.focus_pane(STATUS);
     draw(&mut app, 100, 30);
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
     terminal::dispatch(
         &mut app,
         Event::Mouse(MouseEvent {
@@ -62,7 +62,7 @@ fn keyboard_mouse_and_commands_act_on_the_same_board() {
     );
     key(&mut app, KeyCode::Tab);
     key(&mut app, KeyCode::BackTab);
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
     let area = app.widgets.board.grid.area;
     terminal::dispatch(
         &mut app,
@@ -73,7 +73,7 @@ fn keyboard_mouse_and_commands_act_on_the_same_board() {
             modifiers: KeyModifiers::NONE,
         }),
     );
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
     assert!(!app.game.cells()[10].flagged);
     key(&mut app, KeyCode::Enter);
     assert!(app.game.cells()[10].revealed);
@@ -84,7 +84,7 @@ fn keyboard_mouse_and_commands_act_on_the_same_board() {
     key(&mut app, KeyCode::Char('f'));
     assert_eq!(app.game.cells(), cells);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("right".into()));
     key(&mut app, KeyCode::Enter);
@@ -97,11 +97,11 @@ fn pane_mode_and_theme_picker_do_not_move_or_edit_cells() {
     key(&mut app, KeyCode::Char('f'));
     key(&mut app, KeyCode::Char('p'));
     key(&mut app, KeyCode::Char('l'));
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
     assert_eq!(app.widgets.board.cursor, 0);
     key(&mut app, KeyCode::Esc);
     app.focus_pane(BOARD);
-    app.action(Action::Custom("theme"));
+    app.action(Action::Custom("theme"), 1);
     draw(&mut app, 100, 30);
     let cells = app.game.cells().to_vec();
     let palette = app.theme().palette();
@@ -111,7 +111,7 @@ fn pane_mode_and_theme_picker_do_not_move_or_edit_cells() {
     assert_eq!(app.game.cells(), cells);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.theme().palette(), palette);
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
 }
 #[test]
 fn difficulty_selection_resets_only_on_acceptance() {
@@ -129,7 +129,7 @@ fn difficulty_selection_resets_only_on_acceptance() {
     assert_eq!(app.game.difficulty, Difficulty::Intermediate);
     assert_eq!(app.game.flags(), 0);
     assert_eq!(app.game.phase(), Phase::Ready);
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn compact_difficulty_picker_preserves_play_until_enter() {
 
     key(&mut app, KeyCode::Char('n'));
     let choices = draw(&mut app, 24, 16);
-    assert_eq!(app.active(), NEW_GAME);
+    assert_eq!(app.controls().active(), NEW_GAME);
     for label in ["Difficulty", "Beginner", "Intermediate", "Expert"] {
         assert!(choices.contains(label), "{choices}");
     }
@@ -159,7 +159,7 @@ fn compact_difficulty_picker_preserves_play_until_enter() {
     );
     key(&mut app, KeyCode::Esc);
     let board = draw(&mut app, 24, 16);
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
     assert_eq!(app.game.cells(), cells);
     assert_eq!(app.widgets.board.cursor, 1);
     assert!(board.contains("Playing"), "{board}");
@@ -169,7 +169,7 @@ fn compact_difficulty_picker_preserves_play_until_enter() {
     assert!(draw(&mut app, 24, 16).contains("Intermediate"));
     key(&mut app, KeyCode::Enter);
     let board = draw(&mut app, 24, 16);
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
     assert_eq!(app.game.difficulty, Difficulty::Intermediate);
     assert!(board.contains("Ready"), "{board}");
     assert!(board.contains("F0/40"), "{board}");
@@ -180,8 +180,8 @@ fn compact_difficulty_picker_preserves_play_until_enter() {
 fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
     let mut app = App::new(Difficulty::Expert, 42, None).unwrap();
     draw(&mut app, 45, 18);
-    app.widget_event(WidgetEvent::Action(Action::Custom("right"), usize::MAX));
-    app.widget_event(WidgetEvent::Action(Action::Custom("down"), usize::MAX));
+    app.input(WidgetEvent::Action(Action::Custom("right"), usize::MAX));
+    app.input(WidgetEvent::Action(Action::Custom("down"), usize::MAX));
     draw(&mut app, 45, 18);
     assert_eq!(app.widgets.board.cursor, 479);
     assert!(app.widgets.board.grid.left > 0 && app.widgets.board.grid.top > 0);
@@ -198,11 +198,11 @@ fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
     app.focus_pane(BOARD);
     let output = draw(&mut app, 100, 35);
     assert!(output.contains("minefield"), "{output}");
-    assert_eq!(app.host.floating(), Some(BOARD));
+    assert_eq!(app.ui.host.floating(), Some(BOARD));
     assert_eq!(app.widgets.board.cursor, 479);
     assert!(app.game.cells()[479].flagged);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.active(), NEW_GAME);
+    assert_eq!(app.controls().active(), NEW_GAME);
 }
 #[test]
 fn passive_status_and_fixed_difficulty_use_normal_pane_lifecycle() {
@@ -211,8 +211,8 @@ fn passive_status_and_fixed_difficulty_use_normal_pane_lifecycle() {
     draw(&mut app, 50, 20);
     key(&mut app, KeyCode::Char('t'));
     assert!(draw(&mut app, 50, 20).contains("00:00"));
-    assert!(app.host.floating().is_none());
-    assert_eq!(app.active(), BOARD);
+    assert!(app.ui.host.floating().is_none());
+    assert_eq!(app.controls().active(), BOARD);
     key(&mut app, KeyCode::Esc);
     let doc = layout::parse(
         "test.myr",
@@ -228,19 +228,19 @@ fn passive_status_and_fixed_difficulty_use_normal_pane_lifecycle() {
     .unwrap();
     draw(&mut app, 100, 30);
     key(&mut app, KeyCode::Char('n'));
-    assert!(app.host.floating().is_none());
-    assert_eq!(app.active(), NEW_GAME);
+    assert!(app.ui.host.floating().is_none());
+    assert_eq!(app.controls().active(), NEW_GAME);
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.game.difficulty, Difficulty::Intermediate);
-    assert_eq!(app.active(), BOARD);
+    assert_eq!(app.controls().active(), BOARD);
     key(&mut app, KeyCode::Char(':'));
-    assert_eq!(app.context().mode, Mode::Command);
+    assert_eq!(app.controls().context().mode, Mode::Command);
     terminal::dispatch(
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
     );
-    assert!(app.quit);
+    assert!(app.finished());
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn finished_games_render_the_result_and_ignore_further_play() {
         assert!(output.contains(expected.label()));
         key(&mut app, KeyCode::Char('t'));
         let details = draw(&mut app, 100, 30);
-        assert_eq!(app.active(), STATUS);
+        assert_eq!(app.controls().active(), STATUS);
         assert!(details.contains(if win {
             "Every safe cell"
         } else {
@@ -326,7 +326,7 @@ fn both_presentations_show_only_visible_cell_information() {
 fn app_prefers_kitty_and_accepts_a_live_text_override_in_any_build() {
     let mut app = app();
     assert_eq!(
-        app.configuration.configuration().app().graphics.value,
+        app.ui.runtime.configuration().app().graphics.value,
         layout::GraphicsPreference::Kitty
     );
     draw(&mut app, 100, 30);
@@ -341,7 +341,7 @@ fn app_prefers_kitty_and_accepts_a_live_text_override_in_any_build() {
     )
     .unwrap();
     assert_eq!(
-        app.configuration.configuration().app().graphics.value,
+        app.ui.runtime.configuration().app().graphics.value,
         layout::GraphicsPreference::Text
     );
     let screen = draw(&mut app, 100, 30);
@@ -355,7 +355,7 @@ fn app_prefers_kitty_and_accepts_a_live_text_override_in_any_build() {
 fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     use myr::graphics::Mode as Graphics;
     let mut app = app();
-    let mode = |app: &App| app.configuration.session().graphics();
+    let mode = |app: &App| app.ui.runtime.session().graphics();
     let screen = draw(&mut app, 100, 30);
     if mode(&app) == Graphics::Unavailable {
         assert!(!screen.contains("v graphics") && !screen.contains("v text"));
@@ -409,7 +409,7 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Char(':'));
     key(&mut app, KeyCode::Char('v'));
-    assert_eq!(app.context().mode, Mode::Command);
+    assert_eq!(app.controls().context().mode, Mode::Command);
     assert_eq!(mode(&app), Graphics::Text);
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char(':'));
@@ -434,7 +434,10 @@ fn status_focus_is_a_live_user_setting() {
         if enabled {
             key(&mut app, KeyCode::Tab);
         }
-        assert_eq!(app.active(), if enabled { STATUS } else { BOARD });
+        assert_eq!(
+            app.controls().active(),
+            if enabled { STATUS } else { BOARD }
+        );
         assert!(app.game.cells()[0].flagged);
         assert_eq!(app.widgets.board.cursor, 0);
     }
@@ -457,7 +460,7 @@ fn settle_paused_island(app: &mut App) {
 #[test]
 fn changing_levels_ignores_stale_pointer_targets_and_accepts_keyboard_input() {
     let mut app = app();
-    if app.configuration.session().graphics() != myr::graphics::Mode::Graphics {
+    if app.ui.runtime.session().graphics() != myr::graphics::Mode::Graphics {
         return;
     }
     key(&mut app, KeyCode::Char('v'));
@@ -488,7 +491,7 @@ fn changing_levels_ignores_stale_pointer_targets_and_accepts_keyboard_input() {
 #[test]
 fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
     let mut app = app();
-    if app.configuration.session().graphics() != myr::graphics::Mode::Graphics {
+    if app.ui.runtime.session().graphics() != myr::graphics::Mode::Graphics {
         return;
     }
     key(&mut app, KeyCode::Char('v'));
@@ -541,7 +544,7 @@ fn right_and_middle_clicks_use_framework_focus_and_respect_floating_panes() {
         draw(&mut app, 100, 30);
         app.focus_pane(STATUS);
         draw(&mut app, 100, 30);
-        assert_eq!(app.active(), STATUS);
+        assert_eq!(app.controls().active(), STATUS);
         app.widgets.board.cursor = 10;
         let area = app.widgets.board.grid.area;
         let click = MouseEvent {
@@ -551,14 +554,14 @@ fn right_and_middle_clicks_use_framework_focus_and_respect_floating_panes() {
             modifiers: KeyModifiers::NONE,
         };
         terminal::dispatch(&mut app, Event::Mouse(click));
-        assert_eq!(app.active(), BOARD);
+        assert_eq!(app.controls().active(), BOARD);
         assert_eq!(app.widgets.board.cursor, 0);
         assert_eq!(app.game.cells()[0].flagged, button == MouseButton::Right);
         app.focus_pane(NEW_GAME);
         draw(&mut app, 100, 30);
         let cells = app.game.cells().to_vec();
         terminal::dispatch(&mut app, Event::Mouse(click));
-        assert_eq!(app.active(), NEW_GAME);
+        assert_eq!(app.controls().active(), NEW_GAME);
         assert_eq!(app.game.cells(), cells);
     }
 }
@@ -579,7 +582,7 @@ fn pointer(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
 #[test]
 fn graphical_zoom_keeps_its_fraction_when_switching_to_text_and_back() {
     let mut app = app();
-    if !app.configuration.session().graphics().is_available() {
+    if !app.ui.runtime.session().graphics().is_available() {
         return;
     }
     draw(&mut app, 120, 40);
@@ -589,14 +592,16 @@ fn graphical_zoom_keeps_its_fraction_when_switching_to_text_and_back() {
     let zoom = app.widgets.board.scale;
     assert_eq!(app.widgets.board.grid.area.as_size(), Size::new(29, 10));
     assert!(
-        app.configuration
+        app.ui
+            .runtime
             .session_mut()
             .set_graphics(layout::GraphicsPreference::Text)
     );
     draw(&mut app, 120, 40);
     assert_eq!(app.widgets.board.grid.area.as_size(), Size::new(27, 9));
     assert!(
-        app.configuration
+        app.ui
+            .runtime
             .session_mut()
             .set_graphics(layout::GraphicsPreference::Kitty)
     );
@@ -611,7 +616,8 @@ fn graphical_zoom_keeps_its_fraction_when_switching_to_text_and_back() {
 #[test]
 fn text_wheel_and_fit_are_scoped_to_the_playable_board() {
     let mut app = app();
-    app.configuration
+    app.ui
+        .runtime
         .session_mut()
         .set_graphics(layout::GraphicsPreference::Text);
     draw(&mut app, 120, 40);
@@ -635,7 +641,7 @@ fn text_wheel_and_fit_are_scoped_to_the_playable_board() {
     key(&mut app, KeyCode::Char('n'));
     draw(&mut app, 120, 40);
     pointer(&mut app, MouseEventKind::ScrollUp, 10, 10);
-    assert_eq!(app.active(), NEW_GAME);
+    assert_eq!(app.controls().active(), NEW_GAME);
     key(&mut app, KeyCode::Esc);
     draw(&mut app, 120, 40);
     assert_eq!(step(&app), Size::new(3, 1));
@@ -721,7 +727,7 @@ fn title_line_preserves_expert_space_and_live_progress_at_narrow_widths() {
     assert!(draw(&mut expert, 80, 24).contains("Board controls"));
     key(&mut expert, KeyCode::Esc);
     assert_eq!(draw(&mut expert, 80, 24).matches('■').count(), 480);
-    assert_eq!(expert.active(), BOARD);
+    assert_eq!(expert.controls().active(), BOARD);
 
     let mut beginner = app();
     beginner.game.toggle_flag(0);

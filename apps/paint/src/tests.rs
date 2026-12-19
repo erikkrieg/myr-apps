@@ -4,9 +4,11 @@ mod preview_reads;
 
 use super::*;
 use myr::{
-    event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind},
+    Widget,
+    event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout,
     render::Surface,
+    theme::Theme,
 };
 fn draw(app: &mut App, width: u16, height: u16) -> String {
     // Pointer checks use fixed row offsets, including the spaces at each row's end.
@@ -118,7 +120,7 @@ fn cancelled_drag_closes_one_edit_and_floating_help_isolates_canvas() {
     draw(&mut app, 140, 36);
     begin(&mut app, 0, 0);
     assert_eq!(app.canvas.painted(), 0);
-    assert_eq!(app.host.floating(), Some(HELP));
+    assert_eq!(app.ui.host.floating(), Some(HELP));
 }
 #[test]
 fn keyboard_painting_tools_and_palette_use_the_same_document() {
@@ -160,8 +162,8 @@ fn wheel_pans_without_edits_and_cursor_movement_follows_small_viewport() {
     mouse(&mut app, MouseEventKind::ScrollRight, x, y);
     draw(&mut app, 45, 18);
     assert_eq!(app.widgets.canvas.left, 3);
-    app.widget_event(WidgetEvent::Action(Action::Custom("right"), 100));
-    app.widget_event(WidgetEvent::Action(Action::Custom("down"), 100));
+    app.input(WidgetEvent::Action(Action::Custom("right"), 100));
+    app.input(WidgetEvent::Action(Action::Custom("down"), 100));
     draw(&mut app, 45, 18);
     assert_eq!(app.widgets.canvas.cursor, (47, 23));
     assert!(app.widgets.canvas.left > 0 && app.widgets.canvas.top > 0);
@@ -169,7 +171,7 @@ fn wheel_pans_without_edits_and_cursor_movement_follows_small_viewport() {
     assert_eq!(app.canvas.pixels()[48 * 24 - 1], Some([238, 100, 100]));
     keys(&mut app, "a");
     assert!(draw(&mut app, 45, 18).contains("Coral"));
-    assert_eq!(app.host.floating(), Some(PALETTE));
+    assert_eq!(app.ui.host.floating(), Some(PALETTE));
     keys(&mut app, "j");
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), CANVAS);
@@ -181,7 +183,7 @@ fn theme_preview_and_configuration_preserve_pixels_and_history() {
     keys(&mut app, "4Pl");
     let pixels = app.canvas.pixels().to_vec();
     let theme = app.theme().palette();
-    app.action(Action::Custom("theme"));
+    app.action(Action::Custom("theme"), 1);
     draw(&mut app, 140, 36);
     keys(&mut app, "j");
     assert_ne!(app.theme().palette(), theme);
@@ -200,7 +202,7 @@ fn theme_preview_and_configuration_preserve_pixels_and_history() {
     draw(&mut app, 140, 36);
     keys(&mut app, "c");
     assert!(draw(&mut app, 140, 36).contains("drawing"));
-    assert_eq!(app.host.floating(), Some(CANVAS));
+    assert_eq!(app.ui.host.floating(), Some(CANVAS));
     assert_eq!(app.canvas.pixels(), pixels);
     assert_eq!(app.canvas.undo_count(), 1);
     begin(&mut app, 0, 0);
@@ -340,7 +342,7 @@ fn custom_colors_parse_deduplicate_and_survive_palette_and_ui_theme_changes() {
     assert_eq!(app.ink.colors.last().unwrap().1, [17, 34, 51]);
     assert_eq!(app.canvas.pixels()[0], Some([17, 34, 51]));
     key(&mut app, KeyCode::Esc);
-    app.action(Action::Custom("theme"));
+    app.action(Action::Custom("theme"), 1);
     draw(&mut app, 140, 36);
     keys(&mut app, "j");
     assert_eq!(app.canvas.pixels()[0], Some([17, 34, 51]));
@@ -429,7 +431,7 @@ fn form_drafts_survive_help_and_theme_focus_and_allow_global_quit() {
         &mut *app,
         Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
     );
-    assert!(app.quit);
+    assert!(app.finished());
     assert_eq!(app.canvas.painted(), 0);
 }
 
@@ -451,22 +453,24 @@ fn submit_path(app: &mut App, path: &std::path::Path) {
 fn quit_offers_save_discard_cancel_and_force_quit_always_exits() {
     let mut app = app();
     keys(&mut app, "Plq");
-    assert!(!app.quit);
+    assert!(!app.finished());
     assert_eq!(app.active(), UNSAVED);
     assert!(draw(&mut app, 140, 36).contains("Save work"));
     key(&mut app, KeyCode::Esc);
-    assert!(!app.quit);
+    assert!(!app.finished());
     assert_eq!(app.canvas.painted(), 1);
     keys(&mut app, "q");
     draw(&mut app, 140, 36);
     keys(&mut app, "j");
     key(&mut app, KeyCode::Enter);
-    assert!(app.quit);
-    app.quit = false;
-    keys(&mut app, "q");
-    draw(&mut app, 140, 36);
-    command(&mut app, "q!");
-    assert!(app.quit);
+    assert!(app.finished());
+    let mut force = self::app();
+    keys(&mut force, "Plq");
+    draw(&mut force, 140, 36);
+    assert_eq!(force.active(), UNSAVED);
+    assert!(!force.finished());
+    command(&mut force, "q!");
+    assert!(force.finished());
 }
 #[test]
 fn save_before_quitting_waits_for_success_and_can_recover_from_io_failure() {
@@ -477,7 +481,7 @@ fn save_before_quitting_waits_for_success_and_can_recover_from_io_failure() {
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.active(), SAVE_FILE);
     submit_path(&mut app, &dir.path().join("missing/work.myrpaint"));
-    assert!(!app.quit);
+    assert!(!app.finished());
     assert_eq!(app.active(), SAVE_FILE);
     assert!(
         app.widgets
@@ -489,7 +493,7 @@ fn save_before_quitting_waits_for_success_and_can_recover_from_io_failure() {
     );
     let path = dir.path().join("work.myrpaint");
     submit_path(&mut app, &path);
-    assert!(app.quit);
+    assert!(app.finished());
     assert!(
         myr_paint::document::Document::load(&path)
             .unwrap()
@@ -550,7 +554,7 @@ fn saving_before_open_reopens_requested_work_after_saving_current_work() {
         .unwrap()
         .restore();
     assert_eq!(previous.painted(), 1);
-    assert!(!app.quit);
+    assert!(!app.finished());
 }
 #[test]
 fn save_as_and_export_confirm_overwrites_and_export_does_not_clear_dirty_state() {
@@ -581,7 +585,7 @@ fn save_as_and_export_confirm_overwrites_and_export_does_not_clear_dirty_state()
     keys(&mut app, "u");
     assert!(!app.files.dirty(&app.canvas, &app.ink));
     keys(&mut app, "q");
-    assert!(app.quit);
+    assert!(app.finished());
 }
 #[test]
 fn cancelling_or_leaving_save_clears_quit_intent() {
@@ -595,7 +599,7 @@ fn cancelling_or_leaving_save_clears_quit_intent() {
         key(&mut app, leave);
         command(&mut app, "saveAs");
         submit_path(&mut app, &dir.path().join("work.myrpaint"));
-        assert!(!app.quit);
+        assert!(!app.finished());
         assert_eq!(app.active(), CANVAS);
     }
 }
@@ -972,7 +976,7 @@ fn new_file_resets_a_clean_document_without_touching_the_saved_file() {
             .join("untitled.myrpaint")
             .to_string_lossy()
     );
-    assert!(!app.quit);
+    assert!(!app.finished());
 }
 
 #[test]
@@ -1022,7 +1026,7 @@ fn new_file_tool_and_help_share_the_guarded_command() {
     assert_eq!(app.canvas.painted(), 0);
     assert_eq!(app.canvas.undo_count(), 0);
     assert!(!app.files.dirty(&app.canvas, &app.ink));
-    assert!(!app.quit);
+    assert!(!app.finished());
 }
 
 #[test]
@@ -1062,7 +1066,7 @@ fn new_file_waits_for_save_success_and_keeps_saved_content() {
             .painted(),
         5
     );
-    assert!(!app.quit);
+    assert!(!app.finished());
 }
 
 #[test]
@@ -1138,7 +1142,7 @@ fn form_editor_result_returns_to_origin_and_requires_explicit_apply() {
     app.editor_finished(Ok(std::process::ExitStatus::from_raw(0)));
     assert_eq!(app.widgets.brush.value(editors::SIZE), "5");
     assert_eq!(app.ink.brush.size(), 1);
-    app.widget_event(WidgetEvent::Action(Action::Save, 1));
+    app.input(WidgetEvent::Action(Action::Save, 1));
     assert_eq!(app.ink.brush.size(), 5);
     assert_eq!(app.ink.brush.shape(), myr_paint::Shape::Circle);
     assert_eq!(app.active(), BRUSH);
@@ -1244,7 +1248,8 @@ fn mismatched_widget_contract_rejects_reload_before_changing_any_widget() {
     app.focus_pane(BRUSH);
     app.widgets.brush.set(editors::SIZE, "7");
     let original_theme = app
-        .configuration
+        .ui
+        .runtime
         .configuration()
         .app()
         .theme_name
@@ -1275,7 +1280,7 @@ fn mismatched_widget_contract_rejects_reload_before_changing_any_widget() {
     assert_eq!(app.active(), BRUSH);
     assert_ne!(app.screen.title().value, "Rejected");
     assert_eq!(
-        app.configuration.configuration().app().theme_name.value,
+        app.ui.runtime.configuration().app().theme_name.value,
         original_theme
     );
 }
