@@ -17,7 +17,7 @@
       in {
         default = app;
         checks = app.overrideAttrs (old: {
-          nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-deny pkgs.python3 ];
+          nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.cargo-deny pkgs.jq pkgs.python3 ];
         });
       });
     };

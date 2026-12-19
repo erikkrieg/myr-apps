@@ -25,16 +25,17 @@ The checker rejects `Add a shortcut` (missing type), `fix(UI): align rows`
 
 ## Check and land
 
-Use `nix develop .#checks` or a local Python 3.9+ and Git to check a proposed
-title or audit the full local history of `main`.
+Use `nix develop .#checks` or a local installation of Bash, Git and jq to
+check a proposed title or audit the full local history of `main`.
 
 ```sh
-printf '%s\n' 'fix(table): copy the focused row' | python3 -I -B tools/check_subject.py title
-python3 -I -B tools/check_subject.py audit . --tip refs/heads/main
+bash tools/check-title.sh title 'fix(table): copy the focused row'
+bash tools/check-title.sh audit refs/heads/main
 ```
 
 The optional [commit-msg hook](../.githooks/commit-msg) checks local commits
-on `main`. Check `git config --show-origin --get core.hooksPath` and inspect
+on `main` and requires jq on your Git client's `PATH`.
+Check `git config --show-origin --get core.hooksPath` and inspect
 `.git/hooks` before enabling it. If no other hook policy is in use, opt in with
 `git config --local core.hooksPath .githooks`. Use
 `git config --local --unset core.hooksPath` to remove that local choice.

@@ -3,5 +3,5 @@ set -eu
 
 branch=$(git branch --show-current)
 if [ "$branch" = main ]; then
-    exec python3 -I -B "$(dirname "$0")/../tools/check_subject.py" commit-msg "$1"
+    exec bash "$(dirname "$0")/../tools/check-title.sh" commit-msg "$1"
 fi

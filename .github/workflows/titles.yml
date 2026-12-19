@@ -37,4 +37,4 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Audit every reachable commit
-        run: python3 -I -B tools/check_subject.py audit . --tip "$GITHUB_SHA"
+        run: bash tools/check-title.sh audit "$GITHUB_SHA"
