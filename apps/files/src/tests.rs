@@ -289,7 +289,7 @@ fn missing_directory_errors_stay_in_the_pane_and_leave_navigation_available() {
     settle(&mut app);
     assert!(app.router.current().state.listing.error().is_some());
     assert!(draw(&mut app, 120).contains("Failed"));
-    press(&mut app, KeyCode::Char('H'));
+    press(&mut app, KeyCode::Char('h'));
     settle(&mut app);
     assert!(app.router.current().state.listing.error().is_none());
     assert_eq!(app.router.current().route().0, demo.path());

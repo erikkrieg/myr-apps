@@ -17,13 +17,20 @@ fn up_selects_the_child_and_escape_traverses_visits() {
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.router.current_id(), first);
 
-    press(&mut app, KeyCode::Char('H'));
+    press(&mut app, KeyCode::Char('h'));
     settle(&mut app);
     draw(&mut app, 120);
     let parent = app.router.current_id();
     assert_eq!(app.router.current().route().0, root.path());
     assert_eq!(selected(&app), "second");
-    press(&mut app, KeyCode::Char('L'));
+    for (key, pane) in [('H', FILES), ('L', PREVIEW), ('H', FILES)] {
+        press(&mut app, KeyCode::Char(key));
+        assert_eq!(app.active(), pane);
+        assert_eq!(app.router.current_id(), parent);
+        assert_eq!(selected(&app), "second");
+    }
+
+    press(&mut app, KeyCode::Char('l'));
     settle(&mut app);
     draw(&mut app, 120);
     assert_eq!(app.router.current().route().0, child);

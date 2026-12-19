@@ -61,7 +61,7 @@ impl App {
         let configuration = runtime.configuration();
         let router = Router::new(Directory(directory), &Catalog)?;
         let screens = ScreenSession::new(&router, configuration, |_, screen| {
-            config::screen_setup(screen, configuration, runtime.path().is_some())
+            config::screen_setup(screen, runtime.path().is_some())
         })?;
         let bookmark_data = bookmark_path
             .as_deref()
@@ -175,14 +175,13 @@ impl App {
             }
             _ => None,
         };
-        let configuration = self.ui.runtime.configuration();
         match self.screens.navigate(
             &mut self.router,
             navigation,
             &Catalog,
-            configuration,
+            self.ui.runtime.configuration(),
             &self.ui.host,
-            |_, screen| config::screen_setup(screen, configuration, has_config),
+            |_, screen| config::screen_setup(screen, has_config),
         ) {
             Ok(true) => {
                 // Revisiting a directory always schedules a fresh preview.
@@ -357,7 +356,7 @@ impl Reloadable for App {
         self.screens.refresh_visits(
             &mut self.router,
             candidate,
-            |_, screen| config::screen_setup(screen, candidate, has_config),
+            |_, screen| config::screen_setup(screen, has_config),
             |visit, screen| {
                 let files = *screen.prepare_widget(FILES, &visit.files)?;
                 Ok(move |directory: &mut DirectoryView| directory.files.configure(&files))

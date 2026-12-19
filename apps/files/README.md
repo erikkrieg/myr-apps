@@ -55,15 +55,15 @@ can still affect what it opens.
 | Key or command | Action |
 | --- | --- |
 | `j` / `k`, arrows, wheel | Move through files; scroll preview/details when focused |
-| `L` or `Enter` in Files | Enter the selected directory or focus the selected file's preview |
-| `H` in Files or `:parent` | Go up one level and select the directory you just left |
+| `l` or `Enter` in Files | Enter the selected directory or focus the selected file's preview |
+| `h` in Files or `:parent` | Go up one level and select the directory you just left |
 | `Esc` | Cancel the current interaction, leave a secondary pane or go back to the previous visit |
 | `Ctrl-o` / `:back` | Restore the previous directory visit, including its filter and selection |
 | `:forward` | Restore the next visit |
 | `:cd PATH` | Open an absolute path or a path relative to the current directory; spaces are accepted without quotes; `.` and `..` are resolved logically |
 | `f` / `v` / `d` / `b` | Focus files / preview / details / bookmarks |
 | `Tab` / `Shift-Tab` | Cycle visible panes |
-| Shift+H/J/K/L | Move between panes, except for `H` and `L` in Files |
+| `Shift+H` / `Shift+J` / `Shift+K` / `Shift+L` | Move focus left, down, up or right between panes |
 | `/` | Filter files or bookmarks; `Enter` accepts, `Esc` cancels |
 | `s` | Pick the sort column and direction |
 | `.` | Show/hide dotfiles |
@@ -75,8 +75,10 @@ can still affect what it opens.
 | `:graphics` | Toggle between the image and its dimensions in a compatible terminal |
 | `q` / `:q!` / `Ctrl-c` | Quit |
 
-Try entering `src/` with `L` and pressing `H` to return. The cursor lands on
-`src/`. Press `Esc` to revisit `src/` through history. At the first visit,
+In the demo, select `src/`, press `l` to enter it, then press `h` to go up.
+The cursor lands on `src/`. In a wide window, `Shift+L` moves focus to
+Preview and `Shift+H` returns to Files with `src/` still selected.
+Press `Esc` to revisit `src/` through history. At the first visit,
 `Esc` stays in the current directory.
 
 Click to focus a pane. The preview follows the selected row. On a narrow terminal,

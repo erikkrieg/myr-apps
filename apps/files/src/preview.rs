@@ -53,7 +53,7 @@ pub fn read(path: &Path, _graphics: bool) -> io::Result<Preview> {
     }
     if meta.is_dir() {
         return Ok(Preview::plain(
-            "Directory\n\nPress L or Enter in Files to open it.",
+            "Directory\n\nPress l or Enter in Files to open it.",
         ));
     }
     if !meta.is_file() {

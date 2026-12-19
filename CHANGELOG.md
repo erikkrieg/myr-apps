@@ -56,7 +56,7 @@ to reproduce a build or update the locked Myr revision.
 
 ### Navigation and selection
 
-- In Files, `H` goes up and selects the directory you left. `L` opens
+- In Files, `h` goes up and selects the directory you left. `l` opens
   the selected directory or focuses the file preview. `Esc` cancels,
   leaves a secondary pane or goes back through directory history.
 - All six apps now start in their primary pane. Shift+H/J/K/L moves

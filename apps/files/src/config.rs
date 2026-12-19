@@ -2,7 +2,7 @@ use crate::views::*;
 use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
-    focus::{Kind, NavigationKeys},
+    focus::Kind,
     interaction::UtilityPanes,
     keys::{Action, BindingGroup, CommandScope, Key},
     layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
@@ -65,7 +65,6 @@ pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>>
 
 pub fn screen_setup(
     screen: &layout::ResolvedScreen,
-    config: &layout::Configuration,
     has_config_path: bool,
 ) -> Result<layout::ScreenSetup, String> {
     let mut actions = ActionCatalog::default();
@@ -76,19 +75,17 @@ pub fn screen_setup(
         pane: Some(FILES),
         ..Shortcut::new(vec![Key::char(key)])
     };
-    let mut up = ActionDefinition::new(Action::Custom("directoryUp"), "Open parent directory")
-        .scope(CommandScope::Screen)
-        .group(BindingGroup::ScreenNavigation)
-        .command("parent")
-        .shortcut(files_key('H'));
-    if config.app().navigation_keys.value == NavigationKeys::Hl {
-        up = up.shortcut(files_key('h'));
-    }
-    actions.define(up);
+    actions.define(
+        ActionDefinition::new(Action::Custom("directoryUp"), "Open parent directory")
+            .scope(CommandScope::Screen)
+            .group(BindingGroup::ScreenNavigation)
+            .command("parent")
+            .shortcut(files_key('h')),
+    );
     actions.define(
         ActionDefinition::new(Action::Accept, "Open directory or preview file")
             .scope(CommandScope::Pane)
-            .shortcut(files_key('L')),
+            .shortcut(files_key('l')),
     );
     for (action, label, command, key) in [
         (
