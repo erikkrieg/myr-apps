@@ -11,10 +11,8 @@ use metrics::{Control, Model, Sampler};
 use myr::{
     focus::Context,
     keys::Action,
-    layout::{
-        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession, WatchOptions,
-    },
-    pane::{Pane, PaneRender},
+    layout::{ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
+    pane::PaneRender,
     render::{Constraint, Frame, Layout, Line, Paragraph, Wrap},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::{Role, Theme},
@@ -35,7 +33,7 @@ struct App {
     screens: ScreenSession,
     settings: Settings,
     utility_context: Option<(Context, Theme, &'static str)>,
-    hint: Option<String>,
+    hint: Option<Line<'static>>,
     model: Model,
     views: Views,
     sampler: Option<Sampler>,
@@ -45,15 +43,17 @@ struct App {
 }
 impl App {
     fn new(demo: bool, path: Option<PathBuf>, live: bool) -> Result<Self, Box<dyn Error>> {
-        let mut runtime = ConfigRuntime::load(
-            config::definition()?,
-            path.clone(),
-            live.then_some(WatchOptions {
-                allow_initial_missing: true,
-                ..Default::default()
-            }),
-            std::env::var_os("NO_COLOR").is_none(),
-        )?;
+        let definition = config::definition()?;
+        let mut runtime = if live {
+            ConfigRuntime::watched(definition, path)?
+        } else {
+            ConfigRuntime::load(
+                definition,
+                path,
+                None,
+                std::env::var_os("NO_COLOR").is_none(),
+            )?
+        };
         let mut diagnostics = Diagnostics::default();
         if let Some(error) = runtime.take_error() {
             diagnostics.config_error(error);
@@ -64,8 +64,10 @@ impl App {
             .ok_or("Missing start screen")?
             .clone();
         let settings = *configuration.app().custom.get::<Settings>().unwrap();
-        let screens =
-            ScreenSession::standalone(&screen, actions::screen_setup(&screen, path.is_some())?)?;
+        let screens = ScreenSession::standalone(
+            &screen,
+            actions::screen_setup(&screen, runtime.path().is_some())?,
+        )?;
         let origin = screens.focus.context().pane;
         let mut model = Model::default();
         if demo {
@@ -126,7 +128,7 @@ impl App {
         match result {
             Ok(actions) => {
                 self.utility_context = Some(source);
-                self.hint = actions::hint(context, &actions);
+                self.hint = actions::hint(context, &actions, theme);
             }
             Err(error) => self.diagnostics.record("help", error),
         }
@@ -137,17 +139,6 @@ impl App {
         let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
-        if let Some(result) = render.draw_builtin(
-            frame,
-            settings,
-            self.ui.runtime.session_mut(),
-            Some(&mut self.ui.utilities),
-        ) {
-            if let Err(error) = result {
-                self.diagnostics.record("help", error.to_string());
-            }
-            return;
-        }
         let area = presentation.area;
         let theme = presentation.theme;
         if id == LOGS {
@@ -156,13 +147,7 @@ impl App {
             }
             return;
         }
-        let mut pane = Pane::from_definition(PANES.get(id))
-            .with_title(settings.title.value.as_str())
-            .focused(presentation.focused)
-            .active(presentation.active);
-        if !settings.border.value {
-            pane = pane.borderless();
-        }
+        let pane = presentation.pane_with(settings, PANES.get(id));
         pane.with_widget(MetricWidget {
             id,
             model: &self.model,
@@ -313,12 +298,7 @@ impl ConfiguredApplication for App {
                 .alignment(myr::render::Alignment::Right),
             header[1],
         );
-        let panes = self.ui.host.prepare(
-            &self.screens.screen,
-            self.ui.size(),
-            rows[1],
-            &mut self.screens.focus,
-        );
+        let panes = self.controls().prepare(rows[1]);
         let context = self.update_utilities();
         if let Some(error) = panes.error() {
             frame.render_widget(
@@ -326,10 +306,7 @@ impl ConfiguredApplication for App {
                 rows[1],
             );
         }
-        let entered = context.mode != myr::focus::Mode::Pane;
-        panes.draw(frame, self.theme(), entered, |frame, pane| {
-            self.draw_pane(frame, pane)
-        });
+        self.draw_panes(frame, panes, Self::draw_pane);
         let mode = self.screens.input.mode_label(context);
         let mut status = vec![
             self.ui
@@ -385,10 +362,11 @@ impl ConfiguredApplication for App {
             status.insert(2, self.theme().span(format!(" · {error}"), Role::Negative));
         } else if !self.ui.utilities.owns(context.pane)
             && let Some(hint) = &self.hint
-            && status.iter().map(|span| span.width()).sum::<usize>() + hint.chars().count() + 3
+            && status.iter().map(|span| span.width()).sum::<usize>() + hint.width() + 3
                 <= usize::from(rows[2].width)
         {
-            status.push(self.theme().span(format!(" · {hint}"), Role::Muted));
+            status.push(self.theme().span(" · ", Role::Muted));
+            status.extend(hint.spans.iter().cloned());
         }
         frame.render_widget(Paragraph::new(Line::from(status)), rows[2]);
     }
@@ -426,19 +404,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let mut demo = false;
-    let mut config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|p| p.join("myr-monitor/ui.myr"));
+    let mut config = ConfigArgs::new("myr-monitor");
     while let Some(arg) = args.next() {
+        if config.consume(&arg, &mut args)? {
+            continue;
+        }
         match arg.to_str().ok_or("Expected a UTF-8 option")? {
             "--demo" => demo = true,
-            "--config" => {
-                config = Some(PathBuf::from(
-                    args.next().ok_or("--config requires a path")?,
-                ))
-            }
-            "--no-config" => config = None,
             "--help" | "-h" => {
                 println!(
                     "myr-monitor [--demo] [--config PATH | --no-config]\nmyr-monitor --export-catalog PATH (create a new file and exit)\n\nCPU, memory, disk and network monitor built with Myr.\nDefault: live read-only metrics; --demo uses synthetic data.\nUser configuration: $XDG_CONFIG_HOME/myr-monitor/ui.myr or ~/.config/myr-monitor/ui.myr\nPress ? for help; q quits."
@@ -448,7 +420,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             flag => return Err(format!("Unknown argument: {flag}").into()),
         }
     }
-    let mut app = App::new(demo, config, true)?;
+    let mut app = App::new(demo, config.path, true)?;
     terminal::run(&mut app)?;
     Ok(())
 }

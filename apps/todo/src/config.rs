@@ -3,21 +3,13 @@ use myr::{
     actions::{ActionCatalog, ActionDefinition},
     commands::Command,
     focus::{Kind, Mode},
-    help::HelpPane,
-    interaction::CommandDialog,
-    keys::{Action, Binding, CommandScope, DefaultBindings, Key, Keymap},
+    interaction::UtilityPanes,
+    keys::{Action, Binding, CommandScope, Key},
     layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
     render::Size,
     table::TableOptions,
     text::TextSettings,
 };
-use serde::Deserialize;
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TableSettings {
-    filtering: bool,
-    sorting: bool,
-}
 pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>> {
     let mut panes = vec![];
     for id in [TASKS, DETAILS, EDITOR, UNSAVED] {
@@ -34,18 +26,11 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             },
             minimum: Size::new(22, 6),
             widget: if is_table {
-                WidgetSettings::new(
-                    Options::object([("filtering", true.into()), ("sorting", true.into())]),
-                    |values| {
-                        let s: TableSettings = values.decode()?;
-                        Ok(TableOptions {
-                            filtering: s.filtering,
-                            sorting: s.sorting,
-                            activate: true,
-                            ..Default::default()
-                        })
-                    },
-                )
+                TableOptions {
+                    activate: true,
+                    ..Default::default()
+                }
+                .filter_sort_settings()
             } else if id == EDITOR {
                 myr::form::FormSettings::layout_settings()
             } else if id == UNSAVED {
@@ -58,10 +43,7 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             defaults: Default::default(),
         });
     }
-    panes.extend([
-        HelpPane::spec("help", HELP),
-        CommandDialog::<()>::spec("commands", COMMANDS),
-    ]);
+    panes.extend(UtilityPanes::specs(HELP, COMMANDS));
     Ok(
         layout::parse("app.myr", include_str!("app.myr"))?
             .application(&PaneCatalog::new(panes)?)?,
@@ -71,9 +53,7 @@ pub fn screen_setup(
     screen: &layout::ResolvedScreen,
     has_config: bool,
 ) -> Result<layout::ScreenSetup, String> {
-    let actions = actions(has_config, screen);
-    let keymap = keymap(&actions)?;
-    Ok(layout::ScreenSetup::new(actions, keymap))
+    layout::ScreenSetup::standard(actions(has_config, screen))
 }
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
@@ -85,7 +65,6 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
         )
         .aliases(&["q!"]),
     ));
-    actions.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
     for (key, action, command, label, modes) in [
         ('n', "newTask", "new", "Create a task", vec![Mode::Normal]),
         (
@@ -105,25 +84,7 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
                 .into(),
         );
     }
-    for mut binding in PANES.bindings() {
-        if let Action::FocusPane(id) = binding.action {
-            binding.label = format!(
-                "Focus {}",
-                screen
-                    .pane(id)
-                    .map(|p| p.title.value.as_str())
-                    .unwrap_or(id.0)
-            )
-            .into();
-        }
-        actions.entries.push(binding.into());
-    }
-    if has_config {
-        actions.entries.extend(layout::edit_actions());
-    }
+    actions.add_panes(screen, &PANES);
+    actions.add_standard_commands(has_config);
     actions
-}
-pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
-    Keymap::application(actions.bindings())?
-        .with_defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation])
 }

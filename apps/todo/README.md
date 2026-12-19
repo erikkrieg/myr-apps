@@ -186,6 +186,11 @@ A standalone `ScreenSession` keeps focus, bindings and layout together.
 `Reloadable` validates widget settings before updating that screen. `on_quit` checks the
 draft and calls `AppSession::finish` only when Todo can exit.
 
+[The pane catalog](src/config.rs) uses `TableOptions::filter_sort_settings`
+to expose just filtering and sorting. Todo picks the footer actions for
+each mode. `ActionCatalog::hint_line` resolves their current keys and fits
+whole hints into the available space.
+
 The pane controls use `Focus::set_available` to keep the
 editor out of the pane chooser until a draft exists. The confirmation needs
 a pending decision about unsaved edits. The [editor](src/views.rs) handles

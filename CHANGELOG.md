@@ -9,11 +9,16 @@ to reproduce a build or update the locked Myr revision.
 
 - [Load the Nix shell with direnv](README.md#run), discover apps with
   `just list` and launch one with `just run myrsweeper`.
+- All six apps use Myr's `ConfigArgs` for the default `ui.myr` location,
+  `--config PATH` and `--no-config`. The watcher picks up a new override
+  file even if it was absent at startup.
 
 ### Handling input with Myr
 
 - All six apps use Myr's `Reloadable` for live configuration changes. Files
   and myread validate retained visits before updating them.
+- Shortcut hints follow the active bindings. Each app still chooses the
+  actions to highlight and their order.
 - All six apps use `ConfiguredApplication` and `PaneControls` for focus,
   commands, themes and quit handling. [Todo](apps/todo/src/main.rs) and
   [Paint](apps/paint/src/main.rs) guard unsaved edits.
@@ -25,6 +30,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Drawing with Myr
 
+- `ConfiguredApplication::draw_panes` handles built-in panes and focus
+  styling. Each app draws its own content and chooses where to place
+  floating panes.
 - All six apps use Myr’s rendering API for custom drawing and previews.
   [Monitor](src/views.rs) plots network activity with `myr::chart`.
   [Myrsweeper](apps/sweeper/src/perf.rs) uses `Readout` for both the

@@ -1,5 +1,8 @@
 use super::*;
-use myr::{event::WidgetEvent, render::Surface};
+use myr::{
+    event::{KeyCode, WidgetEvent},
+    render::Surface,
+};
 fn app() -> App {
     App::new(Store::demo(), None).unwrap()
 }
@@ -234,10 +237,10 @@ fn visual_selection_can_open_batch_editor_and_form_commands_win() {
     assert!(!app.widgets.tasks.content.session.picker.rows.is_visual());
     app.input(WidgetEvent::Action(Action::Commands, 1));
     assert_eq!(app.active(), EDITOR);
-    assert_eq!(app.context().mode, myr::focus::Mode::Command);
+    assert_eq!(app.controls().context().mode, myr::focus::Mode::Command);
     app.input(WidgetEvent::Action(Action::Escape, 1));
     assert_eq!(app.active(), EDITOR);
-    assert_eq!(app.context().mode, myr::focus::Mode::Normal);
+    assert_eq!(app.controls().context().mode, myr::focus::Mode::Normal);
     let actions = app.current_actions();
     assert!(
         actions

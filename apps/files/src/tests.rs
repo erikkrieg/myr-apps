@@ -631,7 +631,7 @@ fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
     assert_eq!(app.active(), myr::theme::THEMES);
     app.input(WidgetEvent::Action(Action::Filter, 1));
     terminal::dispatch(&mut app, Event::Paste("slate".into()));
-    assert_eq!(app.context().mode, myr::focus::Mode::Filter);
+    assert_eq!(app.controls().context().mode, myr::focus::Mode::Filter);
     terminal::dispatch(
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),

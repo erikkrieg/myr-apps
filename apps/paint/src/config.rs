@@ -3,8 +3,7 @@ use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
     focus::Kind,
-    help::HelpPane,
-    interaction::CommandDialog,
+    interaction::UtilityPanes,
     keys::{Action, DefaultBindings, Key, Keymap, KeymapOptions},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
     render::Size,
@@ -42,8 +41,7 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
             defaults: Default::default(),
         });
     }
-    panes.push(HelpPane::spec("help", HELP));
-    panes.push(CommandDialog::<()>::spec("commands", COMMANDS));
+    panes.extend(UtilityPanes::specs(HELP, COMMANDS));
     Ok(
         layout::parse("app.myr", include_str!("app.myr"))?
             .application(&PaneCatalog::new(panes)?)?,
@@ -78,7 +76,6 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
         "Save editable document and quit",
         Action::SaveClose,
     )));
-    actions.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
     actions.define(ActionDefinition::new(Action::Custom("new"), "New file").command("new"));
     for (id, name, label) in [
         (SAVE_FILE, "saveAs", "Save editable document as"),
@@ -91,22 +88,8 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     ] {
         actions.define(ActionDefinition::new(Action::FocusPane(id), label).command(name));
     }
-    for mut binding in PANES.bindings() {
-        if let Action::FocusPane(id) = binding.action {
-            binding.label = format!(
-                "Focus {}",
-                screen
-                    .pane(id)
-                    .map(|p| p.title.value.as_str())
-                    .unwrap_or(id.0)
-            )
-            .into();
-        }
-        actions.entries.push(binding.into());
-    }
-    if has_config {
-        actions.entries.extend(layout::edit_actions());
-    }
+    actions.add_panes(screen, &PANES);
+    actions.add_standard_commands(has_config);
     actions
 }
 pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {

@@ -5,6 +5,8 @@ use myr::{
     focus::{Context, Kind, Mode},
     keys::{Action, DefaultBindings, Key, Keymap},
     layout,
+    render::Line,
+    theme::Theme,
 };
 
 pub fn screen_setup(
@@ -29,31 +31,20 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
             .command("pause")
             .shortcut(pause),
     );
-    if available(HELP) {
-        catalog.define(ActionDefinition::new(Action::Help, "Show contextual help").command("help"));
-    }
     if available(LOGS) {
         catalog.define(ActionDefinition::from(
             Command::new("logs", "Inspect session errors", Action::FocusPane(LOGS))
                 .aliases(&["errors"]),
         ));
     }
-    for mut binding in PANES.bindings() {
-        if let Action::FocusPane(id) = binding.action {
-            if !available(id) {
-                continue;
-            }
-            let title = screen
-                .pane(id)
-                .map(|p| p.title.value.as_str())
-                .filter(|t| !t.is_empty())
-                .unwrap_or(id.0);
-            binding.label = format!("Focus {title}").into();
-        }
-        catalog.entries.push(binding.into());
-    }
+    catalog.add_panes(screen, &PANES);
+    catalog.add_standard_commands(has_config);
+    catalog.entries.retain(|entry| match entry.action {
+        Action::Help => available(HELP),
+        Action::FocusPane(id) => available(id),
+        _ => true,
+    });
     if has_config {
-        catalog.entries.extend(layout::edit_actions());
         catalog.define(
             ActionDefinition::new(Action::Custom("reloadConfig"), "Reload user configuration")
                 .command("reloadConfig"),
@@ -62,7 +53,7 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     catalog
 }
 
-pub fn hint(context: Context, actions: &ActionCatalog) -> Option<String> {
+pub fn hint(context: Context, actions: &ActionCatalog, theme: Theme) -> Option<Line<'static>> {
     let action = match context.mode {
         Mode::Pane => Action::NormalMode,
         Mode::Filter => Action::Accept,
@@ -77,9 +68,8 @@ pub fn hint(context: Context, actions: &ActionCatalog) -> Option<String> {
         .entries
         .iter()
         .find(|entry| entry.action == action)?;
-    let shortcut = entry.shortcuts.first()?;
-    let key = shortcut.keys.first()?.label();
-    Some(format!("{key} {}", entry.label))
+    let key = actions.hint_key(action)?;
+    Some(theme.hint_line(&[(&key, &entry.label)]))
 }
 
 pub fn keymap(actions: &ActionCatalog, screen: &layout::ResolvedScreen) -> Result<Keymap, String> {

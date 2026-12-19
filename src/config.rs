@@ -1,8 +1,7 @@
 use crate::views::*;
 use myr::{
     focus::Kind,
-    help::HelpPane,
-    interaction::CommandDialog,
+    interaction::UtilityPanes,
     layout::{
         self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, SettingsContract,
         WidgetSettings,
@@ -77,8 +76,7 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             defaults: Default::default(),
         });
     }
-    panes.push(HelpPane::spec("help", HELP));
-    panes.push(CommandDialog::<()>::spec("commands", COMMANDS));
+    panes.extend(UtilityPanes::specs(HELP, COMMANDS));
     panes.push(LogPane::spec("logs", LOGS));
     let catalog = PaneCatalog::new(panes)?;
     Ok(layout::parse("app.myr", include_str!("app.myr"))?

@@ -15,14 +15,12 @@ mod zoom;
 
 use board::{BoardView, Display, Style};
 use myr::{
+    actions::ActionCatalog,
     event::WidgetEvent,
-    focus::Mode,
-    interaction::ActiveInput,
+    focus::{Context, Mode},
     keys::Action,
-    layout::{
-        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession, WatchOptions,
-    },
-    pane::{Footer, Pane, PaneRender},
+    layout::{ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
+    pane::{Footer, PaneRender},
     render::{Constraint, Frame, Layout, Line, Paragraph, Size},
     scroll::ScrollState,
     table::SelectionEvent,
@@ -58,23 +56,17 @@ impl App {
         seed: u64,
         path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
-        let mut runtime = ConfigRuntime::load(
-            config::definition()?,
-            path.clone(),
-            Some(WatchOptions {
-                allow_initial_missing: true,
-                ..Default::default()
-            }),
-            std::env::var_os("NO_COLOR").is_none(),
-        )?;
+        let mut runtime = ConfigRuntime::watched(config::definition()?, path)?;
         let error = runtime.take_error().map(|e| e.to_string());
         let screen = runtime
             .configuration()
             .start_screen()
             .ok_or("Missing game screen")?
             .clone();
-        let screens =
-            ScreenSession::standalone(&screen, config::screen_setup(&screen, path.is_some())?)?;
+        let screens = ScreenSession::standalone(
+            &screen,
+            config::screen_setup(&screen, runtime.path().is_some())?,
+        )?;
         let mut choices = difficulties();
         choices.session.picker.rows.select(&difficulty);
         let mut app = Self {
@@ -111,13 +103,13 @@ impl App {
             display: Display::new(self.ui.runtime.session().graphics(), self.prefer_voxel),
         }
     }
-    fn footer(&self, active: &ActiveInput, width: u16) -> Line<'static> {
+    fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
         let theme = self.theme();
-        let mode = self.screens.input.mode_label(active.context);
+        let mode = self.screens.input.mode_label(context);
         if let Some(error) = &self.error {
             return theme.line(format!("{mode} · {error}"), Role::Negative);
         }
-        let hints: &[(Action, &str)] = match (active.context.mode, active.context.pane) {
+        let hints: &[(Action, &str)] = match (context.mode, context.pane) {
             (Mode::Pane, _) => &[(Action::NormalMode, "use pane"), (Action::Help, "help")],
             (Mode::Command, _) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
             (Mode::Filter, _) => &[(Action::Accept, "apply"), (Action::Escape, "cancel")],
@@ -142,43 +134,16 @@ impl App {
         } else {
             mode
         };
-        let mut line = theme.line(mode, Role::Muted);
-        for &(action, label) in hints {
-            if let Some(binding) = active.bindings().find(|b| b.action == action) {
-                let hint = theme.hint_line(&[(&binding.key_label(), label)]);
-                if line.width() + 3 + hint.width() <= usize::from(width) {
-                    line.spans.push(theme.span(" · ", Role::Muted));
-                    line.spans.extend(hint.spans);
-                }
-            }
-        }
-        line
+        actions.hint_line(theme, width, mode, hints)
     }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender, show_perf: bool) {
         let PaneRender { id, presentation } = render;
         let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
-        if let Some(result) = render.draw_builtin(
-            frame,
-            settings,
-            self.ui.runtime.session_mut(),
-            Some(&mut self.ui.utilities),
-        ) {
-            if let Err(error) = result {
-                self.error = Some(error.to_string());
-            }
-            return;
-        }
         let area = presentation.area;
         let theme = presentation.theme;
-        let mut pane = Pane::from_definition(PANES.get(id))
-            .with_title(&settings.title.value)
-            .focused(presentation.focused)
-            .active(presentation.active);
-        if !settings.border.value {
-            pane = pane.borderless();
-        }
+        let mut pane = presentation.pane_with(settings, PANES.get(id));
         if id == NEW_GAME && area.height >= 8 && area.width >= 24 {
             pane = pane.footer(Footer::new(theme.line("Click a row to start", Role::Muted)));
         }
@@ -284,13 +249,7 @@ impl ConfiguredApplication for App {
         .split(area);
         frame.render_widget(heading, rows[0]);
         let anchor = (self.ui.host.floating() == Some(NEW_GAME)).then_some(BOARD);
-        let panes = self.ui.host.prepare_anchored(
-            &self.screens.screen,
-            self.ui.size(),
-            rows[1],
-            &mut self.screens.focus,
-            anchor,
-        );
+        let panes = self.controls().prepare_anchored(rows[1], anchor);
         let active = self.controls().refresh_with_input();
         let context = match &active {
             Ok((input, _)) => input.context,
@@ -303,7 +262,6 @@ impl ConfiguredApplication for App {
         if panes.error().is_some() {
             frame.render_widget(Paragraph::new("Enlarge the terminal to play."), rows[1]);
         }
-        let entered = context.mode != Mode::Pane;
         let show_perf = context.pane == BOARD
             && context.mode == Mode::Normal
             && active.is_ok()
@@ -312,8 +270,8 @@ impl ConfiguredApplication for App {
         if !show_perf && let Some(meter) = &mut self.widgets.perf {
             meter.view(None);
         }
-        panes.draw(frame, self.theme(), entered, |frame, pane| {
-            self.draw_pane(frame, pane, show_perf)
+        self.draw_panes(frame, panes, |app, frame, pane| {
+            app.draw_pane(frame, pane, show_perf)
         });
         #[cfg(feature = "voxel")]
         if self.widgets.board.island.deadline.is_none()
@@ -323,7 +281,7 @@ impl ConfiguredApplication for App {
             self.widgets.board.island.idle();
         }
         let footer = match active {
-            Ok((input, _)) => self.footer(&input, rows[2].width),
+            Ok((_, actions)) => self.footer(context, &actions, rows[2].width),
             Err(error) => self.theme().line(error, Role::Negative),
         };
         frame.render_widget(Paragraph::new(footer), rows[2]);
@@ -397,7 +355,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let Some(args) = cli::parse()? else {
         return Ok(());
     };
-    let mut app = App::new(args.difficulty, args.seed, args.config)?;
+    let mut app = App::new(args.difficulty, args.seed, args.config.path)?;
     app.widgets.perf = args.perf.then(perf::Meter::default);
     app.prefer_voxel = args.voxel;
     terminal::run(&mut app)?;

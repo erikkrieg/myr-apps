@@ -9,14 +9,14 @@ mod worker;
 
 use myr::{
     event::WidgetEvent,
-    focus::{Context, PaneId},
+    focus::PaneId,
     keys::Action,
     layout::{
-        self, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
-        ScreenSession, WatchOptions,
+        self, ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets,
+        ScreenNavigation, ScreenSession,
     },
     loading::LoadStatus,
-    pane::{self, Pane, PaneRender},
+    pane::{self, PaneRender},
     render::{Constraint, Frame, Layout, Paragraph},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
@@ -54,20 +54,12 @@ impl App {
         config_path: Option<PathBuf>,
         bookmark_path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
-        let mut runtime = ConfigRuntime::load(
-            config::definition()?,
-            config_path.clone(),
-            Some(WatchOptions {
-                allow_initial_missing: true,
-                ..Default::default()
-            }),
-            std::env::var_os("NO_COLOR").is_none(),
-        )?;
+        let mut runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
         let mut error = runtime.take_error().map(|e| e.to_string());
         let configuration = runtime.configuration();
         let router = Router::new(Directory(directory), &Catalog)?;
         let screens = ScreenSession::new(&router, configuration, |_, screen| {
-            config::screen_setup(screen, config_path.is_some())
+            config::screen_setup(screen, runtime.path().is_some())
         })?;
         let bookmark_data = bookmark_path
             .as_deref()
@@ -101,9 +93,6 @@ impl App {
     }
     fn active(&self) -> PaneId {
         self.ui.host.focus(&self.screens.focus).context().pane
-    }
-    fn context(&mut self) -> Context {
-        self.controls().context()
     }
     fn configure_widgets(&mut self) -> Result<(), layout::Error> {
         self.ui.configure_widgets(
@@ -274,27 +263,10 @@ impl App {
         let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
-        if let Some(result) = render.draw_builtin(
-            frame,
-            settings,
-            self.ui.runtime.session_mut(),
-            Some(&mut self.ui.utilities),
-        ) {
-            if let Err(error) = result {
-                self.error = Some(error.to_string());
-            }
-            return;
-        }
         let area = presentation.area;
         let theme = presentation.theme;
         let state = &mut self.router.current_mut().state;
-        let mut pane = Pane::from_definition(PANES.get(id))
-            .with_title(&settings.title.value)
-            .focused(presentation.focused)
-            .active(presentation.active);
-        if !settings.border.value {
-            pane = pane.borderless();
-        }
+        let mut pane = presentation.pane_with(settings, PANES.get(id));
         let status = if id == FILES {
             LoadStatus::for_resource(&state.listing)
         } else if id == PREVIEW {
@@ -453,12 +425,7 @@ impl ConfiguredApplication for App {
             header.push(self.theme().line(message.to_owned(), Role::Negative));
         }
         frame.render_widget(Paragraph::new(header), rows[0]);
-        let panes = self.ui.host.prepare(
-            &self.screens.screen,
-            self.ui.size(),
-            rows[1],
-            &mut self.screens.focus,
-        );
+        let panes = self.controls().prepare(rows[1]);
         if let Some(error) = panes.error() {
             frame.render_widget(
                 Paragraph::new(format!("Resize: {error}")).wrap(myr::render::Wrap { trim: true }),
@@ -466,11 +433,7 @@ impl ConfiguredApplication for App {
             );
         }
         let actions = self.current_actions();
-        let context = self.context();
-        let entered = context.mode != myr::focus::Mode::Pane;
-        panes.draw(frame, self.theme(), entered, |frame, pane| {
-            self.draw_pane(frame, pane)
-        });
+        let context = self.draw_panes(frame, panes, Self::draw_pane);
         let status = {
             let state = &self.router.current().state;
             let listing = state.listing.value();
@@ -482,22 +445,24 @@ impl ConfiguredApplication for App {
                 let noun = if count == 1 { "entry" } else { "entries" };
                 text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
             }
-            let bindings = actions.bindings();
-            let mut hint = |action, label: &str| {
-                if let Some(binding) = bindings.iter().find(|b| b.action == action) {
-                    text.push_str(&format!(" · {} {label}", binding.key_label()));
-                }
-            };
-            hint(Action::Help, "help");
-            if context.pane == BOOKMARKS && self.bookmarks.paths.is_empty() {
-                hint(Action::Custom("bookmark"), "bookmark directory");
-            } else if context.pane == FILES
-                && files.rows.ids().is_empty()
-                && listing.is_some_and(|l| l.entries.len() > files.items().len())
-            {
-                hint(Action::Custom("hidden"), "show dotfiles");
-            }
-            self.theme().line(text, Role::Muted)
+            let hints: &[(Action, &str)] =
+                if context.pane == BOOKMARKS && self.bookmarks.paths.is_empty() {
+                    &[
+                        (Action::Help, "help"),
+                        (Action::Custom("bookmark"), "bookmark directory"),
+                    ]
+                } else if context.pane == FILES
+                    && files.rows.ids().is_empty()
+                    && listing.is_some_and(|l| l.entries.len() > files.items().len())
+                {
+                    &[
+                        (Action::Help, "help"),
+                        (Action::Custom("hidden"), "show dotfiles"),
+                    ]
+                } else {
+                    &[(Action::Help, "help")]
+                };
+            actions.hint_line(self.theme(), rows[2].width, &text, hints)
         };
         frame.render_widget(Paragraph::new(status), rows[2]);
     }
@@ -549,12 +514,6 @@ impl ConfiguredApplication for App {
         }
     }
 }
-fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|p| p.join("myr-files"))
-}
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.next_if(|arg| arg == "--export-catalog").is_some() {
@@ -570,18 +529,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let mut directory = None;
     let mut demo = false;
-    let mut config = config_dir().map(|p| p.join("ui.myr"));
-    let mut bookmarks = config_dir().map(|p| p.join("bookmarks.json"));
+    let mut config = ConfigArgs::new("myr-files");
+    let mut bookmarks = config
+        .path
+        .as_ref()
+        .map(|p| p.with_file_name("bookmarks.json"));
     while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("--demo") => demo = true,
-            Some("--no-config") => {
-                config = None;
+        if config.consume(&arg, &mut args)? {
+            if config.path.is_none() {
                 bookmarks = None;
             }
-            Some("--config") => {
-                config = Some(args.next().ok_or("--config requires a path")?.into())
-            }
+            continue;
+        }
+        match arg.to_str() {
+            Some("--demo") => demo = true,
             Some("--bookmarks") => {
                 bookmarks = Some(args.next().ok_or("--bookmarks requires a path")?.into())
             }
@@ -615,7 +576,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         bookmarks = None;
     }
     let demo_root = demo.as_ref().map(|_| directory.clone());
-    let mut app = App::new(directory, config, bookmarks)?;
+    let mut app = App::new(directory, config.path, bookmarks)?;
     app.demo_root = demo_root;
     terminal::run(&mut app)?;
     Ok(())

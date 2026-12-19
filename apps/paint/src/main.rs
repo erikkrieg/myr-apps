@@ -15,11 +15,11 @@ use myr::{
     focus::{Context, Focus, Mode, PaneId},
     keys::Action,
     layout::{
-        ConfigRuntime, ConfigSession, Configuration, PaneControls, PaneWidgets, ScreenSession,
-        WatchOptions,
+        ConfigArgs, ConfigRuntime, ConfigSession, Configuration, PaneControls, PaneWidgets,
+        ScreenSession,
     },
-    pane::{Pane, PaneHost, PaneRender},
-    render::{Constraint, Frame, Layout, Paragraph, Size},
+    pane::{PaneHost, PaneRender},
+    render::{Constraint, Frame, Layout, Line, Paragraph, Size},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
     widget::WidgetRef,
@@ -197,15 +197,7 @@ struct App {
 }
 impl App {
     fn new(demo: bool, path: Option<PathBuf>, documents: PathBuf) -> Result<Self, Box<dyn Error>> {
-        let mut runtime = ConfigRuntime::load(
-            config::definition()?,
-            path.clone(),
-            Some(WatchOptions {
-                allow_initial_missing: true,
-                ..Default::default()
-            }),
-            std::env::var_os("NO_COLOR").is_none(),
-        )?;
+        let mut runtime = ConfigRuntime::watched(config::definition()?, path)?;
         let error = runtime.take_error().map(|e| e.to_string());
         let screen = runtime
             .configuration()
@@ -219,7 +211,7 @@ impl App {
         };
         let screens = ScreenSession::standalone(
             &screen,
-            config::screen_setup(&screen, path.is_some())?.focus(initial_pane),
+            config::screen_setup(&screen, runtime.path().is_some())?.focus(initial_pane),
         )?;
         let initial = screens.focus.context().pane;
         let canvas = if demo {
@@ -285,9 +277,6 @@ impl App {
     fn active(&self) -> PaneId {
         self.ui.host.focus(&self.screens.focus).context().pane
     }
-    fn context(&mut self) -> Context {
-        self.controls().context()
-    }
 
     fn update_availability(&mut self) {
         for id in [UNSAVED, OVERWRITE] {
@@ -297,45 +286,93 @@ impl App {
         }
     }
 
-    fn hint(&self, mode: Mode, actions: &ActionCatalog) -> &'static str {
-        let bound = |action| {
-            actions
-                .entries
-                .iter()
-                .any(|entry| entry.action == action && !entry.shortcuts.is_empty())
-        };
-        match mode {
-            Mode::Pane => return "Select pane · Enter focus",
-            Mode::Filter => return "Enter accept · Esc cancel filter",
-            Mode::Insert => return "Edit field · Enter finish input",
-            Mode::Command => return "Enter run · Esc cancel",
-            _ => (),
+    fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
+        use Action::{Accept, Custom, Escape, Filter, FocusNext, Help, Insert, NormalMode};
+        let theme = self.theme();
+        let mode = self.screens.input.mode_label(context);
+        if let Some(error) = &self.error {
+            return theme.line(format!("{mode} · {error}"), Role::Negative);
         }
-        match self.active() {
-            CANVAS if bound(Action::Custom("dab")) => match self.ink.tool {
-                Tool::Pencil => "Space paint · u undo · ? help",
-                Tool::Eraser => "Space erase · u undo · ? help",
-            },
-            OPEN_FILE if self.widgets.open.loader.loading() => "Loading document…",
-            OPEN_FILE if self.widgets.open.path_focused() => "Path · s open · Esc list",
-            OPEN_FILE if self.widgets.open.selected().is_none() => "i path · / filter · Esc back",
-            OPEN_FILE if bound(Action::Custom("editPath")) => {
-                "Enter open · Esc back · i path · / filter"
+        if context.pane == CANVAS
+            && context.mode == Mode::Normal
+            && let Some(notice) = &self.files.notice
+        {
+            return theme.line(format!("{mode} · {notice}"), Role::Muted);
+        }
+        let hints = |title: &str, entries: &[(Action, &str)]| {
+            if title.is_empty() {
+                actions.hint_line(theme, width, mode, entries)
+            } else {
+                actions.hint_line(theme, width, &format!("{mode} · {title}"), entries)
             }
-            UNSAVED => "Unsaved · Enter choose · Esc cancel",
-            OVERWRITE => "Conflict · Enter choose · Esc cancel",
-            SAVE_FILE => "i edit · s save · Esc cancel",
-            EXPORT_FILE => "i edit · s export · Esc cancel",
-            BRUSH => "Brush · i edit · s apply · Esc cancel",
-            RESIZE => "Resize · i edit · s apply · Esc cancel",
-            COLOR_PICKER => "Color · i edit · s apply · Esc cancel",
-            TOOLS => "Tools · Enter select · Tab next",
-            PALETTE => "Colors · Enter select · Tab next",
-            PRESETS => "Palettes · Enter select · Tab next",
-            HELP => "/ filter · Esc back",
-            COMMANDS => "Enter run · Esc back",
-            _ if bound(Action::Filter) => "/ filter · Esc back",
-            _ => "? help",
+        };
+        let form = |title: &str, submit: &str| {
+            hints(
+                title,
+                &[
+                    (Insert, "edit"),
+                    (Custom("submit"), submit),
+                    (Escape, "cancel"),
+                ],
+            )
+        };
+        let select = |title: &str| hints(title, &[(Accept, "select"), (FocusNext, "next")]);
+        let choose = |title: &str| hints(title, &[(Accept, "choose"), (Escape, "cancel")]);
+        match (context.mode, context.pane) {
+            (Mode::Pane, _) => hints("Select pane", &[(NormalMode, "focus")]),
+            (Mode::Filter, _) => hints("", &[(Accept, "accept"), (Escape, "cancel filter")]),
+            (Mode::Insert, _) => hints(
+                "Edit field",
+                &[(Accept, "finish input"), (Escape, "cancel")],
+            ),
+            (Mode::Command, _) | (_, COMMANDS) => hints("", &[(Accept, "run"), (Escape, "cancel")]),
+            (_, CANVAS) => {
+                let verb = match self.ink.tool {
+                    Tool::Pencil => "paint",
+                    Tool::Eraser => "erase",
+                };
+                hints(
+                    "",
+                    &[
+                        (Custom("dab"), verb),
+                        (Custom("undo"), "undo"),
+                        (Help, "help"),
+                    ],
+                )
+            }
+            (_, OPEN_FILE) if self.widgets.open.loader.loading() => hints("Loading document…", &[]),
+            (_, OPEN_FILE) if self.widgets.open.path_focused() => {
+                hints("Path", &[(Custom("submit"), "open"), (Escape, "list")])
+            }
+            (_, OPEN_FILE) if self.widgets.open.selected().is_none() => hints(
+                "",
+                &[
+                    (Custom("editPath"), "path"),
+                    (Filter, "filter"),
+                    (Escape, "back"),
+                ],
+            ),
+            (_, OPEN_FILE) => hints(
+                "",
+                &[
+                    (Accept, "open"),
+                    (Escape, "back"),
+                    (Custom("editPath"), "path"),
+                    (Filter, "filter"),
+                ],
+            ),
+            (_, UNSAVED) => choose("Unsaved"),
+            (_, OVERWRITE) => choose("Conflict"),
+            (_, SAVE_FILE) => form("", "save"),
+            (_, EXPORT_FILE) => form("", "export"),
+            (_, BRUSH) => form("Brush", "apply"),
+            (_, RESIZE) => form("Resize", "apply"),
+            (_, COLOR_PICKER) => form("Color", "apply"),
+            (_, TOOLS) => select("Tools"),
+            (_, PALETTE) => select("Colors"),
+            (_, PRESETS) => select("Palettes"),
+            (_, HELP) => hints("", &[(Filter, "filter"), (Escape, "back")]),
+            _ => hints("", &[(Filter, "filter"), (Escape, "back"), (Help, "help")]),
         }
     }
     fn switch_screen(&mut self, name: &str, initial: PaneId) -> Result<(), String> {
@@ -502,26 +539,9 @@ impl App {
         let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
-        if let Some(result) = render.draw_builtin(
-            frame,
-            settings,
-            self.ui.runtime.session_mut(),
-            Some(&mut self.ui.utilities),
-        ) {
-            if let Err(error) = result {
-                self.error = Some(error.to_string());
-            }
-            return;
-        }
         let area = presentation.area;
         let theme = presentation.theme;
-        let mut pane = Pane::from_definition(PANES.get(id))
-            .with_title(&settings.title.value)
-            .focused(presentation.focused)
-            .active(presentation.active);
-        if !settings.border.value {
-            pane = pane.borderless();
-        }
+        let pane = presentation.pane_with(settings, PANES.get(id));
         if id == CANVAS && self.screens.screen.name() == "documents" && self.active() == OPEN_FILE {
             pane.with_widget(open::CanvasPreview(&self.widgets.open))
                 .draw(frame, area, theme);
@@ -822,12 +842,7 @@ impl ConfiguredApplication for App {
             ]),
             rows[0],
         );
-        let panes = self.ui.host.prepare(
-            &self.screens.screen,
-            self.ui.size(),
-            rows[1],
-            &mut self.screens.focus,
-        );
+        let panes = self.controls().prepare(rows[1]);
         let actions = self.current_actions();
         self.widgets.canvas.area = Default::default();
         if panes.error().is_some() {
@@ -838,33 +853,9 @@ impl ConfiguredApplication for App {
             };
             frame.render_widget(Paragraph::new(hint), rows[1]);
         }
-        let entered = self.context().mode != Mode::Pane;
-        panes.draw(frame, self.theme(), entered, |frame, pane| {
-            self.draw_pane(frame, pane)
-        });
-        let context = self.context();
-        let mode = self.screens.input.mode_label(context);
-        let notice = self
-            .files
-            .notice
-            .as_deref()
-            .filter(|_| self.active() == CANVAS && context.mode == Mode::Normal);
+        let context = self.draw_panes(frame, panes, Self::draw_pane);
         let width = usize::from(rows[2].width);
-        let footer = match (&self.error, notice) {
-            (Some(error), _) => theme.line(format!("{mode} · {error}"), Role::Negative),
-            (None, Some(notice)) => theme.line(format!("{mode} · {notice}"), Role::Muted),
-            (None, None) => {
-                let hint = self.hint(context.mode, &actions);
-                let mut line = theme.line(mode, Role::Muted);
-                for command in hint.split(" · ") {
-                    let span = theme.span(format!(" · {command}"), Role::Muted);
-                    if line.width() + span.width() <= width {
-                        line.spans.push(span);
-                    }
-                }
-                line
-            }
-        };
+        let footer = self.footer(context, &actions, rows[2].width);
         frame.render_widget(Paragraph::new(myr::table::clip(&footer, width)), rows[2]);
     }
     fn on_resize(&mut self, _: Size) {
@@ -885,29 +876,30 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut demo = false;
     let mut document = None;
     let mut documents = None;
-    let mut config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|p| p.join("myr-paint/ui.myr"));
-    let mut args = std::env::args().skip(1);
+    let mut config = ConfigArgs::new("myr-paint");
+    let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--documents-dir" => {
+        if config.consume(&arg, &mut args)? {
+            continue;
+        }
+        match arg.to_str() {
+            Some("--documents-dir") => {
                 documents = Some(PathBuf::from(
                     args.next().ok_or("--documents-dir requires a path")?,
                 ))
             }
-            "--demo" => demo = true,
-            "--no-config" => config = None,
-            "--config" => config = Some(args.next().ok_or("--config requires a path")?.into()),
-            "--help" | "-h" => {
+            Some("--demo") => demo = true,
+            Some("--help" | "-h") => {
                 println!(
                     "myr-paint [DOCUMENT.myrpaint] [--demo] [--documents-dir PATH] [--config PATH | --no-config]\n\nDrag to draw. hjkl moves. P then hjkl paints while moving. Shift+H/J/K/L changes panes.\nd pencil · e eraser · u undo · Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\n:new starts a blank drawing; Ctrl-s / :w saves an editable .myrpaint document; :openFile loads one; :export writes PNG/JPEG/SVG.\nDefault documents: Pictures/Myr Paint in your user folders. Relative file-pane paths use that folder or the current document folder.\nq asks about unsaved work; :q! discards and exits."
                 );
                 return Ok(());
             }
-            _ if !arg.starts_with('-') && document.is_none() => document = Some(PathBuf::from(arg)),
-            _ => return Err(format!("Unknown argument {arg}").into()),
+            Some(flag) if flag.starts_with('-') => {
+                return Err(format!("Unknown argument {flag}").into());
+            }
+            _ if document.is_none() => document = Some(PathBuf::from(arg)),
+            _ => return Err(format!("Unknown argument {arg:?}").into()),
         }
     }
     if demo && document.is_some() {
@@ -915,7 +907,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let mut app = App::new(
         demo,
-        config,
+        config.path,
         documents.map(Ok).unwrap_or_else(files::default_directory)?,
     )?;
     if let Some(path) = document {

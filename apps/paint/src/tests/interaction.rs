@@ -258,7 +258,7 @@ fn navigation_profile_and_form_help_stop_advertising_canvas_input() {
     )
     .unwrap();
     draw(&mut app, 80, 20);
-    if app.context().mode == Mode::Normal {
+    if app.controls().context().mode == Mode::Normal {
         key(&mut app, KeyCode::Esc);
     }
     let screen = draw(&mut app, 80, 20);

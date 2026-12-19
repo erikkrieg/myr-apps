@@ -16,21 +16,21 @@ fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
     reader.reflow(40, 8);
     reader.turn(true, 1);
     let position = reader.anchor;
-    assert_eq!(app.context().mode, Mode::Normal);
+    assert_eq!(app.controls().context().mode, Mode::Normal);
     app.follow("field-guide.md#on-the-ridge".into());
     assert_eq!(
         app.router.current().state.page().unwrap().document.title,
         "The field guide"
     );
     terminal::dispatch(&mut app, Event::Resize(80, 24));
-    assert_eq!(app.context().mode, Mode::Normal);
+    assert_eq!(app.controls().context().mode, Mode::Normal);
     let count = app.router.history().count();
     app.follow("missing.md".into());
     assert!(app.error.is_some());
     assert_eq!(app.router.history().count(), count);
     app.action(Action::Back, 1);
     assert_eq!(app.router.current().state.page().unwrap().anchor, position);
-    assert_eq!(app.context().mode, Mode::Normal);
+    assert_eq!(app.controls().context().mode, Mode::Normal);
     app.action(Action::Forward, 1);
     assert_eq!(
         app.router.current().state.page().unwrap().document.title,
@@ -55,14 +55,14 @@ fn page_turns_are_screen_actions_and_never_create_history() {
     key(&mut app, KeyCode::PageDown);
     assert_eq!(app.router.current().state.page().unwrap().page, 1);
     assert_eq!(app.router.history().count(), 1);
-    assert_eq!(app.context().mode, Mode::Normal);
+    assert_eq!(app.controls().context().mode, Mode::Normal);
     let page = app.router.current().state.page().unwrap().page;
     key(&mut app, KeyCode::Char('l'));
     assert_eq!(app.router.current().state.page().unwrap().page, page);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.router.current().route(), &Location::Library);
     terminal::dispatch(&mut app, Event::Resize(80, 24));
-    assert_eq!(app.context().mode, Mode::Normal);
+    assert_eq!(app.controls().context().mode, Mode::Normal);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.router.current().route(), &Location::Library);
 }
@@ -255,7 +255,7 @@ fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
     .unwrap();
     let mut terminal = Surface::new(110, 32);
     terminal.draw(|f| terminal::draw(&mut app, f));
-    assert_eq!(app.context().mode, Mode::Normal);
+    assert_eq!(app.controls().context().mode, Mode::Normal);
     let visit = app.router.current_id();
     let page = app.router.current().state.page().unwrap().page;
     key(&mut app, KeyCode::Char('y'));
@@ -290,5 +290,5 @@ fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
     assert_eq!(app.router.current_id(), visit);
     assert_eq!(app.router.current().state.page().unwrap().page, page);
     assert_eq!(app.controls().active(), PAGE);
-    assert_eq!(app.context().mode, Mode::Normal);
+    assert_eq!(app.controls().context().mode, Mode::Normal);
 }

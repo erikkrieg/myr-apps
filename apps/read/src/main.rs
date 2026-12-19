@@ -11,11 +11,11 @@ mod views;
 
 use library::{Library, Source};
 use myr::{
-    focus::{Context, Mode},
+    focus::Mode,
     keys::Action,
     layout::{
-        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation, ScreenSession,
-        WatchOptions,
+        ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
+        ScreenSession,
     },
     pane::PaneRender,
     render::{Constraint, Frame, Layout, Paragraph},
@@ -40,15 +40,7 @@ impl App {
         initial: Option<Source>,
         path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
-        let mut configuration = ConfigRuntime::load(
-            config::definition()?,
-            path.clone(),
-            Some(WatchOptions {
-                allow_initial_missing: true,
-                ..Default::default()
-            }),
-            std::env::var_os("NO_COLOR").is_none(),
-        )?;
+        let mut configuration = ConfigRuntime::watched(config::definition()?, path)?;
         let error = configuration.take_error().map(|e| e.to_string());
         let initial = initial.or_else(|| {
             (configuration
@@ -61,7 +53,7 @@ impl App {
         let route = initial.map_or(Location::Library, |s| Location::Document(s, String::new()));
         let router = Router::new(route, &library)?;
         let screens = ScreenSession::new(&router, configuration.configuration(), |route, _| {
-            config::screen_setup(route, path.is_some())
+            config::screen_setup(route, configuration.path().is_some())
         })?;
         let first = screens.focus.context().pane;
         let mut app = Self {
@@ -76,9 +68,6 @@ impl App {
             .state
             .configure(&app.screens.screen)?;
         Ok(app)
-    }
-    fn context(&mut self) -> Context {
-        self.controls().context()
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Location>) {
         let previous = self.router.current_id();
@@ -164,17 +153,6 @@ impl App {
         let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
-        if let Some(result) = render.draw_builtin(
-            frame,
-            settings,
-            self.ui.runtime.session_mut(),
-            Some(&mut self.ui.utilities),
-        ) {
-            if let Err(error) = result {
-                self.error = Some(error.to_string());
-            }
-            return;
-        }
         let area = presentation.area;
         let theme = presentation.theme;
         let pane = presentation.pane(settings);
@@ -274,12 +252,7 @@ impl ConfiguredApplication for App {
             ]),
             rows[0],
         );
-        let panes = self.ui.host.prepare(
-            &self.screens.screen,
-            self.ui.size(),
-            rows[1],
-            &mut self.screens.focus,
-        );
+        let panes = self.controls().prepare(rows[1]);
         if panes.error().is_some() {
             let min = if self.router.current().state.page().is_some() {
                 config::PAGE_MIN
@@ -294,47 +267,37 @@ impl ConfiguredApplication for App {
             frame.render_widget(Paragraph::new(hint), rows[1]);
         }
         let actions = self.current_actions();
-        let entered = self.context().mode != Mode::Pane;
-        panes.draw(frame, self.theme(), entered, |frame, pane| {
-            self.draw_pane(frame, pane)
-        });
-        let context = self.context();
+        let context = self.draw_panes(frame, panes, Self::draw_pane);
         let mode = self.screens.input.mode_label(context);
-        let bound = |action| {
-            actions
-                .entries
-                .iter()
-                .any(|entry| entry.action == action && !entry.shortcuts.is_empty())
-        };
-        let hint = match context.pane {
-            _ if context.mode == Mode::Filter => "Enter apply · Esc cancel",
-            COMMANDS => "Commands",
-            HELP => "Help",
-            PAGE if bound(Action::Accept) && context.mode == Mode::Normal => {
-                "Enter follow · Tab next · PgUp/PgDn pages · ? help"
-            }
-            PAGE if bound(Action::Custom("nextPage")) => "PgUp/PgDn pages · c contents · ? help",
-            DOCUMENTS | CONTENTS if context.mode == Mode::Normal && bound(Action::Filter) => {
-                "/ filter · Enter open · ? help"
-            }
-            _ => "? help",
-        };
+        let theme = self.theme();
         let status = match &self.error {
-            Some(error) if area.width < 60 => format!("! {error}"),
-            Some(error) => format!("{mode} · {error}"),
-            None => format!("{mode} · {hint}"),
+            Some(error) if area.width < 60 => theme.line(format!("! {error}"), Role::Negative),
+            Some(error) => theme.line(format!("{mode} · {error}"), Role::Negative),
+            None => {
+                let hints: &[(Action, &str)] = match (context.mode, context.pane) {
+                    (Mode::Filter, _) => &[(Action::Accept, "apply"), (Action::Escape, "cancel")],
+                    (_, COMMANDS) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
+                    (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
+                    (Mode::Pane, _) => &[(Action::NormalMode, "use pane"), (Action::Help, "help")],
+                    (_, PAGE) => &[
+                        (Action::Accept, "follow"),
+                        (Action::Right, "next link"),
+                        (Action::Custom("previousPage"), "pages"),
+                        (Action::Custom("nextPage"), "pages"),
+                        (Action::FocusPane(CONTENTS), "contents"),
+                        (Action::Help, "help"),
+                    ],
+                    (_, DOCUMENTS | CONTENTS) => &[
+                        (Action::Filter, "filter"),
+                        (Action::Accept, "open"),
+                        (Action::Help, "help"),
+                    ],
+                    _ => &[(Action::Help, "help")],
+                };
+                actions.hint_line(theme, rows[2].width, mode, hints)
+            }
         };
-        frame.render_widget(
-            Paragraph::new(self.theme().line(
-                status,
-                if self.error.is_some() {
-                    Role::Negative
-                } else {
-                    Role::Muted
-                },
-            )),
-            rows[2],
-        );
+        frame.render_widget(Paragraph::new(status), rows[2]);
     }
     fn on_tick(&mut self, _: Instant) -> bool {
         self.poll_config()
@@ -343,16 +306,14 @@ impl ConfiguredApplication for App {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut path = None;
     let mut demo = false;
-    let mut config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|p| p.join("myread/ui.myr"));
+    let mut config = ConfigArgs::new("myread");
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
+        if config.consume(&arg, &mut args)? {
+            continue;
+        }
         match arg.to_str() {
             Some("--demo") => demo = true,
-            Some("--no-config") => config = None,
-            Some("--config") => config = Some(args.next().ok_or("--config needs a path")?.into()),
             Some("--help" | "-h") => {
                 println!(
                     "myread [PATH | --demo] [--config PATH | --no-config]\n\nRead a local Markdown file or browse a directory. No path opens the demo library.\nPgUp/PgDn pages · b library · ? current controls\nShift+H/J/K/L switch panes · Esc returns to the library\nLinks: Tab/Shift-Tab select · Enter follow\nCtrl-o back · Ctrl-f forward · c contents · :navigationKeys · :theme · q quit\nConfig: ~/.config/myread/ui.myr (or XDG_CONFIG_HOME/myread/ui.myr)"
@@ -377,6 +338,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         (Library::demo(), None)
     };
-    terminal::run(&mut App::new(library, initial, config)?)?;
+    terminal::run(&mut App::new(library, initial, config.path)?)?;
     Ok(())
 }

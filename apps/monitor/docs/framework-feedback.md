@@ -21,8 +21,9 @@ Most integration effort went into connecting interactive components. These notes
 
 Monitor implements [`ConfiguredApplication`](../../../src/main.rs).
 `PaneControls::refresh` combines the active widget and host bindings,
-including those for Myr's pickers. Monitor caches the resulting hint
-until the input context or theme changes.
+including those for Myr's pickers. [Monitor's actions](../../../src/actions.rs)
+use `ActionCatalog::hint_key` to find the effective shortcut. Monitor caches
+the hint until the input context or theme changes.
 
 | Earlier app code | Shared Myr interface |
 | --- | --- |
@@ -40,7 +41,7 @@ Routed apps can still supply destination completion.
 | Earlier app code | Shared Myr interface |
 | --- | --- |
 | Defining shortcuts, commands and help separately | `ActionCatalog` combines app actions with active widget bindings. Config editing keeps its pane, screen and application scopes. |
-| Hard-coded command overlay and duplicate pane keys | Commands use `spec` and `draw` with placement in `.myr`. `PaneSet` supplies keys and title mnemonics. Help labels follow configured titles. |
+| Hard-coded command overlay and duplicate pane keys | `UtilityPanes::specs` registers Help and Commands for placement in `.myr`. `ActionCatalog::add_panes` uses the configured titles in Help. |
 | Rebuilding help and commands from active shortcuts | `ActiveInput::actions` adds app metadata and preserves resolved shortcuts and command-only actions. |
 | Tracking help and command origins and clearing accepted drafts | `UtilityPanes` retains the source context and restores focus for fixed and floating panes. It clears accepted command input and keeps the draft on cancellation. |
 
@@ -53,9 +54,9 @@ configure tables separately.
 
 | Earlier app code | Shared Myr interface |
 | --- | --- |
-| Chooser overlay, input adapters, placement and focus on acceptance | `ConfigSession` owns the registered `panes` pane. The app draws it and handles input like any other pane. |
+| Chooser overlay, input adapters, placement and focus on acceptance | `ConfigSession` owns the pane chooser. `ConfiguredApplication::draw_panes` draws it and `PaneControls` routes its input. |
 | Hard-coded error overlay and special handling for quit | `LogPane` provides scrolling, filtering and standard fixed or floating placement. The app supplies a bounded session log. |
-| Startup loading, polling the watcher and editor, and tracking pending changes | `ConfigRuntime` stages complete configuration candidates. The app chooses when to validate and publish them. |
+| Startup loading, polling the watcher and editor, and tracking pending changes | `ConfigRuntime::watched` loads and watches the override. `Reloadable` publishes changes after Monitor validates its sampling interval and refreshes the screen. |
 
 The monitor retains `TableWidget<String>` for disks and network. Myr owns filter
 controls, input placement, sort choices, keyboard/mouse interaction and contextual

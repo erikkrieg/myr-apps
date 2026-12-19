@@ -4,45 +4,28 @@ use myr::{
     commands::Command,
     event::KeyCode,
     focus::{Kind, Mode},
-    help::HelpPane,
-    interaction::CommandDialog,
+    interaction::UtilityPanes,
     keys::{Action, CommandScope, DefaultBindings, Key, Keymap},
     layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
     render::Size,
     table::TableOptions,
 };
-use serde::Deserialize;
 
 pub const LIST_MIN: Size = Size::new(20, 8);
 pub const PAGE_MIN: Size = Size::new(20, 6);
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TableSettings {
-    filtering: bool,
-    sorting: bool,
-}
 pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>> {
     let tables = [DOCUMENTS, CONTENTS].into_iter().map(|id| PaneSpec {
         id,
         name: id.0.to_string().into(),
         kind: Kind::Rows,
         minimum: LIST_MIN,
-        widget: WidgetSettings::new(
-            Options::object([
-                ("filtering", true.into()),
-                ("sorting", (id == DOCUMENTS).into()),
-            ]),
-            |o| {
-                let v: TableSettings = o.decode()?;
-                Ok(TableOptions {
-                    filtering: v.filtering,
-                    sorting: v.sorting,
-                    activate: true,
-                    ..Default::default()
-                })
-            },
-        ),
+        widget: TableOptions {
+            sorting: id == DOCUMENTS,
+            activate: true,
+            ..Default::default()
+        }
+        .filter_sort_settings(),
         defaults: Default::default(),
     });
     let mut panes: Vec<_> = tables.collect();
@@ -72,9 +55,8 @@ pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>>
             widget: WidgetSettings::new(Options::object([] as [(&str, Options); 0]), |_| Ok(())),
             defaults: Default::default(),
         },
-        HelpPane::spec("help", HELP),
-        CommandDialog::<()>::spec("commands", COMMANDS),
     ]);
+    panes.extend(UtilityPanes::specs(HELP, COMMANDS));
     Ok(
         layout::parse("app.myr", include_str!("app.myr"))?
             .application(&PaneCatalog::new(panes)?)?,
@@ -146,10 +128,7 @@ pub fn actions(reader: bool, has_config: bool) -> ActionCatalog {
                 }),
         );
     }
-    actions.define(ActionDefinition::new(Action::Help, "Contextual help").command("help"));
-    if has_config {
-        actions.entries.extend(layout::edit_actions());
-    }
+    actions.add_standard_commands(has_config);
     actions
 }
 pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {

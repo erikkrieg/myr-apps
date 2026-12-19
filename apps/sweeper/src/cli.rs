@@ -1,40 +1,43 @@
+use myr::layout::ConfigArgs;
 use myrsweeper::Difficulty;
-use std::{error::Error, path::PathBuf};
+use std::error::Error;
 
 pub struct Options {
     pub difficulty: Difficulty,
     pub seed: u64,
-    pub config: Option<PathBuf>,
+    pub config: ConfigArgs,
     pub perf: bool,
     pub voxel: bool,
 }
 
 pub fn parse() -> Result<Option<Options>, Box<dyn Error>> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|p| p.join("myrsweeper/ui.myr"));
     let mut options = Options {
         difficulty: Difficulty::Beginner,
         seed: fastrand::u64(..),
-        config,
+        config: ConfigArgs::new("myrsweeper"),
         perf: false,
         voxel: false,
     };
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
-        match arg.as_str() {
+        if options.config.consume(&arg, &mut args)? {
+            continue;
+        }
+        match arg.to_str().ok_or("Expected a UTF-8 option")? {
             #[cfg(feature = "voxel")]
             "--voxel" => options.voxel = true,
             "--perf" => options.perf = true,
-            "--no-config" => options.config = None,
-            "--config" => {
-                options.config = Some(args.next().ok_or("--config requires a path")?.into())
+            "--seed" => {
+                options.seed = args
+                    .next()
+                    .and_then(|v| v.into_string().ok())
+                    .ok_or("--seed requires a number")?
+                    .parse()?
             }
-            "--seed" => options.seed = args.next().ok_or("--seed requires a number")?.parse()?,
             "--difficulty" => {
                 let name = args
                     .next()
+                    .and_then(|v| v.into_string().ok())
                     .ok_or("--difficulty requires beginner, intermediate or expert")?;
                 options.difficulty = Difficulty::ALL
                     .into_iter()
@@ -45,7 +48,7 @@ pub fn parse() -> Result<Option<Options>, Box<dyn Error>> {
                 help();
                 return Ok(None);
             }
-            _ => return Err(format!("Unknown argument {arg}").into()),
+            flag => return Err(format!("Unknown argument {flag}").into()),
         }
     }
     Ok(Some(options))

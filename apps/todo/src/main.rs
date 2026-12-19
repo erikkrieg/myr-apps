@@ -8,14 +8,11 @@ use myr::{
     actions::ActionCatalog,
     button::ActionPanelMessage,
     confirmation::Confirmation,
-    event::KeyCode,
     focus::{Context, Kind, Mode, PaneId},
     form::SubmissionMode,
-    keys::{Action, Key},
-    layout::{
-        ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession, WatchOptions,
-    },
-    pane::{Pane, PaneRender},
+    keys::Action,
+    layout::{ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
+    pane::PaneRender,
     render::{Constraint, Frame, Layout, Line, Paragraph},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
@@ -83,15 +80,7 @@ struct App {
 }
 impl App {
     fn new(store: Store, path: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
-        let mut configuration = ConfigRuntime::load(
-            config::definition()?,
-            path.clone(),
-            Some(WatchOptions {
-                allow_initial_missing: true,
-                ..Default::default()
-            }),
-            std::env::var_os("NO_COLOR").is_none(),
-        )?;
+        let mut configuration = ConfigRuntime::watched(config::definition()?, path)?;
         let error = configuration.take_error().map(|e| e.to_string());
         let screen = configuration
             .configuration()
@@ -107,7 +96,7 @@ impl App {
             .id;
         let screens = ScreenSession::standalone(
             &screen,
-            config::screen_setup(&screen, path.is_some())?.focus(initial),
+            config::screen_setup(&screen, configuration.path().is_some())?.focus(initial),
         )?;
         let mut editor = Editor::new(&[]);
         editor.active = false;
@@ -144,9 +133,6 @@ impl App {
         self.screens
             .focus
             .set_available(UNSAVED, self.pending.is_some() && self.dirty_draft());
-    }
-    fn context(&mut self) -> Context {
-        self.controls().context()
     }
     fn footer_hints(&self, context: Context) -> &'static [(Action, &'static str)] {
         match (context.mode, context.pane) {
@@ -212,33 +198,7 @@ impl App {
         if let Some(error) = &self.error {
             return theme.line(format!("{mode} · {error}"), Role::Negative);
         }
-        let mut line = theme.line(mode, Role::Muted);
-        let bindings = actions.bindings();
-        let command_key = bindings
-            .iter()
-            .find(|binding| binding.action == Action::Commands);
-        for &(action, label) in self.footer_hints(context) {
-            let key = bindings
-                .iter()
-                .filter(|b| b.action == action)
-                .min_by_key(|b| b.keys != [Key::code(KeyCode::Enter)])
-                .map(|binding| binding.key_label())
-                .or_else(|| {
-                    let prefix = command_key?.key_label();
-                    let entry = actions
-                        .entries
-                        .iter()
-                        .find(|entry| entry.action == action)?;
-                    Some(format!("{prefix}{}", entry.command.as_ref()?.name))
-                });
-            let Some(key) = key else { continue };
-            let hint = theme.hint_line(&[(&key, label)]);
-            if line.width() + 3 + hint.width() <= usize::from(width) {
-                line.spans.push(theme.span(" · ", Role::Muted));
-                line.spans.extend(hint.spans);
-            }
-        }
-        line
+        actions.hint_line(theme, width, mode, self.footer_hints(context))
     }
     fn dirty_draft(&self) -> bool {
         self.widgets.editor.active && self.widgets.editor.session.is_dirty()
@@ -344,26 +304,9 @@ impl App {
         let Some(settings) = self.screens.screen.pane(id) else {
             return;
         };
-        if let Some(result) = render.draw_builtin(
-            frame,
-            settings,
-            self.ui.runtime.session_mut(),
-            Some(&mut self.ui.utilities),
-        ) {
-            if let Err(error) = result {
-                self.error = Some(error.to_string());
-            }
-            return;
-        }
         let area = presentation.area;
         let theme = presentation.theme;
-        let mut pane = Pane::from_definition(PANES.get(id))
-            .with_title(&settings.title.value)
-            .focused(presentation.focused)
-            .active(presentation.active);
-        if !settings.border.value {
-            pane = pane.borderless();
-        }
+        let pane = presentation.pane_with(settings, PANES.get(id));
         pane.with_widget(self.widgets.select(id))
             .draw(frame, area, theme);
     }
@@ -531,12 +474,7 @@ impl ConfiguredApplication for App {
             ]),
             rows[0],
         );
-        let panes = self.ui.host.prepare(
-            &self.screens.screen,
-            self.ui.size(),
-            rows[1],
-            &mut self.screens.focus,
-        );
+        let panes = self.controls().prepare(rows[1]);
         self.remember_focus();
         let actions = self.current_actions();
         if panes.error().is_some() {
@@ -545,11 +483,7 @@ impl ConfiguredApplication for App {
                 rows[1],
             );
         }
-        let context = self.context();
-        let entered = context.mode != Mode::Pane;
-        panes.draw(frame, self.theme(), entered, |frame, pane| {
-            self.draw_pane(frame, pane)
-        });
+        let context = self.draw_panes(frame, panes, Self::draw_pane);
         let footer = self.footer(context, &actions, rows[2].width);
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
@@ -560,22 +494,16 @@ impl ConfiguredApplication for App {
 fn main() -> Result<(), Box<dyn Error>> {
     let dirs =
         directories::ProjectDirs::from("", "", "myr-todo").ok_or("Cannot find user directories")?;
-    let mut config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|p| p.join("myr-todo/ui.myr"));
+    let mut config = ConfigArgs::new("myr-todo");
     let mut data = None;
     let mut demo = false;
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
-        match arg.as_str() {
+        if config.consume(&arg, &mut args)? {
+            continue;
+        }
+        match arg.to_str().ok_or("Expected a UTF-8 option")? {
             "--demo" => demo = true,
-            "--no-config" => config = None,
-            "--config" => {
-                config = Some(PathBuf::from(
-                    args.next().ok_or("--config requires a path")?,
-                ))
-            }
             "--data" => data = Some(PathBuf::from(args.next().ok_or("--data requires a path")?)),
             "--help" | "-h" => {
                 println!(
@@ -584,7 +512,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
                 return Ok(());
             }
-            _ => return Err(format!("Unknown argument {arg}").into()),
+            flag => return Err(format!("Unknown argument {flag}").into()),
         }
     }
     if demo && data.is_some() {
@@ -595,6 +523,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         Store::load(data.unwrap_or_else(|| dirs.data_dir().join("tasks.json")))?
     };
-    terminal::run(&mut App::new(store, config)?)?;
+    terminal::run(&mut App::new(store, config.path)?)?;
     Ok(())
 }
