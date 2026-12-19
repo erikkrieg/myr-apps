@@ -232,14 +232,33 @@ impl Bookmarks {
 }
 pub const DEMO_IMAGE: &str = "sunset.png";
 
-pub fn demo() -> io::Result<tempfile::TempDir> {
-    let root = tempfile::Builder::new()
+pub struct Demo {
+    _sandbox: tempfile::TempDir,
+    workspace: PathBuf,
+}
+
+impl Demo {
+    pub fn path(&self) -> &Path {
+        &self.workspace
+    }
+}
+
+pub fn demo() -> io::Result<Demo> {
+    let sandbox = tempfile::Builder::new()
         .prefix("myr-files-demo-")
         .tempdir()?;
-    fs::create_dir(root.path().join("notes"))?;
-    fs::create_dir(root.path().join("src"))?;
+    let projects = sandbox.path().join("projects");
+    let root = projects.join("aster");
+    fs::create_dir_all(&root)?;
+    fs::create_dir(projects.join("birch"))?;
     fs::write(
-        root.path().join("README.md"),
+        projects.join("birch/README.md"),
+        "# Birch workspace\n\nA sibling of the Aster workspace.\n",
+    )?;
+    fs::create_dir(root.join("notes"))?;
+    fs::create_dir(root.join("src"))?;
+    fs::write(
+        root.join("README.md"),
         concat!(
             "# Aster workspace\n\n",
             "A small collection for exploring Myr Files.\n\n",
@@ -255,24 +274,24 @@ pub fn demo() -> io::Result<tempfile::TempDir> {
         ),
     )?;
     fs::write(
-        root.path().join("notes/ideas.md"),
+        root.join("notes/ideas.md"),
         "# Field notes\n\nMake the common interactions feel effortless.\nKeep domain data in the application.\n",
     )?;
     fs::write(
-        root.path().join("src/main.rs"),
+        root.join("src/main.rs"),
         "fn main() {\n    println!(\"Hello, Myr!\");\n}\n",
     )?;
     fs::write(
-        root.path().join("palette.json5"),
+        root.join("palette.json5"),
         "{\n  // A sample palette\n  theme: 'lavender',\n  preview: true,\n  accents: 4,\n}\n",
     )?;
     fs::write(
-        root.path().join(".hidden-note"),
+        root.join(".hidden-note"),
         "Press the period key to toggle hidden files.\n",
     )?;
-    fs::write(
-        root.path().join(DEMO_IMAGE),
-        include_bytes!("../demo/sunset.png"),
-    )?;
-    Ok(root)
+    fs::write(root.join(DEMO_IMAGE), include_bytes!("../demo/sunset.png"))?;
+    Ok(Demo {
+        _sandbox: sandbox,
+        workspace: root,
+    })
 }

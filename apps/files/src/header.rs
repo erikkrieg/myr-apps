@@ -8,12 +8,32 @@ use myr::{
 };
 use std::path::{Path, PathBuf};
 
-#[derive(Default)]
 pub struct PathBar {
+    start: PathBuf,
     links: Vec<(Rect, PathBuf)>,
 }
 
 impl PathBar {
+    pub fn new(start: PathBuf) -> Self {
+        Self {
+            start,
+            links: Vec::new(),
+        }
+    }
+
+    pub fn line(&mut self, path: &Path, row: Rect, theme: Theme) -> Line<'static> {
+        path_line(
+            &self.start,
+            path,
+            usize::from(row.width),
+            theme,
+            |x, cells, dir| {
+                let rect = Rect::new(row.x + x as u16, row.y, cells as u16, row.height);
+                self.links.push((rect, dir.to_owned()));
+            },
+        )
+    }
+
     pub fn clicked(&self, event: &WidgetEvent) -> Option<PathBuf> {
         let WidgetEvent::Mouse(mouse) = event else {
             return None;
@@ -29,66 +49,74 @@ impl PathBar {
     }
 }
 
+fn relative_parts<'a>(start: &'a Path, path: &'a Path) -> Vec<(&'a Path, String)> {
+    let mut parts = Vec::new();
+    let mut common = start;
+    while !path.starts_with(common) {
+        let Some(parent) = common.parent() else {
+            return vec![(path, fs::path_label(path))];
+        };
+        parts.push((parent, "..".to_owned()));
+        common = parent;
+    }
+    if common == start {
+        parts.push((start, ".".to_owned()));
+    }
+    let first_child = parts.len();
+    for dir in path.ancestors().take_while(|dir| *dir != common) {
+        if let Some(name) = dir.file_name() {
+            parts.push((dir, fs::display(name.to_string_lossy())));
+        }
+    }
+    parts[first_child..].reverse();
+    parts
+}
+
 fn path_line(
+    start: &Path,
     path: &Path,
-    demo_root: Option<&Path>,
     width: usize,
     theme: Theme,
     mut link: impl FnMut(usize, usize, &Path),
 ) -> Line<'static> {
-    let mut parts = Vec::new();
-    let mut used = 0;
-    for dir in path.ancestors() {
-        let demo = Some(dir) == demo_root;
-        let mut label = if demo {
-            "/demo".to_owned()
-        } else if let Some(name) = dir.file_name() {
-            fs::display(name.to_string_lossy())
-        } else {
-            fs::path_label(dir)
-        };
-        if dir != path && !label.ends_with('/') {
-            label.push('/');
-        }
-        let cells = Line::raw(&label).width();
-        used += cells;
-        parts.push((dir, label, cells));
-        if used > width || demo {
-            break;
-        }
+    let mut parents = relative_parts(start, path);
+    let (_, leaf) = parents.pop().expect("The path includes its destination");
+    let leaf = theme.line(leaf, Role::Text);
+    let mut remaining = leaf.width();
+    for (_, label) in &mut parents {
+        label.push('/');
+        remaining += Line::raw(label.as_str()).width();
     }
 
     let mut line = Line::default();
-    if used > width {
-        while parts.len() > 1 && used + 2 > width {
-            used -= parts.pop().unwrap().2;
-        }
-        if used + 2 <= width {
-            line.spans.push(theme.span("…/", Role::Muted));
-        }
-    }
-    let mut x = line.width();
-    for (dir, label, cells) in parts.into_iter().rev() {
-        if dir == path {
-            line.spans.push(theme.span(label, Role::Text));
-        } else {
+    let mut x = 0;
+    let mut shortened = false;
+    for (dir, label) in parents {
+        let span = theme.span(label, Role::Muted);
+        let cells = span.width();
+        let fits = x + remaining <= width;
+        let anchor = matches!(span.content.as_ref(), "./" | "../");
+        remaining -= cells;
+        if fits || (anchor && !shortened && x + cells + 2 < width) {
             link(x, cells, dir);
-            line.spans.push(theme.span(label, Role::Muted));
+            line.spans.push(span);
+            x += cells;
+        } else if !shortened && x + 2 < width {
+            line.spans.push(theme.span("…/", Role::Muted));
+            x += 2;
+            shortened = true;
         }
-        x += cells;
     }
-    if x > width {
-        return myr::table::clip(&line, width);
-    }
+    line.spans
+        .extend(myr::table::clip(&leaf, width.saturating_sub(x)).spans);
     line
 }
 
 impl App {
-    pub(super) fn header(&mut self, context: Context, area: Rect) -> Vec<Line<'static>> {
+    pub(super) fn header(&mut self, context: Context, area: Rect) -> Line<'static> {
         self.path_bar.links.clear();
         let theme = self.theme();
         let width = usize::from(area.width);
-        let root = self.demo_root.as_deref();
         let mut title = theme.line("myr files", Role::Strong);
         let detail = if let Some(message) = self.error.as_deref().or(self.hint) {
             theme.line(message, Role::Negative)
@@ -99,8 +127,16 @@ impl App {
         {
             let mut hint = theme.hint_line(&[("Enter", "jump to ")]);
             let room = width.saturating_sub(hint.width());
-            hint.spans
-                .extend(path_line(&visit.screen.route().0, root, room, theme, |_, _, _| {}).spans);
+            hint.spans.extend(
+                path_line(
+                    &self.path_bar.start,
+                    &visit.screen.route().0,
+                    room,
+                    theme,
+                    |_, _, _| {},
+                )
+                .spans,
+            );
             hint
         } else {
             Line::default()
@@ -113,18 +149,6 @@ impl App {
                 title = detail;
             }
         }
-        let path = path_line(
-            &self.router.current().route().0,
-            root,
-            width,
-            theme,
-            |x, cells, dir| {
-                if area.height >= 2 {
-                    let rect = Rect::new(area.x + x as u16, area.y + 1, cells as u16, 1);
-                    self.path_bar.links.push((rect, dir.to_owned()));
-                }
-            },
-        );
-        vec![title, path]
+        title
     }
 }

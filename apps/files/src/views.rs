@@ -108,7 +108,9 @@ fn file_columns<'a>(now: SystemTime) -> Vec<Column<'a, &'a Entry>> {
             .role(Role::Muted)
             .sort_by(|e| e.kind)
             .optional(),
-        Column::value("Size", |e: &&Entry| size_label(e).into()).sort_by(|e| file_size(e)),
+        Column::value("Size", |e: &&Entry| size_label(e).into())
+            .sort_by(|e| file_size(e))
+            .optional(),
         Column::content("Modified", move |e: &&Entry| age(e.modified, now).into())
             .role(Role::Muted)
             .sort_by(|e| e.modified)
@@ -207,6 +209,7 @@ impl Default for DirectoryView {
         Self {
             listing: Resource::default(),
             files: table_widget(file_table(&[], SystemTime::now()), vec![])
+                .with_controls_on_bottom_border()
                 .with_empty_message("No files shown."),
             preview: Resource::default(),
             previewed: None,

@@ -12,10 +12,7 @@ use std::{path::Path, time::Instant};
 
 pub type Visits = HistoryPane<HistoryEntryId>;
 
-fn visit_label(path: &Path, current: &Path, demo_root: Option<&Path>) -> String {
-    if Some(path) == demo_root {
-        return "/demo".into();
-    }
+fn visit_label(path: &Path, current: &Path) -> String {
     let Some(name) = path.file_name() else {
         return fs::path_label(path);
     };
@@ -30,18 +27,14 @@ fn visit_label(path: &Path, current: &Path, demo_root: Option<&Path>) -> String 
     }
 }
 
-pub fn visits(
-    router: &Router<Directory, DirectoryView>,
-    demo_root: Option<&Path>,
-    theme: Theme,
-) -> Visits {
+pub fn visits(router: &Router<Directory, DirectoryView>, theme: Theme) -> Visits {
     let here = &router.current().route().0;
     let mut entries: Vec<_> = router
         .history()
         .rev()
         .map(|visit| {
             let path = &visit.screen.route().0;
-            let title = visit_label(path, here, demo_root);
+            let title = visit_label(path, here);
             HistoryEntry {
                 id: visit.id,
                 title,

@@ -54,7 +54,6 @@ struct App {
     editor_owner: Option<EditorOwner>,
     error: Option<String>,
     hint: Option<&'static str>,
-    demo_root: Option<PathBuf>,
 }
 impl App {
     fn new(
@@ -62,19 +61,11 @@ impl App {
         config_path: Option<PathBuf>,
         bookmark_path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::start(directory, config_path, bookmark_path, None)
-    }
-    fn start(
-        directory: PathBuf,
-        config_path: Option<PathBuf>,
-        bookmark_path: Option<PathBuf>,
-        demo_root: Option<PathBuf>,
-    ) -> Result<Self, Box<dyn Error>> {
         let mut runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
         let mut error = runtime.take_error().map(|e| e.to_string());
         let configuration = runtime.configuration();
-        let router = Router::new(Directory(directory), &Catalog)?;
-        let history = history::visits(&router, demo_root.as_deref(), runtime.session().theme());
+        let router = Router::new(Directory(directory.clone()), &Catalog)?;
+        let history = history::visits(&router, runtime.session().theme());
         let screens = ScreenSession::new(&router, configuration, |_, screen| {
             config::screen_setup(screen, runtime.path().is_some())
         })?;
@@ -94,7 +85,7 @@ impl App {
             screens,
             router,
             history,
-            path_bar: header::PathBar::default(),
+            path_bar: header::PathBar::new(directory),
             directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
             preview_worker: worker::Worker::new("file-preview", preview::read)?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
@@ -104,14 +95,13 @@ impl App {
             editor_owner: None,
             error,
             hint: None,
-            demo_root,
         };
         app.configure_widgets()?;
         app.refresh();
         Ok(app)
     }
     fn demo(root: PathBuf, config: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
-        let mut app = Self::start(root.clone(), config, None, Some(root.clone()))?;
+        let mut app = Self::new(root.clone(), config, None)?;
         let sample = if cfg!(feature = "kitty") && app.ui.runtime.session().graphics().is_enabled()
         {
             fs::DEMO_IMAGE
@@ -188,7 +178,7 @@ impl App {
         }
     }
     fn reset_history_pane(&mut self) {
-        self.history = history::visits(&self.router, self.demo_root.as_deref(), self.theme());
+        self.history = history::visits(&self.router, self.theme());
         self.configure_widgets().expect("Validated settings");
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
@@ -328,18 +318,24 @@ impl App {
         };
         let area = presentation.area;
         let theme = presentation.theme;
-        let state = &mut self.router.current_mut().state;
         let mut pane = presentation.pane_with(settings, PANES.get(id));
+        let visit = self.router.current();
         let status = if id == FILES {
-            LoadStatus::for_resource(&state.listing)
+            LoadStatus::for_resource(&visit.state.listing)
         } else if id == PREVIEW {
-            LoadStatus::for_resource(&state.preview)
+            LoadStatus::for_resource(&visit.state.preview)
         } else {
             None
         };
         if let Some(status) = status {
             pane = pane.title_right(status.line(Instant::now(), theme));
         }
+        if id == FILES {
+            let path = &visit.route().0;
+            let line = self.path_bar.line(path, pane.controls_area(area), theme);
+            pane = pane.controls(line);
+        }
+        let state = &mut self.router.current_mut().state;
         match id {
             FILES => {
                 if let Some(error) = state.listing.error() {
@@ -513,7 +509,7 @@ impl ConfiguredApplication for App {
     fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
         let rows = Layout::vertical([
-            Constraint::Length(2),
+            Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(1),
         ])

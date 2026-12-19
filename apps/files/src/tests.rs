@@ -759,7 +759,7 @@ fn files_layout_fits_each_boundary_and_recovers_after_resize() {
         for width in [
             22, 64, 65, 66, 75, 76, 79, 80, 81, 99, 100, 101, 109, 110, 111,
         ] {
-            for height in [9, 19, 20, 21, 22] {
+            for height in [8, 9, 19, 20, 21, 22] {
                 let text = draw_at(&mut app, width, height);
                 assert!(
                     text.contains("report.txt"),
@@ -781,9 +781,9 @@ fn files_layout_fits_each_boundary_and_recovers_after_resize() {
                 );
             }
         }
-        for (width, height) in [(21, 9), (22, 8)] {
+        for (width, height) in [(21, 8), (22, 7)] {
             assert!(draw_at(&mut app, width, height).contains("Resize"));
-            assert!(draw_at(&mut app, 22, 9).contains("report.txt"));
+            assert!(draw_at(&mut app, 22, 8).contains("report.txt"));
         }
     }
 }

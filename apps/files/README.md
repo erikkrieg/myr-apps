@@ -18,7 +18,7 @@ Bookmark useful locations and open a selected file in your own editor.
 
 </details>
 
-![Files showing the /demo path above a directory listing and README preview.](docs/files.png)
+![The Files pane shows a dot above the column names and Filter and Sort on the bottom border. The preview shows the demo README.](docs/files.png)
 
 ## Run
 
@@ -103,11 +103,23 @@ value that requires a compatible reader on the same platform.
 
 ## Directory history
 
-The line below the title shows the current path. Click a parent folder
-to open it. In the disposable demo, the path starts at `/demo`.
+The path above the column names is relative to the directory where you
+started Files. Click a path component to open that folder. The bottom
+border shows Filter and Sort. Press `/` to edit the filter there or `s` to
+choose a sort order.
 
-Select `src/` and press `l` to open `/demo/src`. Click `/demo` or press `h` to go up.
-Files selects `src/` in the demo root. Press `Esc` to revisit `src/`.
+In the demo, try the following from the starting directory, `aster`.
+
+| Action | Path in Files |
+| --- | --- |
+| Start Files | `.` |
+| Open `notes/` with `l` | `./notes` |
+| Press `Esc` to go back | `.` |
+| Press `h` to go up to `projects/` | `..` |
+| Open `birch/` with `l` | `../birch` |
+
+Press `Esc` twice to retrace the last two visits and return to `aster/`.
+When you go up with `h`, Files selects the folder you just left.
 
 Press `o` or run `:history` to browse all visits, newest first. History
 starts on **Back** when available. Use `j` and `k` to preview a path or
@@ -203,6 +215,8 @@ Files implements `ConfiguredApplication`. `AppSession::visit` pairs the
 current `ScreenSession` with the directory and bookmarks borrowed in
 [`content.rs`](src/content.rs).
 Both tables return a path. [`main.rs`](src/main.rs) decides what to open.
+The [path bar](src/header.rs) uses `Pane::controls_area` to position links.
+Only the file list opts into `TableWidget::with_controls_on_bottom_border()`.
 The [History pane](src/history.rs) uses Myr's `HistoryPane` with the router's
 visit IDs. `ScreenNavigation::Jump` restores the chosen visit even when two
 rows have the same directory name.
