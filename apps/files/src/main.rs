@@ -61,7 +61,7 @@ impl App {
         let configuration = runtime.configuration();
         let router = Router::new(Directory(directory), &Catalog)?;
         let screens = ScreenSession::new(&router, configuration, |_, screen| {
-            config::screen_setup(screen, runtime.path().is_some())
+            config::screen_setup(screen, configuration, runtime.path().is_some())
         })?;
         let bookmark_data = bookmark_path
             .as_deref()
@@ -91,6 +91,18 @@ impl App {
         };
         app.configure_widgets()?;
         app.refresh();
+        Ok(app)
+    }
+    fn demo(root: PathBuf, config: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
+        let mut app = Self::new(root.clone(), config, None)?;
+        let sample = if cfg!(feature = "kitty") && app.ui.runtime.session().graphics().is_enabled()
+        {
+            fs::DEMO_IMAGE
+        } else {
+            "README.md"
+        };
+        app.router.current_mut().state.select_on_load = Some(root.join(sample).into());
+        app.demo_root = Some(root);
         Ok(app)
     }
     fn active(&self) -> PaneId {
@@ -156,18 +168,29 @@ impl App {
         self.ui.host.close(&mut self.screens.focus);
         let has_config = self.ui.runtime.path().is_some();
         let previous = self.router.current_id();
+        let current = &self.router.current().route().0;
+        let child = match &navigation {
+            ScreenNavigation::Goto(parent) if current.parent() == Some(parent.0.as_path()) => {
+                Some(current.clone().into())
+            }
+            _ => None,
+        };
+        let configuration = self.ui.runtime.configuration();
         match self.screens.navigate(
             &mut self.router,
             navigation,
             &Catalog,
-            self.ui.runtime.configuration(),
+            configuration,
             &self.ui.host,
-            |_, screen| config::screen_setup(screen, has_config),
+            |_, screen| config::screen_setup(screen, configuration, has_config),
         ) {
             Ok(true) => {
                 // Revisiting a directory always schedules a fresh preview.
                 if let Some(visit) = self.router.screen_mut(previous) {
                     visit.state.preview.take();
+                }
+                if let Some(child) = child {
+                    self.router.current_mut().state.select_on_load = Some(child);
                 }
                 self.configure_widgets().expect("Validated settings");
                 self.refresh();
@@ -334,7 +357,7 @@ impl Reloadable for App {
         self.screens.refresh_visits(
             &mut self.router,
             candidate,
-            |_, screen| config::screen_setup(screen, has_config),
+            |_, screen| config::screen_setup(screen, candidate, has_config),
             |visit, screen| {
                 let files = *screen.prepare_widget(FILES, &visit.files)?;
                 Ok(move |directory: &mut DirectoryView| directory.files.configure(&files))
@@ -373,7 +396,14 @@ impl ConfiguredApplication for App {
 
     fn on_action(&mut self, action: Action, _: usize) -> bool {
         match action {
-            Action::Parent if self.ui.host.floating().is_none() => {
+            Action::Parent | Action::Escape if self.ui.host.floating().is_none() => {
+                if self.active() != FILES && self.screens.focus.areas().any(|(id, _)| id == FILES) {
+                    self.focus_pane(FILES);
+                } else {
+                    self.change_visit(ScreenNavigation::Back);
+                }
+            }
+            Action::Custom("directoryUp") => {
                 if let Some(parent) = Catalog.parent(self.router.current().route()) {
                     self.navigate(parent);
                 }
@@ -603,12 +633,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !directory.is_dir() {
         return Err("Expected a directory".into());
     }
-    if demo.is_some() {
-        bookmarks = None;
-    }
-    let demo_root = demo.as_ref().map(|_| directory.clone());
-    let mut app = App::new(directory, config.path, bookmarks)?;
-    app.demo_root = demo_root;
+    let mut app = if demo.is_some() {
+        App::demo(directory, config.path)?
+    } else {
+        App::new(directory, config.path, bookmarks)?
+    };
     terminal::run(&mut app)?;
     Ok(())
 }

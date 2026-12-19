@@ -33,10 +33,10 @@ Omit the path to browse the current directory. To try disposable sample files:
 cargo run --locked -p myr-files -- --demo --no-config
 ```
 
-In the demo, type `/sunset` and press Enter. Rex and Kitty show a mountain
-lake in the preview pane. Other terminals show the PNG format and dimensions.
-Press `v` if the pane is hidden. Try `/README` for a text preview instead.
-The demo uses a temporary directory and keeps bookmarks in memory.
+The demo starts on `sunset.png` when graphics are enabled, including in
+Rex and Kitty by default. In text mode it starts on `README.md`.
+Press `v` if the preview pane is hidden. The demo uses a temporary
+directory and keeps bookmarks in memory.
 
 The browser does not rename, delete, copy, or modify browsed files. Pressing `e`
 explicitly opens a regular file in `$EDITOR` (or `$VISUAL` if `EDITOR` is unset);
@@ -55,14 +55,15 @@ can still affect what it opens.
 | Key or command | Action |
 | --- | --- |
 | `j` / `k`, arrows, wheel | Move through files; scroll preview/details when focused |
-| `Enter` in files | Open a directory or focus the selected file's preview |
-| `Esc` | Cancel an interaction or visit the parent directory |
+| `L` or `Enter` in Files | Enter the selected directory or focus the selected file's preview |
+| `H` in Files or `:parent` | Go up one level and select the directory you just left |
+| `Esc` | Cancel the current interaction, leave a secondary pane or go back to the previous visit |
 | `Ctrl-o` / `:back` | Restore the previous directory visit, including its filter and selection |
 | `:forward` | Restore the next visit |
 | `:cd PATH` | Open an absolute path or a path relative to the current directory; spaces are accepted without quotes; `.` and `..` are resolved logically |
 | `f` / `v` / `d` / `b` | Focus files / preview / details / bookmarks |
 | `Tab` / `Shift-Tab` | Cycle visible panes |
-| Shift+H/J/K/L | Move focus left, down, up or right |
+| Shift+H/J/K/L | Move between panes, except for `H` and `L` in Files |
 | `/` | Filter files or bookmarks; `Enter` accepts, `Esc` cancels |
 | `s` | Pick the sort column and direction |
 | `.` | Show/hide dotfiles |
@@ -73,6 +74,10 @@ can still affect what it opens.
 | `:theme` | Preview and select a Myr theme |
 | `:graphics` | Toggle between the image and its dimensions in a compatible terminal |
 | `q` / `:q!` / `Ctrl-c` | Quit |
+
+Try entering `src/` with `L` and pressing `H` to return. The cursor lands on
+`src/`. Press `Esc` to revisit `src/` through history. At the first visit,
+`Esc` stays in the current directory.
 
 Click to focus a pane. The preview follows the selected row. On a narrow terminal,
 `v`, `d`, `b`, or `:panes` opens content that does not fit as a floating pane.

@@ -1,9 +1,5 @@
 use super::*;
 
-fn press(app: &mut App, code: KeyCode) {
-    terminal::dispatch(app, Event::Key(code.into()));
-}
-
 #[test]
 fn filter_takes_text_keys_without_advertising_help_or_hiding_editor_errors() {
     let root = tempfile::tempdir().unwrap();
@@ -22,12 +18,12 @@ fn filter_takes_text_keys_without_advertising_help_or_hiding_editor_errors() {
             .is_none()
     );
     press(&mut app, KeyCode::Char('/'));
-    for c in ['?', 's', 'H', '.'] {
+    for c in ['?', 's', 'H', 'L', '.'] {
         press(&mut app, KeyCode::Char(c));
     }
     assert_eq!(app.active(), FILES);
     let state = &app.router.current().state;
-    assert_eq!(state.files.session.picker.query.value(), "?sH.");
+    assert_eq!(state.files.session.picker.query.value(), "?sHL.");
     assert!(!state.show_hidden);
     let small = draw_at(&mut app, 22, 9);
     assert!(
@@ -128,14 +124,16 @@ fn loading_and_failed_listings_do_not_claim_an_empty_directory() {
     let failed = draw(&mut app, 120);
     assert!(failed.contains("Failed") && !failed.contains("0 entries"));
     press(&mut app, KeyCode::Esc);
+    assert_eq!(app.router.current().route().0, root.path().join("missing"));
+    press(&mut app, KeyCode::Char('H'));
     settle(&mut app);
     assert!(draw(&mut app, 120).contains("0 entries"));
     stdfs::write(root.path().join(".hidden"), "example").unwrap();
     press(&mut app, KeyCode::Char('r'));
     settle(&mut app);
     assert!(draw(&mut app, 120).contains(". show dotfiles"));
-    press(&mut app, KeyCode::Char('L'));
-    assert_ne!(app.active(), FILES);
+    press(&mut app, KeyCode::Char('v'));
+    assert_eq!(app.active(), PREVIEW);
     press(&mut app, KeyCode::Char('H'));
     assert_eq!(app.active(), FILES);
     assert!(!app.router.current().state.show_hidden);

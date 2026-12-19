@@ -230,6 +230,8 @@ impl Bookmarks {
         Ok(())
     }
 }
+pub const DEMO_IMAGE: &str = "sunset.png";
+
 pub fn demo() -> io::Result<tempfile::TempDir> {
     let root = tempfile::Builder::new()
         .prefix("myr-files-demo-")
@@ -238,7 +240,17 @@ pub fn demo() -> io::Result<tempfile::TempDir> {
     fs::create_dir(root.path().join("src"))?;
     fs::write(
         root.path().join("README.md"),
-        "# Aster workspace\n\nA small collection for exploring Myr Files.\n\n- Select sunset.png to preview a picture.\n- Browse with j/k; Enter opens a directory.\n- Press v for preview, d for details.\n- Filter with / and sort with s.\n- Press B to bookmark this directory.\n\nAll files in this demo are temporary.\n",
+        concat!(
+            "# Aster workspace\n\n",
+            "A small collection for exploring Myr Files.\n\n",
+            "- Select sunset.png to preview a picture.\n",
+            "- Move with j/k. L opens a folder. H goes up.\n",
+            "- Press Esc to return to your previous visit.\n",
+            "- Press v for preview, d for details.\n",
+            "- Filter with / and sort with s.\n",
+            "- Press B to bookmark this directory.\n\n",
+            "All files in this demo are temporary.\n",
+        ),
     )?;
     fs::write(
         root.path().join("notes/ideas.md"),
@@ -256,9 +268,8 @@ pub fn demo() -> io::Result<tempfile::TempDir> {
         root.path().join(".hidden-note"),
         "Press the period key to toggle hidden files.\n",
     )?;
-    fs::write(root.path().join("image.bin"), [0, 1, 2, 3])?;
     fs::write(
-        root.path().join("sunset.png"),
+        root.path().join(DEMO_IMAGE),
         include_bytes!("../demo/sunset.png"),
     )?;
     Ok(root)

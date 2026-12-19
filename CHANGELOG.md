@@ -32,7 +32,8 @@ to reproduce a build or update the locked Myr revision.
 
 - [Files](apps/files/README.md#preview-behavior) previews PNG, JPEG, GIF
   and WebP images using Kitty graphics. Type `:graphics` to switch to the
-  text summary. Try `/sunset` in the demo.
+  text summary. The demo starts on `sunset.png` in graphics mode or
+  `README.md` in text mode.
 - `ConfiguredApplication::draw_panes` handles built-in panes and focus
   styling. Each app draws its own content and chooses where to place
   floating panes.
@@ -55,6 +56,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Navigation and selection
 
+- In Files, `H` goes up and selects the directory you left. `L` opens
+  the selected directory or focuses the file preview. `Esc` cancels,
+  leaves a secondary pane or goes back through directory history.
 - All six apps now start in their primary pane. Shift+H/J/K/L moves
   between panes. Use `:navigationKeys escapeEnter` for the previous Todo
   and myread controls or `:navigationKeys hl` for the other apps' previous

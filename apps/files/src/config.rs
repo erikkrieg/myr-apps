@@ -2,9 +2,9 @@ use crate::views::*;
 use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
-    focus::Kind,
+    focus::{Kind, NavigationKeys},
     interaction::UtilityPanes,
-    keys::{Action, CommandScope, Key},
+    keys::{Action, BindingGroup, CommandScope, Key},
     layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
     render::Size,
     table::TableOptions,
@@ -63,13 +63,34 @@ pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>>
     Ok(catalog)
 }
 
-pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
-    let mut result = ActionCatalog::default();
-    result.define(ActionDefinition::from(
+pub fn screen_setup(
+    screen: &layout::ResolvedScreen,
+    config: &layout::Configuration,
+    has_config_path: bool,
+) -> Result<layout::ScreenSetup, String> {
+    let mut actions = ActionCatalog::default();
+    actions.define(ActionDefinition::from(
         Command::quit().aliases(&["q", "q!"]),
     ));
+    let files_key = |key| Shortcut {
+        pane: Some(FILES),
+        ..Shortcut::new(vec![Key::char(key)])
+    };
+    let mut up = ActionDefinition::new(Action::Custom("directoryUp"), "Open parent directory")
+        .scope(CommandScope::Screen)
+        .group(BindingGroup::ScreenNavigation)
+        .command("parent")
+        .shortcut(files_key('H'));
+    if config.app().navigation_keys.value == NavigationKeys::Hl {
+        up = up.shortcut(files_key('h'));
+    }
+    actions.define(up);
+    actions.define(
+        ActionDefinition::new(Action::Accept, "Open directory or preview file")
+            .scope(CommandScope::Pane)
+            .shortcut(files_key('L')),
+    );
     for (action, label, command, key) in [
-        (Action::Parent, "Open parent directory", "parent", 'h'),
         (
             Action::Custom("refresh"),
             "Refresh directory and preview",
@@ -95,31 +116,24 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
             'e',
         ),
     ] {
-        result.define(
+        actions.define(
             ActionDefinition::new(action, label)
                 .scope(CommandScope::Screen)
                 .command(command)
                 .shortcut(Shortcut::new(vec![Key::char(key)])),
         );
     }
-    result.define(
+    actions.define(
         ActionDefinition::new(Action::Back, "Previous directory visit")
             .command("back")
             .shortcut(Shortcut::new(vec![Key::ctrl('o')])),
     );
-    result
+    actions
         .define(ActionDefinition::new(Action::Forward, "Next directory visit").command("forward"));
-    result.define(ActionDefinition::from(
+    actions.define(ActionDefinition::from(
         Command::new("cd", "Open directory path", Action::Custom("cd")).with_arguments(),
     ));
-    result.add_panes(screen, &PANES);
-    result.add_standard_commands(has_config);
-    result
-}
-
-pub fn screen_setup(
-    screen: &layout::ResolvedScreen,
-    has_config: bool,
-) -> Result<layout::ScreenSetup, String> {
-    Ok(layout::ScreenSetup::standard(actions(has_config, screen))?.focus(FILES))
+    actions.add_panes(screen, &PANES);
+    actions.add_standard_commands(has_config_path);
+    Ok(layout::ScreenSetup::standard(actions)?.focus(FILES))
 }

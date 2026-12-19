@@ -194,6 +194,7 @@ pub struct DirectoryView {
     pub files: TableWidget<FileId>,
     pub preview: Resource<Preview>,
     pub previewed: Option<FileId>,
+    pub select_on_load: Option<FileId>,
     preview_scroll: ScrollState,
     details_scroll: ScrollState,
     details: Option<Vec<SemanticLine>>,
@@ -207,6 +208,7 @@ impl Default for DirectoryView {
                 .with_empty_message("No files shown."),
             preview: Resource::default(),
             previewed: None,
+            select_on_load: None,
             preview_scroll: ScrollState::default(),
             details_scroll: ScrollState::default(),
             details: None,
@@ -238,7 +240,16 @@ impl DirectoryView {
             return false;
         }
         if let Some(table) = update.table {
+            let initial = self.select_on_load.take();
+            if let Some(path) = &initial
+                && self.entry(path).is_some_and(|entry| entry.hidden)
+            {
+                self.show_hidden = true;
+            }
             self.project(table);
+            if let Some(path) = initial {
+                self.files.session.picker.rows.select(&path);
+            }
             self.details = None;
         }
         true

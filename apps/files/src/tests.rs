@@ -1,4 +1,5 @@
 mod active_help;
+mod navigation;
 
 use super::*;
 use myr::{
@@ -13,6 +14,9 @@ use std::{
 
 const EXAMPLE_LAYOUT: &str = include_str!("../examples/files.myr");
 
+fn press(app: &mut App, code: KeyCode) {
+    terminal::dispatch(app, Event::Key(code.into()));
+}
 fn settle(app: &mut App) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while app.router.current().state.listing.loading()
@@ -44,9 +48,10 @@ fn preview_text(path: &std::path::Path) -> String {
 }
 #[test]
 fn bounded_preview_handles_binary_unicode_controls_links_and_special_files() {
-    let demo = fs::demo().unwrap();
-    assert!(preview_text(&demo.path().join("image.bin")).starts_with("Binary file"));
-    let path = demo.path().join("text");
+    let demo = tempfile::tempdir().unwrap();
+    let path = demo.path().join("sample");
+    stdfs::write(&path, [0, 1, 2, 3]).unwrap();
+    assert!(preview_text(&path).starts_with("Binary file"));
     stdfs::write(&path, "Hello\tworld\n\x1b[31mred\nLiteral \\t stays").unwrap();
     assert_eq!(
         preview_text(&path),
@@ -284,7 +289,7 @@ fn missing_directory_errors_stay_in_the_pane_and_leave_navigation_available() {
     settle(&mut app);
     assert!(app.router.current().state.listing.error().is_some());
     assert!(draw(&mut app, 120).contains("Failed"));
-    app.action(Action::Parent, 1);
+    press(&mut app, KeyCode::Char('H'));
     settle(&mut app);
     assert!(app.router.current().state.listing.error().is_none());
     assert_eq!(app.router.current().route().0, demo.path());
