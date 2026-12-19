@@ -342,7 +342,8 @@ fn literal_directory_command_row_bookmark_and_history_agree() {
     let mut app = App::new(root.to_owned(), None, None).unwrap();
     settle(&mut app);
     draw(&mut app, 120);
-    app.focus_pane(COMMANDS);
+    app.widget_event(WidgetEvent::Key(KeyCode::Char(':').into()));
+    assert_eq!(app.active(), COMMANDS);
     app.widget_event(WidgetEvent::Paste("cd directory notes".into()));
     app.widget_event(WidgetEvent::Key(KeyCode::Enter.into()));
     settle(&mut app);
@@ -562,11 +563,12 @@ fn utility_commands_keep_arguments_and_help_does_not_add_directory_history() {
     draw(&mut app, 120);
     let visit = app.router.current_id();
     app.focus_pane(PREVIEW);
-    app.focus_pane(HELP);
+    app.widget_event(WidgetEvent::Key(KeyCode::Char('?').into()));
+    assert_eq!(app.active(), HELP);
     app.widget_event(WidgetEvent::Key(KeyCode::Esc.into()));
     assert_eq!(app.active(), PREVIEW);
     assert_eq!(app.router.current_id(), visit);
-    app.focus_pane(COMMANDS);
+    app.widget_event(WidgetEvent::Key(KeyCode::Char(':').into()));
     app.widget_event(WidgetEvent::Paste("cd notes".into()));
     app.widget_event(WidgetEvent::Key(KeyCode::Enter.into()));
     settle(&mut app);

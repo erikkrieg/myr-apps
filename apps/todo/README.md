@@ -177,10 +177,16 @@ available through `d` or `:panes`.
 | Task fields, IDs, validation and JSON storage | Table display, filtering, sorting, marks and visual ranges |
 | Capturing the IDs targeted by a draft | Form navigation, field drafts, mixed values and changed-field patches |
 | Deciding which task fields are batch-editable | JSON editor handoff and form commands |
-| Save/discard/cancel policy | Confirmation widget, floating panes, modal dispatch and contextual help |
+| Save, discard and cancel decisions | Confirmation widget and floating panes |
+| When the editor and confirmation are available | `PaneControls` routes focus, clicks, Help and Commands |
 | Details content | Text scrolling, themes, responsive layouts and live configuration |
 
-See [the editor](src/views.rs), [app save policy](src/main.rs), and
+[Todo's pane controls](src/main.rs) use `Focus::set_available` to keep the
+editor out of the pane chooser until a draft exists. The confirmation needs
+a pending decision about unsaved edits. The [editor](src/views.rs) handles
+`:` locally so its form commands take precedence over the app palette.
+
+See [app save policy](src/main.rs) and
 [task storage](src/model.rs). The task model does not depend on Myr. A batch draft
 uses `Field::mixed()` and `FormSession::prepare_submission(SubmissionMode::Changes)`.
 New tasks use `SubmissionMode::All` to include unchanged defaults. Every save path

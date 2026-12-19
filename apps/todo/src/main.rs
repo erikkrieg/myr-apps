@@ -11,10 +11,11 @@ use myr::{
     event::{KeyCode, WidgetEvent},
     focus::{Context, Focus, Kind, Mode, PaneId},
     form::SubmissionMode,
-    interaction::{InputDispatcher, InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
+    interaction::{InputDispatcher, UtilityPanes},
     keys::{Action, Key},
     layout::{
-        ConfigRuntime, ConfigSession, ConfigView, Configuration, ResolvedScreen, WatchOptions,
+        ConfigRuntime, ConfigView, Configuration, PaneControls, PaneResult, PaneWidgets,
+        ResolvedScreen, WatchOptions,
     },
     pane::{Pane, PaneHost, PaneRender},
     render::{Constraint, Frame, Layout, Line, Paragraph, Size},
@@ -28,20 +29,18 @@ enum Message {
     List(ActionPanelMessage<u64>),
     Editor(Action),
     Decide(Decision),
-    Utility(UtilityMessage),
 }
 struct Widgets {
     tasks: TaskList,
     details: Details,
     editor: Editor,
     unsaved: Confirmation<Decision>,
-    utilities: UtilityPanes,
 }
-impl Widgets {
+
+impl PaneWidgets for Widgets {
+    type Message = Message;
+
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
-        if let Some(widget) = self.utilities.widget(id) {
-            return WidgetRef::new(widget, Message::Utility);
-        }
         match id {
             TASKS => WidgetRef::new(&mut self.tasks, Message::List),
             EDITOR => WidgetRef::new(&mut self.editor, Message::Editor),
@@ -49,21 +48,44 @@ impl Widgets {
             _ => WidgetRef::new(&mut self.details, |never| match never {}),
         }
     }
-    fn configure(&mut self, screen: &ResolvedScreen) -> Result<(), String> {
-        for (id, pane) in screen.panes() {
-            if !ConfigSession::owns_pane(id) {
-                pane.widget
-                    .validate(&self.select(id))
-                    .map_err(|e| e.to_string())?;
-            }
+
+    fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
+        let rows = &self.tasks.content.session.picker.rows;
+        if context.pane == TASKS
+            && context.mode == Mode::Normal
+            && context.kind == Kind::Rows
+            && rows.current().is_none()
+        {
+            actions.entries.retain(|entry| match entry.action {
+                Action::Accept | Action::Toggle | Action::Visual => false,
+                Action::Custom("editTasks") => !rows.marked().is_empty(),
+                _ => true,
+            });
         }
-        for (id, pane) in screen.panes() {
-            if !ConfigSession::owns_pane(id) {
-                pane.widget
-                    .configure(&mut self.select(id))
-                    .map_err(|e| e.to_string())?;
-            }
-        }
+    }
+}
+
+impl Widgets {
+    fn configure(
+        &mut self,
+        screen: &ResolvedScreen,
+        utilities: &mut UtilityPanes,
+    ) -> Result<(), myr::layout::Error> {
+        use myr::Widget;
+
+        let tasks = screen.prepare_widget(TASKS, &self.tasks)?;
+        let details = screen.prepare_widget(DETAILS, &self.details)?;
+        let editor = screen.prepare_widget(EDITOR, &self.editor)?;
+        let unsaved = screen.prepare_widget(UNSAVED, &self.unsaved)?;
+        let help = screen.prepare_widget(HELP, &utilities.help)?;
+        let commands = screen.prepare_widget(COMMANDS, &utilities.commands)?;
+
+        self.tasks.configure(tasks);
+        self.details.configure(details);
+        self.editor.configure(editor);
+        self.unsaved.configure(unsaved);
+        utilities.help.configure(help);
+        utilities.commands.configure(commands);
         Ok(())
     }
 }
@@ -82,6 +104,7 @@ struct App {
     input: InputDispatcher,
     actions: ActionCatalog,
     widgets: Widgets,
+    utilities: UtilityPanes,
     store: Store,
     pending: Option<Intent>,
     last_content: PaneId,
@@ -124,13 +147,13 @@ impl App {
             details: Details::default(),
             editor,
             unsaved: unsaved(),
-            utilities: UtilityPanes::new(HELP, COMMANDS, TASKS, configuration.session().theme())?,
         };
-        widgets
-            .utilities
+        let mut utilities =
+            UtilityPanes::new(HELP, COMMANDS, TASKS, configuration.session().theme())?;
+        utilities
             .commands
             .set_exact_name_actions(&[Action::Custom("forceQuit")]);
-        widgets.configure(&screen)?;
+        widgets.configure(&screen, &mut utilities)?;
         Ok(Self {
             configuration,
             screen,
@@ -139,6 +162,7 @@ impl App {
             input,
             actions,
             widgets,
+            utilities,
             store,
             pending: None,
             last_content: initial,
@@ -152,46 +176,34 @@ impl App {
     fn active(&self) -> PaneId {
         self.host.focus(&self.focus).context().pane
     }
+    fn update_availability(&mut self) {
+        self.focus.set_available(EDITOR, self.widgets.editor.active);
+        self.focus
+            .set_available(UNSAVED, self.pending.is_some() && self.dirty_draft());
+    }
+    fn controls(&mut self) -> PaneControls<'_, &mut Widgets> {
+        self.update_availability();
+        PaneControls {
+            runtime: &mut self.configuration,
+            screen: &self.screen,
+            host: &mut self.host,
+            focus: &mut self.focus,
+            terminal: self.terminal_size,
+            input: &mut self.input,
+            actions: &self.actions,
+            scopes: ["Focused pane", "Tasks", "Application"],
+            utilities: &mut self.utilities,
+            widgets: &mut self.widgets,
+        }
+    }
     fn context(&mut self) -> Context {
-        self.configuration
-            .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
-            .context(|id| self.widgets.select(id))
+        self.controls().context()
     }
     fn current_actions(&mut self) -> ActionCatalog {
-        let active = self
-            .configuration
-            .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
-            .active(|id| self.widgets.select(id))
-            .expect("Valid todo bindings");
-        let mut actions = active.actions(&self.actions);
-        let rows = &self.widgets.tasks.content.session.picker.rows;
-        if active.context.pane == TASKS
-            && active.context.mode == Mode::Normal
-            && active.context.kind == Kind::Rows
-            && rows.current().is_none()
-        {
-            actions.entries.retain(|entry| match entry.action {
-                Action::Accept | Action::Toggle | Action::Visual => false,
-                Action::Custom("editTasks") => !rows.marked().is_empty(),
-                _ => true,
-            });
-        }
-        self.configuration.session().actions(actions)
-    }
-    fn update_utilities(&mut self) -> ActionCatalog {
-        let source = self.active();
-        let actions = self.current_actions();
-        if let Err(error) = self.widgets.utilities.refresh(
-            source,
-            &actions,
-            ["Focused pane", "Tasks", "Application"],
-            self.configuration.session().theme(),
-        ) {
+        self.controls().refresh().unwrap_or_else(|error| {
             self.error = Some(error);
-        }
-        actions
+            ActionCatalog::default()
+        })
     }
     fn footer_hints(&self, context: Context) -> &'static [(Action, &'static str)] {
         match (context.mode, context.pane) {
@@ -288,44 +300,17 @@ impl App {
     fn dirty_draft(&self) -> bool {
         self.widgets.editor.active && self.widgets.editor.session.is_dirty()
     }
-    fn available(&self, id: PaneId) -> bool {
-        match id {
-            UNSAVED => self.pending.is_some() && self.dirty_draft(),
-            EDITOR => self.widgets.editor.active,
-            _ => true,
-        }
-    }
     fn remember_focus(&mut self) {
         let active = self.active();
-        if active != UNSAVED {
-            self.pending = None;
-        }
         if matches!(active, TASKS | DETAILS | EDITOR) {
+            self.pending = None;
             self.last_content = active;
         }
     }
-    fn reconcile_focus(&mut self) -> bool {
-        // The framework chooser can change the host directly, bypassing FocusPane.
-        if !self.available(self.active()) {
-            self.pending = None;
-            self.focus_pane(self.last_content);
-            return false;
-        }
-        self.remember_focus();
-        true
-    }
     fn focus_pane(&mut self, id: PaneId) {
-        if !self.available(id) {
-            return;
+        if let Err(error) = self.controls().open(id) {
+            self.error = Some(error);
         }
-        self.update_utilities();
-        self.host.open(
-            id,
-            self.screen.layout(),
-            self.terminal_size,
-            &mut self.focus,
-        );
-        self.input.reset();
         self.remember_focus();
     }
     fn apply_config(&mut self, configuration: Configuration) -> Result<(), String> {
@@ -337,7 +322,9 @@ impl App {
         focus.replace_targets(screen.layout().panes())?;
         let actions = config::actions(self.configuration.path().is_some(), &screen);
         let keymap = config::keymap(&actions)?;
-        self.widgets.configure(&screen)?;
+        self.widgets
+            .configure(&screen, &mut self.utilities)
+            .map_err(|error| error.to_string())?;
         self.focus = focus;
         self.screen = screen;
         self.actions = actions;
@@ -436,71 +423,27 @@ impl App {
     }
     fn action(&mut self, action: Action) {
         match action {
-            Action::FocusPane(id) if !self.available(id) => return,
-            Action::QUIT => {
-                self.request(Intent::Quit);
-                return;
-            }
-            Action::Custom("forceQuit") => {
-                self.quit = true;
-                return;
-            }
+            Action::QUIT => self.request(Intent::Quit),
+            Action::Custom("forceQuit") => self.quit = true,
             Action::Escape if self.active() == UNSAVED => {
-                self.message(Message::Decide(Decision::Cancel));
-                return;
+                self.message(Message::Decide(Decision::Cancel))
             }
-            Action::Escape if self.active() == EDITOR => {
-                self.request(Intent::Close);
-                return;
-            }
-            Action::Custom("newTask") => {
-                self.request(Intent::New);
-                return;
-            }
+            Action::Escape if self.active() == EDITOR => self.request(Intent::Close),
+            Action::Custom("newTask") => self.request(Intent::New),
             Action::Custom("editTasks") => {
-                let ids = self
-                    .widgets
-                    .tasks
-                    .content
-                    .session
-                    .picker
-                    .rows
-                    .action_targets();
+                let rows = &mut self.widgets.tasks.content.session.picker.rows;
+                let ids = rows.action_targets();
                 if !ids.is_empty() {
-                    self.widgets
-                        .tasks
-                        .content
-                        .session
-                        .picker
-                        .rows
-                        .commit_visual();
+                    rows.commit_visual();
                     self.request(Intent::Edit(ids));
                 }
-                return;
             }
-            _ => (),
-        }
-        if self.configuration.session_mut().action(action)
-            || self.host.navigate(&mut self.focus, action)
-        {
-            self.reconcile_focus();
-            return;
-        }
-        match action {
-            Action::FocusPane(id) => self.focus_pane(id),
-            Action::Help => self.focus_pane(HELP),
-            Action::Commands => self.focus_pane(COMMANDS),
-            Action::Custom(command)
-                if command == "discardConfig" || command.starts_with("edit") =>
-            {
-                let pane = self.active();
-                self.error = self
-                    .configuration
-                    .edit_command(command, self.screen.name(), pane.0)
-                    .err()
-                    .map(|e| e.to_string());
+            _ => {
+                if let Err(error) = self.controls().action(action) {
+                    self.error = Some(error);
+                }
+                self.remember_focus();
             }
-            _ => (),
         }
     }
     fn message(&mut self, message: Message) {
@@ -529,53 +472,18 @@ impl App {
                     self.finish(intent);
                 }
             }
-            Message::Utility(message) => {
-                let intent = match self
-                    .configuration
-                    .session_mut()
-                    .input(&mut self.input, &mut self.host, &mut self.focus)
-                    .complete_utility(
-                        &mut self.widgets.utilities,
-                        message,
-                        self.screen.layout(),
-                        self.terminal_size,
-                    ) {
-                    Ok(intent) => intent,
-                    Err(error) => {
-                        self.error = Some(error);
-                        return;
-                    }
-                };
-                if let Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) =
-                    intent
-                {
-                    self.widget_event(WidgetEvent::Action(action, 1));
-                }
-            }
         }
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        if !self.reconcile_focus() {
-            return true;
-        }
-        let result = self
-            .configuration
-            .session_mut()
-            .input(&mut self.input, &mut self.host, &mut self.focus)
-            .event(event, Instant::now(), |id| self.widgets.select(id));
-        if !self.reconcile_focus() {
-            return true;
-        }
+        let result = self.controls().event(event, Instant::now());
+        self.remember_focus();
         match result {
-            Ok(InputResult::Ignored) => return false,
-            Ok(InputResult::Handled) => (),
-            Ok(InputResult::Message(message)) => self.message(message),
-            Ok(InputResult::Action(action, _)) => self.action(action),
-            Ok(InputResult::Focus(id, mouse)) => {
-                self.focus_pane(id);
-                if self.available(id) && self.active() == id {
-                    self.widget_event(WidgetEvent::Mouse(mouse));
-                }
+            Ok(PaneResult::Ignored) => return false,
+            Ok(PaneResult::Handled) => (),
+            Ok(PaneResult::Message(message)) => self.message(message),
+            Ok(PaneResult::Action(action, _)) => self.action(action),
+            Ok(PaneResult::Invocation(_, _)) => {
+                self.error = Some("Unexpected command arguments".into())
             }
             Err(error) => self.error = Some(error),
         }
@@ -583,9 +491,6 @@ impl App {
     }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
-        if !self.available(id) {
-            return;
-        }
         let Some(settings) = self.screen.pane(id) else {
             return;
         };
@@ -593,7 +498,7 @@ impl App {
             frame,
             settings,
             self.configuration.session_mut(),
-            Some(&mut self.widgets.utilities),
+            Some(&mut self.utilities),
         ) {
             if let Err(error) = result {
                 self.error = Some(error.to_string());
@@ -615,14 +520,7 @@ impl App {
 }
 impl Application for App {
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
-        Some(ConfigView {
-            session: self.configuration.session_mut(),
-            screen: &self.screen,
-            host: &mut self.host,
-            focus: &mut self.focus,
-            terminal: self.terminal_size,
-            input: &mut self.input,
-        })
+        Some(self.controls().configuration())
     }
     fn action(&mut self, action: Action, _: usize) -> bool {
         App::action(self, action);
@@ -634,7 +532,7 @@ impl Application for App {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.terminal_size = area.as_size();
-        self.reconcile_focus();
+        self.update_availability();
         let rows = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(0),
@@ -701,18 +599,19 @@ impl Application for App {
         let panes = self
             .host
             .prepare(&self.screen, self.terminal_size, rows[1], &mut self.focus);
-        let actions = self.update_utilities();
+        self.remember_focus();
+        let actions = self.current_actions();
         if panes.error().is_some() {
             frame.render_widget(
                 Paragraph::new("Enlarge the terminal to view tasks."),
                 rows[1],
             );
         }
-        let entered = self.context().mode != Mode::Pane;
+        let context = self.context();
+        let entered = context.mode != Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
             self.draw_pane(frame, pane)
         });
-        let context = self.context();
         let footer = self.footer(context, &actions, rows[2].width);
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
@@ -739,6 +638,9 @@ impl Application for App {
     }
     fn take_editor_request(&mut self) -> Option<myr::editor::Request> {
         self.configuration.take_editor_request().or_else(|| {
+            if self.utilities.owns(self.active()) {
+                return None;
+            }
             self.configuration
                 .session_mut()
                 .input(&mut self.input, &mut self.host, &mut self.focus)

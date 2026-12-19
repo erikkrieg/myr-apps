@@ -160,14 +160,17 @@ and open `:panes` to reach omitted views.
 | `Router`: typed destinations and retained visits | Directory identities and parent relationships |
 | `Resource`: request relevance and loading/error state | Filesystem workers, bounded reads and refresh policy |
 | `PaneHost`, `.myr`, `ConfigRuntime` | Widget storage and interpreting app actions |
-| `UtilityPanes`: contextual help, commands and return focus | Available application actions |
-| `ConfigSession`: theme/pane pickers; `ConfiguredInput`: dispatch and discovery | Widget selection and domain messages |
+| `PaneControls` routes clicks, focus changes, Help and Commands | `PaneWidgets` selects the current visit's widgets and returns paths |
+| `ConfigSession` manages the theme and pane pickers | Available application actions and directory navigation |
 | Terminal runner and scoped configuration editor | Bookmarks and explicit file-editor requests |
 
-The app chooses its active widget with Myr’s borrowed `WidgetRef` adapter and
-maps domain messages in [`content.rs`](src/content.rs), then configures/publishes
-retained views in [`main.rs`](src/main.rs). The `FileText` widget borrows each
-directory visit for both input and drawing;
+[`content.rs`](src/content.rs) borrows the current directory and bookmarks.
+Both tables return a path. [`main.rs`](src/main.rs) decides what to open.
+For `:cd directory notes`, Myr restores focus and passes the entire argument
+to Files. Files resolves the path and creates a visit. Opening and closing
+Help leaves directory history alone.
+
+The `FileText` widget borrows each directory visit for input and drawing.
 Myr's `TextView` supplies scrolling and the app supplies file formatting.
 
 Myr's existing `FileBrowser` is a file-selection dialog. This app uses its generic

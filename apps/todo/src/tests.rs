@@ -92,6 +92,11 @@ fn unsaved_quit_cancel_and_discard_preserve_saved_records() {
     app.action(Action::Custom("quit"));
     assert_eq!(app.active(), UNSAVED);
     assert!(!app.quit);
+    app.widget_event(WidgetEvent::Key(KeyCode::Char('?').into()));
+    assert_eq!(app.active(), HELP);
+    app.widget_event(WidgetEvent::Key(KeyCode::Esc.into()));
+    assert_eq!(app.active(), UNSAVED);
+    assert!(matches!(app.pending, Some(Intent::Quit)));
     app.message(Message::Decide(Decision::Cancel));
     assert_eq!(app.active(), EDITOR);
     app.action(Action::Custom("quit"));

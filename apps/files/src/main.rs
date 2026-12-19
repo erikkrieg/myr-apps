@@ -7,16 +7,15 @@ mod tests;
 mod views;
 mod worker;
 
-use content::Message;
 use myr::{
     actions::ActionCatalog,
     event::WidgetEvent,
     focus::{Context, PaneId},
-    interaction::{InputResult, UtilityIntent, UtilityMessage, UtilityPanes},
+    interaction::UtilityPanes,
     keys::Action,
     layout::{
-        self, ConfigRuntime, ConfigView, Configuration, ScreenNavigation, ScreenSession,
-        WatchOptions,
+        self, ConfigRuntime, ConfigView, Configuration, PaneControls, PaneResult, ScreenNavigation,
+        ScreenSession, WatchOptions,
     },
     loading::LoadStatus,
     pane::{self, Pane, PaneHost, PaneRender},
@@ -114,66 +113,36 @@ impl App {
     fn active(&self) -> PaneId {
         self.host.focus(&self.screens.focus).context().pane
     }
+    fn controls(&mut self) -> PaneControls<'_, content::Widgets<'_>> {
+        PaneControls {
+            runtime: &mut self.configuration,
+            screen: &self.screens.screen,
+            host: &mut self.host,
+            focus: &mut self.screens.focus,
+            terminal: self.terminal_size,
+            input: &mut self.screens.input,
+            actions: &self.screens.actions,
+            scopes: ["Focused pane", "Directory", "Application"],
+            utilities: &mut self.utilities,
+            widgets: content::Widgets {
+                directory: &mut self.router.current_mut().state,
+                bookmarks: &mut self.bookmark_table,
+            },
+        }
+    }
     fn context(&mut self) -> Context {
-        self.configuration
-            .session_mut()
-            .input(
-                &mut self.screens.input,
-                &mut self.host,
-                &mut self.screens.focus,
-            )
-            .context(|id| {
-                content::select(
-                    id,
-                    &mut self.router.current_mut().state,
-                    &mut self.bookmark_table,
-                    &mut self.utilities,
-                )
-            })
+        self.controls().context()
     }
     fn current_actions(&mut self) -> ActionCatalog {
-        let actions = self
-            .configuration
-            .session_mut()
-            .input(
-                &mut self.screens.input,
-                &mut self.host,
-                &mut self.screens.focus,
-            )
-            .active(|id| {
-                content::select(
-                    id,
-                    &mut self.router.current_mut().state,
-                    &mut self.bookmark_table,
-                    &mut self.utilities,
-                )
-            })
-            .expect("Valid browser bindings")
-            .actions(&self.screens.actions);
-        self.configuration.session().actions(actions)
-    }
-    fn update_utilities(&mut self) -> ActionCatalog {
-        let source = self.active();
-        let actions = self.current_actions();
-        if let Err(error) = self.utilities.refresh(
-            source,
-            &actions,
-            ["Focused pane", "Directory", "Application"],
-            self.configuration.session().theme(),
-        ) {
+        self.controls().refresh().unwrap_or_else(|error| {
             self.error = Some(error);
-        }
-        actions
+            ActionCatalog::default()
+        })
     }
     fn focus_pane(&mut self, id: PaneId) {
-        self.update_utilities();
-        self.host.open(
-            id,
-            self.screens.screen.layout(),
-            self.terminal_size,
-            &mut self.screens.focus,
-        );
-        self.screens.input.reset();
+        if let Err(error) = self.controls().open(id) {
+            self.error = Some(error);
+        }
     }
     fn prepare_widgets(
         &self,
@@ -368,16 +337,16 @@ impl App {
         self.bookmarks = next;
     }
     fn action(&mut self, action: Action) {
-        if self.configuration.session_mut().action(action)
-            || self.host.navigate(&mut self.screens.focus, action)
-        {
-            return;
+        match self.controls().action(action) {
+            Ok(true) => return,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+            Ok(false) => (),
         }
         match action {
             Action::QUIT => self.quit = true,
-            Action::FocusPane(id) => self.focus_pane(id),
-            Action::Help => self.focus_pane(HELP),
-            Action::Commands => self.focus_pane(COMMANDS),
             Action::Parent => {
                 if let Some(parent) = Catalog.parent(self.router.current().route()) {
                     self.navigate(parent);
@@ -392,87 +361,32 @@ impl App {
             }
             Action::Custom("bookmark") => self.toggle_bookmark(),
             Action::Custom("editFile") => self.edit_file(),
-            Action::Custom(command)
-                if command == "discardConfig" || command.starts_with("edit") =>
-            {
-                let pane = self.active();
-                self.error = self
-                    .configuration
-                    .edit_command(command, self.screens.screen.name(), pane.0)
-                    .err()
-                    .map(|e| e.to_string());
-            }
             _ => (),
         }
     }
     fn widget_event(&mut self, event: WidgetEvent) -> bool {
-        let result = self
-            .configuration
-            .session_mut()
-            .input(
-                &mut self.screens.input,
-                &mut self.host,
-                &mut self.screens.focus,
-            )
-            .event(event, Instant::now(), |id| {
-                content::select(
-                    id,
-                    &mut self.router.current_mut().state,
-                    &mut self.bookmark_table,
-                    &mut self.utilities,
-                )
-            });
-        if !matches!(result, Ok(InputResult::Ignored)) {
-            self.hint = None;
+        let result = self.controls().event(event, Instant::now());
+        if matches!(result, Ok(PaneResult::Ignored)) {
+            return false;
         }
+        self.hint = None;
         match result {
-            Ok(InputResult::Ignored) => return false,
-            Ok(InputResult::Handled) => (),
-            Ok(InputResult::Action(action, _)) => self.action(action),
-            Ok(InputResult::Message(Message::Open(path))) => self.open(path),
-            Ok(InputResult::Message(Message::Utility(result))) => self.utility_result(result),
-            Ok(InputResult::Focus(id, mouse)) => {
-                self.focus_pane(id);
-                self.widget_event(WidgetEvent::Mouse(mouse));
-            }
-            Err(error) => self.error = Some(error),
-        }
-        self.sync_preview();
-        true
-    }
-    fn utility_result(&mut self, message: UtilityMessage) {
-        let intent = match self
-            .configuration
-            .session_mut()
-            .input(
-                &mut self.screens.input,
-                &mut self.host,
-                &mut self.screens.focus,
-            )
-            .complete_utility(
-                &mut self.utilities,
-                message,
-                self.screens.screen.layout(),
-                self.terminal_size,
-            ) {
-            Ok(intent) => intent,
-            Err(error) => {
-                self.error = Some(error);
-                return;
-            }
-        };
-        match intent {
-            Some(UtilityIntent::Invocation(Action::Custom("cd"), path)) => {
+            Ok(PaneResult::Message(path)) => self.open(path),
+            Ok(PaneResult::Action(action, _)) => self.action(action),
+            Ok(PaneResult::Invocation(Action::Custom("cd"), path)) => {
                 match Catalog.resolve(&path, self.router.current().route()) {
                     Ok(route) => self.navigate(route),
                     Err(error) => self.error = Some(error),
                 }
             }
-            Some(UtilityIntent::Action(action) | UtilityIntent::Invocation(action, _)) => {
-                self.widget_event(WidgetEvent::Action(action, 1));
+            Ok(PaneResult::Invocation(_, _)) => {
+                self.error = Some("Unexpected command arguments".into())
             }
-            None => (),
+            Ok(PaneResult::Handled | PaneResult::Ignored) => (),
+            Err(error) => self.error = Some(error),
         }
+        self.sync_preview();
+        true
     }
     fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
         let PaneRender { id, presentation } = render;
@@ -536,14 +450,7 @@ impl App {
 }
 impl Application for App {
     fn configuration(&mut self) -> Option<ConfigView<'_>> {
-        Some(ConfigView {
-            session: self.configuration.session_mut(),
-            screen: &self.screens.screen,
-            host: &mut self.host,
-            focus: &mut self.screens.focus,
-            terminal: self.terminal_size,
-            input: &mut self.screens.input,
-        })
+        Some(self.controls().configuration())
     }
     fn action(&mut self, action: Action, _: usize) -> bool {
         App::action(self, action);
@@ -595,7 +502,7 @@ impl Application for App {
                 rows[1],
             );
         }
-        let actions = self.update_utilities();
+        let actions = self.current_actions();
         let context = self.context();
         let entered = context.mode != myr::focus::Mode::Pane;
         panes.draw(frame, self.theme(), entered, |frame, pane| {
