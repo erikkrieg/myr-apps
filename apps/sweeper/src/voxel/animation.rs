@@ -5,7 +5,7 @@ mod tests;
 mod worker;
 
 use super::{Blast, Landscape, Projection, Rgb, Tile, picture::Picture};
-use myr::ratatui::layout::Rect;
+use myr::render::Rect;
 use std::{
     sync::Arc,
     time::{Duration, Instant},

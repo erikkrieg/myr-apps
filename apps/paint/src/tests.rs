@@ -6,17 +6,15 @@ use super::*;
 use myr::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind},
     layout,
-    ratatui::{Terminal, backend::TestBackend},
+    render::Surface,
 };
 fn draw(app: &mut App, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| terminal::draw(app, f)).unwrap();
-    terminal
-        .backend()
-        .buffer()
-        .content
+    // Pointer checks use fixed row offsets, including the spaces at each row's end.
+    Surface::new(width, height)
+        .draw(|frame| terminal::draw(app, frame))
+        .content()
         .iter()
-        .map(|c| c.symbol())
+        .map(|cell| cell.symbol())
         .collect()
 }
 fn key(app: &mut App, code: KeyCode) {
@@ -691,29 +689,27 @@ fn brush_cursor_outlines_rows_without_obscuring_pixels() {
                 cursor,
                 ..Default::default()
             };
-            let mut terminal = Terminal::new(TestBackend::new(20, 8)).unwrap();
+            let mut terminal = Surface::new(20, 8);
             let mut render = |focused| {
-                terminal
-                    .draw(|f| {
-                        let area = f.area();
-                        CanvasWidget {
-                            canvas: &canvas,
-                            state: &mut state,
-                            ink: &ink,
-                        }
-                        .render(
-                            f,
-                            myr::widget::View {
-                                area,
-                                outer: area,
-                                focused,
-                                bordered: false,
-                                theme: Theme::new(true),
-                            },
-                        );
-                    })
-                    .unwrap();
-                (state.area, terminal.backend().buffer().clone())
+                terminal.draw(|f| {
+                    let area = f.area();
+                    CanvasWidget {
+                        canvas: &canvas,
+                        state: &mut state,
+                        ink: &ink,
+                    }
+                    .render(
+                        f,
+                        myr::widget::View {
+                            area,
+                            outer: area,
+                            focused,
+                            bordered: false,
+                            theme: Theme::new(true),
+                        },
+                    );
+                });
+                (state.area, terminal.buffer().clone())
             };
             let (grid, buffer) = render(true);
             for (row, expected) in expected.iter().enumerate() {
@@ -729,7 +725,7 @@ fn brush_cursor_outlines_rows_without_obscuring_pixels() {
             }
             assert_eq!(
                 buffer[(grid.x + 4, grid.y + 2)].bg,
-                myr::ratatui::style::Color::Rgb(238, 100, 100)
+                myr::render::Color::Rgb(238, 100, 100)
             );
             let (_, buffer) = render(false);
             assert_eq!(buffer[(grid.x + 4, grid.y + 2)].symbol(), " ");
@@ -899,29 +895,26 @@ fn canvas_preview_preserves_isolated_pixels_when_shrunk() {
     canvas.begin((1, 3), Some([255, 0, 0]));
     canvas.finish();
     browser.preview = Some(canvas);
-    let mut terminal = Terminal::new(TestBackend::new(20, 8)).unwrap();
-    terminal
-        .draw(|frame| {
-            let area = frame.area();
-            open::CanvasPreview(&browser).render(
-                frame,
-                myr::widget::View {
-                    area,
-                    outer: area,
-                    focused: false,
-                    bordered: false,
-                    theme: Theme::new(true),
-                },
-            );
-        })
-        .unwrap();
+    let mut terminal = Surface::new(20, 8);
+    terminal.draw(|frame| {
+        let area = frame.area();
+        open::CanvasPreview(&browser).render(
+            frame,
+            myr::widget::View {
+                area,
+                outer: area,
+                focused: false,
+                bordered: false,
+                theme: Theme::new(true),
+            },
+        );
+    });
     assert!(
         terminal
-            .backend()
             .buffer()
             .content
             .iter()
-            .any(|cell| cell.bg == myr::ratatui::style::Color::Rgb(255, 0, 0))
+            .any(|cell| cell.bg == myr::render::Color::Rgb(255, 0, 0))
     );
 }
 

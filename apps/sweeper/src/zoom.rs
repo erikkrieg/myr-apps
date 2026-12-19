@@ -1,12 +1,7 @@
 use crate::grid::{CellPixels, Grid, Scale};
 use myr::{
     crossterm::event::{MouseButton, MouseEvent, MouseEventKind},
-    ratatui::{
-        Frame,
-        layout::{Position, Rect},
-        style::Modifier,
-        text::Span,
-    },
+    render::{Frame, Modifier, Position, Rect, Span},
     scroll::wheel_delta,
     theme::Role,
     widget::View,

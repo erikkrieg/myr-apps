@@ -2,7 +2,7 @@ use super::{Interface, Picker, Sample, network_items, network_table, speed};
 use crate::{App, terminal};
 use myr::{
     crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers},
-    ratatui::{Terminal, backend::TestBackend},
+    render::Surface,
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -87,9 +87,9 @@ fn changing_device_snapshots() {
         drop((picker, table));
 
         let mut app = App::new(false, None, false).unwrap();
-        let mut surface = Terminal::new(TestBackend::new(140, 42)).unwrap();
+        let mut surface = Surface::new(140, 42);
         let mut paint = |app: &mut App| {
-            surface.draw(|frame| terminal::draw(app, frame)).unwrap();
+            surface.draw(|frame| terminal::draw(app, frame));
         };
         let key = |app: &mut App, code| {
             terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));

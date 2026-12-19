@@ -10,7 +10,7 @@ use myr::{
     interaction::UtilityPanes,
     keys::{Binding, Key},
     picker::{Item, Picker},
-    ratatui::{Frame, text::Line},
+    render::{Frame, Line},
     scroll::ScrollState,
     table::{Column, SelectionTable, Table, TableOptions, TableSession, TableWidget},
     text::TextView,

@@ -1,19 +1,12 @@
 use super::*;
-use myr::ratatui::{Terminal, backend::TestBackend};
+use myr::render::Surface;
 fn app() -> App {
     App::new(Store::demo(), None).unwrap()
 }
 fn draw(app: &mut App, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| app.draw(f)).unwrap();
-    terminal
-        .backend()
-        .buffer()
-        .content
-        .chunks(width as usize)
-        .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut terminal = Surface::new(width, height);
+    terminal.draw(|f| app.draw(f));
+    terminal.text()
 }
 #[test]
 fn batch_draft_captures_ids_and_only_applies_changed_fields() {

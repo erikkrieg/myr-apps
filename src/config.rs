@@ -8,7 +8,7 @@ use myr::{
         WidgetSettings,
     },
     logs::LogPane,
-    ratatui::layout::Size,
+    render::Size,
     table::TableOptions,
 };
 use serde::Deserialize;

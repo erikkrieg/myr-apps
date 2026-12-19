@@ -1,10 +1,6 @@
 use myr::{
     graphics::Image,
-    ratatui::{
-        buffer::Buffer,
-        layout::{Rect, Size},
-        widgets::Widget,
-    },
+    render::{Buffer, Drawable, Rect, Size},
 };
 
 // Terminal placements must end on cell boundaries, even when the game
@@ -146,7 +142,7 @@ fn segments(cells: u16, pixels: u32, step: u16, scroll: Scroll) -> Vec<(u16, u16
     result
 }
 
-impl Widget for &BoardImage {
+impl Drawable for &BoardImage {
     fn render(self, area: Rect, buffer: &mut Buffer) {
         for patch in &self.patches {
             let mut target = patch.cells;

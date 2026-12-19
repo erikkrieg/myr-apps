@@ -18,10 +18,7 @@ use myr::{
     crossterm::event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Kind, PaneId},
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
-    ratatui::{
-        Frame,
-        layout::{Position, Rect},
-    },
+    render::{Frame, Position, Rect},
     widget::{Event, Outcome, View},
 };
 use myrsweeper::Game;

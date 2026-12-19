@@ -4,18 +4,16 @@ use myr::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     focus::Mode,
     layout,
-    ratatui::{Terminal, backend::TestBackend},
+    render::Surface,
 };
 use std::time::Duration;
 fn draw(app: &mut App, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|frame| terminal::draw(app, frame)).unwrap();
-    terminal
-        .backend()
-        .buffer()
-        .content
+    // Pointer checks use fixed row offsets, including the spaces at each row's end.
+    Surface::new(width, height)
+        .draw(|frame| terminal::draw(app, frame))
+        .content()
         .iter()
-        .map(|c| c.symbol())
+        .map(|cell| cell.symbol())
         .collect()
 }
 fn key(app: &mut App, code: KeyCode) {

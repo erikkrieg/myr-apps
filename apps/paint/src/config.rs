@@ -7,7 +7,7 @@ use myr::{
     interaction::CommandDialog,
     keys::{Action, DefaultBindings, Key, Keymap, KeymapOptions},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
-    ratatui::layout::Size,
+    render::Size,
 };
 use std::error::Error;
 pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {

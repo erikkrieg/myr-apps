@@ -1,8 +1,5 @@
 use myr::{
-    ratatui::{
-        layout::{Position, Rect, Size},
-        text::Line,
-    },
+    render::{Line, Position, Rect, Size},
     theme::{Role, Theme},
 };
 use myrsweeper::Game;

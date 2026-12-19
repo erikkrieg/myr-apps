@@ -5,7 +5,7 @@ use super::{
     relief,
     tiles::Tile,
 };
-use myr::{graphics::Scene, ratatui::layout::Rect};
+use myr::{graphics::Scene, render::Rect};
 use myrsweeper::Game;
 use std::{f32::consts::TAU, time::Duration};
 

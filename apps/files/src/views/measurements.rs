@@ -1,9 +1,5 @@
 use super::*;
-use myr::{
-    crossterm::event::KeyCode,
-    ratatui::{Terminal, backend::TestBackend},
-    table::Sort,
-};
+use myr::{crossterm::event::KeyCode, render::Surface, table::Sort};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -156,23 +152,21 @@ fn directory_refresh_costs() {
         measure(count, "ranked size sort", || {
             view.files.session.set_sort(Sort::ascending(2)).unwrap();
         });
-        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let mut terminal = Surface::new(100, 30);
         let mut paint = |view: &mut DirectoryView| {
-            terminal
-                .draw(|frame| {
-                    let area = frame.area();
-                    view.files.render(
-                        frame,
-                        View {
-                            area,
-                            outer: area,
-                            focused: true,
-                            bordered: false,
-                            theme: myr::theme::Theme::new(false),
-                        },
-                    );
-                })
-                .unwrap();
+            terminal.draw(|frame| {
+                let area = frame.area();
+                view.files.render(
+                    frame,
+                    View {
+                        area,
+                        outer: area,
+                        focused: true,
+                        bordered: false,
+                        theme: myr::theme::Theme::new(false),
+                    },
+                );
+            });
         };
         paint(&mut view);
         measure(count, "repaint", || paint(&mut view));

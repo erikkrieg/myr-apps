@@ -1,6 +1,6 @@
 //! The player's view of a cell. Every renderer uses this same visibility rule.
 use myr::{
-    ratatui::{buffer::Buffer, layout::Rect, style::Modifier},
+    render::{Buffer, Modifier, Rect},
     theme::{Role, Theme},
 };
 use myrsweeper::{Cell, Phase};
@@ -57,7 +57,7 @@ pub(crate) struct CellText {
     pub theme: Theme,
 }
 
-impl myr::ratatui::widgets::Widget for CellText {
+impl myr::render::Drawable for CellText {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let (symbol, role) = self.face.text();
         let flagged = matches!(self.face, Face::Flag | Face::WrongFlag);

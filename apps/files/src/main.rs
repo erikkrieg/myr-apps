@@ -8,11 +8,6 @@ mod views;
 mod worker;
 
 use content::Message;
-use myr::ratatui::{
-    Frame,
-    layout::{Constraint, Layout, Size},
-    widgets::Paragraph,
-};
 use myr::{
     actions::ActionCatalog,
     crossterm::event::{Event, KeyEventKind},
@@ -25,6 +20,7 @@ use myr::{
     },
     loading::LoadStatus,
     pane::{self, Pane, PaneHost, PaneRender},
+    render::{Constraint, Frame, Layout, Paragraph, Size},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
     terminal::{self, Application},
@@ -596,8 +592,7 @@ impl Application for App {
         );
         if let Some(error) = panes.error() {
             frame.render_widget(
-                Paragraph::new(format!("Resize: {error}"))
-                    .wrap(myr::ratatui::widgets::Wrap { trim: true }),
+                Paragraph::new(format!("Resize: {error}")).wrap(myr::render::Wrap { trim: true }),
                 rows[1],
             );
         }

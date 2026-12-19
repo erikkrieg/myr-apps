@@ -5,6 +5,13 @@
 These notes cover the development line. See the [release policy](docs/release-policy.md)
 to reproduce a build or update the locked Myr revision.
 
+### Drawing with Myr
+
+- All six apps use Myr’s rendering API for custom drawing and previews.
+  [Monitor](src/views.rs) plots network activity with `myr::chart`.
+  [Myrsweeper](apps/sweeper/src/perf.rs) uses `Readout` for both the
+  performance panel and its single-line version.
+
 ### myrsweeper graphics
 
 - The [optional graphics builds](apps/sweeper/README.md#optional-graphics)

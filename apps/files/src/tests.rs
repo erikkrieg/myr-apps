@@ -1,9 +1,7 @@
 mod active_help;
 
 use super::*;
-use myr::crossterm::event::KeyCode;
-use myr::keys::Action;
-use myr::ratatui::{Terminal, backend::TestBackend};
+use myr::{crossterm::event::KeyCode, keys::Action, render::Surface};
 use std::{
     fs as stdfs,
     time::{Duration, Instant},
@@ -25,15 +23,9 @@ fn draw(app: &mut App, width: u16) -> String {
     draw_at(app, width, 32)
 }
 fn draw_at(app: &mut App, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| terminal::draw(app, f)).unwrap();
-    terminal
-        .backend()
-        .buffer()
-        .content
-        .iter()
-        .map(|c| c.symbol())
-        .collect()
+    let mut terminal = Surface::new(width, height);
+    terminal.draw(|f| terminal::draw(app, f));
+    terminal.text()
 }
 #[test]
 fn bounded_preview_handles_binary_unicode_controls_links_and_special_files() {
@@ -333,7 +325,7 @@ fn relative_navigation_has_clean_directory_identities() {
 #[test]
 fn literal_directory_command_row_bookmark_and_history_agree() {
     use myr::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-    use myr::ratatui::layout::Position;
+    use myr::render::Position;
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -2,7 +2,7 @@
 //! Only snapshots and completed pixels cross the thread boundary.
 use super::{Blast, Landscape, Picture, Snapshot};
 use crate::voxel::Ground;
-use myr::{graphics::Canvas, ratatui::layout::Rect, terminal::capture_background_unwind};
+use myr::{graphics::Canvas, render::Rect, terminal::capture_background_unwind};
 use std::{
     sync::{
         Arc,

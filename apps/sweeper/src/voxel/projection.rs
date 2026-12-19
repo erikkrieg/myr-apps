@@ -5,7 +5,7 @@ use crate::{
 };
 use myr::{
     graphics::{Camera, Canvas, Image},
-    ratatui::layout::{Position, Rect},
+    render::{Position, Rect},
 };
 use myrsweeper::Game;
 

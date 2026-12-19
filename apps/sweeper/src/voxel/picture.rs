@@ -1,5 +1,5 @@
 use super::{BoardImage, Canvas, Duration, Face, Options, Projection, Rgb, Tile, cursor};
-use myr::ratatui::layout::Rect;
+use myr::render::Rect;
 
 struct Transfer {
     visible: BoardImage,
