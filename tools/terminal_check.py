@@ -21,6 +21,7 @@ from terminal_gate import Termination, arguments
 
 MAX_OUTPUT = 16 * 1024 * 1024
 SESSION_SECONDS = 120
+SYNC_END = b"\x1b[?2026l"
 
 
 StyledChar = namedtuple("StyledChar", [*pyte.screens.Char._fields, "dim"])
@@ -102,6 +103,7 @@ class Session:
         self.private = private
         self.deadline = time.monotonic() + SESSION_SECONDS
         self.received = 0
+        self._pending = b""
         self.master = self.slave = None
         self.process = None
         self._reaped = False
@@ -136,11 +138,29 @@ class Session:
         if self.process is not None:
             os.kill(self.process.pid, signal.SIGWINCH)
 
-    def read(self, seconds=0.15):
+    def _feed(self, data, until_frame):
+        data = self._pending + data
+        self._pending = b""
+        if until_frame:
+            content, marker, self._pending = data.partition(SYNC_END)
+            if marker:
+                self.stream.feed(self.decoder.decode(content + marker))
+                return True
+        # A timed read can end halfway through the marker that the next wait needs.
+        start = data.rfind(b"\x1b", 1 - len(SYNC_END))
+        if start >= 0 and SYNC_END.startswith(data[start:]):
+            data, self._pending = data[:start], data[start:]
+        self.stream.feed(self.decoder.decode(data))
+        return False
+
+    def read(self, seconds=0.15, *, until_frame=False):
+        """Return True when stopping at a complete synchronized repaint."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             if time.monotonic() > self.deadline:
                 raise TimeoutError(f"Terminal exceeded {SESSION_SECONDS}s: {self.binary}")
+            if self._pending and self._feed(b"", until_frame):
+                return True
             if select.select([self.master], [], [], max(0, end - time.monotonic()))[0]:
                 try:
                     data = os.read(self.master, 131072)
@@ -151,7 +171,9 @@ class Session:
                 self.received += len(data)
                 if self.received > MAX_OUTPUT:
                     raise AssertionError(f"Terminal exceeded {MAX_OUTPUT} bytes: {self.binary}")
-                self.stream.feed(self.decoder.decode(data))
+                if self._feed(data, until_frame):
+                    return True
+        return False
 
     def text(self):
         return "\n".join(self.screen.display)
@@ -160,13 +182,13 @@ class Session:
         self.wait_for_frame(repr(text), lambda frame: text in frame, timeout)
 
     def wait_for_frame(self, description, matches, timeout=4):
-        # One terminal repaint can span several reads, especially after a layout change.
+        # Animated output may already be halfway through the next frame at a timed poll.
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            self.read()
+            presented = self.read(until_frame=True)
             if not self.screen.updating and matches(self.text()):
                 return
-            if self.process.poll() is not None:
+            if not presented and self.process.poll() is not None:
                 break
         raise AssertionError(f"Missing {description} in {self.binary} within {timeout}s")
 

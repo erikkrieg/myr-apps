@@ -1,4 +1,5 @@
 """Check cleanup without launching a TUI or touching user state."""
+import codecs
 import contextlib
 import io
 import json
@@ -28,6 +29,38 @@ class TerminalFrames(unittest.TestCase):
         stream.feed("26l\x1b[?2026h\rsecond\x1b[?2026l")
         self.assertEqual(presented, ["first", "second"])
 
+    def test_frame_wait_stops_before_the_next_repaint_in_the_same_read(self):
+        from sweeper_graphics_check import GraphicsStream
+
+        session = Session.__new__(Session)
+        session.binary = "synthetic"
+        session.master = 42
+        session.process = Mock()
+        session.process.poll.return_value = 0
+        session.received = 0
+        session.deadline = time.monotonic() + 2
+        session.screen = terminal_check.Screen(20, 1)
+        session.stream = GraphicsStream(session.screen)
+        session.decoder = codecs.getincrementaldecoder("utf-8")()
+        session._pending = b""
+        packets = [
+            b"\x1b[?2026hstart\x1b[?2026l\x1b[?2026h\rfirst\x1b[?20",
+            b"26l\x1b[?2026h\rsecond\x1b[?2026l\x1b[?2026h\rthird!",
+            b"\x1b[?2026l",
+        ]
+        with (
+            patch("terminal_check.select.select", return_value=([42], [], [])),
+            patch("terminal_check.os.read", side_effect=packets + [b""]) as read,
+        ):
+            session.wait_for("first")
+            self.assertFalse(session.stream.sync)
+            session.wait_for("second")
+            self.assertEqual(read.call_count, 2)
+            session.read()
+            self.assertIn("third!", session.text())
+            self.assertFalse(session.stream.sync)
+            self.assertEqual(session.received, sum(map(len, packets)))
+
     def test_status_reload_waits_for_the_board_to_move_before_clicking(self):
         session = Session.__new__(Session)
         session.process = Mock()
@@ -40,7 +73,7 @@ class TerminalFrames(unittest.TestCase):
             "\x1b[2;1H\x1b[2K[·]\x1b[?20",
             "26l",
         ])
-        session.read = Mock(side_effect=lambda: stream.feed(next(repaint)))
+        session.read = Mock(side_effect=lambda **_: stream.feed(next(repaint)))
         session.wait_for("status enabled")
         self.assertEqual(session.screen.display[1].index("[·]"), 0)
         self.assertEqual(session.read.call_count, 3)
@@ -238,9 +271,11 @@ class TerminalPolicy(unittest.TestCase):
         ui.binary = Path("sample")
         ui.master = 9
         ui.received = terminal_check.MAX_OUTPUT
+        ui._pending = terminal_check.SYNC_END
         ui.deadline = time.monotonic() - 1
         with self.assertRaises(TimeoutError):
-            ui.read()
+            ui.read(until_frame=True)
+        ui._pending = b""
         ui.deadline = time.monotonic() + 30
         with patch("select.select", return_value=([9], [], [])), patch("os.read", return_value=b"x"):
             with self.assertRaisesRegex(AssertionError, "bytes"):
