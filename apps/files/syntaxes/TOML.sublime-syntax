@@ -1,0 +1,33 @@
+%YAML 1.2
+---
+name: TOML
+scope: source.toml
+file_extensions: [toml, Cargo.lock]
+contexts:
+  main:
+    - match: '#.*$'
+      scope: comment.line.toml
+    - match: '^\s*\[{1,2}[^\]\n]+\]{1,2}'
+      scope: entity.name.section.toml
+    - match: '(?:[\w-]+|"[^"]*"|''[^'']*'')(?=(?:\s*\.\s*[\w-]+)*\s*=)'
+      scope: entity.name.key.toml
+    - match: '"""'
+      push:
+        - meta_scope: string.quoted.triple.toml
+        - match: '\\.'
+          scope: constant.character.escape.toml
+        - match: '"{3,5}'
+          pop: true
+    - match: "'''"
+      push:
+        - meta_scope: string.quoted.triple.toml
+        - match: "'{3,5}"
+          pop: true
+    - match: '"(?:[^"\\\n]|\\.)*"?|''[^''\n]*''?'
+      scope: string.quoted.toml
+    - match: '\b(true|false)\b'
+      scope: constant.language.toml
+    - match: '\b\d{4}-\d\d-\d\d(?:[Tt ]\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[-+]\d\d:\d\d)?)?|\b\d\d:\d\d:\d\d(?:\.\d+)?'
+      scope: constant.other.datetime.toml
+    - match: '[-+]?(?:inf|nan|0[xob][\da-fA-F_]+|\d[\d_]*(?:\.[\d_]+)?(?:[eE][-+]?[\d_]+)?)\b'
+      scope: constant.numeric.toml

@@ -30,6 +30,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Drawing with Myr
 
+- [Files](apps/files/README.md#syntax-highlighting) highlights source code
+  in the active theme. Add local `.sublime-syntax` definitions to support
+  more file types or override the built-in rules.
 - [Files](apps/files/README.md#preview-behavior) previews PNG, JPEG, GIF
   and WebP images using Kitty graphics. Type `:graphics` to switch to the
   text summary. The demo starts on `sunset.png` in graphics mode or

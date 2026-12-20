@@ -37,7 +37,7 @@ fn draw_at(app: &mut App, width: u16, height: u16) -> String {
     terminal.text()
 }
 fn preview_text(path: &std::path::Path) -> String {
-    match preview::read(path, false).unwrap() {
+    match preview::reader(None)(path, false).unwrap() {
         Preview::Text(lines) => lines
             .iter()
             .map(|line| line.plain_text())

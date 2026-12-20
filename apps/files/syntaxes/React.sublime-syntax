@@ -1,0 +1,29 @@
+%YAML 1.2
+---
+name: JSX and TSX
+scope: source.tsx
+file_extensions: [tsx, jsx]
+contexts:
+  main:
+    - match: '(</?)([A-Za-z][\w.:-]*)(?=[\s/>])'
+      captures:
+        1: punctuation.definition.tag.begin.jsx
+        2: entity.name.tag.jsx
+      push: attributes
+    - include: scope:source.ts
+  attributes:
+    - match: '/?>'
+      scope: punctuation.definition.tag.end.jsx
+      pop: true
+    - match: '[A-Za-z_:][\w.:-]*'
+      scope: entity.other.attribute-name.jsx
+    - match: '"[^"]*"|''[^'']*'''
+      scope: string.quoted.jsx
+    - match: '\{'
+      push: expression
+  expression:
+    - match: '\}'
+      pop: true
+    - match: '\{'
+      push: expression
+    - include: main

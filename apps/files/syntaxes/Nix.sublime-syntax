@@ -1,0 +1,53 @@
+%YAML 1.2
+---
+name: Nix
+scope: source.nix
+file_extensions: [nix]
+contexts:
+  main:
+    - match: '#.*$'
+      scope: comment.line.nix
+    - match: '/\*'
+      push:
+        - meta_scope: comment.block.nix
+        - match: '\*/'
+          pop: true
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.nix
+        - match: '\\.'
+          scope: constant.character.escape.nix
+        - match: '"'
+          pop: true
+        - include: interpolation
+    - match: "''"
+      push:
+        - meta_scope: string.quoted.indented.nix
+        - match: "''(?:'|\\$|\\\\.)"
+          scope: constant.character.escape.nix
+        - match: "''"
+          pop: true
+        - include: interpolation
+    - include: interpolation
+    - match: '(?:\.\.?/|~/|/)[\w./+-]+|<[\w./+-]+>'
+      scope: string.unquoted.path.nix
+    - match: '[\w-]+(?=\s*=(?!=))'
+      scope: entity.name.attribute.nix
+    - match: '\b(assert|else|if|in|inherit|let|or|rec|then|with)\b'
+      scope: keyword.control.nix
+    - match: '\b(true|false|null)\b'
+      scope: constant.language.nix
+    - match: '\bbuiltins\.[\w-]+'
+      scope: support.function.nix
+    - match: '\b\d+(?:\.\d+)?\b'
+      scope: constant.numeric.nix
+  interpolation:
+    - match: '\$\{'
+      scope: punctuation.section.interpolation.begin.nix
+      push: expression
+  expression:
+    - match: '\}'
+      pop: true
+    - match: '\{'
+      push: expression
+    - include: main

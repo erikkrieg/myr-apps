@@ -1,0 +1,33 @@
+%YAML 1.2
+---
+name: TypeScript
+scope: source.ts
+file_extensions: [ts, mts, cts]
+contexts:
+  main:
+    - include: scope:source.js#comments
+    - include: scope:source.js#literal-string
+    - include: scope:source.js#literal-string-template
+    - include: scope:source.js#literal-number
+    - match: '\b(interface|type|enum|namespace|module|class)\s+([A-Za-z_$][\w$]*)'
+      captures:
+        1: storage.type.ts
+        2: entity.name.type.ts
+    - match: '\b(abstract|as|asserts|async|const|declare|extends|function|implements|infer|is|keyof|let|override|private|protected|public|readonly|satisfies|static|unique|var)\b'
+      scope: storage.modifier.ts
+    - match: '\b(await|break|case|catch|continue|default|delete|do|else|export|finally|for|from|if|import|in|instanceof|new|of|return|switch|throw|try|typeof|while|yield)\b'
+      scope: keyword.control.ts
+    - match: '\b(true|false|null|undefined|this|super|NaN|Infinity)\b'
+      scope: constant.language.ts
+    - match: '\b(any|bigint|boolean|never|number|object|string|symbol|unknown|void)\b'
+      scope: support.type.ts
+    - match: '@[A-Za-z_$][\w$.]*'
+      scope: entity.name.function.decorator.ts
+    - match: '[A-Za-z_$][\w$]*(?=\s*\()'
+      scope: entity.name.function.ts
+    - match: '\b[A-Z][\w$]*'
+      scope: support.type.ts
+    - match: '\b[\w$]+(?=\??\s*:)'
+      scope: entity.name.property.ts
+    - match: '=>|\?\.|\?\?|\.\.\.'
+      scope: keyword.operator.ts

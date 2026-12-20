@@ -2,7 +2,7 @@ use super::{DEADLINE, decoder::preview_scale, run};
 use crate::preview::{
     Preview,
     picture::{fit, from_reply},
-    read,
+    reader,
 };
 use image::{ImageEncoder, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage, codecs::jpeg::JpegEncoder};
 use myr::render::Rect;
@@ -33,6 +33,7 @@ fn photo_contents_are_the_encoded_file_even_when_preview_is_scaled() {
 
 #[test]
 fn preview_uses_the_signature_and_only_decodes_pixels_on_demand() {
+    let read = reader(None);
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("picture");
     let mut source = RgbaImage::new(2, 1);
@@ -79,6 +80,7 @@ fn only_reduced_jpegs_can_exceed_the_full_decode_limit() {
 
 #[test]
 fn reduced_jpeg_keeps_the_original_label_and_rotates_the_thumbnail() {
+    let read = reader(None);
     let source = RgbImage::from_fn(5120, 32, |x, _| {
         if x < 2560 {
             Rgb([255, 0, 0])
@@ -111,6 +113,7 @@ fn reduced_jpeg_keeps_the_original_label_and_rotates_the_thumbnail() {
 
 #[test]
 fn oversized_and_broken_pictures_have_bounded_error_states() {
+    let read = reader(None);
     let file = tempfile::NamedTempFile::new().unwrap();
     fs::write(file.path(), b"\x89PNG\r\n\x1a\n").unwrap();
     let error = read(file.path(), true).err().unwrap();

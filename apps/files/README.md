@@ -14,6 +14,7 @@ Bookmark useful locations and open a selected file in your own editor.
 - [Directory history](#directory-history)
 - [Configure](#configure)
 - [Try a layout](#try-a-layout)
+- [Syntax highlighting](#syntax-highlighting)
 - [Preview behavior](#preview-behavior)
 - [Framework integration](#framework-integration)
 
@@ -211,6 +212,42 @@ Try filtering Files or Bookmarks.
 Only the files table supports sorting in this layout. Narrow the terminal
 and open `:panes` to reach omitted views.
 
+## Syntax highlighting
+
+Select `Cargo.toml`, `flake.nix` or `apps/files/src/main.rs` to see code
+in the active Myr theme. Press `v` to scroll the preview. Highlighting
+works in a text terminal and leaves [copied contents](#copy-paths-and-contents)
+unchanged.
+
+Files uses [Syntect](https://docs.rs/syntect/5.3.0/syntect/) for Rust,
+Markdown, HTML, CSS, JavaScript, Python, Go, Bash and other bundled syntaxes.
+The [extra grammars](syntaxes) add TypeScript, TSX, JSX, TOML, Nix and Zsh rules.
+Myr supplies the tokens for `.myr`, JSON and JSON5. Files checks the
+filename and extension before trying the first line, so a shebang can
+identify a script without an extension.
+
+To add or override a syntax, save a trusted `.sublime-syntax` file directly
+in `$XDG_CONFIG_HOME/myr-files/syntaxes/` or `~/.config/myr-files/syntaxes/`
+and restart Files. For example, save this as `Notes.sublime-syntax` to
+highlight the word `TODO` in `.notes` files.
+
+```yaml
+%YAML 1.2
+---
+name: Notes
+file_extensions: [notes]
+scope: text.notes
+contexts:
+  main:
+    - match: '\bTODO\b'
+      scope: keyword.other.notes
+```
+
+User definitions take precedence for matching names and extensions. The
+last matching file in filename order wins. Files skips unreadable definitions,
+links and definitions over 1 MiB. Use `--no-config` to skip user definitions.
+The directory being browsed never supplies syntax rules.
+
 ## Preview behavior
 
 Files recognizes PNG, JPEG, GIF and WebP by their contents. Images fit inside
@@ -248,7 +285,8 @@ still browse directories and preview text files.
 - Graphical previews have a **16 MiB** file limit, a **16,384 px** limit per side
   and a **96 MiB** limit on decoded pixel buffers. Progressive JPEGs can
   use additional working memory while the decoder combines scans.
-- UTF-8 previews read at most **64 KiB** of content. JSON/JSON5 files use Myr highlighting.
+- UTF-8 previews show up to **64 KiB**. Unknown formats and previews with
+  a line longer than 4,096 bytes use plain text.
 - Empty, binary, non-UTF-8, symlink, and special files have explicit preview states.
 - Symlinks are displayed, but the preview does not follow them. Special files are not read.
 - Control characters are displayed as text, so file content cannot emit terminal commands.
@@ -281,8 +319,10 @@ Help leaves directory history alone.
 
 The [`FileView` widget](src/views.rs) borrows each directory visit for input
 and drawing. Myr's `TextView` supplies scrolling. The [preview worker](src/preview.rs)
-sends a prefix for text summaries and requests pixels only for a visible graphical
-preview. The [sandbox supervisor](src/preview/sandbox.rs) enforces the deadline
+maps [syntax scopes](src/preview/syntax.rs) to Myr roles once per text preview.
+`SemanticLine` resolves colors when the theme changes. The worker requests
+pixels only for a visible graphical preview.
+The [sandbox supervisor](src/preview/sandbox.rs) enforces the deadline
 and bounds replies from the [decoder](src/preview/sandbox/decoder.rs).
 [`Picture`](src/preview/picture.rs) pairs the thumbnail with a text fallback
 using `myr::graphics::Graphic`. Myr handles placement, overlays and cleanup.

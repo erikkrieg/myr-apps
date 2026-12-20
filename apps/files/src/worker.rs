@@ -20,7 +20,10 @@ pub struct Worker<T, Context = ()> {
     pub replies: Receiver<Reply<T>>,
 }
 impl<T: Send + 'static, Context: Send + 'static> Worker<T, Context> {
-    pub fn new(name: &str, read: fn(&Path, Context) -> io::Result<T>) -> io::Result<Self> {
+    pub fn new(
+        name: &str,
+        read: impl Fn(&Path, Context) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<Self> {
         let (send, jobs) = mpsc::channel::<(Job, Context)>();
         let (result, replies) = mpsc::channel();
         thread::Builder::new().name(name.into()).spawn(move || {

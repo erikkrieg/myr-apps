@@ -63,6 +63,10 @@ impl App {
         config_path: Option<PathBuf>,
         bookmark_path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
+        let syntaxes = ConfigArgs::new("myr-files")
+            .path
+            .filter(|_| config_path.is_some())
+            .map(|path| path.with_file_name("syntaxes"));
         let mut runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
         let mut error = runtime.take_error().map(|e| e.to_string());
         let configuration = runtime.configuration();
@@ -92,7 +96,7 @@ impl App {
             history,
             path_bar: header::PathBar::new(directory),
             directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
-            preview_worker: worker::Worker::new("file-preview", preview::read)?,
+            preview_worker: worker::Worker::new("file-preview", preview::reader(syntaxes))?,
             yanks: yank::Yanks::new()?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
             bookmarks,

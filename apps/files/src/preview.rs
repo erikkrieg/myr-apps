@@ -1,10 +1,13 @@
 use crate::fs::{Entry, Kind, display, open_regular, path_label};
 use myr::{clipboard::Content, text::SemanticLine, theme::Role};
 use std::{
+    cell::OnceCell,
     fs,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+mod syntax;
 
 #[cfg(feature = "kitty")]
 mod picture;
@@ -58,7 +61,22 @@ pub fn plain_lines(text: &str) -> Vec<SemanticLine> {
         .collect()
 }
 
-pub fn read(path: &Path, _graphics: bool) -> io::Result<Preview> {
+pub fn reader(syntaxes: Option<PathBuf>) -> impl Fn(&Path, bool) -> io::Result<Preview> {
+    let highlighter = OnceCell::new();
+    move |path, graphics| {
+        read(path, graphics, |text| {
+            highlighter
+                .get_or_init(|| syntax::Highlighter::new(syntaxes.as_deref()))
+                .lines(path, text)
+        })
+    }
+}
+
+fn read(
+    path: &Path,
+    _graphics: bool,
+    highlight: impl FnOnce(&str) -> Vec<SemanticLine>,
+) -> io::Result<Preview> {
     let meta = fs::symlink_metadata(path)?;
     if meta.is_symlink() {
         return Ok(Preview::plain(&format!(
@@ -85,15 +103,7 @@ pub fn read(path: &Path, _graphics: bool) -> io::Result<Preview> {
     if let Some((_, name)) = picture::format(&bytes) {
         return picture::read(file, bytes, name, _graphics).map(Preview::Image);
     }
-    let text = text(bytes);
-    if path
-        .extension()
-        .is_some_and(|e| e == "json" || e == "json5")
-    {
-        Ok(Preview::Text(myr::json5::semantic(&text)))
-    } else {
-        Ok(Preview::plain(&text))
-    }
+    Ok(text(bytes, highlight))
 }
 
 pub fn contents(path: &Path, entry: Entry) -> io::Result<Content> {
@@ -140,29 +150,34 @@ pub fn contents(path: &Path, entry: Entry) -> io::Result<Content> {
         .map_err(|_| binary())
 }
 
-fn text(mut bytes: Vec<u8>) -> String {
+fn text(mut bytes: Vec<u8>, highlight: impl FnOnce(&str) -> Vec<SemanticLine>) -> Preview {
     let truncated = bytes.len() > PREVIEW_BYTES;
     bytes.truncate(PREVIEW_BYTES);
     if bytes.contains(&0) {
-        return "Binary file\n\nText preview is unavailable.".into();
+        return Preview::plain("Binary file\n\nText preview is unavailable.");
     }
     let text = match std::str::from_utf8(&bytes) {
         Ok(text) => text,
         Err(error) if truncated && error.error_len().is_none() => {
             std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap()
         }
-        Err(_) => return "Non-UTF-8 file\n\nText preview is unavailable.".into(),
+        Err(_) => return Preview::plain("Non-UTF-8 file\n\nText preview is unavailable."),
     };
-    let mut result = text
+    let source = text
         .lines()
         .map(|line| display(line.replace('\t', "    ")))
         .collect::<Vec<_>>()
         .join("\n");
-    if result.is_empty() {
-        result.push_str("Empty file");
+    if source.is_empty() {
+        return Preview::plain("Empty file");
     }
+    let mut lines = highlight(&source);
     if truncated {
-        result.push_str("\n\n… Preview limited to 64 KiB. Open in $EDITOR to read more.");
+        lines.push(SemanticLine::default());
+        lines.push(SemanticLine::new(
+            "… Preview limited to 64 KiB. Open in $EDITOR to read more.",
+            Role::Muted,
+        ));
     }
-    result
+    Preview::Text(lines)
 }
