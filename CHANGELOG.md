@@ -72,8 +72,9 @@ to reproduce a build or update the locked Myr revision.
 - Files shows the path relative to its starting directory above the
   columns. Click a folder in the path to open it. Filter and Sort move
   to the bottom border. Press `o` or run `:history` to restore a visit.
-- In Files, `h` goes up and selects the directory you left. `l` and
-  `Enter` open directories and leave focus in Files when you select a file.
+- In Files, `h` goes up and selects the directory you left. `l` enters
+  directories only. `Enter` enters a directory or opens a regular file
+  with its default app. Use `e` to edit in `$EDITOR`.
   Use `v` to focus Preview. `Esc` cancels, leaves a secondary pane or goes
   back through directory history.
 - All six apps now start in their primary pane. Shift+H/J/K/L moves

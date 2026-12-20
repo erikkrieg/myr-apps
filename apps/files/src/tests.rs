@@ -434,7 +434,7 @@ fn native_bookmarks_round_trip_alongside_existing_string_paths() {
 
 #[cfg(unix)]
 #[test]
-fn editor_refuses_stale_targets_at_dispatch() {
+fn desktop_and_editor_refuse_stale_targets_at_dispatch() {
     use std::os::unix::fs::symlink;
 
     for change in ["delete", "rename", "file", "directory", "link"] {
@@ -443,6 +443,7 @@ fn editor_refuses_stale_targets_at_dispatch() {
         let other = dir.path().join("other");
         stdfs::write(&target, "original").unwrap();
         let mut app = App::new(dir.path().to_owned(), None, None).unwrap();
+        app.opener = desktop::Opener::new("/missing/test-opener");
         settle(&mut app);
         if change != "rename" {
             app.edit_file();
@@ -467,6 +468,8 @@ fn editor_refuses_stale_targets_at_dispatch() {
             }
             _ => unreachable!(),
         }
+        app.open(target);
+        assert!(app.error.take().unwrap().contains("Refresh"), "{change}");
         assert!(app.pending_file.is_some());
         assert!(
             app.next_editor_request(|| panic!("editor reached for {change}"))

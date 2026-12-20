@@ -87,7 +87,7 @@ pub struct Entry {
     identity: FileIdentity,
 }
 impl Entry {
-    pub fn verify_edit_target(&self) -> io::Result<()> {
+    pub fn verify_listed_file(&self) -> io::Result<()> {
         self.verify_file(&fs::symlink_metadata(&self.path)?)
     }
 
@@ -284,6 +284,7 @@ pub fn demo() -> io::Result<Demo> {
             "- Select sunset.png to preview a picture.\n",
             "- Move with j/k. Press h to go up a folder.\n",
             "- Press l or Enter to open a folder.\n",
+            "- Press Enter on a file to open it in its default app.\n",
             "- Switch panes with Shift+H/J/K/L.\n",
             "- Press Esc to go back or o to browse history.\n",
             "- Press v for preview, d for details.\n",

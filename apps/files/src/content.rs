@@ -1,7 +1,7 @@
 use crate::{views::*, yank};
 use myr::{
     actions::ActionCatalog,
-    focus::{Context, PaneId},
+    focus::{Context, Mode, PaneId},
     history::HistoryResult,
     keys::Action,
     layout::PaneWidgets,
@@ -27,6 +27,12 @@ impl PaneWidgets for Widgets<'_> {
 
     fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
         actions.entries.retain_mut(|entry| {
+            if context.pane == FILES
+                && context.mode == Mode::Normal
+                && entry.action == Action::Accept
+            {
+                entry.label = "Enter directory or open file with default app".into();
+            }
             if entry.action == Action::Yank {
                 entry.label = match context.pane {
                     FILES | BOOKMARKS => "Copy absolute paths",

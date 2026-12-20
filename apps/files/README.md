@@ -3,7 +3,7 @@
 [All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
 
 Browse directories with a sortable file list, text and image previews, and file details.
-Bookmark useful locations and open a selected file in your own editor.
+Bookmark useful locations and open files in their default app or your editor.
 
 <details>
 <summary>Table of contents</summary>
@@ -41,24 +41,28 @@ Rex and Kitty by default. In text mode it starts on `README.md`.
 Press `v` if the preview pane is hidden. The demo uses a temporary
 directory and keeps bookmarks in memory.
 
-Browsing and copying to the clipboard leave files on disk unchanged. Pressing `e`
-explicitly opens a regular file in `$EDITOR` (or `$VISUAL` if `EDITOR` is unset);
-your editor can save changes. Myr uses its terminal/multiplexer handoff and refreshes
-the listing and preview when the editor exits.
+Press `Enter` on a regular file to open it with the system default app.
+Files uses `open` on macOS and `xdg-open` on Linux. You can keep browsing
+while the app runs. Press `r` to refresh after saving changes there.
 
-One file edit can wait for a configuration editor. Files checks the queued path
-against the listing just before handing it to Myr. If the file disappeared, changed
-identity, or became a link or directory, press `r` and select it again. On Unix the
-check uses the device, inode and change time. Elsewhere it uses creation time,
-modification time and size. The editor opens the path itself, so a later replacement
-can still affect what it opens.
+Press `e` to edit in `$EDITOR` (or `$VISUAL` if `EDITOR` is unset). Myr hands
+the terminal to your editor and refreshes the listing and preview when it
+exits. One edit can wait for a configuration editor.
+
+Files checks the selected file against the listing before either handoff.
+If it disappeared, changed identity or became a link or directory, press
+`r` and select it again. On Unix the check uses the device, inode and
+change time. Elsewhere it uses creation time, modification time and size.
+The external app opens the path itself, so a later replacement can still
+affect what it opens.
 
 ## Controls
 
 | Key or command | Action |
 | --- | --- |
 | `j` / `k`, arrows, wheel | Move through files; scroll preview/details when focused |
-| `l` or `Enter` in Files | Open the selected directory. On a file, keep the selection and focus in Files. |
+| `Enter` in Files | Enter the selected directory or open the selected file in its default app |
+| `l` in Files | Enter the selected directory. On files, stay on the current row. |
 | `h` in Files or `:parent` | Go up one level and select the directory you just left |
 | `Esc` | Cancel the current interaction, leave a secondary pane or go back to the previous visit |
 | `o` / `:history` | Open the searchable History list |

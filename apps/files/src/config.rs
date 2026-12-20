@@ -84,7 +84,7 @@ pub fn screen_setup(
             .shortcut(files_key('h')),
     );
     actions.define(
-        ActionDefinition::new(Action::Accept, "Open selected directory")
+        ActionDefinition::new(Action::Custom("directoryDown"), "Enter selected directory")
             .scope(CommandScope::Pane)
             .shortcut(files_key('l')),
     );

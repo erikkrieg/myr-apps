@@ -1,5 +1,6 @@
 mod config;
 mod content;
+mod desktop;
 mod fs;
 mod header;
 mod history;
@@ -49,6 +50,7 @@ struct App {
     directory_worker: worker::Worker<DirectoryUpdate, Option<Arc<Listing>>>,
     preview_worker: worker::Worker<Preview, bool>,
     yanks: yank::Yanks,
+    opener: desktop::Opener,
     bookmarks: fs::Bookmarks,
     bookmark_table: TableWidget<PathBuf>,
     bookmark_path: Option<PathBuf>,
@@ -98,6 +100,7 @@ impl App {
             directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
             preview_worker: worker::Worker::new("file-preview", preview::reader(syntaxes))?,
             yanks: yank::Yanks::new()?,
+            opener: desktop::Opener::new(desktop::PROGRAM),
             bookmark_table: views::bookmarks(&bookmarks.paths),
             bookmarks,
             bookmark_path,
@@ -235,15 +238,19 @@ impl App {
         }
     }
     fn open(&mut self, path: PathBuf) {
-        if self.active() == BOOKMARKS
-            || self
-                .router
-                .current()
-                .state
-                .entry(&path)
-                .is_some_and(|entry| entry.kind == fs::Kind::Directory)
-        {
+        if self.active() == BOOKMARKS {
             self.navigate(Directory(path));
+            return;
+        }
+        let Some(entry) = self.router.current().state.entry(&path) else {
+            return;
+        };
+        match entry.kind {
+            fs::Kind::Directory => self.navigate(Directory(path)),
+            fs::Kind::File => self.error = self.opener.open(entry).err(),
+            fs::Kind::Link | fs::Kind::Other => {
+                self.hint = Some("Select a directory or a regular file to open");
+            }
         }
     }
     fn edit_file(&mut self) {
@@ -272,7 +279,7 @@ impl App {
             return Some(request);
         }
         let entry = self.pending_file.take()?;
-        if let Err(error) = entry.verify_edit_target() {
+        if let Err(error) = entry.verify_listed_file() {
             self.error = Some(format!(
                 "Cannot edit {}: {error}. Refresh with r.",
                 entry.name
@@ -464,6 +471,13 @@ impl ConfiguredApplication for App {
                     self.navigate(parent);
                 }
             }
+            Action::Custom("directoryDown") => {
+                if let Some(entry) = self.router.current().state.selected()
+                    && entry.kind == fs::Kind::Directory
+                {
+                    self.navigate(Directory(entry.path.to_path_buf()));
+                }
+            }
             Action::Back => self.change_visit(ScreenNavigation::Back),
             Action::Forward => self.change_visit(ScreenNavigation::Forward),
             Action::Custom("refresh") => self.refresh(),
@@ -590,7 +604,27 @@ impl ConfiguredApplication for App {
                         (Action::Help, "help"),
                         (Action::Custom("hidden"), "show dotfiles"),
                     ]
-                } else if image && matches!(context.pane, FILES | PREVIEW) {
+                } else if context.pane == FILES
+                    && context.mode == Mode::Normal
+                    && state
+                        .selected()
+                        .is_some_and(|entry| entry.kind == fs::Kind::File)
+                {
+                    if image {
+                        &[
+                            (Action::Help, "help"),
+                            (Action::Accept, "open"),
+                            (Action::Yank, copy),
+                            (Action::Custom("graphics"), "toggle image"),
+                        ]
+                    } else {
+                        &[
+                            (Action::Help, "help"),
+                            (Action::Accept, "open"),
+                            (Action::Yank, copy),
+                        ]
+                    }
+                } else if image && context.pane == PREVIEW {
                     &[
                         (Action::Help, "help"),
                         (Action::Yank, copy),
@@ -625,6 +659,10 @@ impl ConfiguredApplication for App {
         changed |= self.poll_config();
         self.sync_preview();
         changed |= self.poll_yanks();
+        if let Some(error) = self.opener.poll_error() {
+            self.error = Some(error);
+            changed = true;
+        }
         changed
             || self.router.current().state.listing.loading()
             || self.router.current().state.preview.loading()
@@ -692,7 +730,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "myr-files [DIRECTORY] [--demo] [--config PATH | --no-config] [--bookmarks PATH]\nmyr-files --export-catalog PATH (create a new file and exit)\n\nBrowse directories, inspect files and open regular files in $EDITOR.\n--demo creates a disposable workspace; --no-config disables saved settings/bookmarks.\nUser files: $XDG_CONFIG_HOME/myr-files/ or ~/.config/myr-files/\nPress ? for help; q quits."
+                    "myr-files [DIRECTORY] [--demo] [--config PATH | --no-config] [--bookmarks PATH]\nmyr-files --export-catalog PATH (create a new file and exit)\n\nPress Enter to enter a directory or open a file with its default app.\nUse l for directories only and e to edit a regular file in $EDITOR.\n--demo creates a disposable workspace; --no-config disables saved settings/bookmarks.\nUser files: $XDG_CONFIG_HOME/myr-files/ or ~/.config/myr-files/\nPress ? for help; q quits."
                 );
                 return Ok(());
             }

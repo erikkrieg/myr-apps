@@ -300,17 +300,34 @@ fn up_selects_the_child_and_escape_traverses_visits() {
 }
 
 #[test]
-fn file_activation_keeps_focus_and_selection_in_files() {
+fn enter_opens_files_but_lowercase_l_only_enters_directories() {
     let demo = fs::demo().unwrap();
     for width in [120, 40] {
         let mut app = App::demo(demo.path().to_owned(), None).unwrap();
+        app.opener = desktop::Opener::new("/missing/test-opener");
         draw(&mut app, width);
         settle(&mut app);
-        draw(&mut app, width);
+        let screen = draw(&mut app, width);
+        if width == 120 {
+            assert!(screen.contains("Enter open"), "{screen}");
+        }
         let visit = app.router.current_id();
         let file = selected(&app).to_owned();
+        press(&mut app, KeyCode::Char('/'));
+        press(&mut app, KeyCode::Enter);
+        assert!(app.error.is_none());
         for key in [KeyCode::Char('l'), KeyCode::Enter] {
             press(&mut app, key);
+            if key == KeyCode::Enter {
+                assert!(
+                    app.error
+                        .as_deref()
+                        .unwrap()
+                        .contains("/missing/test-opener")
+                );
+            } else {
+                assert!(app.error.is_none());
+            }
             assert_eq!(app.active(), FILES, "{key:?} on {file} at {width} columns");
             assert!(app.ui.host.floating().is_none());
             assert_eq!(app.router.current_id(), visit);
