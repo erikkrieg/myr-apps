@@ -4,7 +4,6 @@ use myr::{
     commands::Command,
     event::KeyCode,
     focus::{Kind, Mode},
-    interaction::UtilityPanes,
     keys::{Action, CommandScope, DefaultBindings, Key, Keymap},
     layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
     render::Size,
@@ -14,53 +13,42 @@ use myr::{
 pub const LIST_MIN: Size = Size::new(20, 8);
 pub const PAGE_MIN: Size = Size::new(20, 6);
 
-pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>> {
-    let tables = [DOCUMENTS, CONTENTS].into_iter().map(|id| PaneSpec {
-        id,
-        name: id.0.to_string().into(),
-        kind: Kind::Rows,
-        minimum: LIST_MIN,
-        widget: TableOptions {
+pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
+    let list = |id| {
+        let options = TableOptions {
             sorting: id == DOCUMENTS,
             activate: true,
             ..Default::default()
+        };
+        PaneSpec::new(id, Kind::Rows, LIST_MIN).with_settings(options.filter_sort_settings())
+    };
+    let guide = WidgetSettings::new(Options::default(), |_| Ok(()));
+    let panes = PaneCatalog::with_utilities(
+        HELP,
+        COMMANDS,
+        [
+            list(DOCUMENTS),
+            list(CONTENTS),
+            PaneSpec::new(PAGE, Kind::Display, PAGE_MIN).with_settings(page_settings()),
+            PaneSpec::new(GUIDE, Kind::Display, Size::new(20, 5)).with_settings(guide),
+        ],
+    )?;
+    layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
+}
+
+fn page_settings() -> WidgetSettings {
+    let width = reader::Settings::default().max_width;
+    let defaults = Options::object([(
+        "maxWidth",
+        Options::new(layout::Value::Number(width.to_string())),
+    )]);
+    WidgetSettings::new(defaults, |options| {
+        let settings: reader::Settings = options.decode()?;
+        if !(20..=240).contains(&settings.max_width) {
+            return Err(options.error("maxWidth must be between 20 and 240"));
         }
-        .filter_sort_settings(),
-        defaults: Default::default(),
-    });
-    let mut panes: Vec<_> = tables.collect();
-    panes.extend([
-        PaneSpec {
-            id: PAGE,
-            name: PAGE.0.to_string().into(),
-            kind: Kind::Display,
-            minimum: PAGE_MIN,
-            widget: WidgetSettings::new(
-                Options::object([("maxWidth", Options::new(layout::Value::Number("92".into())))]),
-                |o| {
-                    let s: reader::Settings = o.decode()?;
-                    if !(20..=240).contains(&s.max_width) {
-                        return Err(o.error("maxWidth must be between 20 and 240"));
-                    }
-                    Ok(s)
-                },
-            ),
-            defaults: Default::default(),
-        },
-        PaneSpec {
-            id: GUIDE,
-            name: GUIDE.0.to_string().into(),
-            kind: Kind::Display,
-            minimum: Size::new(20, 5),
-            widget: WidgetSettings::new(Options::object([] as [(&str, Options); 0]), |_| Ok(())),
-            defaults: Default::default(),
-        },
-    ]);
-    panes.extend(UtilityPanes::specs(HELP, COMMANDS));
-    Ok(
-        layout::parse("app.myr", include_str!("app.myr"))?
-            .application(&PaneCatalog::new(panes)?)?,
-    )
+        Ok(settings)
+    })
 }
 pub fn actions(reader: bool, has_config: bool) -> ActionCatalog {
     let mut actions = ActionCatalog::default();

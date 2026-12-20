@@ -3,52 +3,35 @@ use myr::{
     actions::{ActionCatalog, ActionDefinition},
     commands::Command,
     focus::{Kind, Mode},
-    interaction::UtilityPanes,
+    form::FormSettings,
     keys::{Action, Binding, CommandScope, Key},
-    layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
+    layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
     render::Size,
     table::TableOptions,
     text::TextSettings,
 };
-pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>> {
-    let mut panes = vec![];
-    for id in [TASKS, DETAILS, EDITOR, UNSAVED] {
-        let is_table = id == TASKS;
-        panes.push(PaneSpec {
-            id,
-            name: id.0.to_string().into(),
-            kind: if is_table || id == UNSAVED {
-                Kind::Rows
-            } else if id == EDITOR {
-                Kind::Input
-            } else {
-                Kind::Display
-            },
-            minimum: Size::new(22, 6),
-            widget: if is_table {
-                TableOptions {
-                    activate: true,
-                    ..Default::default()
-                }
-                .filter_sort_settings()
-            } else if id == EDITOR {
-                myr::form::FormSettings::layout_settings()
-            } else if id == UNSAVED {
-                Default::default()
-            } else {
-                WidgetSettings::new(Options::object([("wrap", true.into())]), |v| {
-                    v.decode::<TextSettings>()
-                })
-            },
-            defaults: Default::default(),
-        });
-    }
-    panes.extend(UtilityPanes::specs(HELP, COMMANDS));
-    Ok(
-        layout::parse("app.myr", include_str!("app.myr"))?
-            .application(&PaneCatalog::new(panes)?)?,
-    )
+
+pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
+    let minimum = Size::new(22, 6);
+    let tasks = TableOptions {
+        activate: true,
+        ..Default::default()
+    };
+    let panes = PaneCatalog::with_utilities(
+        HELP,
+        COMMANDS,
+        [
+            PaneSpec::new(TASKS, Kind::Rows, minimum).with_settings(tasks.filter_sort_settings()),
+            PaneSpec::new(DETAILS, Kind::Display, minimum)
+                .with_settings(TextSettings::default().layout_settings()),
+            PaneSpec::new(EDITOR, Kind::Input, minimum)
+                .with_settings(FormSettings::layout_settings()),
+            PaneSpec::new(UNSAVED, Kind::Rows, minimum),
+        ],
+    )?;
+    layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
+
 pub fn screen_setup(
     screen: &layout::ResolvedScreen,
     has_config: bool,
