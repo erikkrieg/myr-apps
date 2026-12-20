@@ -17,7 +17,6 @@ use myr::{
         ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
         ScreenSession,
     },
-    pane::PaneRender,
     render::{Constraint, Frame, Layout, Paragraph},
     screen::Router,
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
@@ -148,17 +147,6 @@ impl App {
             Err(e) => self.error = Some(e),
         }
     }
-    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
-        let PaneRender { id, presentation } = render;
-        let Some(settings) = self.screens.screen.pane(id) else {
-            return;
-        };
-        let area = presentation.area;
-        let theme = presentation.theme;
-        let pane = presentation.pane(settings);
-        let widget = self.router.current_mut().state.select(id);
-        pane.with_widget(widget).draw(frame, area, theme);
-    }
 }
 impl Reloadable for App {
     fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
@@ -267,7 +255,7 @@ impl ConfiguredApplication for App {
             frame.render_widget(Paragraph::new(hint), rows[1]);
         }
         let actions = self.current_actions();
-        let context = self.draw_panes(frame, panes, Self::draw_pane);
+        let context = self.draw_widgets(frame, panes);
         let mode = self.screens.input.mode_label(context);
         let theme = self.theme();
         let status = match &self.error {
