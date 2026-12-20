@@ -81,7 +81,7 @@ fn sample_and_default_grids_fit_their_breakpoints_and_keep_actionable_rows() {
         }
         for (cols, rows) in [(29, 12), (30, 11)] {
             let output = render(&mut app, cols, rows);
-            assert!(output.contains("30×9"), "{cols}×{rows}");
+            assert!(output.contains("Need 30×12"), "{cols}×{rows}: {output}");
         }
         for (cols, rows) in [
             (30, 12),

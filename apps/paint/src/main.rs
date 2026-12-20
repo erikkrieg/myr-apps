@@ -19,7 +19,7 @@ use myr::{
         ScreenSession,
     },
     pane::PaneHost,
-    render::{Constraint, Frame, Layout, Line, Paragraph, Size},
+    render::{Frame, Line, Size},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
     widget::WidgetRef,
@@ -771,67 +771,47 @@ impl ConfiguredApplication for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let area = frame.area();
         self.update_availability();
         self.reconcile_focus();
-        let rows = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(area);
         let theme = self.theme();
-        frame.render_widget(
-            Paragraph::new(vec![
-                theme.line(
-                    format!(
-                        "myr paint · {}{}",
-                        self.files
-                            .path
-                            .as_ref()
-                            .map(|p| p
-                                .file_name()
-                                .unwrap_or(p.as_os_str())
-                                .to_string_lossy()
-                                .into_owned())
-                            .unwrap_or_else(|| "untitled".into()),
-                        if self.files.dirty(&self.canvas, &self.ink) {
-                            " *"
-                        } else {
-                            ""
-                        }
-                    ),
-                    Role::Strong,
+        let header = [
+            theme.line(
+                format!(
+                    "myr paint · {}{}",
+                    self.files
+                        .path
+                        .as_ref()
+                        .map(|p| p
+                            .file_name()
+                            .unwrap_or(p.as_os_str())
+                            .to_string_lossy()
+                            .into_owned())
+                        .unwrap_or_else(|| "untitled".into()),
+                    if self.files.dirty(&self.canvas, &self.ink) {
+                        " *"
+                    } else {
+                        ""
+                    }
                 ),
-                theme.line(
-                    format!(
-                        "{} · {} · {} painted · undo {} · redo {}",
-                        self.ink.tool.label(),
-                        self.ink.name(),
-                        self.canvas.painted(),
-                        self.canvas.undo_count(),
-                        self.canvas.redo_count()
-                    ),
-                    Role::Muted,
+                Role::Strong,
+            ),
+            theme.line(
+                format!(
+                    "{} · {} · {} painted · undo {} · redo {}",
+                    self.ink.tool.label(),
+                    self.ink.name(),
+                    self.canvas.painted(),
+                    self.canvas.undo_count(),
+                    self.canvas.redo_count()
                 ),
-            ]),
-            rows[0],
-        );
-        let panes = self.controls().prepare(rows[1]);
-        let actions = self.current_actions();
+                Role::Muted,
+            ),
+        ];
         self.widgets.canvas.area = Default::default();
-        if panes.error().is_some() {
-            let hint = if self.screens.screen.name() == "documents" {
-                "Open needs 24×9 or larger."
-            } else {
-                "Enlarge the terminal to draw."
-            };
-            frame.render_widget(Paragraph::new(hint), rows[1]);
-        }
-        let context = self.draw_widgets(frame, panes);
-        let width = usize::from(rows[2].width);
-        let footer = self.footer(context, &actions, rows[2].width);
-        frame.render_widget(Paragraph::new(myr::table::clip(&footer, width)), rows[2]);
+        self.draw_screen(frame, &header, |app, context, actions, width| {
+            let footer = app.footer(context, actions, width);
+            myr::table::clip(&footer, usize::from(width))
+        });
     }
     fn on_resize(&mut self, _: Size) {
         self.widgets.canvas.area = Default::default();

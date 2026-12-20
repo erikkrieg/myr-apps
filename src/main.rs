@@ -12,7 +12,7 @@ use myr::{
     focus::Context,
     keys::Action,
     layout::{ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
-    render::{Constraint, Frame, Layout, Line, Paragraph, Wrap},
+    render::{Alignment, Constraint, Frame, Layout, Line},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::{Role, Theme},
 };
@@ -245,13 +245,8 @@ impl ConfiguredApplication for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let area = frame.area();
-        let rows = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(area);
+        let screen = self.prepare_screen(frame, 2, None);
+        let theme = self.theme();
         let title = if self.demo {
             "myr monitor · demo"
         } else {
@@ -265,33 +260,18 @@ impl ConfiguredApplication for App {
             s.uptime / 60 % 60
         );
         let header =
-            Layout::horizontal([Constraint::Min(0), Constraint::Length(20)]).split(rows[0]);
+            Layout::horizontal([Constraint::Min(0), Constraint::Length(20)]).split(screen.header);
+        frame.render_widget(theme.line(title, Role::Strong), header[0]);
         frame.render_widget(
-            Paragraph::new(self.ui.runtime.session().theme().line(title, Role::Strong)),
-            header[0],
-        );
-        frame.render_widget(
-            Paragraph::new(self.ui.runtime.session().theme().line(uptime, Role::Muted))
-                .alignment(myr::render::Alignment::Right),
+            theme.line(uptime, Role::Muted).alignment(Alignment::Right),
             header[1],
         );
-        let panes = self.controls().prepare(rows[1]);
         let context = self.update_utilities();
-        if let Some(error) = panes.error() {
-            frame.render_widget(
-                Paragraph::new(error.to_string()).wrap(Wrap { trim: true }),
-                rows[1],
-            );
-        }
-        self.draw_widgets(frame, panes);
+        self.draw_widgets(frame, screen.panes);
         let mode = self.screens.input.mode_label(context);
         let mut status = vec![
-            self.ui
-                .runtime
-                .session()
-                .theme()
-                .span(format!("{mode}  "), Role::Muted),
-            self.ui.runtime.session().theme().span(
+            theme.span(format!("{mode}  "), Role::Muted),
+            theme.span(
                 if self.views.sampling_failed {
                     "FAILED"
                 } else if self.paused {
@@ -309,7 +289,7 @@ impl ConfiguredApplication for App {
                     Role::Positive
                 },
             ),
-            self.ui.runtime.session().theme().span(
+            theme.span(
                 format!(
                     " · {:.1}s · {}s history",
                     self.settings.interval_ms as f64 / 1000.0,
@@ -321,7 +301,7 @@ impl ConfiguredApplication for App {
         if let Some(table) = self.views.table(context.pane) {
             let rows = &table.session.picker.rows;
             if table.sort_is_open() {
-                status.insert(2, self.theme().span(" · Sort", Role::Strong));
+                status.insert(2, theme.span(" · Sort", Role::Strong));
             } else if !rows.marked().is_empty() {
                 let mut marks = format!(" · {} marked", rows.marked().len());
                 let hidden = if table.session.picker.query.value().is_empty() {
@@ -332,20 +312,20 @@ impl ConfiguredApplication for App {
                 if hidden > 0 {
                     marks.push_str(&format!(" ({hidden} hidden)"));
                 }
-                status.insert(2, self.theme().span(marks, Role::Strong));
+                status.insert(2, theme.span(marks, Role::Strong));
             }
         }
         if let Some(error) = self.diagnostics.latest() {
-            status.insert(2, self.theme().span(format!(" · {error}"), Role::Negative));
+            status.insert(2, theme.span(format!(" · {error}"), Role::Negative));
         } else if !self.ui.utilities.owns(context.pane)
             && let Some(hint) = &self.hint
             && status.iter().map(|span| span.width()).sum::<usize>() + hint.width() + 3
-                <= usize::from(rows[2].width)
+                <= usize::from(screen.footer.width)
         {
-            status.push(self.theme().span(" · ", Role::Muted));
+            status.push(theme.span(" · ", Role::Muted));
             status.extend(hint.spans.iter().cloned());
         }
-        frame.render_widget(Paragraph::new(Line::from(status)), rows[2]);
+        frame.render_widget(Line::from(status), screen.footer);
     }
     fn on_tick(&mut self, _: Instant) -> bool {
         let mut changed = false;

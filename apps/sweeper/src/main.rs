@@ -20,7 +20,7 @@ use myr::{
     focus::{Context, Mode},
     keys::Action,
     layout::{ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
-    render::{Constraint, Frame, Layout, Line, Paragraph, Size},
+    render::{Frame, Line, Size},
     scroll::ScrollState,
     table::SelectionEvent,
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
@@ -221,18 +221,15 @@ impl ConfiguredApplication for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let area = frame.area();
-        let theme = self.theme();
-        let heading = title::line(&self.game, self.clock.elapsed(), theme, area.width);
-        let rows = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(area);
-        frame.render_widget(heading, rows[0]);
         let anchor = (self.ui.host.floating() == Some(NEW_GAME)).then_some(BOARD);
-        let panes = self.controls().prepare_anchored(rows[1], anchor);
+        let screen = self.prepare_screen(frame, 1, anchor);
+        let heading = title::line(
+            &self.game,
+            self.clock.elapsed(),
+            self.theme(),
+            screen.header.width,
+        );
+        frame.render_widget(heading, screen.header);
         let active = self.controls().refresh_with_input();
         let context = match &active {
             Ok((input, _)) => input.context,
@@ -242,20 +239,17 @@ impl ConfiguredApplication for App {
         {
             self.widgets.board.island.deadline = None;
         }
-        if panes.error().is_some() {
-            frame.render_widget(Paragraph::new("Enlarge the terminal to play."), rows[1]);
-        }
         self.widgets.show_perf = context.pane == BOARD
             && context.mode == Mode::Normal
             && active.is_ok()
             && self.error.is_none()
-            && panes.error().is_none();
+            && screen.panes.error().is_none();
         if !self.widgets.show_perf
             && let Some(meter) = &mut self.widgets.perf
         {
             meter.view(None);
         }
-        self.draw_widgets(frame, panes);
+        self.draw_widgets(frame, screen.panes);
         #[cfg(feature = "voxel")]
         if self.widgets.board.island.deadline.is_none()
             || context.pane != BOARD
@@ -264,10 +258,10 @@ impl ConfiguredApplication for App {
             self.widgets.board.island.idle();
         }
         let footer = match active {
-            Ok((_, actions)) => self.footer(context, &actions, rows[2].width),
+            Ok((_, actions)) => self.footer(context, &actions, screen.footer.width),
             Err(error) => self.theme().line(error, Role::Negative),
         };
-        frame.render_widget(Paragraph::new(footer), rows[2]);
+        frame.render_widget(footer, screen.footer);
     }
     fn on_frame(&mut self, stats: terminal::FrameStats) {
         if let Some(meter) = &mut self.widgets.perf {

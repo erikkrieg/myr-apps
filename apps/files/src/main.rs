@@ -14,15 +14,16 @@ mod yank;
 
 use myr::{
     Widget,
+    actions::ActionCatalog,
     event::WidgetEvent,
-    focus::{Mode, PaneId},
+    focus::{Context, Mode, PaneId},
     history::HistoryResult,
     keys::Action,
     layout::{
         self, ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets,
         ScreenNavigation, ScreenSession,
     },
-    render::{Constraint, Frame, Layout, Paragraph},
+    render::{Frame, Line},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
@@ -328,6 +329,105 @@ impl App {
             .unwrap();
         self.bookmarks = next;
     }
+
+    fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
+        let state = &self.router.current().state;
+        let listing = state.listing.value();
+        let files = &state.files.session.picker;
+        let searching_text = context.pane == PREVIEW
+            && (context.mode == Mode::Filter
+                || actions
+                    .entries
+                    .iter()
+                    .any(|entry| entry.action == search::FORWARD));
+        let mut text = self.screens.input.mode_label(context).to_string();
+        if context.pane == HISTORY {
+            let count = self.router.history().count();
+            let noun = if count == 1 { "visit" } else { "visits" };
+            text.push_str(&format!(" · {count} {noun}"));
+        } else if listing.is_some() && !searching_text {
+            let count = files.rows.ids().len();
+            let dotfiles = if state.show_hidden { "shown" } else { "hidden" };
+            let noun = if count == 1 { "entry" } else { "entries" };
+            text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
+        }
+        let image = state.preview.value().is_some_and(Preview::is_picture);
+        let copy = match context.pane {
+            PREVIEW if image => "copy image",
+            PREVIEW => "copy contents",
+            DETAILS => "copy details",
+            _ => "copy path",
+        };
+        let hints: &[(Action, &str)] = if context.pane == HISTORY && context.mode == Mode::Filter {
+            &[(Action::Accept, "keep filter"), (Action::Escape, "cancel")]
+        } else if context.pane == HISTORY
+            && context.mode == Mode::Normal
+            && self.history.selected().is_none()
+        {
+            &[(Action::Filter, "filter"), (Action::Escape, "return")]
+        } else if context.pane == HISTORY && context.mode == Mode::Normal {
+            &[
+                (Action::Accept, "jump"),
+                (Action::Escape, "return"),
+                (Action::Help, "help"),
+            ]
+        } else if context.pane == BOOKMARKS && self.bookmarks.paths.is_empty() {
+            &[
+                (Action::Help, "help"),
+                (Action::Custom("bookmark"), "bookmark directory"),
+            ]
+        } else if context.pane == FILES
+            && files.rows.ids().is_empty()
+            && listing.is_some_and(|l| l.entries.len() > files.items().len())
+        {
+            &[
+                (Action::Help, "help"),
+                (Action::Custom("hidden"), "show dotfiles"),
+            ]
+        } else if context.pane == FILES
+            && context.mode == Mode::Normal
+            && state
+                .selected()
+                .is_some_and(|entry| entry.kind == fs::Kind::File)
+        {
+            if image {
+                &[
+                    (Action::Help, "help"),
+                    (Action::Accept, "open"),
+                    (Action::Yank, copy),
+                    (Action::Custom("graphics"), "toggle image"),
+                ]
+            } else {
+                &[
+                    (Action::Help, "help"),
+                    (Action::Accept, "open"),
+                    (Action::Yank, copy),
+                ]
+            }
+        } else if searching_text && context.mode == Mode::Filter {
+            &[(Action::Accept, "keep search"), (Action::Escape, "cancel")]
+        } else if searching_text {
+            &[
+                (search::FORWARD, "find"),
+                (search::BACKWARD, "backward"),
+                (search::NEXT, "next"),
+                (search::PREVIOUS, "previous"),
+                (Action::Help, "help"),
+                (Action::Yank, copy),
+            ]
+        } else if image && context.pane == PREVIEW {
+            &[
+                (Action::Help, "help"),
+                (Action::Yank, copy),
+                (Action::Custom("graphics"), "toggle image"),
+            ]
+        } else if matches!(context.pane, FILES | PREVIEW | DETAILS | BOOKMARKS) {
+            &[(Action::Help, "help"), (Action::Yank, copy)]
+        } else {
+            &[(Action::Help, "help")]
+        };
+        actions.hint_line(self.theme(), width, &text, hints)
+    }
 }
 impl Reloadable for App {
     fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
@@ -476,125 +576,14 @@ impl ConfiguredApplication for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let area = frame.area();
-        let rows = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(area);
-        let panes = self.controls().prepare(rows[1]);
+        let screen = self.prepare_screen(frame, 1, None);
         let actions = self.current_actions();
         let context = self.controls().context();
-        let header = self.header(context, rows[0]);
-        frame.render_widget(Paragraph::new(header), rows[0]);
-        if let Some(error) = panes.error() {
-            frame.render_widget(
-                Paragraph::new(format!("Resize: {error}")).wrap(myr::render::Wrap { trim: true }),
-                rows[1],
-            );
-        }
-        let context = self.draw_widgets(frame, panes);
-        let status = {
-            let state = &self.router.current().state;
-            let listing = state.listing.value();
-            let files = &state.files.session.picker;
-            let searching_text = context.pane == PREVIEW
-                && (context.mode == Mode::Filter
-                    || actions
-                        .entries
-                        .iter()
-                        .any(|entry| entry.action == search::FORWARD));
-            let mut text = self.screens.input.mode_label(context).to_string();
-            if context.pane == HISTORY {
-                let count = self.router.history().count();
-                let noun = if count == 1 { "visit" } else { "visits" };
-                text.push_str(&format!(" · {count} {noun}"));
-            } else if listing.is_some() && !searching_text {
-                let count = files.rows.ids().len();
-                let dotfiles = if state.show_hidden { "shown" } else { "hidden" };
-                let noun = if count == 1 { "entry" } else { "entries" };
-                text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
-            }
-            let image = state.preview.value().is_some_and(Preview::is_picture);
-            let copy = match context.pane {
-                PREVIEW if image => "copy image",
-                PREVIEW => "copy contents",
-                DETAILS => "copy details",
-                _ => "copy path",
-            };
-            let hints: &[(Action, &str)] =
-                if context.pane == HISTORY && context.mode == Mode::Filter {
-                    &[(Action::Accept, "keep filter"), (Action::Escape, "cancel")]
-                } else if context.pane == HISTORY
-                    && context.mode == Mode::Normal
-                    && self.history.selected().is_none()
-                {
-                    &[(Action::Filter, "filter"), (Action::Escape, "return")]
-                } else if context.pane == HISTORY && context.mode == Mode::Normal {
-                    &[
-                        (Action::Accept, "jump"),
-                        (Action::Escape, "return"),
-                        (Action::Help, "help"),
-                    ]
-                } else if context.pane == BOOKMARKS && self.bookmarks.paths.is_empty() {
-                    &[
-                        (Action::Help, "help"),
-                        (Action::Custom("bookmark"), "bookmark directory"),
-                    ]
-                } else if context.pane == FILES
-                    && files.rows.ids().is_empty()
-                    && listing.is_some_and(|l| l.entries.len() > files.items().len())
-                {
-                    &[
-                        (Action::Help, "help"),
-                        (Action::Custom("hidden"), "show dotfiles"),
-                    ]
-                } else if context.pane == FILES
-                    && context.mode == Mode::Normal
-                    && state
-                        .selected()
-                        .is_some_and(|entry| entry.kind == fs::Kind::File)
-                {
-                    if image {
-                        &[
-                            (Action::Help, "help"),
-                            (Action::Accept, "open"),
-                            (Action::Yank, copy),
-                            (Action::Custom("graphics"), "toggle image"),
-                        ]
-                    } else {
-                        &[
-                            (Action::Help, "help"),
-                            (Action::Accept, "open"),
-                            (Action::Yank, copy),
-                        ]
-                    }
-                } else if searching_text && context.mode == Mode::Filter {
-                    &[(Action::Accept, "keep search"), (Action::Escape, "cancel")]
-                } else if searching_text {
-                    &[
-                        (search::FORWARD, "find"),
-                        (search::BACKWARD, "backward"),
-                        (search::NEXT, "next"),
-                        (search::PREVIOUS, "previous"),
-                        (Action::Help, "help"),
-                        (Action::Yank, copy),
-                    ]
-                } else if image && context.pane == PREVIEW {
-                    &[
-                        (Action::Help, "help"),
-                        (Action::Yank, copy),
-                        (Action::Custom("graphics"), "toggle image"),
-                    ]
-                } else if matches!(context.pane, FILES | PREVIEW | DETAILS | BOOKMARKS) {
-                    &[(Action::Help, "help"), (Action::Yank, copy)]
-                } else {
-                    &[(Action::Help, "help")]
-                };
-            actions.hint_line(self.theme(), rows[2].width, &text, hints)
-        };
-        frame.render_widget(Paragraph::new(status), rows[2]);
+        let header = self.header(context, screen.header);
+        frame.render_widget(header, screen.header);
+        let context = self.draw_widgets(frame, screen.panes);
+        let footer = self.footer(context, &actions, screen.footer.width);
+        frame.render_widget(footer, screen.footer);
     }
     fn on_tick(&mut self, _: Instant) -> bool {
         let mut changed = false;
