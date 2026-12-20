@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -88,8 +88,11 @@ pub struct Entry {
 }
 impl Entry {
     pub fn verify_edit_target(&self) -> io::Result<()> {
-        let meta = fs::symlink_metadata(&self.path)?;
-        if !meta.is_file() || self.identity != FileIdentity::from_metadata(&meta) {
+        self.verify_file(&fs::symlink_metadata(&self.path)?)
+    }
+
+    pub fn verify_file(&self, meta: &fs::Metadata) -> io::Result<()> {
+        if !meta.is_file() || self.identity != FileIdentity::from_metadata(meta) {
             return Err(io::Error::other("File changed since listing"));
         }
         #[cfg(not(unix))]
@@ -102,6 +105,22 @@ impl Entry {
         Ok(())
     }
 }
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A replaced path must not follow a symlink or block on a FIFO.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("Not a regular file."));
+    }
+    Ok(file)
+}
+
 pub fn display(value: impl AsRef<str>) -> String {
     let value = value.as_ref();
     let mut text = String::with_capacity(value.len());

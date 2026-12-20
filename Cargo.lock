@@ -533,7 +533,7 @@ dependencies = [
 [[package]]
 name = "myr"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#726880fccaef919e23d684b2431c65c0a530147a"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#032047e2b266c1ce406fbef1a8cb335a7344b0a2"
 dependencies = [
  "base64",
  "crossterm",
@@ -542,6 +542,9 @@ dependencies = [
  "myr-language",
  "myr-layout",
  "myr-neovim",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "ratatui",
  "serde",
  "serde_json",
@@ -568,7 +571,7 @@ dependencies = [
 [[package]]
 name = "myr-language"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#726880fccaef919e23d684b2431c65c0a530147a"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#032047e2b266c1ce406fbef1a8cb335a7344b0a2"
 dependencies = [
  "json5",
  "myr-layout",
@@ -580,7 +583,7 @@ dependencies = [
 [[package]]
 name = "myr-layout"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#726880fccaef919e23d684b2431c65c0a530147a"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#032047e2b266c1ce406fbef1a8cb335a7344b0a2"
 dependencies = [
  "json5",
  "serde",
@@ -598,7 +601,7 @@ dependencies = [
 [[package]]
 name = "myr-neovim"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#726880fccaef919e23d684b2431c65c0a530147a"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#032047e2b266c1ce406fbef1a8cb335a7344b0a2"
 
 [[package]]
 name = "myr-paint"
@@ -678,12 +681,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2"
+version = "0.6.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08849bbd4767dfae9457696856ae1c84fe4e0281bbe4a7abff2d0e06fb7981f8"
+dependencies = [
+ "objc2-encode",
+]
+
+[[package]]
+name = "objc2-app-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
+dependencies = [
+ "bitflags",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-core-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags",
+]
+
+[[package]]
+name = "objc2-encode"
+version = "4.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef25abbcd74fb2609453eb695bd2f860d389e457f67dc17cafc8b8cbc89d0c33"
+
+[[package]]
+name = "objc2-foundation"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
+dependencies = [
+ "bitflags",
+ "objc2",
 ]
 
 [[package]]

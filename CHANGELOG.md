@@ -62,6 +62,10 @@ to reproduce a build or update the locked Myr revision.
 
 ### Navigation and selection
 
+- [Files](apps/files/README.md#copy-paths-and-contents) copies absolute paths
+  from the list and original text or images from Preview. Local macOS builds
+  use Myr's optional native clipboard.
+
 - Files shows the path relative to its starting directory above the
   columns. Click a folder in the path to open it. Filter and Sort move
   to the bottom border. Press `o` or run `:history` to restore a visit.

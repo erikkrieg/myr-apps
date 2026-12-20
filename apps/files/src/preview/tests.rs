@@ -15,6 +15,23 @@ use std::{
 use zune_jpeg::JpegScale;
 
 #[test]
+fn photo_contents_are_the_encoded_file_even_when_preview_is_scaled() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("photo");
+    RgbImage::new(1600, 900)
+        .save_with_format(&file, ImageFormat::Jpeg)
+        .unwrap();
+    let contents =
+        || crate::preview::contents(&file, crate::fs::list(dir.path()).unwrap().pop().unwrap());
+    let myr::clipboard::Content::Jpeg(bytes) = contents().unwrap() else {
+        panic!("expected JPEG");
+    };
+    assert_eq!(bytes, fs::read(&file).unwrap());
+    fs::write(&file, b"\xff\xd8\xffbroken").unwrap();
+    assert!(contents().is_err());
+}
+
+#[test]
 fn preview_uses_the_signature_and_only_decodes_pixels_on_demand() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("picture");

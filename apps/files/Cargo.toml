@@ -8,8 +8,9 @@ rust-version = "1.90"
 publish = false
 
 [features]
-default = ["kitty"]
+default = ["kitty", "native-clipboard"]
 kitty = ["dep:image", "dep:zune-jpeg", "myr/kitty-zlib"]
+native-clipboard = ["myr/native-clipboard"]
 
 [dependencies]
 image = { version = "0.25.10", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp"] }

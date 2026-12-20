@@ -1,7 +1,13 @@
-use crate::views::*;
+use crate::{views::*, yank};
 use myr::{
-    focus::PaneId, history::HistoryResult, layout::PaneWidgets, navigation::HistoryEntryId,
-    table::TableWidget, widget::WidgetRef,
+    actions::ActionCatalog,
+    focus::{Context, PaneId},
+    history::HistoryResult,
+    keys::Action,
+    layout::PaneWidgets,
+    navigation::HistoryEntryId,
+    table::TableWidget,
+    widget::WidgetRef,
 };
 use std::path::PathBuf;
 
@@ -18,6 +24,28 @@ pub struct Widgets<'a> {
 
 impl PaneWidgets for Widgets<'_> {
     type Message = Message;
+
+    fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
+        actions.entries.retain_mut(|entry| {
+            if entry.action == Action::Yank {
+                entry.label = match context.pane {
+                    FILES | BOOKMARKS => "Copy absolute paths",
+                    PREVIEW => "Copy original file contents",
+                    DETAILS => "Copy full details",
+                    _ => return true,
+                }
+                .into();
+            }
+            if let Action::Custom(name) = entry.action
+                && yank::COMMANDS
+                    .iter()
+                    .any(|(command, _, _)| name == *command)
+            {
+                return yank::Target::resolve(context.pane, entry.action).is_some();
+            }
+            true
+        });
+    }
 
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         match id {

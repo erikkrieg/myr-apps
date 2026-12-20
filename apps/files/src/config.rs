@@ -131,6 +131,13 @@ pub fn screen_setup(
     actions.define(ActionDefinition::from(
         Command::new("cd", "Open directory path", Action::Custom("cd")).with_arguments(),
     ));
+    for (command, label, _) in crate::yank::COMMANDS {
+        actions.define(
+            ActionDefinition::new(Action::Custom(command), label)
+                .scope(CommandScope::Screen)
+                .command(command),
+        );
+    }
     actions.add_panes(screen, &PANES);
     actions.define(
         ActionDefinition::new(Action::FocusPane(HISTORY), "Focus directory history")

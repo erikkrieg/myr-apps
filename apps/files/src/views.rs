@@ -282,7 +282,7 @@ impl DirectoryView {
         self.details_scroll = ScrollState::default();
         self.details = None;
     }
-    fn details(&self) -> String {
+    pub fn details(&self) -> String {
         let Some(e) = self.selected() else {
             return "Select a file to inspect its metadata.".into();
         };

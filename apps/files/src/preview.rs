@@ -1,7 +1,7 @@
-use crate::fs::{display, path_label};
-use myr::{text::SemanticLine, theme::Role};
+use crate::fs::{Entry, Kind, display, open_regular, path_label};
+use myr::{clipboard::Content, text::SemanticLine, theme::Role};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{self, Read},
     path::Path,
 };
@@ -26,6 +26,7 @@ mod sandbox;
 pub use sandbox::{HELPER, run_helper};
 
 pub const PREVIEW_BYTES: usize = 64 * 1024;
+const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 
 pub enum Preview {
     Text(Vec<SemanticLine>),
@@ -75,18 +76,7 @@ pub fn read(path: &Path, _graphics: bool) -> io::Result<Preview> {
             "Special file\n\nOnly regular files are read for preview.",
         ));
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // A replaced path must not follow a symlink or block on a FIFO.
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    let mut file = options.open(path)?;
-    if !file.metadata()?.is_file() {
-        return Ok(Preview::plain("Not a regular file."));
-    }
+    let mut file = open_regular(path)?;
     let mut bytes = Vec::new();
     file.by_ref()
         .take((PREVIEW_BYTES + 1) as u64)
@@ -104,6 +94,50 @@ pub fn read(path: &Path, _graphics: bool) -> io::Result<Preview> {
     } else {
         Ok(Preview::plain(&text))
     }
+}
+
+pub fn contents(path: &Path, entry: Entry) -> io::Result<Content> {
+    if entry.kind != Kind::File {
+        return Err(io::Error::other(
+            "Only regular files have copyable contents.",
+        ));
+    }
+    entry.verify_file(&fs::symlink_metadata(path)?)?;
+    let mut file = open_regular(path)?;
+    let meta = file.metadata()?;
+    entry.verify_file(&meta)?;
+    let too_large = || io::Error::other("File exceeds the 16 MiB clipboard limit.");
+    if meta.len() > FILE_LIMIT {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.by_ref().take(FILE_LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > FILE_LIMIT {
+        return Err(too_large());
+    }
+    entry.verify_file(&file.metadata()?)?;
+    if bytes.len() as u64 != meta.len() {
+        return Err(io::Error::other("File changed while copying."));
+    }
+    #[cfg(feature = "kitty")]
+    if let Some((format, name)) = picture::format(&bytes) {
+        // Validate this exact file in the sandbox. Only the original encoded bytes leave Files.
+        picture::from_reply(name, true, sandbox::request(&bytes, true)?)?;
+        return Ok(match format {
+            image::ImageFormat::Jpeg => Content::Jpeg(bytes),
+            image::ImageFormat::Png => Content::Png(bytes),
+            image::ImageFormat::Gif => Content::Gif(bytes),
+            image::ImageFormat::WebP => Content::WebP(bytes),
+            _ => return Err(io::Error::other("Unsupported clipboard image format.")),
+        });
+    }
+    let binary = || io::Error::other("Cannot copy binary data or non-UTF-8 text.");
+    if bytes.contains(&0) {
+        return Err(binary());
+    }
+    String::from_utf8(bytes)
+        .map(Content::Text)
+        .map_err(|_| binary())
 }
 
 fn text(mut bytes: Vec<u8>) -> String {

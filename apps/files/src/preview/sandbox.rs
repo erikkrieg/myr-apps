@@ -1,4 +1,7 @@
-use super::picture::{self, FILE_LIMIT, HEADER_LEN, THUMBNAIL_EDGE};
+use super::{
+    FILE_LIMIT,
+    picture::{self, HEADER_LEN, THUMBNAIL_EDGE},
+};
 use std::{
     io::{self, Read, Write},
     net::Shutdown,

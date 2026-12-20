@@ -9,6 +9,7 @@ mod routes;
 mod tests;
 mod views;
 mod worker;
+mod yank;
 
 use myr::{
     Widget,
@@ -47,6 +48,7 @@ struct App {
     path_bar: header::PathBar,
     directory_worker: worker::Worker<DirectoryUpdate, Option<Arc<Listing>>>,
     preview_worker: worker::Worker<Preview, bool>,
+    yanks: yank::Yanks,
     bookmarks: fs::Bookmarks,
     bookmark_table: TableWidget<PathBuf>,
     bookmark_path: Option<PathBuf>,
@@ -66,9 +68,12 @@ impl App {
         let configuration = runtime.configuration();
         let router = Router::new(Directory(directory.clone()), &Catalog)?;
         let history = history::visits(&router, runtime.session().theme());
-        let screens = ScreenSession::new(&router, configuration, |_, screen| {
+        let mut screens = ScreenSession::new(&router, configuration, |_, screen| {
             config::screen_setup(screen, runtime.path().is_some())
         })?;
+        screens
+            .input
+            .delegate_yank([FILES, PREVIEW, DETAILS, BOOKMARKS]);
         let bookmark_data = bookmark_path
             .as_deref()
             .map(fs::Bookmarks::read)
@@ -88,6 +93,7 @@ impl App {
             path_bar: header::PathBar::new(directory),
             directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
             preview_worker: worker::Worker::new("file-preview", preview::read)?,
+            yanks: yank::Yanks::new()?,
             bookmark_table: views::bookmarks(&bookmarks.paths),
             bookmarks,
             bookmark_path,
@@ -437,6 +443,10 @@ impl ConfiguredApplication for App {
     }
 
     fn on_action(&mut self, action: Action, _: usize) -> bool {
+        if let Some(target) = yank::Target::resolve(self.active(), action) {
+            self.yank(target);
+            return true;
+        }
         match action {
             Action::Parent | Action::Escape if self.ui.host.floating().is_none() => {
                 if self.active() != FILES && self.screens.focus.areas().any(|(id, _)| id == FILES) {
@@ -477,6 +487,7 @@ impl ConfiguredApplication for App {
 
     fn input_handled(&mut self) {
         self.hint = None;
+        self.yanks.dismiss();
     }
 
     fn on_input(&mut self, event: WidgetEvent) -> bool {
@@ -541,6 +552,13 @@ impl ConfiguredApplication for App {
                 let noun = if count == 1 { "entry" } else { "entries" };
                 text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
             }
+            let image = state.preview.value().is_some_and(Preview::is_picture);
+            let copy = match context.pane {
+                PREVIEW if image => "copy image",
+                PREVIEW => "copy contents",
+                DETAILS => "copy details",
+                _ => "copy path",
+            };
             let hints: &[(Action, &str)] =
                 if context.pane == HISTORY && context.mode == Mode::Filter {
                     &[(Action::Accept, "keep filter"), (Action::Escape, "cancel")]
@@ -568,13 +586,14 @@ impl ConfiguredApplication for App {
                         (Action::Help, "help"),
                         (Action::Custom("hidden"), "show dotfiles"),
                     ]
-                } else if matches!(context.pane, FILES | PREVIEW)
-                    && state.preview.value().is_some_and(Preview::is_picture)
-                {
+                } else if image && matches!(context.pane, FILES | PREVIEW) {
                     &[
                         (Action::Help, "help"),
+                        (Action::Yank, copy),
                         (Action::Custom("graphics"), "toggle image"),
                     ]
+                } else if matches!(context.pane, FILES | PREVIEW | DETAILS | BOOKMARKS) {
+                    &[(Action::Help, "help"), (Action::Yank, copy)]
                 } else {
                     &[(Action::Help, "help")]
                 };
@@ -601,6 +620,7 @@ impl ConfiguredApplication for App {
         }
         changed |= self.poll_config();
         self.sync_preview();
+        changed |= self.poll_yanks();
         changed
             || self.router.current().state.listing.loading()
             || self.router.current().state.preview.loading()

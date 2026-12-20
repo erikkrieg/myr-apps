@@ -10,6 +10,7 @@ Bookmark useful locations and open a selected file in your own editor.
 
 - [Run](#run)
 - [Controls](#controls)
+- [Copy paths and contents](#copy-paths-and-contents)
 - [Directory history](#directory-history)
 - [Configure](#configure)
 - [Try a layout](#try-a-layout)
@@ -39,7 +40,7 @@ Rex and Kitty by default. In text mode it starts on `README.md`.
 Press `v` if the preview pane is hidden. The demo uses a temporary
 directory and keeps bookmarks in memory.
 
-The browser does not rename, delete, copy, or modify browsed files. Pressing `e`
+Browsing and copying to the clipboard leave files on disk unchanged. Pressing `e`
 explicitly opens a regular file in `$EDITOR` (or `$VISUAL` if `EDITOR` is unset);
 your editor can save changes. Myr uses its terminal/multiplexer handoff and refreshes
 the listing and preview when the editor exits.
@@ -72,6 +73,7 @@ can still affect what it opens.
 | `B` | Bookmark/unbookmark the current directory |
 | `r` | Refresh the directory and preview |
 | `e` | Open the selected regular file in `$EDITOR` |
+| `y` / `:yank` | [Copy from the focused pane](#copy-paths-and-contents) |
 | `?` / `:` | Contextual help / commands |
 | `:theme` | Preview and select a Myr theme |
 | `:graphics` | Toggle between the image and its dimensions in a compatible terminal |
@@ -100,6 +102,37 @@ cargo run --locked -p myr-files -- . --config /tmp/files.myr --bookmarks /tmp/bo
 
 UTF-8 bookmarks remain JSON strings. Other names use a platform-tagged native
 value that requires a compatible reader on the same platform.
+
+## Copy paths and contents
+
+In **Files**, select a photo and press `y` to copy its absolute path. Press
+`v` to focus **Preview**, then `y` to copy the original image. The header
+shows the result. Both `y` and `:yank` follow pane focus.
+
+| Focus | What gets copied |
+| --- | --- |
+| Files or Bookmarks | Absolute paths, one per line. Marks and visual selections take precedence over the cursor. |
+| Preview | The focused file's complete UTF-8 text or original encoded image, including embedded metadata |
+| Details | The full metadata text, including lines outside the visible pane |
+
+Use `:yankName` for names, `:yankRelative` for paths relative to the directory
+where Files started and `:yankPath` for absolute paths. In Preview or Details
+these commands use the focused file. `:yankContents` copies that one file
+directly from Files, Preview or Details, even when other files are marked.
+
+Copying contents reads up to **16 MiB** on a worker. Text keeps tabs and
+line endings, including content beyond the 64 KiB preview. Images pass
+through the [preview sandbox](#preview-behavior) for validation. The
+clipboard receives the original image bytes. A changed file, symlink,
+unsupported binary or failed read produces an error. Files never copies
+a placeholder or a partial file.
+
+Local macOS builds enable Myr's `native-clipboard` feature by default.
+Image copying works even with graphics switched to text at runtime.
+On other platforms, over SSH or with `MYR_NATIVE_CLIPBOARD=0`, text uses
+the terminal's OSC 52 support and image copying is unavailable. Build with
+`--no-default-features --features kitty` to keep image previews without
+the native clipboard.
 
 ## Directory history
 
@@ -260,4 +293,5 @@ panes without implementing another filtering or sorting interaction.
 
 Files checks the shared bookmarks table first. `ScreenSession::refresh_visits`
 then checks each directory before updating any of them. `Reloadable` publishes
-the accepted configuration. Files owns the directory and preview workers.
+the accepted configuration. Files owns the directory, preview and
+[clipboard workers](src/yank.rs).

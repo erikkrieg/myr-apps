@@ -1,4 +1,4 @@
-use super::sandbox;
+use super::{FILE_LIMIT, sandbox};
 use image::ImageFormat;
 use myr::{
     graphics::{Graphic, Image},
@@ -12,7 +12,6 @@ use std::{
     io::{self, Read},
 };
 
-pub(super) const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 pub(super) const SIDE: u32 = 16_384;
 pub(super) const THUMBNAIL_EDGE: u32 = 1280;
 // Source and thumbnail dimensions, each a pair of little-endian u16s.

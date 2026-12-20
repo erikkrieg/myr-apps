@@ -1,5 +1,6 @@
 mod active_help;
 mod navigation;
+mod yank;
 
 use super::*;
 use myr::{

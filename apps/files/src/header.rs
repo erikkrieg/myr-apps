@@ -6,7 +6,10 @@ use myr::{
     terminal::Application,
     theme::{Role, Theme},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 pub struct PathBar {
     start: PathBuf,
@@ -19,6 +22,13 @@ impl PathBar {
             start,
             links: Vec::new(),
         }
+    }
+
+    pub fn relative(&self, path: &Path) -> PathBuf {
+        relative_parts(&self.start, path)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect()
     }
 
     pub fn line(&mut self, path: &Path, row: Rect, theme: Theme) -> Line<'static> {
@@ -49,23 +59,23 @@ impl PathBar {
     }
 }
 
-fn relative_parts<'a>(start: &'a Path, path: &'a Path) -> Vec<(&'a Path, String)> {
+fn relative_parts<'a>(start: &'a Path, path: &'a Path) -> Vec<(&'a Path, &'a OsStr)> {
     let mut parts = Vec::new();
     let mut common = start;
     while !path.starts_with(common) {
         let Some(parent) = common.parent() else {
-            return vec![(path, fs::path_label(path))];
+            return vec![(path, path.as_os_str())];
         };
-        parts.push((parent, "..".to_owned()));
+        parts.push((parent, OsStr::new("..")));
         common = parent;
     }
     if common == start {
-        parts.push((start, ".".to_owned()));
+        parts.push((start, OsStr::new(".")));
     }
     let first_child = parts.len();
     for dir in path.ancestors().take_while(|dir| *dir != common) {
         if let Some(name) = dir.file_name() {
-            parts.push((dir, fs::display(name.to_string_lossy())));
+            parts.push((dir, name));
         }
     }
     parts[first_child..].reverse();
@@ -79,7 +89,10 @@ fn path_line(
     theme: Theme,
     mut link: impl FnMut(usize, usize, &Path),
 ) -> Line<'static> {
-    let mut parents = relative_parts(start, path);
+    let mut parents: Vec<_> = relative_parts(start, path)
+        .into_iter()
+        .map(|(dir, name)| (dir, fs::display(name.to_string_lossy())))
+        .collect();
     let (_, leaf) = parents.pop().expect("The path includes its destination");
     let leaf = theme.line(leaf, Role::Text);
     let mut remaining = leaf.width();
@@ -118,7 +131,9 @@ impl App {
         let theme = self.theme();
         let width = usize::from(area.width);
         let mut title = theme.line("myr files", Role::Strong);
-        let detail = if let Some(message) = self.error.as_deref().or(self.hint) {
+        let detail = if let Some((message, role)) = self.yanks.feedback() {
+            theme.line(message, role)
+        } else if let Some(message) = self.error.as_deref().or(self.hint) {
             theme.line(message, Role::Negative)
         } else if context.mode == Mode::Normal
             && context.pane == HISTORY
