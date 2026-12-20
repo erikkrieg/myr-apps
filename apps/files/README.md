@@ -189,6 +189,22 @@ Myr detects Rex and Kitty automatically. Set `app { graphics: 'text' }` in
 compatible terminal or `MYR_KITTY=0` to disable graphics. To build without
 the decoder, run `cargo run --locked -p myr-files --no-default-features`.
 
+Files starts a fresh sandboxed process for each image preview, including
+text summaries. The browser checks the file signature and sends bytes over
+a private socket after the helper installs its restrictions. The helper
+gets no file path. It can return dimensions and RGB pixels. Files supplies
+all labels and error text.
+
+The helper has **4 seconds of CPU time** and **6 seconds total**. Linux
+limits its address space to **384 MiB**. On macOS, the helper can map
+**384 MiB** beyond its startup mappings and Files also monitors its memory
+footprint against the same budget. A failed or timed-out preview leaves
+the browser running.
+
+Image previews use Seatbelt on macOS and seccomp on 64-bit x86 and ARM
+Linux. If the sandbox is unavailable, Files skips image decoding. You can
+still browse directories and preview text files.
+
 - Background workers read files and discard obsolete results when the selection changes.
 - The preview fits within **1,280 px** on its longest side. The pane title
   shows the original dimensions, adjusted for orientation.
@@ -196,7 +212,7 @@ the decoder, run `cargo run --locked -p myr-files --no-default-features`.
   [`zune-jpeg`](https://docs.rs/zune-jpeg/latest/zune_jpeg/struct.JpegDecoder.html#method.decode_scaled_into).
   The source limit is **64 megapixels** for JPEG and **24 megapixels**
   for PNG, GIF and WebP.
-- All formats have a **16 MiB** file limit, a **16,384 px** limit per side
+- Graphical previews have a **16 MiB** file limit, a **16,384 px** limit per side
   and a **96 MiB** limit on decoded pixel buffers. Progressive JPEGs can
   use additional working memory while the decoder combines scans.
 - UTF-8 previews read at most **64 KiB** of content. JSON/JSON5 files use Myr highlighting.
@@ -232,7 +248,9 @@ Help leaves directory history alone.
 
 The [`FileView` widget](src/views.rs) borrows each directory visit for input
 and drawing. Myr's `TextView` supplies scrolling. The [preview worker](src/preview.rs)
-reads the header first and only decodes pixels for a visible graphical preview.
+sends a prefix for text summaries and requests pixels only for a visible graphical
+preview. The [sandbox supervisor](src/preview/sandbox.rs) enforces the deadline
+and bounds replies from the [decoder](src/preview/sandbox/decoder.rs).
 [`Picture`](src/preview/picture.rs) pairs the thumbnail with a text fallback
 using `myr::graphics::Graphic`. Myr handles placement, overlays and cleanup.
 

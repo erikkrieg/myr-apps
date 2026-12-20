@@ -25,3 +25,10 @@ serde = { version = "1", features = ["derive"] }
 
 [profile.dev]
 debug = "line-tables-only"
+
+# Large photos must fit the preview helper's CPU budget under cargo run, too.
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.zune-jpeg]
+opt-level = 2

@@ -632,6 +632,10 @@ impl ConfiguredApplication for App {
 }
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
+    #[cfg(feature = "kitty")]
+    if args.peek().is_some_and(|arg| arg == preview::HELPER) {
+        preview::run_helper();
+    }
     if args.next_if(|arg| arg == "--export-catalog").is_some() {
         use std::io::Write;
 

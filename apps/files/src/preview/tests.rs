@@ -1,11 +1,17 @@
-use super::{
+use super::{DEADLINE, decoder::preview_scale, run};
+use crate::preview::{
     Preview,
-    picture::{fit, preview_scale},
+    picture::{fit, from_reply},
     read,
 };
 use image::{ImageEncoder, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage, codecs::jpeg::JpegEncoder};
 use myr::render::Rect;
-use std::fs;
+use std::{
+    fs,
+    io::{self, Write},
+    net::TcpListener,
+    time::Duration,
+};
 use zune_jpeg::JpegScale;
 
 #[test]
@@ -105,4 +111,70 @@ fn thumbnails_fit_the_pane_in_physical_pixels() {
     assert_eq!(fit(pane, [400, 800], cells), Rect::new(23, 3, 12, 12));
     assert_eq!(fit(pane, [20, 20], cells), Rect::new(28, 8, 2, 1));
     assert_eq!(fit(pane, [960, 120], cells), Rect::new(5, 7, 48, 3));
+}
+
+// Only the test executable understands these extra requests.
+pub(super) fn probe(mode: u8, mut socket: fs::File) -> Result<(), i32> {
+    match mode {
+        b'P' => {
+            let file_denied = fs::File::open("/dev/null")
+                .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+            let network_denied = TcpListener::bind(("127.0.0.1", 0))
+                .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+            // Reserve address space without touching pages, even if the limit is broken.
+            let mapping = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    512 << 20,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_ANON | libc::MAP_PRIVATE,
+                    -1,
+                    0,
+                )
+            };
+            let denied = [file_denied, network_denied, mapping == libc::MAP_FAILED];
+            socket.write_all(&denied.map(u8::from)).map_err(|_| 1)
+        }
+        b'S' => loop {
+            std::hint::spin_loop()
+        },
+        b'L' => socket.write_all(&[0; 9]).map_err(|_| 1),
+        _ => Err(77),
+    }
+}
+
+#[test]
+fn sandbox_blocks_files_network_and_excess_memory() {
+    assert_eq!(run(&[], b'P', DEADLINE).unwrap(), [1, 1, 1]);
+}
+
+#[test]
+fn stalled_failed_and_oversized_helpers_leave_the_next_preview_working() {
+    for input in [&[][..], &vec![0; 2 << 20]] {
+        let error = run(input, b'S', Duration::from_millis(150)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+    assert!(run(&[], b'X', DEADLINE).is_err());
+    assert!(
+        run(&[], b'L', DEADLINE)
+            .unwrap_err()
+            .to_string()
+            .contains("Oversized")
+    );
+    let image = include_bytes!("../../demo/sunset.png");
+    assert!(super::request(image, true).unwrap().len() > 8);
+}
+
+#[test]
+fn invalid_or_unexpected_pixels_never_reach_the_renderer() {
+    for bytes in [
+        vec![0; 7],
+        vec![0; 8],
+        vec![255; 8],
+        vec![1, 0, 1, 0, 1, 0, 1, 0, 0, 0],
+        vec![1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0],
+    ] {
+        assert!(from_reply("PNG", true, bytes).is_err());
+    }
+    assert!(from_reply("PNG", false, vec![1, 0, 1, 0, 1, 0, 1, 0, 1, 2, 3]).is_err());
 }

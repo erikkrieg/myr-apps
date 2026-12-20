@@ -1,6 +1,5 @@
-use image::{
-    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbImage, metadata::Orientation,
-};
+use super::sandbox;
+use image::ImageFormat;
 use myr::{
     graphics::{Graphic, Image},
     render::{Frame, Paragraph, Rect},
@@ -10,16 +9,14 @@ use myr::{
 };
 use std::{
     fs::File,
-    io::{self, Cursor, Read},
+    io::{self, Read},
 };
-use zune_jpeg::{JpegDecoder, JpegScale, zune_core::bytestream::ZCursor};
 
-const FILE_LIMIT: u64 = 16 * 1024 * 1024;
-const DECODE_LIMIT: u64 = 96 * 1024 * 1024;
-const PIXEL_LIMIT: u64 = 24_000_000;
-// Progressive JPEGs keep coefficients for the whole source even at reduced resolution.
-const JPEG_SOURCE_LIMIT: u64 = 64_000_000;
-const THUMBNAIL_EDGE: u32 = 1280;
+pub(super) const FILE_LIMIT: u64 = 16 * 1024 * 1024;
+pub(super) const SIDE: u32 = 16_384;
+pub(super) const THUMBNAIL_EDGE: u32 = 1280;
+// Source and thumbnail dimensions, each a pair of little-endian u16s.
+pub(super) const HEADER_LEN: usize = 8;
 
 pub struct Picture {
     pub label: String,
@@ -27,21 +24,24 @@ pub struct Picture {
 }
 
 pub(super) fn format(prefix: &[u8]) -> Option<(ImageFormat, &'static str)> {
-    let format = image::guess_format(prefix).ok()?;
-    let name = match format {
-        ImageFormat::Jpeg => "JPEG",
-        ImageFormat::WebP => "WebP",
-        ImageFormat::Png => "PNG",
-        ImageFormat::Gif => "GIF",
-        _ => return None,
-    };
-    Some((format, name))
+    // Only compare signatures here. Even the dimensions and EXIF data need a sandbox.
+    if prefix.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some((ImageFormat::Png, "PNG"))
+    } else if prefix.starts_with(b"\xff\xd8\xff") {
+        Some((ImageFormat::Jpeg, "JPEG"))
+    } else if prefix.starts_with(b"GIF87a") || prefix.starts_with(b"GIF89a") {
+        Some((ImageFormat::Gif, "GIF"))
+    } else if prefix.starts_with(b"RIFF") && prefix.get(8..12) == Some(b"WEBP") {
+        Some((ImageFormat::WebP, "WebP"))
+    } else {
+        None
+    }
 }
 
 pub(super) fn read(
     file: File,
     mut bytes: Vec<u8>,
-    (format, name): (ImageFormat, &str),
+    name: &str,
     graphics: bool,
 ) -> io::Result<Picture> {
     if graphics {
@@ -55,132 +55,46 @@ pub(super) fn read(
             return Err(too_large("16 MiB file"));
         }
     }
-
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(16384);
-    limits.max_image_height = Some(16384);
-    limits.max_alloc = Some(DECODE_LIMIT);
-    let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
-    reader.limits(limits);
-    let mut decoder = match reader.into_decoder() {
-        Ok(decoder) => decoder,
-        // Text mode only looks at the prefix. Some headers extend past it.
-        Err(_) if !graphics => {
-            return Ok(Picture {
-                label: format!("{name} image"),
-                pixels: None,
-            });
-        }
-        Err(error) => return Err(decode_error(error)),
-    };
-    let (mut width, mut height) = decoder.dimensions();
-    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    if matches!(
-        orientation,
-        Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Rotate90FlipH
-            | Orientation::Rotate270FlipH
-    ) {
-        std::mem::swap(&mut width, &mut height);
-    }
-    let label = format!("{name} · {width} × {height}");
-    if !graphics {
-        return Ok(Picture {
-            label,
-            pixels: None,
-        });
-    }
-    let mut image = if let Some(scale) = preview_scale(format, width, height)? {
-        // Release the image reader's copy of the compressed file before decoding.
-        drop(decoder);
-        reduced_jpeg(&bytes, scale)?
-    } else {
-        if decoder.total_bytes() > DECODE_LIMIT {
-            return Err(too_large("96 MiB decoded pixels"));
-        }
-        DynamicImage::from_decoder(decoder).map_err(decode_error)?
-    };
-    drop(bytes);
-    if image.width().max(image.height()) > THUMBNAIL_EDGE {
-        image = image.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE);
-    }
-    image.apply_orientation(orientation);
-    let pixels = opaque(image).ok_or_else(|| io::Error::other("Empty image"))?;
-    Ok(Picture {
-        label,
-        pixels: Some(pixels),
-    })
+    let reply = sandbox::request(&bytes, graphics)?;
+    from_reply(name, graphics, reply)
 }
 
-pub(super) fn preview_scale(
-    format: ImageFormat,
-    width: u32,
-    height: u32,
-) -> io::Result<Option<JpegScale>> {
-    let source_pixels = u64::from(width) * u64::from(height);
-    if format != ImageFormat::Jpeg {
-        if source_pixels > PIXEL_LIMIT {
-            return Err(too_large("24 MP full-resolution image"));
-        }
-        return Ok(None);
-    }
-    if source_pixels > JPEG_SOURCE_LIMIT {
-        return Err(too_large("64 MP JPEG source"));
-    }
-    let edge = width.max(height) as usize;
-    Ok([JpegScale::Eighth, JpegScale::Quarter, JpegScale::Half]
-        .into_iter()
-        .find(|scale| edge / scale.denominator() >= THUMBNAIL_EDGE as usize))
-}
-
-fn reduced_jpeg(bytes: &[u8], scale: JpegScale) -> io::Result<DynamicImage> {
-    let mut decoder = JpegDecoder::new(ZCursor::new(bytes));
-    decoder.decode_headers().map_err(|_| invalid_image())?;
-    let (width, height) = decoder.scaled_dimensions(scale).ok_or_else(invalid_image)?;
-    let size = decoder
-        .scaled_output_buffer_size(scale)
-        .ok_or_else(invalid_image)?;
-    if size as u64 > DECODE_LIMIT {
-        return Err(too_large("96 MiB decoded pixels"));
-    }
-    let mut rgb = vec![0; size];
-    decoder
-        .decode_scaled_into(scale, &mut rgb)
-        .map_err(|_| invalid_image())?;
-    RgbImage::from_raw(width as u32, height as u32, rgb)
-        .map(DynamicImage::ImageRgb8)
-        .ok_or_else(invalid_image)
-}
-
-fn too_large(limit: &str) -> io::Error {
+pub(super) fn too_large(limit: &str) -> io::Error {
     io::Error::other(format!("Image exceeds preview limits ({limit})."))
 }
 
-fn invalid_image() -> io::Error {
-    io::Error::other("Cannot decode this image. It may be incomplete or damaged.")
-}
-
-fn decode_error(error: image::ImageError) -> io::Error {
-    match error {
-        image::ImageError::Limits(error) => match error.kind() {
-            image::error::LimitErrorKind::DimensionError => too_large("16,384 px per side"),
-            _ => too_large("96 MiB decoded pixels"),
-        },
-        _ => invalid_image(),
+pub(super) fn from_reply(name: &str, graphics: bool, mut reply: Vec<u8>) -> io::Result<Picture> {
+    let invalid = || io::Error::other("Invalid image preview response.");
+    let Some(header) = reply.first_chunk::<HEADER_LEN>() else {
+        return Err(invalid());
+    };
+    let [width, height, w, h] =
+        [0, 2, 4, 6].map(|i| u32::from(u16::from_le_bytes([header[i], header[i + 1]])));
+    if !graphics && reply.len() == HEADER_LEN && [width, height, w, h] == [0; 4] {
+        return Ok(Picture {
+            label: format!("{name} image"),
+            pixels: None,
+        });
     }
-}
-
-fn opaque(image: DynamicImage) -> Option<Image> {
-    if !image.color().has_alpha() {
-        return Image::rgb(image.width(), image.height(), image.into_rgb8().into_raw());
+    if !(1..=SIDE).contains(&width) || !(1..=SIDE).contains(&height) {
+        return Err(invalid());
     }
-    let rgba = image.into_rgba8();
-    Image::from_fn(rgba.width(), rgba.height(), |x, y| {
-        let [r, g, b, alpha] = rgba.get_pixel(x, y).0;
-        let alpha = u16::from(alpha);
-        let tile = if (x / 12 + y / 12) % 2 == 0 { 212 } else { 240 };
-        [r, g, b].map(|v| ((u16::from(v) * alpha + tile * (255 - alpha) + 127) / 255) as u8)
+    let pixels = if graphics {
+        if !(1..=width.min(THUMBNAIL_EDGE)).contains(&w)
+            || !(1..=height.min(THUMBNAIL_EDGE)).contains(&h)
+        {
+            return Err(invalid());
+        }
+        reply.drain(..HEADER_LEN);
+        Some(Image::rgb(w, h, reply).ok_or_else(invalid)?)
+    } else if w == 0 && h == 0 && reply.len() == HEADER_LEN {
+        None
+    } else {
+        return Err(invalid());
+    };
+    Ok(Picture {
+        label: format!("{name} · {width} × {height}"),
+        pixels,
     })
 }
 

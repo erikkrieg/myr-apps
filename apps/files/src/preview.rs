@@ -8,8 +8,22 @@ use std::{
 
 #[cfg(feature = "kitty")]
 mod picture;
-#[cfg(all(test, feature = "kitty"))]
-mod tests;
+#[cfg(feature = "kitty")]
+#[cfg_attr(
+    not(any(
+        target_os = "macos",
+        all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_endian = "little",
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        )
+    )),
+    path = "preview/unavailable.rs"
+)]
+mod sandbox;
+#[cfg(feature = "kitty")]
+pub use sandbox::{HELPER, run_helper};
 
 pub const PREVIEW_BYTES: usize = 64 * 1024;
 
@@ -78,8 +92,8 @@ pub fn read(path: &Path, _graphics: bool) -> io::Result<Preview> {
         .take((PREVIEW_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
     #[cfg(feature = "kitty")]
-    if let Some(format) = picture::format(&bytes) {
-        return picture::read(file, bytes, format, _graphics).map(Preview::Image);
+    if let Some((_, name)) = picture::format(&bytes) {
+        return picture::read(file, bytes, name, _graphics).map(Preview::Image);
     }
     let text = text(bytes);
     if path

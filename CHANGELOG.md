@@ -37,6 +37,9 @@ to reproduce a build or update the locked Myr revision.
 - Files previews JPEGs up to 64 megapixels by reducing the resolution
   during decoding. The pane title keeps the original dimensions.
   Oversized files show which preview limit they exceeded.
+- Files isolates image headers and thumbnails in a memory- and time-limited
+  subprocess on macOS and 64-bit x86 and ARM Linux. If the sandbox cannot
+  start, only the image preview is unavailable.
 - `ConfiguredApplication::draw_panes` handles built-in panes and focus
   styling. Each app draws its own content and chooses where to place
   floating panes.
