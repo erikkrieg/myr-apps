@@ -12,6 +12,38 @@ fn draw(app: &mut App, width: u16, height: u16) -> String {
     terminal.text()
 }
 #[test]
+fn details_search_keeps_task_shortcuts_and_selection_independent() {
+    let mut app = app();
+    let id = app.store.tasks[0].id;
+    app.store.tasks[0].notes = "First sketch\nSecond sketch".into();
+    app.widgets.tasks.content.session.picker.rows.select(&id);
+    draw(&mut app, 120, 40);
+    let key = |app: &mut App, code: KeyCode| {
+        app.input(WidgetEvent::Key(code.into()));
+    };
+    key(&mut app, KeyCode::Char('d'));
+    key(&mut app, KeyCode::Char('/'));
+    app.input(WidgetEvent::Paste("sketch".into()));
+    let live = draw(&mut app, 120, 40);
+    assert!(
+        live.lines()
+            .any(|row| row.contains("/sketch") && row.contains("[1/2]"))
+            && live.contains("SEARCH"),
+        "{live}"
+    );
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('n'));
+    assert!(draw(&mut app, 120, 40).contains("[2/2]"));
+    assert_eq!(app.detail_id, Some(id));
+    key(&mut app, KeyCode::Char('t'));
+    key(&mut app, KeyCode::Char('j'));
+    assert!(!draw(&mut app, 120, 40).contains("/sketch"));
+    assert_ne!(app.detail_id, Some(id));
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.active(), EDITOR);
+}
+
+#[test]
 fn batch_draft_captures_ids_and_only_applies_changed_fields() {
     let mut app = app();
     draw(&mut app, 120, 40);

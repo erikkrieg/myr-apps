@@ -341,42 +341,4 @@ pub fn detail_lines(task: Option<&Task>, theme: myr::theme::Theme) -> Vec<Line<'
 pub struct Details {
     pub lines: Vec<Line<'static>>,
     pub scroll: myr::scroll::ScrollState,
-    settings: myr::text::TextSettings,
-}
-impl Widget for Details {
-    fn copy_regions(&self) -> Option<Vec<Rect>> {
-        Some(self.scroll.text_area().into_iter().collect())
-    }
-    fn copy_text(&self) -> Option<String> {
-        Some(
-            self.lines
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
-    }
-    type Settings = myr::text::TextSettings;
-    type Message = std::convert::Infallible;
-    fn configure(&mut self, s: &Self::Settings) {
-        self.settings = *s;
-    }
-    fn context(&self, id: PaneId) -> Option<Context> {
-        Some(Context {
-            pane: id,
-            kind: myr::focus::Kind::Display,
-            mode: myr::focus::Mode::Normal,
-        })
-    }
-    fn bindings(&self, id: PaneId) -> Vec<Binding> {
-        myr::text::bindings(id)
-    }
-    fn render(&mut self, frame: &mut Frame, view: View) {
-        let mut text = myr::text::TextView::new(&self.lines, &mut self.scroll);
-        text.configure(&self.settings);
-        text.render(frame, view);
-    }
-    fn event(&mut self, event: Event, now: Instant) -> Outcome<Self::Message> {
-        myr::text::TextView::new(&self.lines, &mut self.scroll).event(event, now)
-    }
 }

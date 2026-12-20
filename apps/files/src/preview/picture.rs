@@ -97,9 +97,19 @@ pub(super) fn from_reply(name: &str, graphics: bool, mut reply: Vec<u8>) -> io::
     })
 }
 
-impl Picture {
-    pub fn render(&self, frame: &mut Frame, view: View, graphics: bool) {
-        let pixels = self.pixels.as_ref().filter(|_| graphics);
+pub struct PictureView<'a> {
+    pub picture: &'a Picture,
+    pub graphics: bool,
+}
+
+impl myr::Widget for PictureView<'_> {
+    type Settings = myr::text::TextSettings;
+    type Message = std::convert::Infallible;
+
+    fn configure(&mut self, _: &Self::Settings) {}
+
+    fn render(&mut self, frame: &mut Frame, view: View) {
+        let pixels = self.picture.pixels.as_ref().filter(|_| self.graphics);
         let area = match pixels {
             Some(image) => fit(view.area, image.size(), cell_size()),
             None => Rect {
@@ -108,7 +118,8 @@ impl Picture {
                 ..view.area
             },
         };
-        let summary = Paragraph::new(view.theme.line(self.label.clone(), Role::Muted)).centered();
+        let summary =
+            Paragraph::new(view.theme.line(self.picture.label.clone(), Role::Muted)).centered();
         let picture = Graphic::new(summary).image(|| pixels.cloned());
         frame.render_widget(picture, area);
     }

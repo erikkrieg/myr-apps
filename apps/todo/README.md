@@ -72,6 +72,12 @@ focus it. Input modes such as **PANE · INSERT** keep text editing local.
 | `/` | Filter tasks |
 | `s` | Choose the sort order |
 
+| Input | Details pane |
+| --- | --- |
+| `/` or `?` | Search forward or backward in the selected task's details |
+| Enter or Escape | Keep the search or cancel it. Escape after accepting clears the highlights. |
+| `n` or `N` | Jump in the search direction or the opposite direction |
+
 | Input | Task form |
 | --- | --- |
 | `j/k`, Tab or Shift-Tab | Move between fields |
@@ -94,7 +100,7 @@ focus it. Input modes such as **PANE · INSERT** keep text editing local.
 
 | Input | General controls |
 | --- | --- |
-| `?` | Show contextual help anywhere |
+| `?` | Show contextual help. In Details use `F1` instead. |
 | `q` or `Ctrl-c` | Quit from any pane with a prompt for unsaved drafts |
 | `y` or `:yank` | In Normal or Visual mode, copy selected rows or the focused row. Other panes copy their content. |
 
@@ -179,7 +185,7 @@ available through `d` or `:panes`.
 | Deciding which task fields are batch-editable | JSON editor handoff and form commands |
 | Save, discard and cancel decisions | Confirmation widget and floating panes |
 | When the editor and confirmation are available | `PaneControls` routes focus, clicks, Help and Commands |
-| Details content | Text scrolling, themes, responsive layouts and live configuration |
+| Details content | `TextView` handles scrolling, search, match navigation and copying. Each new selection starts with a fresh `ScrollState`. |
 
 [Todo](src/main.rs) implements `ConfiguredApplication` for one screen.
 A standalone `ScreenSession` keeps focus, bindings and layout together.

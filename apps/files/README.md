@@ -116,7 +116,8 @@ value that requires a compatible reader on the same platform.
 
 Select a text file, press `v` to focus Preview and type `/word`. Matches
 appear as you type. A solid highlight marks the current match and an
-underline marks the others. The title shows your position among the matches.
+underline marks the others. The last row of Preview shows the query and
+your position among the matches.
 Search treats punctuation literally. Lowercase queries ignore case.
 An uppercase letter makes the entire query case-sensitive.
 
@@ -343,15 +344,15 @@ For `:cd directory notes`, Myr restores focus and passes the entire argument
 to Files. Files resolves the path and creates a visit. Opening and closing
 Help leaves directory history alone.
 
-The [`FileView` widget](src/views.rs) borrows each directory visit for input
-and drawing. Myr's `TextView` supplies scrolling. The [preview worker](src/preview.rs)
-maps [syntax scopes](src/preview/syntax.rs) to Myr roles once per text preview.
-`SemanticLine` resolves colors when the theme changes. [Preview search](src/preview/search.rs)
-uses Myr's text input and applies match styling across syntax spans at draw time.
+Each [directory visit](src/views.rs) keeps a `ScrollState` for its preview.
+Myr's `TextView::semantic` uses it for scrolling and search. The
+[preview worker](src/preview.rs) maps [syntax scopes](src/preview/syntax.rs)
+to Myr roles once per text preview. The widget highlights matches across
+syntax spans and skips messages marked with `SemanticLine::without_search`.
 The worker requests pixels only for a visible graphical preview.
 The [sandbox supervisor](src/preview/sandbox.rs) enforces the deadline
 and bounds replies from the [decoder](src/preview/sandbox/decoder.rs).
-[`Picture`](src/preview/picture.rs) pairs the thumbnail with a text fallback
+[`PictureView`](src/preview/picture.rs) pairs the thumbnail with a text fallback
 using `myr::graphics::Graphic`. Myr handles placement, overlays and cleanup.
 
 Myr's existing `FileBrowser` is a file-selection dialog. This app uses its generic

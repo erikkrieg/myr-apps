@@ -28,9 +28,10 @@ use myr::{
     screen::{Router, ScreenCatalog},
     table::TableWidget,
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
+    text::search,
     theme::Role,
 };
-use preview::{Preview, search};
+use preview::Preview;
 use routes::{Catalog, Directory};
 use std::{error::Error, path::PathBuf, sync::Arc, time::Instant};
 use views::*;
@@ -375,18 +376,19 @@ impl App {
                 pane.with_widget(&mut self.history).draw(frame, area, theme);
             }
             _ => {
-                if id == PREVIEW
-                    && let Some(line) = state.search.status(theme, area.width)
-                {
-                    pane = pane.title_right(line);
-                }
-                let mut content = FileView::new(id, state);
                 #[cfg(feature = "kitty")]
-                if self.ui.runtime.session().graphics().is_enabled()
-                    && let Some(label) = content.show_image()
+                let graphics = self.ui.runtime.session().graphics().is_enabled();
+                #[cfg(not(feature = "kitty"))]
+                let graphics = false;
+                #[cfg(feature = "kitty")]
+                if id == PREVIEW
+                    && graphics
+                    && let Some(Preview::Image(picture)) = state.preview.value()
+                    && picture.pixels.is_some()
                 {
-                    pane = pane.title_right(theme.line(label.to_owned(), Role::Muted));
+                    pane = pane.title_right(theme.line(picture.label.clone(), Role::Muted));
                 }
+                let mut content = state.content(id, graphics);
                 settings
                     .widget
                     .configure(&mut content)
@@ -565,11 +567,13 @@ impl ConfiguredApplication for App {
             let listing = state.listing.value();
             let files = &state.files.session.picker;
             let searching_text = context.pane == PREVIEW
-                && state.preview.value().and_then(Preview::source).is_some();
+                && (context.mode == Mode::Filter
+                    || actions
+                        .entries
+                        .iter()
+                        .any(|entry| entry.action == search::FORWARD));
             let mut text = self.screens.input.mode_label(context).to_string();
-            if searching_text && context.mode == Mode::Filter {
-                text = text.replace(Mode::Filter.label(), "SEARCH");
-            } else if context.pane == HISTORY {
+            if context.pane == HISTORY {
                 let count = self.router.history().count();
                 let noun = if count == 1 { "visit" } else { "visits" };
                 text.push_str(&format!(" · {count} {noun}"));

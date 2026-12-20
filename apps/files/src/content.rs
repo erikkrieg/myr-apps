@@ -60,7 +60,7 @@ impl PaneWidgets for Widgets<'_> {
             FILES => WidgetRef::new(&mut self.directory.files, |path| {
                 Message::Open(path.to_path_buf())
             }),
-            id => WidgetRef::new(FileView::new(id, self.directory), |never| match never {}),
+            id => self.directory.content(id, false),
         }
     }
 }

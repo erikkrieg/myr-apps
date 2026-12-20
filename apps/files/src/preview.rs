@@ -7,11 +7,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub mod search;
 mod syntax;
 
 #[cfg(feature = "kitty")]
 mod picture;
+#[cfg(feature = "kitty")]
+pub use picture::PictureView;
 #[cfg(feature = "kitty")]
 #[cfg_attr(
     not(any(
@@ -35,7 +36,6 @@ const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 pub enum Preview {
     Text {
         lines: Vec<SemanticLine>,
-        source: Option<String>,
     },
     #[cfg(feature = "kitty")]
     Image(picture::Picture),
@@ -44,16 +44,7 @@ pub enum Preview {
 impl Preview {
     fn plain(text: &str) -> Self {
         Self::Text {
-            lines: plain_lines(text),
-            source: None,
-        }
-    }
-
-    pub fn source(&self) -> Option<&str> {
-        match self {
-            Self::Text { source, .. } => source.as_deref(),
-            #[cfg(feature = "kitty")]
-            Self::Image(_) => None,
+            lines: notice_lines(text),
         }
     }
 
@@ -70,7 +61,14 @@ impl Preview {
     }
 }
 
-pub fn plain_lines(text: &str) -> Vec<SemanticLine> {
+pub fn notice_lines(text: &str) -> Vec<SemanticLine> {
+    plain_lines(text)
+        .into_iter()
+        .map(SemanticLine::without_search)
+        .collect()
+}
+
+fn plain_lines(text: &str) -> Vec<SemanticLine> {
     text.lines()
         .map(|line| SemanticLine::new(line.to_owned(), Role::Text))
         .collect()
@@ -188,14 +186,14 @@ fn text(mut bytes: Vec<u8>, highlight: impl FnOnce(&str) -> Vec<SemanticLine>) -
     }
     let mut lines = highlight(&source);
     if truncated {
-        lines.push(SemanticLine::default());
-        lines.push(SemanticLine::new(
-            "… Preview limited to 64 KiB. Open in $EDITOR to read more.",
-            Role::Muted,
-        ));
+        lines.push(SemanticLine::default().without_search());
+        lines.push(
+            SemanticLine::new(
+                "… Preview limited to 64 KiB. Open in $EDITOR to read more.",
+                Role::Muted,
+            )
+            .without_search(),
+        );
     }
-    Preview::Text {
-        lines,
-        source: Some(source),
-    }
+    Preview::Text { lines }
 }

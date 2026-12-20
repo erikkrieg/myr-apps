@@ -1,28 +1,22 @@
 use crate::{
     fs::{self, Entry, FileId, Kind},
-    preview::{
-        Preview, plain_lines,
-        search::{self, Search},
-    },
+    preview::{Preview, notice_lines},
 };
 use myr::{
     Widget,
-    focus::{Context, Kind as PaneKind, Mode, PaneId},
-    keys::Binding,
+    focus::PaneId,
     picker::{Item, Picker},
-    render::Frame,
     request::{RequestId, Resource},
     scroll::ScrollState,
     table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
-    text::{SemanticLine, TextSettings, TextView},
+    text::{SemanticLine, TextView},
     theme::Role,
-    widget::{Event, Outcome, View},
+    widget::WidgetRef,
 };
 use std::{
-    convert::Infallible,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Instant, SystemTime},
+    time::SystemTime,
 };
 
 pub const FILES: PaneId = PaneId("files");
@@ -200,7 +194,7 @@ pub struct DirectoryView {
     pub listing: Resource<Arc<Listing>>,
     pub files: TableWidget<FileId>,
     pub preview: Resource<Preview>,
-    pub search: Search,
+    notice: SemanticLine,
     pub previewed: Option<FileId>,
     pub select_on_load: Option<FileId>,
     preview_scroll: ScrollState,
@@ -216,7 +210,7 @@ impl Default for DirectoryView {
                 .with_controls_on_bottom_border()
                 .with_empty_message("No files shown."),
             preview: Resource::default(),
-            search: Search::default(),
+            notice: SemanticLine::default(),
             previewed: None,
             select_on_load: None,
             preview_scroll: ScrollState::default(),
@@ -283,7 +277,6 @@ impl DirectoryView {
     }
     pub fn reset_preview(&mut self) {
         self.preview.take();
-        self.search = Search::default();
         self.preview_scroll = ScrollState::default();
         self.details_scroll = ScrollState::default();
         self.details = None;
@@ -306,146 +299,42 @@ impl DirectoryView {
         }
         text
     }
-}
-pub struct FileView<'a> {
-    id: PaneId,
-    directory: &'a mut DirectoryView,
-    settings: TextSettings,
-    #[cfg(feature = "kitty")]
-    graphics: bool,
-}
-impl<'a> FileView<'a> {
-    pub fn new(id: PaneId, directory: &'a mut DirectoryView) -> Self {
-        Self {
-            id,
-            directory,
-            settings: TextSettings::default(),
-            #[cfg(feature = "kitty")]
-            graphics: false,
-        }
-    }
-
-    #[cfg(feature = "kitty")]
-    pub fn show_image(&mut self) -> Option<&str> {
-        if self.id == PREVIEW
-            && let Preview::Image(picture) = self.directory.preview.value()?
-            && picture.pixels.is_some()
-        {
-            self.graphics = true;
-            return Some(&picture.label);
-        }
-        None
-    }
-
-    fn shows_picture(&self) -> bool {
-        self.id == PREVIEW
-            && self
-                .directory
-                .preview
-                .value()
-                .is_some_and(Preview::is_picture)
-    }
-    fn searchable(&self) -> bool {
-        self.id == PREVIEW
-            && self
-                .directory
-                .preview
-                .value()
-                .and_then(Preview::source)
-                .is_some()
-    }
-    fn scroll(&mut self) -> &mut ScrollState {
-        if self.id == DETAILS {
-            &mut self.directory.details_scroll
-        } else {
-            &mut self.directory.preview_scroll
-        }
-    }
-}
-impl Widget for FileView<'_> {
-    type Settings = TextSettings;
-    type Message = Infallible;
-    fn render(&mut self, frame: &mut Frame, view: View) {
-        let state = &mut *self.directory;
-        let message;
-        let mut text = if self.id == DETAILS {
-            if state.details.is_none() {
-                state.details = Some(plain_lines(&state.details()));
+    pub fn content(
+        &mut self,
+        id: PaneId,
+        _graphics: bool,
+    ) -> WidgetRef<'_, crate::content::Message> {
+        let text = if id == DETAILS {
+            if self.details.is_none() {
+                self.details = Some(notice_lines(&self.details()));
             }
-            TextView::semantic(state.details.as_deref().unwrap(), &mut state.details_scroll)
-        } else if let Some(content) = state.preview.value() {
-            match content {
-                Preview::Text {
-                    lines,
-                    source: Some(source),
-                } if state.search.active() => {
-                    return state.search.render(
-                        frame,
-                        view,
-                        source,
-                        lines,
-                        &mut state.preview_scroll,
-                        self.settings.wrap,
-                    );
-                }
-                Preview::Text { lines, .. } => TextView::semantic(lines, &mut state.preview_scroll),
+            TextView::semantic(self.details.as_deref().unwrap(), &mut self.details_scroll)
+        } else {
+            let lines = match self.preview.value() {
+                Some(Preview::Text { lines }) => lines.as_slice(),
                 #[cfg(feature = "kitty")]
-                Preview::Image(picture) => return picture.render(frame, view, self.graphics),
-            }
-        } else {
-            message = [if let Some(error) = state.preview.error() {
-                SemanticLine::new(error.to_owned(), Role::Negative)
-            } else if state.preview.loading() {
-                SemanticLine::new("Reading preview…", Role::Text)
-            } else {
-                SemanticLine::new("Select a file to preview.", Role::Text)
-            }];
-            TextView::semantic(&message, &mut state.preview_scroll)
+                Some(Preview::Image(picture)) => {
+                    let image = crate::preview::PictureView {
+                        picture,
+                        graphics: _graphics,
+                    };
+                    return WidgetRef::new(image, |never| match never {});
+                }
+                None => {
+                    self.notice = if let Some(error) = self.preview.error() {
+                        SemanticLine::new(error.to_owned(), Role::Negative)
+                    } else if self.preview.loading() {
+                        SemanticLine::new("Reading preview…", Role::Text)
+                    } else {
+                        SemanticLine::new("Select a file to preview.", Role::Text)
+                    }
+                    .without_search();
+                    std::slice::from_ref(&self.notice)
+                }
+            };
+            TextView::semantic(lines, &mut self.preview_scroll)
         };
-        text.configure(&self.settings);
-        text.render(frame, view);
-    }
-    fn event(&mut self, event: Event, now: Instant) -> Outcome<Infallible> {
-        if self.shows_picture() {
-            return Outcome::Ignored;
-        }
-        let state = &mut *self.directory;
-        if self.id == PREVIEW
-            && let Some(source) = state.preview.value().and_then(Preview::source)
-            && state.search.handle(
-                &event,
-                source,
-                &mut state.preview_scroll,
-                self.settings.wrap,
-            )
-        {
-            return Outcome::Handled;
-        }
-        TextView::new(&[], self.scroll()).event(event, now)
-    }
-    fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        if self.shows_picture() {
-            return vec![];
-        }
-        let mut bindings = myr::text::bindings(pane);
-        if self.searchable() {
-            bindings.extend(search::bindings(pane));
-        }
-        bindings
-    }
-    fn context(&self, pane: PaneId) -> Option<Context> {
-        Some(Context {
-            pane,
-            mode: if self.searchable() && self.directory.search.editing() {
-                Mode::Filter
-            } else {
-                Mode::Normal
-            },
-            kind: PaneKind::Display,
-        })
-    }
-    fn configure(&mut self, settings: &TextSettings) {
-        self.settings = *settings;
+        WidgetRef::new(text, |never| match never {})
     }
 }
 

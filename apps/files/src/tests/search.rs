@@ -191,6 +191,25 @@ fn long_lines_reveal_the_hit_with_wrapping_on_or_off() {
 }
 
 #[test]
+fn search_excludes_the_truncation_notice_and_unread_text() {
+    let root = tempfile::tempdir().unwrap();
+    stdfs::write(
+        root.path().join("long.txt"),
+        format!(
+            "{}limited",
+            "content\n".repeat(crate::preview::PREVIEW_BYTES / 8)
+        ),
+    )
+    .unwrap();
+    let mut app = preview(root.path());
+    keys(&mut app, "G");
+    assert!(draw(&mut app, 120).contains("Preview limited to 64 KiB"));
+    keys(&mut app, "/limited");
+    let screen = draw(&mut app, 120);
+    assert!(screen.contains("No matches"), "{screen}");
+}
+
+#[test]
 fn floating_preview_owns_the_search_until_it_is_cleared() {
     let root = tempfile::tempdir().unwrap();
     stdfs::write(root.path().join("small.txt"), "hello hello hello").unwrap();

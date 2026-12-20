@@ -15,6 +15,7 @@ use myr::{
     pane::PaneRender,
     render::{Constraint, Frame, Layout, Line, Paragraph},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
+    text::{TextView, search},
     theme::Role,
     widget::WidgetRef,
 };
@@ -40,7 +41,10 @@ impl PaneWidgets for Widgets {
             TASKS => WidgetRef::new(&mut self.tasks, Message::List),
             EDITOR => WidgetRef::new(&mut self.editor, Message::Editor),
             UNSAVED => WidgetRef::new(&mut self.unsaved, Message::Decide),
-            _ => WidgetRef::new(&mut self.details, |never| match never {}),
+            _ => WidgetRef::new(
+                TextView::new(&self.details.lines, &mut self.details.scroll),
+                |never| match never {},
+            ),
         }
     }
 
@@ -143,6 +147,9 @@ impl App {
                 (Action::Custom("navigationKeys"), ""),
             ],
             (Mode::Command, _) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
+            (Mode::Filter, DETAILS) => {
+                &[(Action::Accept, "keep search"), (Action::Escape, "cancel")]
+            }
             (Mode::Filter, _) => &[(Action::Accept, "apply filter"), (Action::Escape, "cancel")],
             (Mode::Insert, _) => &[
                 (Action::Escape, "leave input"),
@@ -170,6 +177,9 @@ impl App {
                 (Action::Custom("navigationKeys"), ""),
             ],
             (_, DETAILS) => &[
+                (search::FORWARD, "find"),
+                (search::NEXT, "next"),
+                (search::PREVIOUS, "previous"),
                 (Action::Yank, "copy details"),
                 (Action::FocusPane(TASKS), "tasks"),
                 (Action::Help, "help"),
@@ -307,8 +317,14 @@ impl App {
         let area = presentation.area;
         let theme = presentation.theme;
         let pane = presentation.pane_with(settings, PANES.get(id));
-        pane.with_widget(self.widgets.select(id))
-            .draw(frame, area, theme);
+        let mut widget = self.widgets.select(id);
+        if id == DETAILS {
+            settings
+                .widget
+                .configure(&mut widget)
+                .expect("Validated text settings");
+        }
+        pane.with_widget(widget).draw(frame, area, theme);
     }
 }
 impl Reloadable for App {

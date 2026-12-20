@@ -1,11 +1,16 @@
 use super::*;
-use myr::{event::KeyCode, render::Surface, table::Sort};
+use myr::{
+    event::KeyCode,
+    render::Surface,
+    table::Sort,
+    widget::{Event, View},
+};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
     fs as disk,
     hint::black_box,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn publish(view: &mut DirectoryView, update: DirectoryUpdate) {
