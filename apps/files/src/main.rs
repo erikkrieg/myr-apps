@@ -30,7 +30,7 @@ use myr::{
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
 };
-use preview::Preview;
+use preview::{Preview, search};
 use routes::{Catalog, Directory};
 use std::{error::Error, path::PathBuf, sync::Arc, time::Instant};
 use views::*;
@@ -218,7 +218,7 @@ impl App {
             Ok(true) => {
                 // Revisiting a directory always schedules a fresh preview.
                 if let Some(visit) = self.router.screen_mut(previous) {
-                    visit.state.preview.take();
+                    visit.state.reset_preview();
                 }
                 if let Some(child) = child {
                     self.router.current_mut().state.select_on_load = Some(child);
@@ -375,6 +375,11 @@ impl App {
                 pane.with_widget(&mut self.history).draw(frame, area, theme);
             }
             _ => {
+                if id == PREVIEW
+                    && let Some(line) = state.search.status(theme, area.width)
+                {
+                    pane = pane.title_right(line);
+                }
                 let mut content = FileView::new(id, state);
                 #[cfg(feature = "kitty")]
                 if self.ui.runtime.session().graphics().is_enabled()
@@ -559,12 +564,16 @@ impl ConfiguredApplication for App {
             let state = &self.router.current().state;
             let listing = state.listing.value();
             let files = &state.files.session.picker;
+            let searching_text = context.pane == PREVIEW
+                && state.preview.value().and_then(Preview::source).is_some();
             let mut text = self.screens.input.mode_label(context).to_string();
-            if context.pane == HISTORY {
+            if searching_text && context.mode == Mode::Filter {
+                text = text.replace(Mode::Filter.label(), "SEARCH");
+            } else if context.pane == HISTORY {
                 let count = self.router.history().count();
                 let noun = if count == 1 { "visit" } else { "visits" };
                 text.push_str(&format!(" · {count} {noun}"));
-            } else if listing.is_some() {
+            } else if listing.is_some() && !searching_text {
                 let count = files.rows.ids().len();
                 let dotfiles = if state.show_hidden { "shown" } else { "hidden" };
                 let noun = if count == 1 { "entry" } else { "entries" };
@@ -624,6 +633,17 @@ impl ConfiguredApplication for App {
                             (Action::Yank, copy),
                         ]
                     }
+                } else if searching_text && context.mode == Mode::Filter {
+                    &[(Action::Accept, "keep search"), (Action::Escape, "cancel")]
+                } else if searching_text {
+                    &[
+                        (search::FORWARD, "find"),
+                        (search::BACKWARD, "backward"),
+                        (search::NEXT, "next"),
+                        (search::PREVIOUS, "previous"),
+                        (Action::Help, "help"),
+                        (Action::Yank, copy),
+                    ]
                 } else if image && context.pane == PREVIEW {
                     &[
                         (Action::Help, "help"),

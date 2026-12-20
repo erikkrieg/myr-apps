@@ -88,6 +88,10 @@ fn focused_yanks_and_commands_deliver_original_text_and_selected_paths() {
     assert_eq!(copied(&mut app), text);
     press(&mut app, KeyCode::Char('v'));
     assert_eq!(app.active(), PREVIEW);
+    press(&mut app, KeyCode::Char('/'));
+    terminal::dispatch(&mut app, Event::Paste("from file".into()));
+    press(&mut app, KeyCode::Enter);
+    assert!(draw(&mut app, 120).contains("[1/1]"));
     press(&mut app, KeyCode::Char('y'));
     assert_eq!(copied(&mut app), text);
     command(&mut app, "yankPath");

@@ -1,6 +1,9 @@
 use crate::{
     fs::{self, Entry, FileId, Kind},
-    preview::{Preview, plain_lines},
+    preview::{
+        Preview, plain_lines,
+        search::{self, Search},
+    },
 };
 use myr::{
     Widget,
@@ -197,6 +200,7 @@ pub struct DirectoryView {
     pub listing: Resource<Arc<Listing>>,
     pub files: TableWidget<FileId>,
     pub preview: Resource<Preview>,
+    pub search: Search,
     pub previewed: Option<FileId>,
     pub select_on_load: Option<FileId>,
     preview_scroll: ScrollState,
@@ -212,6 +216,7 @@ impl Default for DirectoryView {
                 .with_controls_on_bottom_border()
                 .with_empty_message("No files shown."),
             preview: Resource::default(),
+            search: Search::default(),
             previewed: None,
             select_on_load: None,
             preview_scroll: ScrollState::default(),
@@ -278,6 +283,7 @@ impl DirectoryView {
     }
     pub fn reset_preview(&mut self) {
         self.preview.take();
+        self.search = Search::default();
         self.preview_scroll = ScrollState::default();
         self.details_scroll = ScrollState::default();
         self.details = None;
@@ -339,6 +345,15 @@ impl<'a> FileView<'a> {
                 .value()
                 .is_some_and(Preview::is_picture)
     }
+    fn searchable(&self) -> bool {
+        self.id == PREVIEW
+            && self
+                .directory
+                .preview
+                .value()
+                .and_then(Preview::source)
+                .is_some()
+    }
     fn scroll(&mut self) -> &mut ScrollState {
         if self.id == DETAILS {
             &mut self.directory.details_scroll
@@ -360,7 +375,20 @@ impl Widget for FileView<'_> {
             TextView::semantic(state.details.as_deref().unwrap(), &mut state.details_scroll)
         } else if let Some(content) = state.preview.value() {
             match content {
-                Preview::Text(lines) => TextView::semantic(lines, &mut state.preview_scroll),
+                Preview::Text {
+                    lines,
+                    source: Some(source),
+                } if state.search.active() => {
+                    return state.search.render(
+                        frame,
+                        view,
+                        source,
+                        lines,
+                        &mut state.preview_scroll,
+                        self.settings.wrap,
+                    );
+                }
+                Preview::Text { lines, .. } => TextView::semantic(lines, &mut state.preview_scroll),
                 #[cfg(feature = "kitty")]
                 Preview::Image(picture) => return picture.render(frame, view, self.graphics),
             }
@@ -381,18 +409,38 @@ impl Widget for FileView<'_> {
         if self.shows_picture() {
             return Outcome::Ignored;
         }
+        let state = &mut *self.directory;
+        if self.id == PREVIEW
+            && let Some(source) = state.preview.value().and_then(Preview::source)
+            && state.search.handle(
+                &event,
+                source,
+                &mut state.preview_scroll,
+                self.settings.wrap,
+            )
+        {
+            return Outcome::Handled;
+        }
         TextView::new(&[], self.scroll()).event(event, now)
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
         if self.shows_picture() {
             return vec![];
         }
-        myr::text::bindings(pane)
+        let mut bindings = myr::text::bindings(pane);
+        if self.searchable() {
+            bindings.extend(search::bindings(pane));
+        }
+        bindings
     }
     fn context(&self, pane: PaneId) -> Option<Context> {
         Some(Context {
             pane,
-            mode: Mode::Normal,
+            mode: if self.searchable() && self.directory.search.editing() {
+                Mode::Filter
+            } else {
+                Mode::Normal
+            },
             kind: PaneKind::Display,
         })
     }

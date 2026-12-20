@@ -69,6 +69,9 @@ to reproduce a build or update the locked Myr revision.
   from the list and original text or images from Preview. Local macOS builds
   use Myr's optional native clipboard.
 
+- [Search a text preview](apps/files/README.md#search-a-text-preview) with
+  `/` or `?` in Files. Matches appear while typing and `n` and `N` jump
+  between them. Press `F1` for help in a text preview.
 - Files shows the path relative to its starting directory above the
   columns. Click a folder in the path to open it. Filter and Sort move
   to the bottom border. Press `o` or run `:history` to restore a visit.

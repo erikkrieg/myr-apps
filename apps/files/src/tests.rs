@@ -1,5 +1,6 @@
 mod active_help;
 mod navigation;
+mod search;
 mod yank;
 
 use super::*;
@@ -38,7 +39,7 @@ fn draw_at(app: &mut App, width: u16, height: u16) -> String {
 }
 fn preview_text(path: &std::path::Path) -> String {
     match preview::reader(None)(path, false).unwrap() {
-        Preview::Text(lines) => lines
+        Preview::Text { lines, .. } => lines
             .iter()
             .map(|line| line.plain_text())
             .collect::<Vec<_>>()
@@ -147,13 +148,13 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
     app.input(WidgetEvent::Key(KeyCode::Enter.into()));
     let stale = app.router.current_mut().state.preview.begin();
     app.router.current_mut().state.preview.begin();
-    assert!(
-        !app.router
-            .current_mut()
-            .state
-            .preview
-            .complete(stale, Ok(Preview::Text(vec![])))
-    );
+    assert!(!app.router.current_mut().state.preview.complete(
+        stale,
+        Ok(Preview::Text {
+            lines: vec![],
+            source: None
+        })
+    ));
     app.focus_pane(DETAILS);
     app.open(root.join("notes"));
     settle(&mut app);
@@ -359,7 +360,7 @@ fn literal_directory_command_row_bookmark_and_history_agree() {
     settle(&mut app);
     assert_eq!(app.router.current().route().0, target);
     match app.router.current().state.preview.value().unwrap() {
-        Preview::Text(lines) => assert_eq!(lines[0].plain_text(), "directory notes"),
+        Preview::Text { lines, .. } => assert_eq!(lines[0].plain_text(), "directory notes"),
         #[cfg(feature = "kitty")]
         Preview::Image(_) => panic!("expected the selected document"),
     }

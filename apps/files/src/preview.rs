@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod search;
 mod syntax;
 
 #[cfg(feature = "kitty")]
@@ -32,23 +33,37 @@ pub const PREVIEW_BYTES: usize = 64 * 1024;
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 
 pub enum Preview {
-    Text(Vec<SemanticLine>),
+    Text {
+        lines: Vec<SemanticLine>,
+        source: Option<String>,
+    },
     #[cfg(feature = "kitty")]
     Image(picture::Picture),
 }
 
 impl Preview {
     fn plain(text: &str) -> Self {
-        Self::Text(plain_lines(text))
+        Self::Text {
+            lines: plain_lines(text),
+            source: None,
+        }
+    }
+
+    pub fn source(&self) -> Option<&str> {
+        match self {
+            Self::Text { source, .. } => source.as_deref(),
+            #[cfg(feature = "kitty")]
+            Self::Image(_) => None,
+        }
     }
 
     pub fn is_picture(&self) -> bool {
-        !matches!(self, Self::Text(_))
+        !matches!(self, Self::Text { .. })
     }
 
     pub fn needs_pixels(&self) -> bool {
         match self {
-            Self::Text(_) => false,
+            Self::Text { .. } => false,
             #[cfg(feature = "kitty")]
             Self::Image(picture) => picture.pixels.is_none(),
         }
@@ -179,5 +194,8 @@ fn text(mut bytes: Vec<u8>, highlight: impl FnOnce(&str) -> Vec<SemanticLine>) -
             Role::Muted,
         ));
     }
-    Preview::Text(lines)
+    Preview::Text {
+        lines,
+        source: Some(source),
+    }
 }

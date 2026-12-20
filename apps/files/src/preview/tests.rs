@@ -54,7 +54,7 @@ fn preview_uses_the_signature_and_only_decodes_pixels_on_demand() {
 
     let text = dir.path().join("notes.png");
     fs::write(&text, "read me").unwrap();
-    assert!(matches!(read(&text, true).unwrap(), Preview::Text(_)));
+    assert!(matches!(read(&text, true).unwrap(), Preview::Text { .. }));
 }
 
 #[test]

@@ -10,6 +10,7 @@ Bookmark useful locations and open files in their default app or your editor.
 
 - [Run](#run)
 - [Controls](#controls)
+- [Search a text preview](#search-a-text-preview)
 - [Copy paths and contents](#copy-paths-and-contents)
 - [Directory history](#directory-history)
 - [Configure](#configure)
@@ -73,13 +74,16 @@ affect what it opens.
 | `Tab` / `Shift-Tab` | Cycle visible panes |
 | `Shift+H` / `Shift+J` / `Shift+K` / `Shift+L` | Move focus left, down, up or right between panes |
 | `/` | Filter files, bookmarks or history. `Enter` accepts and `Esc` cancels. |
+| `/` or `?` in a text preview | [Search forward or backward](#search-a-text-preview) |
+| `n` / `N` in a text preview | Jump in the search direction or the opposite direction |
 | `s` | Pick the sort column and direction |
 | `.` | Show/hide dotfiles |
 | `B` | Bookmark/unbookmark the current directory |
 | `r` | Refresh the directory and preview |
 | `e` | Open the selected regular file in `$EDITOR` |
 | `y` / `:yank` | [Copy from the focused pane](#copy-paths-and-contents) |
-| `?` / `:` | Contextual help / commands |
+| `F1` in a text preview, `?` elsewhere | Open contextual help |
+| `:` | Open commands |
 | `:theme` | Preview and select a Myr theme |
 | `:graphics` | Toggle between the image and its dimensions in a compatible terminal |
 | `q` / `:q!` / `Ctrl-c` | Quit |
@@ -107,6 +111,24 @@ cargo run --locked -p myr-files -- . --config /tmp/files.myr --bookmarks /tmp/bo
 
 UTF-8 bookmarks remain JSON strings. Other names use a platform-tagged native
 value that requires a compatible reader on the same platform.
+
+## Search a text preview
+
+Select a text file, press `v` to focus Preview and type `/word`. Matches
+appear as you type. A solid highlight marks the current match and an
+underline marks the others. The title shows your position among the matches.
+Search treats punctuation literally. Lowercase queries ignore case.
+An uppercase letter makes the entire query case-sensitive.
+
+Press `Enter` to keep the search. Use `n` to continue in the same direction
+or `N` to jump once in the opposite direction. After `?word`, `n` goes
+backward and `2n` goes back two matches. Jumps wrap around and center the match when
+there is room. Press `Esc` while typing to restore the previous search and
+scroll position, or after accepting to clear the highlights.
+
+Search covers the [previewed text](#preview-behavior) up to 64 KiB.
+Changing files clears the search. Press `e` to search a longer file in
+your editor.
 
 ## Copy paths and contents
 
@@ -324,8 +346,9 @@ Help leaves directory history alone.
 The [`FileView` widget](src/views.rs) borrows each directory visit for input
 and drawing. Myr's `TextView` supplies scrolling. The [preview worker](src/preview.rs)
 maps [syntax scopes](src/preview/syntax.rs) to Myr roles once per text preview.
-`SemanticLine` resolves colors when the theme changes. The worker requests
-pixels only for a visible graphical preview.
+`SemanticLine` resolves colors when the theme changes. [Preview search](src/preview/search.rs)
+uses Myr's text input and applies match styling across syntax spans at draw time.
+The worker requests pixels only for a visible graphical preview.
 The [sandbox supervisor](src/preview/sandbox.rs) enforces the deadline
 and bounds replies from the [decoder](src/preview/sandbox/decoder.rs).
 [`Picture`](src/preview/picture.rs) pairs the thumbnail with a text fallback

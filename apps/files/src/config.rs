@@ -4,7 +4,7 @@ use myr::{
     commands::Command,
     focus::Kind,
     interaction::UtilityPanes,
-    keys::{Action, BindingGroup, CommandScope, Key},
+    keys::{Action, BindingGroup, CommandScope, DefaultBindings, Key, Keymap, KeymapOptions},
     layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
     render::Size,
     table::TableOptions,
@@ -144,5 +144,12 @@ pub fn screen_setup(
             .command("history"),
     );
     actions.add_standard_commands(has_config_path);
-    Ok(layout::ScreenSetup::standard(actions)?.focus(FILES))
+    let keys = Keymap::application_with_options(
+        actions.bindings(),
+        KeymapOptions {
+            counted_motions: true,
+        },
+    )?
+    .with_defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation])?;
+    Ok(layout::ScreenSetup::new(actions, keys).focus(FILES))
 }

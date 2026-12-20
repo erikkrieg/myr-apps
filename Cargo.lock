@@ -589,7 +589,7 @@ dependencies = [
 [[package]]
 name = "myr"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#032047e2b266c1ce406fbef1a8cb335a7344b0a2"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#be728d47776deef9b81b2aa295d05bc04a040df7"
 dependencies = [
  "base64",
  "crossterm",
@@ -619,6 +619,7 @@ dependencies = [
  "libc",
  "myr",
  "myr-language",
+ "regex",
  "serde",
  "serde_json",
  "syntect",
@@ -629,7 +630,7 @@ dependencies = [
 [[package]]
 name = "myr-language"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#032047e2b266c1ce406fbef1a8cb335a7344b0a2"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#be728d47776deef9b81b2aa295d05bc04a040df7"
 dependencies = [
  "json5",
  "myr-layout",
@@ -641,7 +642,7 @@ dependencies = [
 [[package]]
 name = "myr-layout"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#032047e2b266c1ce406fbef1a8cb335a7344b0a2"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#be728d47776deef9b81b2aa295d05bc04a040df7"
 dependencies = [
  "json5",
  "serde",
@@ -659,7 +660,7 @@ dependencies = [
 [[package]]
 name = "myr-neovim"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#032047e2b266c1ce406fbef1a8cb335a7344b0a2"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#be728d47776deef9b81b2aa295d05bc04a040df7"
 
 [[package]]
 name = "myr-paint"
@@ -1022,6 +1023,18 @@ checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
  "thiserror",
+]
+
+[[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]
