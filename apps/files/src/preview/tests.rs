@@ -1,7 +1,12 @@
-use super::{Preview, picture::fit, read};
-use image::{ImageFormat, Rgba, RgbaImage};
+use super::{
+    Preview,
+    picture::{fit, preview_scale},
+    read,
+};
+use image::{ImageEncoder, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage, codecs::jpeg::JpegEncoder};
 use myr::render::Rect;
 use std::fs;
+use zune_jpeg::JpegScale;
 
 #[test]
 fn preview_uses_the_signature_and_only_decodes_pixels_on_demand() {
@@ -29,6 +34,59 @@ fn preview_uses_the_signature_and_only_decodes_pixels_on_demand() {
 }
 
 #[test]
+fn only_reduced_jpegs_can_exceed_the_full_decode_limit() {
+    use ImageFormat::{Jpeg, Png};
+    assert_eq!(preview_scale(Jpeg, 800, 1200).unwrap(), None);
+    assert_eq!(
+        preview_scale(Jpeg, 3000, 4000).unwrap(),
+        Some(JpegScale::Half)
+    );
+    assert_eq!(
+        preview_scale(Jpeg, 8000, 8000).unwrap(),
+        Some(JpegScale::Quarter)
+    );
+    assert_eq!(
+        preview_scale(Jpeg, 12000, 4000).unwrap(),
+        Some(JpegScale::Eighth)
+    );
+    assert!(preview_scale(Jpeg, 8000, 8001).is_err());
+    assert_eq!(preview_scale(Png, 6000, 4000).unwrap(), None);
+    assert!(preview_scale(Png, 6000, 4001).is_err());
+}
+
+#[test]
+fn reduced_jpeg_keeps_the_original_label_and_rotates_the_thumbnail() {
+    let source = RgbImage::from_fn(5120, 32, |x, _| {
+        if x < 2560 {
+            Rgb([255, 0, 0])
+        } else {
+            Rgb([0, 0, 255])
+        }
+    });
+    let mut bytes = Vec::new();
+    let mut encoder = JpegEncoder::new(&mut bytes);
+    // Little-endian EXIF with a single orientation entry (90° clockwise).
+    let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    encoder.set_exif_metadata(exif.to_vec()).unwrap();
+    encoder.encode_image(&source).unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(file.path(), &bytes).unwrap();
+    let Preview::Image(summary) = read(file.path(), false).unwrap() else {
+        panic!("expected image metadata");
+    };
+    assert_eq!(summary.label, "JPEG · 32 × 5120");
+    assert!(summary.pixels.is_none());
+    let Preview::Image(preview) = read(file.path(), true).unwrap() else {
+        panic!("expected a picture");
+    };
+    assert_eq!(preview.label, summary.label);
+    let image = preview.pixels.unwrap();
+    assert_eq!(image.size(), [8, 1280]);
+    assert!(image.pixels().first().unwrap()[0] > 240);
+    assert!(image.pixels().last().unwrap()[2] > 240);
+}
+
+#[test]
 fn oversized_and_broken_pictures_have_bounded_error_states() {
     let file = tempfile::NamedTempFile::new().unwrap();
     fs::write(file.path(), b"\x89PNG\r\n\x1a\n").unwrap();
@@ -36,7 +94,7 @@ fn oversized_and_broken_pictures_have_bounded_error_states() {
     assert!(error.to_string().contains("Cannot decode"));
     file.as_file().set_len(16 * 1024 * 1024 + 1).unwrap();
     let error = read(file.path(), true).err().unwrap();
-    assert!(error.to_string().contains("exceeds preview limits"));
+    assert!(error.to_string().contains("16 MiB file"));
 }
 
 #[test]

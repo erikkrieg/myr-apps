@@ -1,4 +1,6 @@
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbImage, metadata::Orientation,
+};
 use myr::{
     graphics::{Graphic, Image},
     render::{Frame, Paragraph, Rect},
@@ -10,9 +12,13 @@ use std::{
     fs::File,
     io::{self, Cursor, Read},
 };
+use zune_jpeg::{JpegDecoder, JpegScale, zune_core::bytestream::ZCursor};
 
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 const DECODE_LIMIT: u64 = 96 * 1024 * 1024;
+const PIXEL_LIMIT: u64 = 24_000_000;
+// Progressive JPEGs keep coefficients for the whole source even at reduced resolution.
+const JPEG_SOURCE_LIMIT: u64 = 64_000_000;
 const THUMBNAIL_EDGE: u32 = 1280;
 
 pub struct Picture {
@@ -40,13 +46,13 @@ pub(super) fn read(
 ) -> io::Result<Picture> {
     if graphics {
         if file.metadata()?.len() > FILE_LIMIT {
-            return Err(too_large());
+            return Err(too_large("16 MiB file"));
         }
         // The file can grow between the metadata check and this read.
         file.take(FILE_LIMIT + 1 - bytes.len() as u64)
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > FILE_LIMIT {
-            return Err(too_large());
+            return Err(too_large("16 MiB file"));
         }
     }
 
@@ -85,11 +91,18 @@ pub(super) fn read(
             pixels: None,
         });
     }
-    if decoder.total_bytes() > DECODE_LIMIT || u64::from(width) * u64::from(height) > 24_000_000 {
-        return Err(too_large());
-    }
-    let mut image = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
-    if width.max(height) > THUMBNAIL_EDGE {
+    let mut image = if let Some(scale) = preview_scale(format, width, height)? {
+        // Release the image reader's copy of the compressed file before decoding.
+        drop(decoder);
+        reduced_jpeg(&bytes, scale)?
+    } else {
+        if decoder.total_bytes() > DECODE_LIMIT {
+            return Err(too_large("96 MiB decoded pixels"));
+        }
+        DynamicImage::from_decoder(decoder).map_err(decode_error)?
+    };
+    drop(bytes);
+    if image.width().max(image.height()) > THUMBNAIL_EDGE {
         image = image.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE);
     }
     image.apply_orientation(orientation);
@@ -100,16 +113,61 @@ pub(super) fn read(
     })
 }
 
-fn too_large() -> io::Error {
-    io::Error::other(
-        "Image exceeds preview limits (16 MiB file, 24 MP, 16384 px per side, 96 MiB decoded).",
-    )
+pub(super) fn preview_scale(
+    format: ImageFormat,
+    width: u32,
+    height: u32,
+) -> io::Result<Option<JpegScale>> {
+    let source_pixels = u64::from(width) * u64::from(height);
+    if format != ImageFormat::Jpeg {
+        if source_pixels > PIXEL_LIMIT {
+            return Err(too_large("24 MP full-resolution image"));
+        }
+        return Ok(None);
+    }
+    if source_pixels > JPEG_SOURCE_LIMIT {
+        return Err(too_large("64 MP JPEG source"));
+    }
+    let edge = width.max(height) as usize;
+    Ok([JpegScale::Eighth, JpegScale::Quarter, JpegScale::Half]
+        .into_iter()
+        .find(|scale| edge / scale.denominator() >= THUMBNAIL_EDGE as usize))
+}
+
+fn reduced_jpeg(bytes: &[u8], scale: JpegScale) -> io::Result<DynamicImage> {
+    let mut decoder = JpegDecoder::new(ZCursor::new(bytes));
+    decoder.decode_headers().map_err(|_| invalid_image())?;
+    let (width, height) = decoder.scaled_dimensions(scale).ok_or_else(invalid_image)?;
+    let size = decoder
+        .scaled_output_buffer_size(scale)
+        .ok_or_else(invalid_image)?;
+    if size as u64 > DECODE_LIMIT {
+        return Err(too_large("96 MiB decoded pixels"));
+    }
+    let mut rgb = vec![0; size];
+    decoder
+        .decode_scaled_into(scale, &mut rgb)
+        .map_err(|_| invalid_image())?;
+    RgbImage::from_raw(width as u32, height as u32, rgb)
+        .map(DynamicImage::ImageRgb8)
+        .ok_or_else(invalid_image)
+}
+
+fn too_large(limit: &str) -> io::Error {
+    io::Error::other(format!("Image exceeds preview limits ({limit})."))
+}
+
+fn invalid_image() -> io::Error {
+    io::Error::other("Cannot decode this image. It may be incomplete or damaged.")
 }
 
 fn decode_error(error: image::ImageError) -> io::Error {
     match error {
-        image::ImageError::Limits(_) => too_large(),
-        _ => io::Error::other("Cannot decode this image. It may be incomplete or damaged."),
+        image::ImageError::Limits(error) => match error.kind() {
+            image::error::LimitErrorKind::DimensionError => too_large("16,384 px per side"),
+            _ => too_large("96 MiB decoded pixels"),
+        },
+        _ => invalid_image(),
     }
 }
 

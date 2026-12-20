@@ -34,6 +34,9 @@ to reproduce a build or update the locked Myr revision.
   and WebP images using Kitty graphics. Type `:graphics` to switch to the
   text summary. The demo starts on `sunset.png` in graphics mode or
   `README.md` in text mode.
+- Files previews JPEGs up to 64 megapixels by reducing the resolution
+  during decoding. The pane title keeps the original dimensions.
+  Oversized files show which preview limit they exceeded.
 - `ConfiguredApplication::draw_panes` handles built-in panes and focus
   styling. Each app draws its own content and chooses where to place
   floating panes.

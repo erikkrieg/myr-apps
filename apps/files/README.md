@@ -190,9 +190,15 @@ compatible terminal or `MYR_KITTY=0` to disable graphics. To build without
 the decoder, run `cargo run --locked -p myr-files --no-default-features`.
 
 - Background workers read files and discard obsolete results when the selection changes.
-- Image previews use thumbnails up to **1280 px** on the longest side. Files
-  skips images over **16 MiB** on disk, **24 megapixels**, **16,384 px** per
-  side or **96 MiB** of decoded pixels.
+- The preview fits within **1,280 px** on its longest side. The pane title
+  shows the original dimensions, adjusted for orientation.
+- Files decodes large JPEGs at reduced resolution with
+  [`zune-jpeg`](https://docs.rs/zune-jpeg/latest/zune_jpeg/struct.JpegDecoder.html#method.decode_scaled_into).
+  The source limit is **64 megapixels** for JPEG and **24 megapixels**
+  for PNG, GIF and WebP.
+- All formats have a **16 MiB** file limit, a **16,384 px** limit per side
+  and a **96 MiB** limit on decoded pixel buffers. Progressive JPEGs can
+  use additional working memory while the decoder combines scans.
 - UTF-8 previews read at most **64 KiB** of content. JSON/JSON5 files use Myr highlighting.
 - Empty, binary, non-UTF-8, symlink, and special files have explicit preview states.
 - Symlinks are displayed, but the preview does not follow them. Special files are not read.
