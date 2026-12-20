@@ -22,6 +22,9 @@ case "${1:-}" in
   terminal)
     cargo build --locked --workspace --bins
     cargo build --locked --workspace --bins --all-features
+    if [[ "$(uname -s)" == Darwin ]]; then
+      cargo test --locked -p myr-files --bin myr-files preview::sandbox::process_tests::
+    fi
     ;;
   stable)
     cargo test --locked --workspace --all-features --no-fail-fast

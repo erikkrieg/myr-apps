@@ -18,6 +18,14 @@ cargo run --locked -p myr-monitor -- --demo --no-config
 Press `?` for help and `q` to quit in normal mode. The demo uses fictional
 readings. Run the commands in each app's guide from the repository root.
 
+With Nix flakes, run one app from the checkout without compiling the other
+five. Pass app arguments after `--`.
+
+```sh
+nix run .#myrsweeper
+nix run .#myr-files -- --demo --no-config
+```
+
 With [direnv](https://direnv.net/) hooked into your shell and Nix flakes
 enabled, run `direnv allow` once in the checkout. The shell loads Rust and
 `just` automatically. Use `just list`, `just` or `just run` to see the available

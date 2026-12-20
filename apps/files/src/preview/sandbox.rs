@@ -13,6 +13,8 @@ use std::{
 mod decoder;
 mod policy;
 #[cfg(test)]
+mod process_tests;
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
 
@@ -44,7 +46,7 @@ fn serve() -> Result<(), i32> {
         0 => false,
         1 => true,
         #[cfg(test)]
-        test => return tests::probe(test, socket),
+        test => return process_tests::probe(test, socket),
         #[cfg(not(test))]
         _ => return Err(DAMAGED),
     };

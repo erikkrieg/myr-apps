@@ -7,6 +7,8 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- [Run a single app](README.md#run) with `nix run .#myrsweeper` or another
+  package name. Each named package builds and tests independently.
 - [Load the Nix shell with direnv](README.md#run), discover apps with
   `just list` and launch one with `just run myrsweeper`.
 - All six apps use Myr's `ConfigArgs` for the default `ui.myr` location,

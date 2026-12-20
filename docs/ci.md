@@ -4,6 +4,21 @@ Run the same [checks](../tools/ci.sh) as [GitHub Actions](../.github/workflows/c
 from the repository root. Choose one suite at a time. For a visual change,
 also try the affected app with demo data from its [guide](../README.md#choose-an-app).
 
+## Check a single Nix package
+
+Run `nix build --no-link .#myrsweeper` to build the game and run its tests.
+Each named package uses its own code and assets with the workspace manifests
+and lockfile. `nix build --no-link` collects all six packages.
+
+On macOS, the Nix builder refuses the sandbox that Files installs in its
+image helper. The Files package runs the other tests in the builder. The
+macOS `terminal` check runs the subprocess tests on the host. To run just
+those tests in the development shell, use the following command.
+
+```sh
+cargo test --locked -p myr-files --bin myr-files preview::sandbox::process_tests::
+```
+
 ## Build all six apps
 
 With Rust and Git, run `bash tools/ci.sh terminal`. This builds the binaries
