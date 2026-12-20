@@ -11,13 +11,14 @@ mod views;
 
 use library::{Library, Source};
 use myr::{
-    focus::Mode,
+    actions::ActionCatalog,
+    focus::{Context, Mode},
     keys::Action,
     layout::{
         ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
         ScreenSession,
     },
-    render::{Constraint, Frame, Layout, Paragraph},
+    render::{Frame, Line},
     screen::Router,
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
@@ -147,6 +148,37 @@ impl App {
             Err(e) => self.error = Some(e),
         }
     }
+    fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
+        let mode = self.screens.input.mode_label(context);
+        let theme = self.theme();
+        match &self.error {
+            Some(error) if width < 60 => theme.line(format!("! {error}"), Role::Negative),
+            Some(error) => theme.line(format!("{mode} · {error}"), Role::Negative),
+            None => {
+                let hints: &[(Action, &str)] = match (context.mode, context.pane) {
+                    (Mode::Filter, _) => &[(Action::Accept, "apply"), (Action::Escape, "cancel")],
+                    (_, COMMANDS) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
+                    (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
+                    (Mode::Pane, _) => &[(Action::NormalMode, "use pane"), (Action::Help, "help")],
+                    (_, PAGE) => &[
+                        (Action::Accept, "follow"),
+                        (Action::Right, "next link"),
+                        (Action::Custom("previousPage"), "pages"),
+                        (Action::Custom("nextPage"), "pages"),
+                        (Action::FocusPane(CONTENTS), "contents"),
+                        (Action::Help, "help"),
+                    ],
+                    (_, DOCUMENTS | CONTENTS) => &[
+                        (Action::Filter, "filter"),
+                        (Action::Accept, "open"),
+                        (Action::Help, "help"),
+                    ],
+                    _ => &[(Action::Help, "help")],
+                };
+                actions.hint_line(theme, width, mode, hints)
+            }
+        }
+    }
 }
 impl Reloadable for App {
     fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
@@ -221,71 +253,17 @@ impl ConfiguredApplication for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let area = frame.area();
-        let rows = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(area);
         let title = format!("myread / {}", self.router.title(&self.library));
         let subtitle = match self.router.current().route() {
             Location::Library => format!("{} documents", self.library.entries.len()),
             Location::Document(s, _) => s.label(),
         };
-        frame.render_widget(
-            Paragraph::new(vec![
-                self.theme().line(title, Role::Strong),
-                self.theme().line(subtitle, Role::Muted),
-            ]),
-            rows[0],
-        );
-        let panes = self.controls().prepare(rows[1]);
-        if panes.error().is_some() {
-            let min = if self.router.current().state.page().is_some() {
-                config::PAGE_MIN
-            } else {
-                config::LIST_MIN
-            };
-            let hint = if rows[1].width < min.width || rows[1].height < min.height {
-                format!("Need {}×{}", min.width, min.height + 3)
-            } else {
-                "Enlarge terminal".to_string()
-            };
-            frame.render_widget(Paragraph::new(hint), rows[1]);
-        }
-        let actions = self.current_actions();
-        let context = self.draw_widgets(frame, panes);
-        let mode = self.screens.input.mode_label(context);
         let theme = self.theme();
-        let status = match &self.error {
-            Some(error) if area.width < 60 => theme.line(format!("! {error}"), Role::Negative),
-            Some(error) => theme.line(format!("{mode} · {error}"), Role::Negative),
-            None => {
-                let hints: &[(Action, &str)] = match (context.mode, context.pane) {
-                    (Mode::Filter, _) => &[(Action::Accept, "apply"), (Action::Escape, "cancel")],
-                    (_, COMMANDS) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
-                    (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
-                    (Mode::Pane, _) => &[(Action::NormalMode, "use pane"), (Action::Help, "help")],
-                    (_, PAGE) => &[
-                        (Action::Accept, "follow"),
-                        (Action::Right, "next link"),
-                        (Action::Custom("previousPage"), "pages"),
-                        (Action::Custom("nextPage"), "pages"),
-                        (Action::FocusPane(CONTENTS), "contents"),
-                        (Action::Help, "help"),
-                    ],
-                    (_, DOCUMENTS | CONTENTS) => &[
-                        (Action::Filter, "filter"),
-                        (Action::Accept, "open"),
-                        (Action::Help, "help"),
-                    ],
-                    _ => &[(Action::Help, "help")],
-                };
-                actions.hint_line(theme, rows[2].width, mode, hints)
-            }
-        };
-        frame.render_widget(Paragraph::new(status), rows[2]);
+        let header = [
+            theme.line(title, Role::Strong),
+            theme.line(subtitle, Role::Muted),
+        ];
+        self.draw_screen(frame, &header, Self::footer);
     }
     fn on_tick(&mut self, _: Instant) -> bool {
         self.poll_config()

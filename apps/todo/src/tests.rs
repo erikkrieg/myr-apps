@@ -12,6 +12,28 @@ fn draw(app: &mut App, width: u16, height: u16) -> String {
     terminal.text()
 }
 #[test]
+fn task_selection_and_marks_survive_a_too_small_screen() {
+    let mut app = app();
+    let rows = &mut app.widgets.tasks.content.session.picker.rows;
+    rows.select(&2);
+    rows.mark(2);
+    assert!(draw(&mut app, 80, 24).contains("1 marked (0 hidden)"));
+    for (width, height) in [(21, 9), (22, 8)] {
+        let screen = draw(&mut app, width, height);
+        assert!(screen.contains("Need 22×9"), "{screen}");
+    }
+    let minimum = draw(&mut app, 22, 9);
+    assert!(
+        minimum.lines().nth(2).unwrap().contains("tasks") && !minimum.contains("Need"),
+        "{minimum}"
+    );
+    let restored = draw(&mut app, 80, 24);
+    assert!(restored.contains("1 marked (0 hidden)"), "{restored}");
+    assert_eq!(app.active(), TASKS);
+    assert_eq!(app.detail_id, Some(2));
+}
+
+#[test]
 fn details_search_keeps_task_shortcuts_and_selection_independent() {
     let mut app = app();
     let id = app.store.tasks[0].id;

@@ -12,7 +12,7 @@ use myr::{
     form::SubmissionMode,
     keys::Action,
     layout::{ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
-    render::{Constraint, Frame, Layout, Line, Paragraph},
+    render::{Frame, Line},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     text::{TextView, search},
     theme::Role,
@@ -408,24 +408,9 @@ impl ConfiguredApplication for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let area = frame.area();
-        self.update_availability();
-        let rows = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(area);
         let theme = self.theme();
-        let selected = self
-            .widgets
-            .tasks
-            .content
-            .session
-            .picker
-            .rows
-            .current()
-            .copied();
+        let rows = &self.widgets.tasks.content.session.picker.rows;
+        let selected = rows.current().copied();
         if self.detail_id != selected {
             self.widgets.details.scroll = Default::default();
             self.detail_id = selected;
@@ -434,57 +419,27 @@ impl ConfiguredApplication for App {
             selected.and_then(|id| self.store.tasks.iter().find(|t| t.id == id)),
             theme,
         );
-        let marks = self
-            .widgets
-            .tasks
-            .content
-            .session
-            .picker
-            .rows
-            .marked()
-            .len();
-        let hidden = self
-            .widgets
-            .tasks
-            .content
-            .session
-            .picker
-            .rows
-            .hidden_marks();
-        frame.render_widget(
-            Paragraph::new(vec![
-                theme.line(
-                    format!(
-                        "myr todo · {} tasks · {} marked ({} hidden)",
-                        self.store.tasks.len(),
-                        marks,
-                        hidden
-                    ),
-                    Role::Strong,
+        let header = [
+            theme.line(
+                format!(
+                    "myr todo · {} tasks · {} marked ({} hidden)",
+                    self.store.tasks.len(),
+                    rows.marked().len(),
+                    rows.hidden_marks()
                 ),
-                theme.line(
-                    if self.store.path.is_some() {
-                        "Changes save to your task file"
-                    } else {
-                        "Demo · changes stay in memory"
-                    },
-                    Role::Muted,
-                ),
-            ]),
-            rows[0],
-        );
-        let panes = self.controls().prepare(rows[1]);
+                Role::Strong,
+            ),
+            theme.line(
+                if self.store.path.is_some() {
+                    "Changes save to your task file"
+                } else {
+                    "Demo · changes stay in memory"
+                },
+                Role::Muted,
+            ),
+        ];
+        self.draw_screen(frame, &header, Self::footer);
         self.remember_focus();
-        let actions = self.current_actions();
-        if panes.error().is_some() {
-            frame.render_widget(
-                Paragraph::new("Enlarge the terminal to view tasks."),
-                rows[1],
-            );
-        }
-        let context = self.draw_widgets(frame, panes);
-        let footer = self.footer(context, &actions, rows[2].width);
-        frame.render_widget(Paragraph::new(footer), rows[2]);
     }
     fn on_tick(&mut self, _: Instant) -> bool {
         self.poll_config()
