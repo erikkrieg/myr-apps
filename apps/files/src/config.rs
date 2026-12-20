@@ -3,42 +3,37 @@ use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
     focus::Kind,
-    interaction::UtilityPanes,
     keys::{Action, BindingGroup, CommandScope, DefaultBindings, Key, Keymap, KeymapOptions},
-    layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
+    layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
     render::Size,
     table::TableOptions,
     text::TextSettings,
 };
-pub fn definition() -> Result<ApplicationDefinition, Box<dyn std::error::Error>> {
-    let mut panes = vec![];
-    for id in [FILES, BOOKMARKS, PREVIEW, DETAILS] {
-        let is_table = matches!(id, FILES | BOOKMARKS);
-        panes.push(PaneSpec {
-            id,
-            name: id.0.to_string().into(),
-            kind: if is_table { Kind::Rows } else { Kind::Display },
-            minimum: Size::new(22, 6),
-            widget: if is_table {
-                TableOptions {
-                    activate: true,
-                    ..Default::default()
-                }
-                .filter_sort_settings()
-            } else {
-                WidgetSettings::new(Options::object([("wrap", true.into())]), |v| {
-                    v.decode::<TextSettings>()
-                })
-            },
-            defaults: Default::default(),
-        });
-    }
-    panes.push(crate::history::Visits::spec("history", HISTORY));
-    panes.extend(UtilityPanes::specs(HELP, COMMANDS));
-    Ok(
-        layout::parse("app.myr", include_str!("app.myr"))?
-            .application(&PaneCatalog::new(panes)?)?,
-    )
+
+pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
+    let minimum = Size::new(22, 6);
+    let options = TableOptions {
+        activate: true,
+        ..Default::default()
+    };
+    let table =
+        |id| PaneSpec::new(id, Kind::Rows, minimum).with_settings(options.filter_sort_settings());
+    let text = |id| {
+        PaneSpec::new(id, Kind::Display, minimum)
+            .with_settings(TextSettings::default().layout_settings())
+    };
+    let panes = PaneCatalog::with_utilities(
+        HELP,
+        COMMANDS,
+        [
+            table(FILES),
+            table(BOOKMARKS),
+            text(PREVIEW),
+            text(DETAILS),
+            crate::history::Visits::spec("history", HISTORY),
+        ],
+    )?;
+    layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
 
 pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>> {

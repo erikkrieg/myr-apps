@@ -3,50 +3,37 @@ use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
     focus::Kind,
-    interaction::UtilityPanes,
+    form::FormSettings,
     keys::{Action, DefaultBindings, Key, Keymap, KeymapOptions},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
     render::Size,
 };
-use std::error::Error;
-pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
-    let mut panes = Vec::new();
-    for (id, kind, minimum) in [
-        (CANVAS, Kind::Display, Size::new(16, 8)),
-        (TOOLS, Kind::Rows, Size::new(16, 5)),
-        (PALETTE, Kind::Rows, Size::new(16, 10)),
-        (PRESETS, Kind::Rows, Size::new(22, 7)),
-        (BRUSH, Kind::Input, Size::new(24, 12)),
-        (RESIZE, Kind::Input, Size::new(24, 12)),
-        (COLOR_PICKER, Kind::Input, Size::new(24, 14)),
-        (SAVE_FILE, Kind::Input, Size::new(24, 10)),
-        (OPEN_FILE, Kind::Rows, Size::new(24, 6)),
-        (EXPORT_FILE, Kind::Input, Size::new(24, 10)),
-        (UNSAVED, Kind::Rows, Size::new(24, 8)),
-        (OVERWRITE, Kind::Rows, Size::new(24, 8)),
-    ] {
-        panes.push(PaneSpec {
-            name: id.0.to_owned().into(),
-            id,
-            kind,
-            minimum,
-            widget: if matches!(
-                id,
-                BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | OPEN_FILE | EXPORT_FILE
-            ) {
-                myr::form::FormSettings::layout_settings()
-            } else {
-                Default::default()
-            },
-            defaults: Default::default(),
-        });
-    }
-    panes.extend(UtilityPanes::specs(HELP, COMMANDS));
-    Ok(
-        layout::parse("app.myr", include_str!("app.myr"))?
-            .application(&PaneCatalog::new(panes)?)?,
-    )
+
+pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
+    let form = |id, kind, minimum| {
+        PaneSpec::new(id, kind, minimum).with_settings(FormSettings::layout_settings())
+    };
+    let panes = PaneCatalog::with_utilities(
+        HELP,
+        COMMANDS,
+        [
+            PaneSpec::new(CANVAS, Kind::Display, Size::new(16, 8)),
+            PaneSpec::new(TOOLS, Kind::Rows, Size::new(16, 5)),
+            PaneSpec::new(PALETTE, Kind::Rows, Size::new(16, 10)),
+            PaneSpec::new(PRESETS, Kind::Rows, Size::new(22, 7)),
+            form(BRUSH, Kind::Input, Size::new(24, 12)),
+            form(RESIZE, Kind::Input, Size::new(24, 12)),
+            form(COLOR_PICKER, Kind::Input, Size::new(24, 14)),
+            form(SAVE_FILE, Kind::Input, Size::new(24, 10)),
+            form(OPEN_FILE, Kind::Rows, Size::new(24, 6)),
+            form(EXPORT_FILE, Kind::Input, Size::new(24, 10)),
+            PaneSpec::new(UNSAVED, Kind::Rows, Size::new(24, 8)),
+            PaneSpec::new(OVERWRITE, Kind::Rows, Size::new(24, 8)),
+        ],
+    )?;
+    layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
+
 pub fn screen_setup(
     screen: &layout::ResolvedScreen,
     has_config: bool,

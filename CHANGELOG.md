@@ -45,6 +45,10 @@ to reproduce a build or update the locked Myr revision.
 - Files isolates image headers and thumbnails in a memory- and time-limited
   subprocess on macOS and 64-bit x86 and ARM Linux. If the sandbox cannot
   start, only the image preview is unavailable.
+- All six apps register panes, Help and Commands with `PaneCatalog::with_utilities`.
+  [Todo](apps/todo/src/config.rs) shows how to add table, text and form
+  settings to a `PaneSpec`. [Monitor](src/config.rs) defines custom settings
+  for its charts and tables.
 - All six apps share Myr’s header, pane layout, footer and resize guidance.
   [myread](apps/read/src/main.rs) uses `draw_screen` for the whole screen.
   [Files](apps/files/src/main.rs) uses `prepare_screen` and `draw_widgets`

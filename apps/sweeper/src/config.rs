@@ -3,47 +3,35 @@ use myr::{
     actions::{ActionCatalog, ActionDefinition},
     commands::Command,
     focus::Kind,
-    interaction::UtilityPanes,
     keys::Action,
-    layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
+    layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
     render::Size,
+    table::TableOptions,
 };
-use std::error::Error;
-pub fn definition() -> Result<ApplicationDefinition, Box<dyn Error>> {
-    let mut panes = Vec::new();
-    for (id, kind, minimum) in [
-        (BOARD, Kind::Display, Size::new(18, 9)),
-        (STATUS, Kind::Display, Size::new(20, 8)),
-        (NEW_GAME, Kind::Rows, Size::new(18, 8)),
-    ] {
-        panes.push(PaneSpec {
-            name: id.0.to_owned().into(),
-            id,
-            kind,
-            minimum,
-            widget: if id == NEW_GAME {
-                layout::WidgetSettings::new(layout::Options::default(), |options| {
-                    options.only(&[])?;
-                    Ok(myr::table::TableOptions {
-                        multi_select: false,
-                        filtering: false,
-                        sorting: false,
-                        activate: true,
-                        ..Default::default()
-                    })
-                })
-            } else {
-                Default::default()
-            },
-            defaults: Default::default(),
-        });
-    }
-    panes.extend(UtilityPanes::specs(HELP, COMMANDS));
-    Ok(
-        layout::parse("app.myr", include_str!("app.myr"))?
-            .application(&PaneCatalog::new(panes)?)?,
-    )
+
+pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
+    let choices = WidgetSettings::new(Options::default(), |options| {
+        options.only(&[])?;
+        Ok(TableOptions {
+            multi_select: false,
+            filtering: false,
+            sorting: false,
+            activate: true,
+            ..Default::default()
+        })
+    });
+    let panes = PaneCatalog::with_utilities(
+        HELP,
+        COMMANDS,
+        [
+            PaneSpec::new(BOARD, Kind::Display, Size::new(18, 9)),
+            PaneSpec::new(STATUS, Kind::Display, Size::new(20, 8)),
+            PaneSpec::new(NEW_GAME, Kind::Rows, Size::new(18, 8)).with_settings(choices),
+        ],
+    )?;
+    layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
+
 pub fn screen_setup(
     screen: &layout::ResolvedScreen,
     has_config: bool,
