@@ -1,7 +1,9 @@
 use crate::fs::Entry;
 use std::{
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Command, Output, Stdio},
+    sync::mpsc::{self, Receiver, Sender},
+    thread,
 };
 
 #[cfg(target_os = "macos")]
@@ -11,14 +13,17 @@ pub const PROGRAM: &str = "xdg-open";
 
 pub struct Opener {
     program: &'static str,
-    running: Vec<(String, Child)>,
+    errors: Sender<String>,
+    replies: Receiver<String>,
 }
 
 impl Opener {
     pub fn new(program: &'static str) -> Self {
+        let (errors, replies) = mpsc::channel();
         Self {
             program,
-            running: Vec::new(),
+            errors,
+            replies,
         }
     }
 
@@ -32,6 +37,10 @@ impl Opener {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        // xdg-open can pass stderr on to a long-running, noisy viewer.
+        if self.program == "/usr/bin/open" {
+            command.stderr(Stdio::piped());
+        }
         Ok(command)
     }
 
@@ -43,29 +52,52 @@ impl Opener {
             .command(&entry.path)?
             .spawn()
             .map_err(|error| format!("Cannot start {}: {error}", self.program))?;
-        self.running.push((entry.name.clone(), child));
+        let name = entry.name.clone();
+        let program = self.program;
+        let errors = self.errors.clone();
+        thread::spawn(move || {
+            let error = match child.wait_with_output() {
+                Ok(output) if output.status.success() => return,
+                Ok(output) => failure(&name, program, &output),
+                Err(e) => format!("Cannot check opener for {name}: {e}"),
+            };
+            let _ = errors.send(error);
+        });
         Ok(())
     }
 
-    // Some desktop launchers stay alive until the viewer closes.
-    pub fn poll_error(&mut self) -> Option<String> {
-        let mut error = None;
-        self.running.retain_mut(|(name, child)| {
-            match child.try_wait() {
-                Ok(None) => return true,
-                Ok(Some(status)) if status.success() => (),
-                Ok(Some(status)) => {
-                    error = Some(format!(
-                        "Cannot open {name}: {} exited with {status}",
-                        self.program
-                    ));
-                }
-                Err(e) => error = Some(format!("Cannot check opener for {name}: {e}")),
-            }
-            false
-        });
-        error
+    pub fn poll_error(&self) -> Option<String> {
+        self.replies.try_recv().ok()
     }
+}
+
+fn failure(name: &str, program: &str, output: &Output) -> String {
+    let message = String::from_utf8_lossy(&output.stderr);
+    if message.contains("kLSApplicationNotFoundErr") || message.contains("Code=-10814 ") {
+        format!("No default app for {name}. Press e to edit.")
+    } else {
+        format!("Cannot open {name}: {program} ({}).", output.status)
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_association_is_distinct_from_other_open_failures() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut output = Output {
+        status: std::process::ExitStatus::from_raw(1 << 8),
+        stdout: vec![],
+        stderr: b"Error Domain=NSOSStatusErrorDomain Code=-10814 \"/private/path\"".to_vec(),
+    };
+    assert_eq!(
+        failure("sample.myr", "/usr/bin/open", &output),
+        "No default app for sample.myr. Press e to edit."
+    );
+    output.stderr.clear();
+    assert_eq!(
+        failure("sample.myr", "/usr/bin/open", &output),
+        "Cannot open sample.myr: /usr/bin/open (exit status: 1)."
+    );
 }
 
 #[cfg(unix)]

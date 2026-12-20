@@ -133,7 +133,7 @@ impl App {
         let mut title = theme.line("myr files", Role::Strong);
         let detail = if let Some((message, role)) = self.yanks.feedback() {
             theme.line(message, role)
-        } else if let Some(message) = self.error.as_deref().or(self.hint) {
+        } else if let Some(message) = self.error.as_deref().or(self.hint.as_deref()) {
             theme.line(message, Role::Negative)
         } else if context.mode == Mode::Normal
             && context.pane == HISTORY

@@ -57,7 +57,7 @@ struct App {
     pending_file: Option<fs::Entry>,
     editor_owner: Option<EditorOwner>,
     error: Option<String>,
-    hint: Option<&'static str>,
+    hint: Option<String>,
 }
 impl App {
     fn new(
@@ -249,7 +249,7 @@ impl App {
             fs::Kind::Directory => self.navigate(Directory(path)),
             fs::Kind::File => self.error = self.opener.open(entry).err(),
             fs::Kind::Link | fs::Kind::Other => {
-                self.hint = Some("Select a directory or a regular file to open");
+                self.hint = Some("Select a directory or a regular file to open".into());
             }
         }
     }
@@ -262,7 +262,7 @@ impl App {
             return;
         };
         if entry.kind != fs::Kind::File {
-            self.hint = Some("Select a regular file to open in $EDITOR");
+            self.hint = Some("Select a regular file to open in $EDITOR".into());
             return;
         }
         self.pending_file = Some(entry.clone());
@@ -660,7 +660,7 @@ impl ConfiguredApplication for App {
         self.sync_preview();
         changed |= self.poll_yanks();
         if let Some(error) = self.opener.poll_error() {
-            self.error = Some(error);
+            self.hint = Some(error);
             changed = true;
         }
         changed
