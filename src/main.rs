@@ -12,7 +12,6 @@ use myr::{
     focus::Context,
     keys::Action,
     layout::{ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
-    pane::PaneRender,
     render::{Constraint, Frame, Layout, Line, Paragraph, Wrap},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::{Role, Theme},
@@ -133,28 +132,6 @@ impl App {
             Err(error) => self.diagnostics.record("help", error),
         }
         context
-    }
-    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
-        let PaneRender { id, presentation } = render;
-        let Some(settings) = self.screens.screen.pane(id) else {
-            return;
-        };
-        let area = presentation.area;
-        let theme = presentation.theme;
-        if id == LOGS {
-            if let Err(error) = self.diagnostics.pane.draw(frame, settings, presentation) {
-                self.diagnostics.record("logs", error.to_string());
-            }
-            return;
-        }
-        let pane = presentation.pane_with(settings, PANES.get(id));
-        pane.with_widget(MetricWidget {
-            id,
-            model: &self.model,
-            views: &mut self.views,
-            history_seconds: self.settings.history_seconds as f64,
-        })
-        .draw(frame, area, theme);
     }
     fn receive(&mut self, result: Result<metrics::Sample, String>) -> bool {
         match result {
@@ -306,7 +283,7 @@ impl ConfiguredApplication for App {
                 rows[1],
             );
         }
-        self.draw_panes(frame, panes, Self::draw_pane);
+        self.draw_widgets(frame, panes);
         let mode = self.screens.input.mode_label(context);
         let mut status = vec![
             self.ui

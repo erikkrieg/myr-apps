@@ -18,7 +18,7 @@ use myr::{
         ConfigArgs, ConfigRuntime, ConfigSession, Configuration, PaneControls, PaneWidgets,
         ScreenSession,
     },
-    pane::{PaneHost, PaneRender},
+    pane::PaneHost,
     render::{Constraint, Frame, Layout, Line, Paragraph, Size},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
@@ -116,6 +116,15 @@ impl Widgets {
             _ => return None,
         })
     }
+    fn panes<'a>(&'a mut self, canvas: &'a Canvas, ink: &'a Ink) -> PaintWidgets<'a> {
+        PaintWidgets {
+            widgets: self,
+            canvas,
+            ink,
+            preview_canvas: false,
+        }
+    }
+
     fn select<'a>(
         &'a mut self,
         id: PaneId,
@@ -150,12 +159,16 @@ struct PaintWidgets<'a> {
     widgets: &'a mut Widgets,
     canvas: &'a Canvas,
     ink: &'a Ink,
+    preview_canvas: bool,
 }
 
 impl PaneWidgets for PaintWidgets<'_> {
     type Message = Message;
 
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
+        if id == CANVAS && self.preview_canvas {
+            return WidgetRef::new(open::CanvasPreview(&self.widgets.open), |message| message);
+        }
         self.widgets.select(id, self.canvas, self.ink)
     }
 
@@ -266,11 +279,7 @@ impl App {
         }
         app.ui.configure_widgets(
             &app.screens.screen,
-            PaintWidgets {
-                widgets: &mut app.widgets,
-                canvas: &app.canvas,
-                ink: &app.ink,
-            },
+            app.widgets.panes(&app.canvas, &app.ink),
         )?;
         Ok(app)
     }
@@ -396,14 +405,7 @@ impl App {
         let mut host = PaneHost::default();
         host.open(initial, screen.layout(), self.ui.size(), &mut focus);
         self.ui
-            .configure_widgets(
-                &screen,
-                PaintWidgets {
-                    widgets: &mut self.widgets,
-                    canvas: &self.canvas,
-                    ink: &self.ink,
-                },
-            )
+            .configure_widgets(&screen, self.widgets.panes(&self.canvas, &self.ink))
             .map_err(|error| error.to_string())?;
         self.ui.host = host;
         self.screens.focus = focus;
@@ -531,25 +533,6 @@ impl App {
             }
         }
     }
-    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
-        let PaneRender { id, presentation } = render;
-        if !self.files.available(id) {
-            return;
-        }
-        let Some(settings) = self.screens.screen.pane(id) else {
-            return;
-        };
-        let area = presentation.area;
-        let theme = presentation.theme;
-        let pane = presentation.pane_with(settings, PANES.get(id));
-        if id == CANVAS && self.screens.screen.name() == "documents" && self.active() == OPEN_FILE {
-            pane.with_widget(open::CanvasPreview(&self.widgets.open))
-                .draw(frame, area, theme);
-        } else {
-            pane.with_widget(self.widgets.select(id, &self.canvas, &self.ink))
-                .draw(frame, area, theme);
-        }
-    }
 }
 impl Reloadable for App {
     fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
@@ -557,11 +540,7 @@ impl Reloadable for App {
             &mut self.screens,
             configuration,
             config::screen_setup,
-            PaintWidgets {
-                widgets: &mut self.widgets,
-                canvas: &self.canvas,
-                ink: &self.ink,
-            },
+            self.widgets.panes(&self.canvas, &self.ink),
         )
     }
 }
@@ -575,15 +554,11 @@ impl ConfiguredApplication for App {
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
         self.update_availability();
-        self.ui.visit(
-            &mut self.screens,
-            "Paint",
-            PaintWidgets {
-                widgets: &mut self.widgets,
-                canvas: &self.canvas,
-                ink: &self.ink,
-            },
-        )
+        let preview_canvas =
+            self.screens.screen.name() == "documents" && self.active() == OPEN_FILE;
+        let mut widgets = self.widgets.panes(&self.canvas, &self.ink);
+        widgets.preview_canvas = preview_canvas;
+        self.ui.visit(&mut self.screens, "Paint", widgets)
     }
 
     fn set_error(&mut self, error: Option<String>) {
@@ -853,7 +828,7 @@ impl ConfiguredApplication for App {
             };
             frame.render_widget(Paragraph::new(hint), rows[1]);
         }
-        let context = self.draw_panes(frame, panes, Self::draw_pane);
+        let context = self.draw_widgets(frame, panes);
         let width = usize::from(rows[2].width);
         let footer = self.footer(context, &actions, rows[2].width);
         frame.render_widget(Paragraph::new(myr::table::clip(&footer, width)), rows[2]);

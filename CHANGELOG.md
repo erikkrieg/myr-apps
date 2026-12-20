@@ -43,9 +43,10 @@ to reproduce a build or update the locked Myr revision.
 - Files isolates image headers and thumbnails in a memory- and time-limited
   subprocess on macOS and 64-bit x86 and ARM Linux. If the sandbox cannot
   start, only the image preview is unavailable.
-- `ConfiguredApplication::draw_panes` handles built-in panes and focus
-  styling. Each app draws its own content and chooses where to place
-  floating panes.
+- All six apps use `ConfiguredApplication::draw_widgets` to draw the widgets
+  they select for input. [myread](apps/read/src/main.rs) uses the defaults.
+  [Files](apps/files/src/content.rs) adds the current path and preview status
+  with `PaneWidgets::decorate`.
 - All six apps use Myr’s rendering API for custom drawing and previews.
   [Monitor](src/views.rs) plots network activity with `myr::chart`.
   [Myrsweeper](apps/sweeper/src/perf.rs) uses `Readout` for both the

@@ -1,5 +1,5 @@
 use super::*;
-use myr::clipboard::Content;
+use myr::{clipboard::Content, theme::Role};
 
 #[test]
 fn contents_preserve_complete_text_and_refuse_replacements_and_binary_data() {

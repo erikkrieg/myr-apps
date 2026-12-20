@@ -20,7 +20,6 @@ use myr::{
     focus::{Context, Mode},
     keys::Action,
     layout::{ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
-    pane::{Footer, PaneRender},
     render::{Constraint, Frame, Layout, Line, Paragraph, Size},
     scroll::ScrollState,
     table::SelectionEvent,
@@ -75,6 +74,7 @@ impl App {
             prefer_voxel: false,
             widgets: Widgets {
                 perf: None,
+                show_perf: false,
                 board: BoardView::default(),
                 status: ScrollState::default(),
                 choices,
@@ -98,7 +98,6 @@ impl App {
     }
     fn view_state(&self) -> ViewState {
         ViewState {
-            show_perf: false,
             now: self.clock.elapsed(),
             display: Display::new(self.ui.runtime.session().graphics(), self.prefer_voxel),
         }
@@ -135,22 +134,6 @@ impl App {
             mode
         };
         actions.hint_line(theme, width, mode, hints)
-    }
-    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender, show_perf: bool) {
-        let PaneRender { id, presentation } = render;
-        let Some(settings) = self.screens.screen.pane(id) else {
-            return;
-        };
-        let area = presentation.area;
-        let theme = presentation.theme;
-        let mut pane = presentation.pane_with(settings, PANES.get(id));
-        if id == NEW_GAME && area.height >= 8 && area.width >= 24 {
-            pane = pane.footer(Footer::new(theme.line("Click a row to start", Role::Muted)));
-        }
-        let mut view = self.view_state();
-        view.show_perf = show_perf;
-        pane.with_widget(self.widgets.select(id, &self.game, view))
-            .draw(frame, area, theme);
     }
 }
 impl Reloadable for App {
@@ -262,17 +245,17 @@ impl ConfiguredApplication for App {
         if panes.error().is_some() {
             frame.render_widget(Paragraph::new("Enlarge the terminal to play."), rows[1]);
         }
-        let show_perf = context.pane == BOARD
+        self.widgets.show_perf = context.pane == BOARD
             && context.mode == Mode::Normal
             && active.is_ok()
             && self.error.is_none()
             && panes.error().is_none();
-        if !show_perf && let Some(meter) = &mut self.widgets.perf {
+        if !self.widgets.show_perf
+            && let Some(meter) = &mut self.widgets.perf
+        {
             meter.view(None);
         }
-        self.draw_panes(frame, panes, |app, frame, pane| {
-            app.draw_pane(frame, pane, show_perf)
-        });
+        self.draw_widgets(frame, panes);
         #[cfg(feature = "voxel")]
         if self.widgets.board.island.deadline.is_none()
             || context.pane != BOARD

@@ -54,7 +54,8 @@ configure tables separately.
 
 | Earlier app code | Shared Myr interface |
 | --- | --- |
-| Chooser overlay, input adapters, placement and focus on acceptance | `ConfigSession` owns the pane chooser. `ConfiguredApplication::draw_panes` draws it and `PaneControls` routes its input. |
+| Chooser overlay, input adapters, placement and focus on acceptance | `ConfigSession` owns the pane chooser. `ConfiguredApplication::draw_widgets` draws it and `PaneControls` routes its input. |
+| Separate drawing code for metrics and logs | `PaneWidgets::select` supplies the widget for input and drawing. `decorate` adds the log filter when enabled. |
 | Hard-coded error overlay and special handling for quit | `LogPane` provides scrolling, filtering and standard fixed or floating placement. The app supplies a bounded session log. |
 | Startup loading, polling the watcher and editor, and tracking pending changes | `ConfigRuntime::watched` loads and watches the override. `Reloadable` publishes changes after Monitor validates its sampling interval and refreshes the screen. |
 

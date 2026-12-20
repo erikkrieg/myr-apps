@@ -9,6 +9,7 @@ use myr::{
     focus::PaneId,
     keys::{Binding, Key},
     layout::PaneWidgets,
+    pane::{Footer, Pane, PaneRender},
     picker::{Item, Picker},
     render::{Frame, Line},
     scroll::ScrollState,
@@ -35,13 +36,13 @@ pub const PANES: myr::pane_hotkeys::PaneSet<5> = myr::pane_set![
 
 #[derive(Clone, Copy)]
 pub struct ViewState {
-    pub show_perf: bool,
     pub now: Duration,
     pub display: Display,
 }
 
 pub struct Widgets {
     pub perf: Option<perf::Meter>,
+    pub show_perf: bool,
     pub board: BoardView,
     pub status: ScrollState,
     pub choices: SelectionTable<Difficulty>,
@@ -56,35 +57,35 @@ pub struct GameWidgets<'a> {
 impl PaneWidgets for GameWidgets<'_> {
     type Message = Message;
 
-    fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
-        self.widgets.select(id, self.game, self.view)
+    fn decorate<'a>(&mut self, render: PaneRender, pane: Pane<'a>) -> Pane<'a> {
+        let area = render.presentation.area;
+        if render.id == NEW_GAME && area.height >= 8 && area.width >= 24 {
+            let theme = render.presentation.theme;
+            pane.footer(Footer::new(theme.line("Click a row to start", Role::Muted)))
+        } else {
+            pane
+        }
     }
-}
 
-impl Widgets {
-    pub fn select<'a>(
-        &'a mut self,
-        id: PaneId,
-        game: &'a Game,
-        view: ViewState,
-    ) -> WidgetRef<'a, Message> {
+    fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
+        let widgets = &mut *self.widgets;
         match id {
-            NEW_GAME => WidgetRef::new(&mut self.choices, Message::Difficulty),
+            NEW_GAME => WidgetRef::new(&mut widgets.choices, Message::Difficulty),
             STATUS => WidgetRef::new(
                 Status {
-                    game,
-                    scroll: &mut self.status,
-                    now: view.now,
-                    island: view.display.current == Style::Voxel,
+                    game: self.game,
+                    scroll: &mut widgets.status,
+                    now: self.view.now,
+                    island: self.view.display.current == Style::Voxel,
                 },
                 |m| m,
             ),
             _ => WidgetRef::new(
                 Board {
-                    game,
-                    state: &mut self.board,
-                    meter: self.perf.as_mut().filter(|_| view.show_perf),
-                    display: view.display,
+                    game: self.game,
+                    state: &mut widgets.board,
+                    meter: widgets.perf.as_mut().filter(|_| widgets.show_perf),
+                    display: self.view.display,
                 },
                 |m| m,
             ),

@@ -5,6 +5,7 @@ use myr::{
     keys::Action,
     layout::PaneWidgets,
     logs::LogPane,
+    pane::{Pane, PaneRender},
     widget::WidgetRef,
 };
 
@@ -31,6 +32,13 @@ impl PaneWidgets for Widgets<'_> {
             },
             |_| WidgetMessage::Selection,
         )
+    }
+
+    fn decorate<'a>(&mut self, render: PaneRender, mut pane: Pane<'a>) -> Pane<'a> {
+        if render.id == LOGS {
+            pane.controls = self.logs.controls(render.presentation.theme);
+        }
+        pane
     }
 
     fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {

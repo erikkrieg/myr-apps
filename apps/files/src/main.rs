@@ -22,14 +22,11 @@ use myr::{
         self, ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets,
         ScreenNavigation, ScreenSession,
     },
-    loading::LoadStatus,
-    pane::{self, PaneRender},
     render::{Constraint, Frame, Layout, Paragraph},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     text::search,
-    theme::Role,
 };
 use preview::Preview;
 use routes::{Catalog, Directory};
@@ -132,7 +129,9 @@ impl App {
         self.ui.configure_widgets(
             &self.screens.screen,
             content::Widgets {
-                directory: &mut self.router.current_mut().state,
+                visit: self.router.current_mut(),
+                path_bar: &mut self.path_bar,
+                graphics: self.ui.runtime.session().graphics().is_enabled(),
                 bookmarks: &mut self.bookmark_table,
                 history: &mut self.history,
             },
@@ -329,74 +328,6 @@ impl App {
             .unwrap();
         self.bookmarks = next;
     }
-    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
-        let PaneRender { id, presentation } = render;
-        let Some(settings) = self.screens.screen.pane(id) else {
-            return;
-        };
-        let area = presentation.area;
-        let theme = presentation.theme;
-        let mut pane = presentation.pane_with(settings, PANES.get(id));
-        let visit = self.router.current();
-        let status = if id == FILES {
-            LoadStatus::for_resource(&visit.state.listing)
-        } else if id == PREVIEW {
-            LoadStatus::for_resource(&visit.state.preview)
-        } else {
-            None
-        };
-        if let Some(status) = status {
-            pane = pane.title_right(status.line(Instant::now(), theme));
-        }
-        if id == FILES {
-            let path = &visit.route().0;
-            let line = self.path_bar.line(path, pane.controls_area(area), theme);
-            pane = pane.controls(line);
-        }
-        let state = &mut self.router.current_mut().state;
-        match id {
-            FILES => {
-                if let Some(error) = state.listing.error() {
-                    pane = pane.footer(pane::Footer::new(
-                        theme.line(error.to_owned(), Role::Negative),
-                    ));
-                }
-                pane.with_widget(&mut state.files).draw(frame, area, theme);
-            }
-            BOOKMARKS => {
-                pane.with_widget(&mut self.bookmark_table)
-                    .draw(frame, area, theme);
-            }
-            HISTORY => {
-                if (presentation.active || !self.history.query().is_empty())
-                    && let Some(filter) = self.history.controls(theme)
-                {
-                    pane = pane.title_right(filter);
-                }
-                pane.with_widget(&mut self.history).draw(frame, area, theme);
-            }
-            _ => {
-                #[cfg(feature = "kitty")]
-                let graphics = self.ui.runtime.session().graphics().is_enabled();
-                #[cfg(not(feature = "kitty"))]
-                let graphics = false;
-                #[cfg(feature = "kitty")]
-                if id == PREVIEW
-                    && graphics
-                    && let Some(Preview::Image(picture)) = state.preview.value()
-                    && picture.pixels.is_some()
-                {
-                    pane = pane.title_right(theme.line(picture.label.clone(), Role::Muted));
-                }
-                let mut content = state.content(id, graphics);
-                settings
-                    .widget
-                    .configure(&mut content)
-                    .expect("Validated text settings");
-                pane.with_widget(content).draw(frame, area, theme);
-            }
-        }
-    }
 }
 impl Reloadable for App {
     fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
@@ -437,7 +368,9 @@ impl ConfiguredApplication for App {
             &mut self.screens,
             "Directory",
             content::Widgets {
-                directory: &mut self.router.current_mut().state,
+                visit: self.router.current_mut(),
+                path_bar: &mut self.path_bar,
+                graphics: self.ui.runtime.session().graphics().is_enabled(),
                 bookmarks: &mut self.bookmark_table,
                 history: &mut self.history,
             },
@@ -561,7 +494,7 @@ impl ConfiguredApplication for App {
                 rows[1],
             );
         }
-        let context = self.draw_panes(frame, panes, Self::draw_pane);
+        let context = self.draw_widgets(frame, panes);
         let status = {
             let state = &self.router.current().state;
             let listing = state.listing.value();

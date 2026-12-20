@@ -12,7 +12,6 @@ use myr::{
     form::SubmissionMode,
     keys::Action,
     layout::{ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
-    pane::PaneRender,
     render::{Constraint, Frame, Layout, Line, Paragraph},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     text::{TextView, search},
@@ -44,7 +43,8 @@ impl PaneWidgets for Widgets {
             _ => WidgetRef::new(
                 TextView::new(&self.details.lines, &mut self.details.scroll),
                 |never| match never {},
-            ),
+            )
+            .configure_on_draw(),
         }
     }
 
@@ -309,23 +309,6 @@ impl App {
             }
         }
     }
-    fn draw_pane(&mut self, frame: &mut Frame, render: PaneRender) {
-        let PaneRender { id, presentation } = render;
-        let Some(settings) = self.screens.screen.pane(id) else {
-            return;
-        };
-        let area = presentation.area;
-        let theme = presentation.theme;
-        let pane = presentation.pane_with(settings, PANES.get(id));
-        let mut widget = self.widgets.select(id);
-        if id == DETAILS {
-            settings
-                .widget
-                .configure(&mut widget)
-                .expect("Validated text settings");
-        }
-        pane.with_widget(widget).draw(frame, area, theme);
-    }
 }
 impl Reloadable for App {
     fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
@@ -499,7 +482,7 @@ impl ConfiguredApplication for App {
                 rows[1],
             );
         }
-        let context = self.draw_panes(frame, panes, Self::draw_pane);
+        let context = self.draw_widgets(frame, panes);
         let footer = self.footer(context, &actions, rows[2].width);
         frame.render_widget(Paragraph::new(footer), rows[2]);
     }
