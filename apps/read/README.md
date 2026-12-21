@@ -140,9 +140,9 @@ Open this guide in Rex or Kitty to see the screenshot near the top.
 cargo run --locked -p myread -- apps/read/README.md --no-config
 ```
 
-Press `n` until **▶** appears beside the screenshot. Press Enter to view it
-in the full pane, then Esc to return to the same picture. You can also
-click the picture to open it.
+Press `n` until a thin border appears around the screenshot. The border
+matches the highlight on selected text. Press Enter to view the picture
+in the full pane, then Esc to return. You can also click the picture.
 
 This works for embedded images such as `![Reading a book](docs/read.png)`
 and for pictures in their own table cells. If an image is wrapped in a

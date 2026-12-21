@@ -4,7 +4,7 @@ use myr::{
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
-    render::{Frame, Line, Modifier, Paragraph, Rect, Span, Style, Wrap},
+    render::{Color, Frame, Line, Modifier, Paragraph, Rect, Span, Style, Wrap},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -244,6 +244,26 @@ impl Band {
     }
 }
 
+fn draw_image_border(frame: &mut Frame, area: Rect, color: Color) {
+    let (left, right) = (area.left(), area.right() - 1);
+    let (top, bottom) = (area.top(), area.bottom() - 1);
+    let mut put = |x, y, symbol| {
+        frame.buffer_mut()[(x, y)].set_char(symbol).set_fg(color);
+    };
+    for x in left + 1..right {
+        put(x, top, '─');
+        put(x, bottom, '─');
+    }
+    for y in top + 1..bottom {
+        put(left, y, '│');
+        put(right, y, '│');
+    }
+    put(left, top, '╭');
+    put(right, top, '╮');
+    put(left, bottom, '╰');
+    put(right, bottom, '╯');
+}
+
 impl Widget for Reader {
     type Settings = Settings;
     type Message = String;
@@ -383,6 +403,9 @@ impl Widget for Reader {
         let mut lines = vec![];
         let mut pictures = vec![];
         for l in &self.layout.as_ref().unwrap().pages[self.page] {
+            if l.rows == 0 {
+                continue;
+            }
             let row = lines.len();
             for placement in l.placements(&self.document) {
                 let mut region = placement.area;
@@ -448,15 +471,20 @@ impl Widget for Reader {
         }
         frame.render_widget(Paragraph::new(lines), self.area);
         for (area, picture) in pictures {
-            if view.focused
-                && picture.link.is_some()
-                && picture.link == self.selected
-                && !area.is_empty()
-                && area.left() > view.area.left()
-            {
-                let marker = Rect::new(area.left() - 1, area.y + area.height / 2, 1, 1);
-                frame.render_widget(Paragraph::new(view.theme.line("▶", Role::Accent2)), marker);
+            let border = picture.target.border();
+            if area.width <= border * 2 || area.height <= border * 2 {
+                continue;
             }
+            if view.focused && picture.link.is_some() && picture.link == self.selected {
+                // Selected text is reversed, so its visible highlight is the cursor foreground.
+                draw_image_border(frame, area, view.theme.cursor().fg.unwrap_or_default());
+            }
+            let area = Rect::new(
+                area.x + border,
+                area.y + border,
+                area.width - 2 * border,
+                area.height - 2 * border,
+            );
             let label = Paragraph::new(picture.alt)
                 .style(view.theme.style(Role::Muted))
                 .centered()

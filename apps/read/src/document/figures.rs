@@ -33,7 +33,9 @@ impl Block {
         let mut start = 0;
         for figure in &self.figures {
             let preferred = match figure.target {
-                Target::Inline(_) => layout.height - layout.height / 3,
+                Target::Inline(_) => (layout.height - layout.height / 3)
+                    .saturating_add(2 * figure.target.border())
+                    .min(layout.height),
                 Target::Linked => layout.height,
             };
             let Some(mut fit) = pictures.fit(&figure.target, layout.width, preferred) else {
@@ -44,6 +46,15 @@ impl Block {
                 end -= 1;
             }
             layout.wrap(block, self, start..end);
+            if end == 0
+                && let Some(gap) = layout.pages.last_mut().and_then(|page| page.last_mut())
+                && gap.runs.is_empty()
+                && gap.band.is_none()
+            {
+                // The top edge can use the previous paragraph's blank row.
+                layout.used -= usize::from(gap.rows);
+                gap.rows = 0;
+            }
             let room = layout.remaining() as u16;
             if fit.height > room && room >= fit.height.div_ceil(2) {
                 fit = pictures

@@ -437,6 +437,7 @@ impl Pagination {
             if b < skip_until {
                 continue;
             }
+            let mut gap = Line::new(b);
             if let Some(section) = doc.sections.get(&b) {
                 let open = expanded.contains(&b);
                 if !open {
@@ -453,11 +454,15 @@ impl Pagination {
                 }
                 let start = block.paginate_figures(&mut layout, b, pictures);
                 layout.wrap(b, block, start..block.glyphs.len());
+                if start > 0 && start == block.glyphs.len() {
+                    // The frame supplies the visual gap. Keep the paragraph break for copying.
+                    gap.rows = 0;
+                }
             }
             let continues_list = (block.detail_item || expanded.contains(&b))
                 && doc.blocks.get(b + 1).is_some_and(|next| next.detail_item);
             if !continues_list && layout.remaining() > 0 {
-                layout.push(Line::new(b));
+                layout.push(gap);
             }
         }
         layout

@@ -25,8 +25,12 @@ pub enum Target {
     Linked,
 }
 
-#[cfg(feature = "kitty")]
 impl Target {
+    pub fn border(&self) -> u16 {
+        u16::from(matches!(self, Self::Inline(_)))
+    }
+
+    #[cfg(feature = "kitty")]
     fn load(&self, root: &BookRoot, source: &Source) -> Result<Picture, String> {
         let source = match self {
             Self::Inline(url) => root.resolve(source, url)?.0,
@@ -85,11 +89,19 @@ impl Pictures {
 
     #[cfg(feature = "kitty")]
     pub fn fit(&self, target: &Target, width: u16, height: u16) -> Option<Rect> {
-        Some(myr_app_picture::fit(
-            Rect::new(0, 0, width, height),
+        // Include the border in the layout so changing focus never moves the image.
+        let edges = 2 * target.border();
+        if width <= edges || height <= edges {
+            return None;
+        }
+        let mut area = myr_app_picture::fit(
+            Rect::new(0, 0, width - edges, height - edges),
             self.size(target)?,
             self.cell?,
-        ))
+        );
+        area.width += edges;
+        area.height += edges;
+        Some(area)
     }
 
     #[cfg(not(feature = "kitty"))]

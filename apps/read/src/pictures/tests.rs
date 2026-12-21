@@ -46,13 +46,112 @@ fn inline_images_fit_one_page_and_keep_their_outer_link_and_copy_text() {
         .flat_map(|l| l.placements(&reader.document))
         .collect::<Vec<_>>();
     assert_eq!(figures.len(), 1);
-    assert_eq!(figures[0].area, Rect::new(18, 0, 24, 8));
+    assert_eq!(figures[0].area, Rect::new(17, 0, 26, 10));
     assert_eq!(figures[0].link, Some(0));
     assert_eq!(reader.target(), Some("more.md"));
     assert_eq!(
         reader.copy_text().unwrap().trim(),
         "Before\n[image: Sun rise]\nafter"
     );
+}
+
+#[test]
+fn standalone_image_borders_share_paragraph_spacing_without_changing_copy_text() {
+    let doc = Document::parse("Before\n\n![Sky](sky.png)\n\nAfter", "Chapter");
+    let mut reader = Reader::new(Arc::new(doc), Position::default());
+    reader.pictures = graphics();
+    reader.reflow(61, 12);
+    assert!(
+        reader
+            .pictures
+            .receive(Target::Inline("sky.png".into()), Ok(image()))
+    );
+    reader.reflow(60, 12);
+
+    assert_eq!(reader.page_count(), 1);
+    assert_eq!(
+        reader.copy_text().unwrap().trim(),
+        "Before\n\n[image: Sky]\n\nAfter"
+    );
+}
+
+#[test]
+fn focus_frames_one_occurrence_in_the_selected_text_color_without_moving_it() {
+    use myr::{
+        keys::Action,
+        render::{Modifier, Surface},
+        theme::{BuiltinTheme, Theme},
+        widget::{Event, View},
+    };
+    let doc = Document::parse(
+        "[Start](#top)\n\n| A | B |\n| --- | --- |\n| ![A](sky.png) | ![B](sky.png) |",
+        "Guide",
+    );
+    let mut reader = Reader::new(Arc::new(doc), Position::default());
+    reader.pictures = graphics();
+    reader.reflow(60, 24);
+    assert!(
+        reader
+            .pictures
+            .receive(Target::Inline("sky.png".into()), Ok(image()))
+    );
+    reader.layout = None;
+    let draw = |reader: &mut Reader, theme: Theme, focused| {
+        let mut surface = Surface::new(68, 26);
+        surface.draw(|frame| {
+            theme.background(frame, frame.area());
+            reader.render(
+                frame,
+                View {
+                    area: frame.area(),
+                    outer: frame.area(),
+                    focused,
+                    bordered: false,
+                    theme,
+                },
+            );
+        });
+        surface
+    };
+    let theme = Theme::builtin(BuiltinTheme::CatppuccinMocha, true);
+    let start = draw(&mut reader, theme, true);
+    let text = start
+        .buffer()
+        .content
+        .iter()
+        .find(|cell| cell.symbol() == "S")
+        .unwrap();
+    assert!(text.modifier.contains(Modifier::REVERSED));
+    assert!(!start.text().contains('╭'));
+    let next = |reader: &mut Reader| {
+        let _ = reader.event(Event::Action(Action::Right, 1), std::time::Instant::now());
+    };
+    next(&mut reader);
+    let left = draw(&mut reader, theme, true);
+    assert_eq!(left.text().matches('╭').count(), 1);
+    assert!(!left.text().contains('▶'));
+    for cell in left
+        .buffer()
+        .content
+        .iter()
+        .filter(|cell| matches!(cell.symbol(), "╭" | "╮" | "╰" | "╯"))
+    {
+        assert_eq!(cell.fg, text.fg);
+    }
+    let check_table = |surface: &Surface| {
+        for (i, cell) in start.buffer().content.iter().enumerate() {
+            if cell.symbol() == "│" {
+                assert_eq!(surface.buffer().content[i], *cell);
+            }
+        }
+    };
+    check_table(&left);
+    next(&mut reader);
+    let right = draw(&mut reader, theme, true);
+    assert_eq!(right.text().matches('╭').count(), 1);
+    assert!(right.text().find('╭') > left.text().find('╭'));
+    check_table(&right);
+    assert!(!draw(&mut reader, theme, false).text().contains('╭'));
 }
 
 #[test]
