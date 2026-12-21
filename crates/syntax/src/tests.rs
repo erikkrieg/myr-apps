@@ -16,7 +16,7 @@ fn styled(line: &SemanticLine, token: &str, role: Role) {
 
 #[test]
 fn file_types_use_the_active_theme_without_changing_text() {
-    let syntax = Highlighter::new(None);
+    let syntax = Highlighter::default();
     for (file, source, token, role) in [
         ("example.rs", "pub fn main() {}", "main", Role::CodeKey),
         ("index.html", "<abbr>hello</abbr>", "abbr", Role::CodeKey),
@@ -91,7 +91,7 @@ fn file_types_use_the_active_theme_without_changing_text() {
 
 #[test]
 fn typescript_inside_jsx_keeps_quoted_text_and_nested_tags_distinct() {
-    let syntax = Highlighter::new(None);
+    let syntax = Highlighter::default();
     let lines = syntax.lines(
         Path::new("view.tsx"),
         "function Page(n: number) {\n  return <Box value={n + 42}><Label text=\"ok\" /></Box>\n}\nconst label = '<Button />'; // note",
@@ -106,35 +106,8 @@ fn typescript_inside_jsx_keeps_quoted_text_and_nested_tags_distinct() {
 }
 
 #[test]
-fn custom_rules_override_both_native_and_bundled_syntaxes_and_ignore_broken_neighbors() {
-    let dir = tempfile::tempdir().unwrap();
-    let definition = "name: Sample\nfile_extensions: [rs, json5, demo]\nscope: source.demo\ncontexts:\n  main:\n    - match: apple\n      scope: constant.numeric.demo\n";
-    fs::write(dir.path().join("Sample.sublime-syntax"), definition).unwrap();
-    fs::write(dir.path().join("Other.sublime-syntax"), "bad yaml [").unwrap();
-    fs::write(
-        dir.path().join("Bad.sublime-syntax"),
-        format!("first_line_match: '['\n{definition}"),
-    )
-    .unwrap();
-    let custom = Highlighter::new(Some(dir.path()));
-    assert_eq!(custom.set.syntaxes().len(), custom.bundled + 1);
-    for name in ["a.rs", "a.json5", "a.demo"] {
-        styled(
-            &custom.lines(Path::new(name), "apple")[0],
-            "apple",
-            Role::CodeNumber,
-        );
-    }
-    styled(
-        &Highlighter::new(None).lines(Path::new("a.demo"), "apple")[0],
-        "apple",
-        Role::Text,
-    );
-}
-
-#[test]
 fn multiline_scopes_survive_blanks_and_long_lines_fall_back_to_text() {
-    let syntax = Highlighter::new(None);
+    let syntax = Highlighter::default();
     let rust = Path::new("test.rs");
     let lines = syntax.lines(rust, "/* hello\n\nworld */\nfn f() {}\n");
     assert_eq!(lines.len(), 5);
@@ -142,4 +115,61 @@ fn multiline_scopes_survive_blanks_and_long_lines_fall_back_to_text() {
     styled(&lines[3], "f", Role::CodeKey);
     let long = format!("fn main() {{}}{}", " ".repeat(MAX_LINE_BYTES));
     styled(&syntax.lines(rust, &long)[0], &long, Role::Text);
+}
+
+#[test]
+fn fenced_code_uses_the_same_roles_as_files_and_ignores_unknown_tags() {
+    let highlighter = Highlighter::default();
+    for (info, file, source, token, role) in [
+        (
+            "Rust,no_run",
+            "main.rs",
+            "pub fn test() {}",
+            "test",
+            Role::CodeKey,
+        ),
+        (
+            "sh title=example",
+            "main.sh",
+            "echo 'hi'",
+            "hi",
+            Role::CodeString,
+        ),
+        ("shell", "main.sh", "echo 'hi'", "hi", Role::CodeString),
+        (
+            "ts",
+            "main.ts",
+            "interface Thing {}",
+            "Thing",
+            Role::Accent3,
+        ),
+        (
+            "myr",
+            "app.myr",
+            "app { value: true }",
+            "true",
+            Role::CodeLiteral,
+        ),
+        ("JSON5", "config.json5", "{key: 42}", "42", Role::CodeNumber),
+    ] {
+        let lines = highlighter.fence(info, source).unwrap();
+        assert_eq!(lines[0].plain_text(), source);
+        styled(&lines[0], token, role);
+        let theme = Theme::builtin(BuiltinTheme::Dracula, true);
+        assert_eq!(
+            lines[0].resolve(theme),
+            highlighter.lines(Path::new(file), source)[0].resolve(theme)
+        );
+    }
+    for tag in ["", "text", "unrecognized"] {
+        assert!(highlighter.fence(tag, "#!/bin/sh\necho hello").is_none());
+    }
+}
+
+#[test]
+fn malformed_user_definitions_are_skipped() {
+    let invalid =
+        "name: Invalid\nscope: source.bad\nfirst_line_match: '['\ncontexts:\n  main: []\n";
+    assert!(definition("bad-pattern", invalid).is_none());
+    assert!(definition("bad-yaml", "bad yaml [").is_none());
 }

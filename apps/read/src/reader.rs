@@ -1,4 +1,4 @@
-use crate::document::{Band, Document, Ink, Pagination, Position};
+use crate::document::{Band, Document, Format, Ink, Pagination, Position};
 use myr::{
     Widget,
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
@@ -239,6 +239,9 @@ impl Widget for Reader {
         .collect()
     }
     fn copy_text(&self) -> Option<String> {
+        if let Format::Details(path) = &self.document.format {
+            return Some(path.clone());
+        }
         Some(self.layout.as_ref().map_or_else(String::new, |p| {
             p.pages[self.page]
                 .iter()
@@ -318,6 +321,12 @@ impl Widget for Reader {
         {
             if let Some(band) = l.band {
                 band.paint(frame, view, self.area, row as u16);
+                if matches!(band, Band::CodeBlock)
+                    && let Some(code) = l.code(&self.document, view.theme)
+                {
+                    lines.push(code);
+                    continue;
+                }
             }
             let mut spans = vec![];
             let mut x = self.area.x;
@@ -371,7 +380,12 @@ impl Widget for Reader {
             {
                 format!("[{}/{count}] {}", index + 1, self.document.links[id])
             } else if count == 0 {
-                "No links".to_owned()
+                match self.document.format {
+                    Format::Markdown => "No links",
+                    Format::Source => "Text preview",
+                    Format::Details(_) => "File details",
+                }
+                .to_owned()
             } else {
                 format!("Links {count}")
             };
@@ -575,6 +589,33 @@ mod tests {
                     "{row}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn fenced_colors_follow_the_theme_and_survive_wrapping_with_unicode_and_blank_lines() {
+        let doc = Arc::new(Document::parse(
+            "```rust,no_run\n/* a\n\nb */\nlet x = \"界e\u{301} hello\";\n```\n\n```unknown\nlet y\n```",
+            "test",
+        ));
+        let mut reader = Reader::new(doc, Position::default());
+        for name in [BuiltinTheme::CatppuccinMocha, BuiltinTheme::CatppuccinLatte] {
+            let theme = Theme::builtin(name, true);
+            let narrow = surface(&mut reader, 16, 14, theme);
+            let cells = narrow.buffer();
+            assert_eq!(cells[(2, 2)].fg, theme.style(Role::Muted).fg.unwrap());
+            assert_eq!(cells[(2, 4)].symbol(), " ");
+            assert_eq!(cells[(3, 4)].symbol(), "h");
+            assert_eq!(cells[(3, 4)].fg, theme.style(Role::CodeString).fg.unwrap());
+            assert_eq!(cells[(2, 6)].fg, theme.style(Role::Accent3).fg.unwrap());
+            let wide = surface(&mut reader, 42, 14, theme);
+            assert!(wide.text().contains("let x = \"界e\u{301} hello\";"));
+            assert!(
+                reader
+                    .copy_text()
+                    .unwrap()
+                    .contains("/* a\n\nb */\nlet x = \"界e\u{301} hello\";")
+            );
         }
     }
 

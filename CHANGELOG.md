@@ -94,7 +94,10 @@ to reproduce a build or update the locked Myr revision.
   Esc goes back one visit. Press `b` to open the library directly.
 - [myread](apps/read/README.md#open-your-documents) fills the reading width
   with Markdown tables, repeats column headings across pages and stacks
-  fields in narrow panes. Code blocks have a distinct background.
+  fields in narrow panes. Fenced code uses the same syntax colors as Files
+  on a shaded background.
+- Follow links to local source files in myread and press Esc to return to
+  the link. For files without a text preview, press `y` to copy the path.
 - In Files, `h` goes up and selects the directory you left. `l` enters
   directories only. `Enter` enters a directory or opens a regular file
   with its default app. Use `e` to edit in `$EDITOR`.

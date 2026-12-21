@@ -51,7 +51,8 @@ switching [navigation profiles](#configuration).
 | Any screen | `b` / `:library` | Open the library |
 | Any screen | `?` / `:` | Contextual help / commands |
 | Any screen | `:theme` | Preview and choose a theme |
-| Page entered | `y` | Copy the current page |
+| Document or text preview | `y` | Copy the current page |
+| File details | `y` | Copy the absolute file path |
 | Any screen | `q` / `:q` | Quit |
 
 **Esc retraces visits.** Opening a document, following a link to a different
@@ -84,7 +85,13 @@ the resolved file's parent when you opened a single file. For example,
 cannot cross that boundary, use an absolute path or follow a symlink. They
 skip the same hidden entries and directories as discovery. The reader decodes
 paths and fragments once. Use forward slashes and omit URL schemes and queries.
-Missing or unsupported targets leave your current visit intact.
+Missing files and blocked links leave your current visit intact.
+
+Follow a link to a local UTF-8 file to read it as text. Try [the page layout](src/app.myr)
+or [the reader source](src/reader.rs). A link like `[Source](src/reader.rs#L12)`
+opens the page containing line 12. Use `h` and `l` to turn pages and Esc to
+return to the link. Binary, non-UTF-8, empty and oversized files open a
+details page with their size and path. Press `y` there to copy the path.
 
 `[Details](#details)` jumps within a chapter. Generated IDs keep lowercase
 Unicode letters, numbers, hyphens and underscores, replacing whitespace with
@@ -98,13 +105,19 @@ rows stack into labeled fields. Use `n` and `N` to select links inside cells.
 
 Code blocks have a shaded background, including blank and wrapped lines.
 When the theme can't show shading, thin lines mark the sides of each block.
+Add a language such as `sh`, `rust`, `myr` or `ts` after the opening fence
+to highlight the code. Unknown or missing tags keep the plain code style.
+
+Fences and text previews use the [built-in grammars from Files](../files/README.md#syntax-highlighting).
+myread skips highlighting for blocks or previews over 64 KiB or with a line
+over 4,096 bytes. The text stays readable.
 
 Images appear as alt-text placeholders. HTML appears as text. The reader
 does not fetch web pages or open external links.
 
-Documents are read-only. Use regular UTF-8 Markdown files (`.md` or `.markdown`)
-up to 1 MiB. Open trusted local libraries. Path checks assume files and
-directories stay in place during a read.
+Open a regular UTF-8 Markdown file (`.md` or `.markdown`) or a trusted local
+library. Documents and linked previews are read-only and limited to 1 MiB.
+Path checks assume files and directories stay in place during a read.
 
 ## Configuration
 
@@ -148,6 +161,8 @@ During reload, `ScreenSession::refresh_visits` asks each visit to prepare
 its settings. A failure in forward history leaves the current view intact.
 
 Markdown parsing uses [pulldown-cmark](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/).
+The [code renderer](src/document/code.rs) keeps syntax colors as Myr roles
+so changing the theme or reading width reuses the same tokens.
 The app caches parsed documents shared between retained visits and drops inactive
 pagination caches. It does not add a framework-owned document model.
 

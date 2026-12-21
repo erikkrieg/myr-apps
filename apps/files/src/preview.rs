@@ -62,15 +62,9 @@ impl Preview {
 }
 
 pub fn notice_lines(text: &str) -> Vec<SemanticLine> {
-    plain_lines(text)
+    myr_app_syntax::plain_lines(text)
         .into_iter()
         .map(SemanticLine::without_search)
-        .collect()
-}
-
-fn plain_lines(text: &str) -> Vec<SemanticLine> {
-    text.lines()
-        .map(|line| SemanticLine::new(line.to_owned(), Role::Text))
         .collect()
 }
 
@@ -79,7 +73,7 @@ pub fn reader(syntaxes: Option<PathBuf>) -> impl Fn(&Path, bool) -> io::Result<P
     move |path, graphics| {
         read(path, graphics, |text| {
             highlighter
-                .get_or_init(|| syntax::Highlighter::new(syntaxes.as_deref()))
+                .get_or_init(|| syntax::load(syntaxes.as_deref()))
                 .lines(path, text)
         })
     }

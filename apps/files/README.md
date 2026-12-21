@@ -248,12 +248,12 @@ unchanged.
 
 Files uses [Syntect](https://docs.rs/syntect/5.3.0/syntect/) for Rust,
 Markdown, HTML, CSS, JavaScript, Python, Go, Bash and other bundled syntaxes.
-The [extra grammars](syntaxes) add TypeScript, TSX, JSX, TOML, Nix and Zsh rules.
+The [extra grammars](../../crates/syntax/syntaxes) add TypeScript, TSX, JSX, TOML, Nix and Zsh rules.
 Myr supplies the tokens for `.myr`, JSON and JSON5. Files checks the
 filename and extension before trying the first line, so a shebang can
 identify a script without an extension.
 
-To add or override a syntax, save a trusted `.sublime-syntax` file directly
+To [add or override a syntax](src/preview/syntax.rs) in Files, save a trusted `.sublime-syntax` file directly
 in `$XDG_CONFIG_HOME/myr-files/syntaxes/` or `~/.config/myr-files/syntaxes/`
 and restart Files. For example, save this as `Notes.sublime-syntax` to
 highlight the word `TODO` in `.notes` files.
@@ -346,7 +346,7 @@ Help leaves directory history alone.
 
 Each [directory visit](src/views.rs) keeps a `ScrollState` for its preview.
 Myr's `TextView::semantic` uses it for scrolling and search. The
-[preview worker](src/preview.rs) maps [syntax scopes](src/preview/syntax.rs)
+[preview worker](src/preview.rs) maps [syntax scopes](../../crates/syntax/src/lib.rs)
 to Myr roles once per text preview. The widget highlights matches across
 syntax spans and skips messages marked with `SemanticLine::without_search`.
 The worker requests pixels only for a visible graphical preview.

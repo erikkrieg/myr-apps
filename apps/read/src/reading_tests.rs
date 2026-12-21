@@ -192,6 +192,58 @@ fn repeated_anchor_visits_restore_both_pages_and_links_in_order() {
 }
 
 #[test]
+fn linked_source_opens_at_the_requested_line_and_back_restores_the_link() {
+    let (dir, mut app) = chapter("# Guide\n\n[Intro](#guide) [Code](the%20file.rs#L42-L44)");
+    let source = format!(
+        "{}let note = \"[literal](no.md)\";\r\n\t// hello\r\n",
+        "// line\r\n".repeat(41)
+    );
+    fs::write(dir.path().join("the file.rs"), source).unwrap();
+    draw(&mut app, 88, 21);
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Enter);
+    let screen = text(&draw(&mut app, 88, 21));
+    assert_eq!(page(&app).document.title, "the file.rs");
+    assert!(page(&app).page > 0);
+    assert!(screen.contains("[literal](no.md)") && screen.contains("copy page"));
+    assert!(page(&app).document.links.is_empty());
+    key(&mut app, KeyCode::Esc);
+    draw(&mut app, 88, 21);
+    assert_eq!(page(&app).target(), Some("the%20file.rs#L42-L44"));
+    let visit = app.router.current_id();
+    app.follow("the%20file.rs#L99".into());
+    assert!(app.error.is_some());
+    assert_eq!(app.router.current_id(), visit);
+    history(&mut app, 'f');
+    assert!(text(&draw(&mut app, 88, 21)).contains("[literal](no.md)"));
+}
+
+#[test]
+fn unavailable_text_has_file_details_and_a_copyable_path() {
+    use myr::Widget;
+    for (contents, reason) in [
+        (vec![0, b'x'], "binary data"),
+        (vec![0xff], "UTF-8"),
+        (vec![], "empty"),
+        (vec![b'x'; 1_048_577], "1 MiB"),
+    ] {
+        let (dir, mut app) = chapter("[File](sample.bin)");
+        let path = dir.path().canonicalize().unwrap().join("sample.bin");
+        fs::write(&path, contents).unwrap();
+        draw(&mut app, 100, 18);
+        key(&mut app, KeyCode::Enter);
+        let screen = text(&draw(&mut app, 100, 18));
+        assert!(
+            screen.contains(reason) && screen.contains("copy path"),
+            "{screen}"
+        );
+        assert_eq!(page(&app).copy_text().as_deref(), path.to_str());
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(page(&app).target(), Some("sample.bin"));
+    }
+}
+
+#[test]
 fn library_and_page_fit_at_their_boundaries_and_keep_focus() {
     let (_dir, mut app) = chapter("# Book\n\n[Go](#book)");
     for (w, h) in [(19, 9), (20, 8), (20, 9), (21, 10)] {

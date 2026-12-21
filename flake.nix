@@ -9,18 +9,20 @@
       each = lib.genAttrs (lib.intersectLists systems lib.systems.flakeExposed);
       manifest = lib.importTOML ./Cargo.toml;
       members = [ ./. ] ++ map (path: ./. + "/${path}") manifest.workspace.members;
+      apps = builtins.filter (dir: dir != ./crates/syntax) members;
       projects = lib.listToAttrs (map (root: {
         name = (lib.importTOML (root + "/Cargo.toml")).package.name;
         value = root;
-      }) members);
+      }) apps);
       sourceFor = root: lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.unions (
           [ ./Cargo.lock ./.cargo/config.toml (root + "/src") ]
           ++ map (dir: dir + "/Cargo.toml") members
           ++ map (file: lib.fileset.maybeMissing (root + "/${file}")) [
-            "build.rs" "demo" "examples" "syntaxes"
+            "build.rs" "demo" "examples"
           ]
+          ++ lib.optional ((lib.importTOML (root + "/Cargo.toml")).dependencies ? myr-app-syntax) ./crates/syntax
           ++ lib.optional (root == ./.) ./apps/monitor/examples
         );
       };
@@ -43,6 +45,10 @@
                 touch "$dir/main.rs"
               fi
             done
+            if [[ ! -d crates/syntax/src ]]; then
+              mkdir -p crates/syntax/src
+              touch crates/syntax/src/lib.rs
+            fi
           '';
           cargoArtifacts = null;
           cargoExtraArgs = "--locked --offline -p ${name}";

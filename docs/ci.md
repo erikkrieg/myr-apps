@@ -8,7 +8,8 @@ also try the affected app with demo data from its [guide](../README.md#choose-an
 
 Run `nix build --no-link .#myrsweeper` to build the game and run its tests.
 Each named package uses its own code and assets with the workspace manifests
-and lockfile. `nix build --no-link` collects all six packages.
+and lockfile. Only Files and myread include the [shared syntax library](../crates/syntax).
+`nix build --no-link` collects all six packages.
 
 On macOS, the Nix builder refuses the sandbox that Files installs in its
 image helper. The Files package runs the other tests in the builder. The

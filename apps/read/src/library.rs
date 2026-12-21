@@ -15,12 +15,13 @@ const MAX_ENTRIES: usize = 4096;
 pub enum Source {
     Demo(String),
     File(PathBuf),
+    Preview(PathBuf),
 }
 impl Source {
     pub fn label(&self) -> String {
         match self {
             Self::Demo(s) => s.clone(),
-            Self::File(p) => p.display().to_string(),
+            Self::File(p) | Self::Preview(p) => p.to_string_lossy().replace(char::is_control, "�"),
         }
     }
 }
@@ -113,35 +114,18 @@ impl Library {
         if let Some(doc) = self.cache.borrow().get(source).and_then(Weak::upgrade) {
             return Ok(doc);
         }
-        let text = match source {
+        let doc = Arc::new(match source {
             Source::Demo(name) => DEMO
                 .iter()
                 .find(|(n, _)| *n == name)
-                .map(|(_, s)| s.to_string())
+                .map(|(_, s)| Document::parse(s, name))
                 .ok_or_else(|| format!("Document not found: {name}"))?,
-            Source::File(path) => {
-                if !markdown(path) {
-                    return Err("Only .md and .markdown documents can be opened".into());
-                }
-                let meta =
-                    fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                if !meta.is_file() || meta.len() > MAX_BYTES {
-                    return Err("Open a regular Markdown file up to 1 MiB".into());
-                }
-                if path.canonicalize().ok().as_ref() != Some(path) {
-                    return Err("Document path changed since discovery".into());
-                }
-                let mut text = String::new();
-                fs::File::open(path)
-                    .and_then(|f| f.take(MAX_BYTES + 1).read_to_string(&mut text))
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                if text.len() > MAX_BYTES as usize {
-                    return Err("Document exceeds 1 MiB".into());
-                }
-                text
+            Source::File(path) if !markdown(path) => {
+                return Err("Only .md and .markdown documents can be opened".into());
             }
-        };
-        let doc = Arc::new(Document::parse(&text, &source.label()));
+            Source::File(path) => read_document(path, false)?,
+            Source::Preview(path) => read_document(path, true)?,
+        });
         let mut cache = self.cache.borrow_mut();
         cache.retain(|_, v| v.strong_count() > 0);
         cache.insert(source.clone(), Arc::downgrade(&doc));
@@ -151,7 +135,7 @@ impl Library {
         let (path, fragment) = link.split_once('#').unwrap_or((link, ""));
         let path: Vec<u8> = percent_decode_str(path).collect();
         if path.starts_with(b"/") || path.iter().any(|&b| matches!(b, b':' | b'?' | b'\\' | 0)) {
-            return Err("This reader follows local Markdown links only".into());
+            return Err("This reader follows local file links only".into());
         }
         let fragment = percent_decode_str(fragment)
             .decode_utf8()
@@ -165,7 +149,14 @@ impl Library {
                 let name = std::str::from_utf8(&path).map_err(|_| "Invalid demo link")?;
                 Source::Demo(name.trim_start_matches("./").to_string())
             }
-            Source::File(p) => Source::File(self.link_path(p, &native_path(path)?)?),
+            Source::File(p) | Source::Preview(p) => {
+                let path = self.link_path(p, &native_path(path)?)?;
+                if markdown(&path) {
+                    Source::File(path)
+                } else {
+                    Source::Preview(path)
+                }
+            }
         };
         Ok((source, fragment))
     }
@@ -202,12 +193,58 @@ impl Library {
             .canonicalize()
             .map_err(|e| format!("Cannot open link: {e}"))?;
         let local = path.strip_prefix(root).map_err(|_| denied)?;
-        if local.iter().any(skipped) || !markdown(&path) || !path.is_file() {
-            return Err("Cannot open link: expected a visible Markdown file".into());
+        if local.iter().any(skipped) || !path.is_file() {
+            return Err("Cannot open link: expected a visible file".into());
         }
         Ok(path)
     }
 }
+
+fn read_document(path: &Path, preview: bool) -> Result<Document, String> {
+    let failed = |e| format!("{}: {e}", path.display());
+    let meta = fs::symlink_metadata(path).map_err(failed)?;
+    if !meta.is_file() || path.canonicalize().ok().as_deref() != Some(path) {
+        return Err("Document path changed since discovery".into());
+    }
+    let too_large = || {
+        if preview {
+            Ok(Document::details(
+                path,
+                meta.len(),
+                "This file exceeds the 1 MiB preview limit.",
+            ))
+        } else {
+            Err("Document exceeds 1 MiB".into())
+        }
+    };
+    if meta.len() > MAX_BYTES {
+        return too_large();
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    fs::File::open(path)
+        .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(failed)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return too_large();
+    }
+    let text = std::str::from_utf8(&bytes);
+    if !preview {
+        return Ok(Document::parse(
+            text.map_err(|e| e.to_string())?,
+            &path.to_string_lossy(),
+        ));
+    }
+    match text {
+        Ok("") => Ok(Document::details(path, 0, "This file is empty.")),
+        Ok(text) if !text.contains('\0') => Ok(Document::source(path, text)),
+        _ => Ok(Document::details(
+            path,
+            meta.len(),
+            "This file contains binary data or isn't UTF-8 text.",
+        )),
+    }
+}
+
 fn native_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
     #[cfg(unix)]
     {
@@ -257,6 +294,7 @@ mod tests {
         fs::write(root.join("parts/a.md"), "# A").unwrap();
         fs::write(root.join("two words.markdown"), "# Été 界").unwrap();
         fs::write(root.join("notes.txt"), "notes").unwrap();
+        fs::write(root.join(".private.txt"), "private").unwrap();
         fs::write(root.join(".draft.md"), "# Draft").unwrap();
         fs::write(dir.path().join("outside.md"), "# Outside").unwrap();
         for hidden in [".notes", "target", "node_modules"] {
@@ -270,7 +308,10 @@ mod tests {
         let (target, id) = book.resolve(&chapter, link).unwrap();
         assert_eq!(id, "été-界");
         assert_eq!(book.load(&target).unwrap().anchor(&id).unwrap().block, 0);
+        let (linked, _) = book.resolve(&chapter, "../notes.txt").unwrap();
+        assert_eq!(book.load(&linked).unwrap().title, "notes.txt");
         let single = Library::file(root.join("parts/a.md"));
+        assert!(single.resolve(&chapter, "../notes.txt").is_err());
         assert!(single.resolve(&chapter, link).is_err());
         for denied in [
             "../../outside.md",
@@ -280,7 +321,7 @@ mod tests {
             "../.notes/a.md",
             "../target/a.md",
             "../node_modules/a.md",
-            "../notes.txt",
+            "../.private.txt",
             "a.md/../a.md",
             "a.md#%ff",
             "file%3A///a.md",
@@ -305,6 +346,8 @@ mod tests {
         fs::write(root.join(name), "# Native").unwrap();
         fs::write(root.join("a.md"), "# A").unwrap();
         symlink("a.md", root.join("alias.md")).unwrap();
+        fs::write(root.join("text.rs"), "fn main() {}").unwrap();
+        symlink("text.rs", root.join("alias.rs")).unwrap();
         symlink(".", root.join("alias")).unwrap();
         let book = Library::directory(&root).unwrap();
         assert_eq!(book.entries.len(), 2);
@@ -314,6 +357,8 @@ mod tests {
         assert_eq!(book.load(&native).unwrap().title, "Native");
         assert!(book.resolve(&src, "alias.md").is_err());
         assert!(book.resolve(&src, "alias/a.md").is_err());
+        assert!(book.resolve(&src, "alias.rs").is_err());
+        assert!(book.resolve(&src, "alias/text.rs").is_err());
         fs::remove_file(root.join("a.md")).unwrap();
         symlink(name, root.join("a.md")).unwrap();
         assert!(book.load(&src).is_err());

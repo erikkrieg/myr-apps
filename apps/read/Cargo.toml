@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 myr.workspace = true
+myr-app-syntax.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
 unicode-segmentation = "1"
 unicode-width = "0.2"

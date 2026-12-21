@@ -9,6 +9,7 @@ mod routes;
 mod tests;
 mod views;
 
+use document::Format;
 use library::{Library, Source};
 use myr::{
     actions::{ActionCatalog, Hint, hints},
@@ -160,14 +161,28 @@ impl App {
             return theme.line(message, Role::Negative);
         }
         let row: &[Hint<'_>] = match (context.mode, context.pane) {
-            (Mode::Normal, PAGE) => &[
-                (Action::Custom("previousPage"), "pages"),
-                (Action::Custom("nextPage"), "pages"),
-                (Action::Right, "links"),
-                (Action::Left, "links"),
-                (Action::Accept, "follow"),
-                (Action::FocusPane(CONTENTS), "contents"),
-            ],
+            (Mode::Normal, PAGE) => match self
+                .router
+                .current()
+                .state
+                .page()
+                .map(|r| &r.document.format)
+            {
+                Some(Format::Details(_)) => &[(Action::Yank, "copy path")],
+                Some(Format::Source) => &[
+                    (Action::Custom("previousPage"), "pages"),
+                    (Action::Custom("nextPage"), "pages"),
+                    (Action::Yank, "copy page"),
+                ],
+                _ => &[
+                    (Action::Custom("previousPage"), "pages"),
+                    (Action::Custom("nextPage"), "pages"),
+                    (Action::Right, "links"),
+                    (Action::Left, "links"),
+                    (Action::Accept, "follow"),
+                    (Action::FocusPane(CONTENTS), "contents"),
+                ],
+            },
             (Mode::Normal, DOCUMENTS | CONTENTS) => &[hints::FILTER, (Action::Accept, "open")],
             _ => {
                 let standard = self.ui.standard_hints(context).unwrap_or(&[hints::HELP]);

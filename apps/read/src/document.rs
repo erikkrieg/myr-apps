@@ -1,9 +1,11 @@
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::{collections::BTreeMap, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+mod code;
 mod table;
+use code::Highlight;
 use table::Table;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -15,7 +17,7 @@ pub enum Ink {
     Muted,
     Rule,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Glyph {
     pub text: String,
     pub width: u16,
@@ -30,6 +32,7 @@ pub struct Block {
     pub glyphs: Vec<Glyph>,
     pub heading: bool,
     pub literal: bool,
+    highlight: Highlight,
     table: Option<Box<Table>>,
 }
 #[derive(Debug)]
@@ -38,8 +41,16 @@ pub struct Heading {
     pub slug: String,
     pub block: usize,
 }
-#[derive(Debug)]
+#[derive(Default, Debug)]
+pub enum Format {
+    #[default]
+    Markdown,
+    Source,
+    Details(String),
+}
+#[derive(Default, Debug)]
 pub struct Document {
+    pub format: Format,
     pub title: String,
     pub blocks: Vec<Block>,
     pub links: Vec<String>,
@@ -54,12 +65,11 @@ impl Document {
     pub fn parse(source: &str, fallback: &str) -> Self {
         let mut doc = Self {
             title: fallback.into(),
-            blocks: vec![],
-            links: vec![],
-            headings: vec![],
+            ..Self::default()
         };
         let mut block = Block::default();
         let mut ink = Ink::Text;
+        let mut fence = None;
         let (mut bold, mut italic, mut strike) = (0usize, 0usize, 0usize);
         let mut link = None;
         let mut quote = 0usize;
@@ -105,12 +115,20 @@ impl Document {
                     }
                 }
                 Event::End(TagEnd::Table) => flush = true,
-                Event::Start(Tag::CodeBlock(_)) => {
+                Event::Start(Tag::CodeBlock(kind)) => {
                     push_block(&mut doc.blocks, &mut block);
                     block.literal = true;
+                    if let CodeBlockKind::Fenced(info) = kind
+                        && !info.is_empty()
+                    {
+                        fence = Some(info);
+                    }
                     ink = Ink::Code;
                 }
                 Event::End(TagEnd::CodeBlock) => {
+                    if let Some(info) = fence.take() {
+                        block.highlight = Highlight::fence(&block.glyphs, &info);
+                    }
                     flush = true;
                     ink = Ink::Text;
                 }
@@ -172,29 +190,16 @@ impl Document {
                 }
                 _ => (),
             }
-            let text: String = text
-                .chars()
-                .flat_map(|c| {
-                    if c == '\t' {
-                        "    ".chars().collect::<Vec<_>>()
-                    } else if c == '\n' || !c.is_control() {
-                        vec![c]
-                    } else {
-                        vec!['�']
-                    }
-                })
-                .collect();
-            for g in text.graphemes(true) {
-                block.glyphs.push(Glyph {
-                    text: g.into(),
-                    width: UnicodeWidthStr::width(g) as u16,
+            block
+                .glyphs
+                .extend(glyphs(&clean_text(&text)).map(|g| Glyph {
                     ink: local_ink,
                     bold: bold > 0,
                     italic: italic > 0,
                     strike: strike > 0,
                     link,
-                });
-            }
+                    ..g
+                }));
             if flush {
                 push_block(&mut doc.blocks, &mut block);
             }
@@ -208,6 +213,11 @@ impl Document {
     pub fn anchor(&self, fragment: &str) -> Result<Position, String> {
         if fragment.is_empty() {
             return Ok(Position::default());
+        }
+        match self.format {
+            Format::Source => return self.line_anchor(fragment),
+            Format::Details(_) => return Ok(Position::default()),
+            Format::Markdown => (),
         }
         self.headings
             .iter()
@@ -431,6 +441,27 @@ impl Pagination {
                     .unwrap_or(0)
             })
     }
+}
+
+fn clean_text(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\t' => clean.push_str("    "),
+            '\n' => clean.push(c),
+            c if c.is_control() => clean.push('�'),
+            c => clean.push(c),
+        }
+    }
+    clean
+}
+
+fn glyphs(text: &str) -> impl Iterator<Item = Glyph> + '_ {
+    text.graphemes(true).map(|g| Glyph {
+        text: g.into(),
+        width: UnicodeWidthStr::width(g) as u16,
+        ..Glyph::default()
+    })
 }
 
 impl Block {
