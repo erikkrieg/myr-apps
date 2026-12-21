@@ -80,12 +80,15 @@ fn keyboard_mouse_and_commands_act_on_the_same_board() {
     assert_eq!(app.game.cells()[10].adjacent, 0);
     let cells = app.game.cells().to_vec();
     key(&mut app, KeyCode::Char('?'));
-    assert!(draw(&mut app, 100, 30).contains("Reveal cell"));
+    let help = draw(&mut app, 100, 30);
+    assert!(help.contains("Reveal cell"));
+    assert!(help.contains("/ filter · Esc close"));
     key(&mut app, KeyCode::Char('f'));
     assert_eq!(app.game.cells(), cells);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.controls().active(), BOARD);
     key(&mut app, KeyCode::Char(':'));
+    assert!(draw(&mut app, 100, 30).contains("Enter run · Esc cancel"));
     terminal::dispatch(&mut app, Event::Paste("right".into()));
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.widgets.board.cursor, 11);

@@ -5,7 +5,7 @@ mod tests;
 mod views;
 use model::{Patch, Store};
 use myr::{
-    actions::ActionCatalog,
+    actions::{ActionCatalog, Hint, hints},
     button::ActionPanelMessage,
     confirmation::Confirmation,
     focus::{Context, Kind, Mode, PaneId},
@@ -14,7 +14,7 @@ use myr::{
     layout::{ConfigArgs, Configuration, PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Line},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
-    text::{TextView, search},
+    text::TextView,
     theme::Role,
     widget::WidgetRef,
 };
@@ -128,19 +128,13 @@ impl App {
             .focus
             .set_available(UNSAVED, self.pending.is_some() && self.dirty_draft());
     }
-    fn footer_hints(&self, context: Context) -> &'static [(Action, &'static str)] {
-        match (context.mode, context.pane) {
-            (Mode::Pane, _) => &[
-                (Action::NormalMode, "use pane"),
-                (Action::FocusNext, "next pane"),
-                (Action::Help, "help"),
-                (Action::Custom("navigationKeys"), ""),
-            ],
-            (Mode::Command, _) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
-            (Mode::Filter, DETAILS) => {
-                &[(Action::Accept, "keep search"), (Action::Escape, "cancel")]
-            }
-            (Mode::Filter, _) => &[(Action::Accept, "apply filter"), (Action::Escape, "cancel")],
+    fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
+        let mode = self.screens.input.mode_label(context);
+        let theme = self.theme();
+        if let Some(error) = &self.error {
+            return theme.line(format!("{mode} · {error}"), Role::Negative);
+        }
+        let row: &[Hint<'_>] = match (context.mode, context.pane) {
             (Mode::Insert, _) => &[
                 (Action::Escape, "leave input"),
                 (Action::FocusNext, "next field"),
@@ -150,55 +144,49 @@ impl App {
                 (Action::Custom("editTasks"), "edit selected"),
                 (Action::Escape, "clear selection"),
             ],
-            (_, TASKS) if self.widgets.tasks.content.sort_is_open() => {
-                &[(Action::Accept, "apply sort"), (Action::Escape, "cancel")]
+            (Mode::Normal, TASKS) if self.widgets.tasks.content.sort_is_open() => {
+                &[(Action::Accept, "apply sort"), hints::CANCEL]
             }
-            (_, TASKS) if context.kind == Kind::Button => &[
+            (Mode::Normal, TASKS) if context.kind == Kind::Button => &[
                 (Action::Accept, "activate"),
                 (Action::FocusNext, "task list"),
             ],
-            (_, TASKS) => &[
+            (Mode::Normal, TASKS) => &[
                 (Action::Toggle, "mark"),
                 (Action::Custom("editTasks"), "edit selected"),
                 (Action::Custom("newTask"), "new"),
-                (Action::Filter, "filter"),
-                (Action::Sort, "sort"),
-                (Action::Help, "help"),
-                (Action::Custom("navigationKeys"), ""),
+                hints::FILTER,
+                hints::SORT,
+                hints::HELP,
+                hints::NAVIGATION_KEYS,
             ],
-            (_, DETAILS) => &[
-                (search::FORWARD, "find"),
-                (search::NEXT, "next"),
-                (search::PREVIOUS, "previous"),
-                (Action::Yank, "copy details"),
-                (Action::FocusPane(TASKS), "tasks"),
-                (Action::Help, "help"),
-            ],
-            (_, EDITOR) if self.widgets.editor.session.has_editor_draft() => &[
+            (Mode::Normal, DETAILS) => {
+                let local = [
+                    (Action::Yank, "copy"),
+                    (Action::FocusPane(TASKS), "tasks"),
+                    hints::HELP,
+                ];
+                return actions.hint_groups(theme, width, mode, &[hints::TEXT_SEARCH, &local]);
+            }
+            (Mode::Normal, EDITOR) if self.widgets.editor.session.has_editor_draft() => &[
                 (Action::Custom("editForm"), "retry edit"),
                 (Action::Custom("discardFormEdit"), "discard editor draft"),
-                (Action::Escape, "close"),
+                hints::CLOSE,
             ],
-            (_, EDITOR) => &[
+            (Mode::Normal, EDITOR) => &[
                 (Action::Insert, "edit field"),
                 (Action::Custom("submit"), "save and close"),
                 (Action::Save, "save"),
-                (Action::Escape, "close"),
+                hints::CLOSE,
                 (Action::Custom("clearFormField"), "clear field"),
                 (Action::Custom("resetFormField"), "restore field"),
             ],
-            (_, UNSAVED) => &[(Action::Accept, "choose"), (Action::Escape, "keep editing")],
-            (_, HELP) => &[(Action::Filter, "filter help"), (Action::Escape, "close")],
-            _ => &[(Action::Accept, "choose"), (Action::Escape, "cancel")],
-        }
-    }
-    fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
-        let mode = self.screens.input.mode_label(context);
-        let theme = self.theme();
-        if let Some(error) = &self.error {
-            return theme.line(format!("{mode} · {error}"), Role::Negative);
-        }
-        actions.hint_line(theme, width, mode, self.footer_hints(context))
+            (Mode::Normal, UNSAVED) => {
+                &[(Action::Accept, "choose"), (Action::Escape, "keep editing")]
+            }
+            _ => self.ui.standard_hints(context).unwrap_or(hints::CHOOSE),
+        };
+        actions.hint_line(theme, width, mode, row)
     }
     fn dirty_draft(&self) -> bool {
         self.widgets.editor.active && self.widgets.editor.session.is_dirty()

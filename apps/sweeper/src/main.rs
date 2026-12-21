@@ -15,7 +15,7 @@ mod zoom;
 
 use board::{BoardView, Display, Style};
 use myr::{
-    actions::ActionCatalog,
+    actions::{ActionCatalog, Hint, hints},
     event::WidgetEvent,
     focus::{Context, Mode},
     keys::Action,
@@ -96,24 +96,20 @@ impl App {
         if let Some(error) = &self.error {
             return theme.line(format!("{mode} · {error}"), Role::Negative);
         }
-        let hints: &[(Action, &str)] = match (context.mode, context.pane) {
-            (Mode::Pane, _) => &[(Action::NormalMode, "use pane"), (Action::Help, "help")],
-            (Mode::Command, _) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
-            (Mode::Filter, _) => &[(Action::Accept, "apply"), (Action::Escape, "cancel")],
-            (_, NEW_GAME) => &[(Action::Accept, "start"), (Action::Escape, "cancel")],
-            (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
-            (_, STATUS) if self.ui.host.floating() == Some(STATUS) => &[(Action::Escape, "close")],
-            (_, BOARD | STATUS) => &[
+        let row: &[Hint<'_>] = match (context.mode, context.pane) {
+            (Mode::Normal, NEW_GAME) => &[(Action::Accept, "start"), hints::CANCEL],
+            (Mode::Normal, STATUS) if self.ui.host.floating() == Some(STATUS) => &[hints::CLOSE],
+            (Mode::Normal, BOARD | STATUS) => &[
                 (
                     Action::Custom("cycleView"),
                     self.view_state().display.next.map_or("view", Style::hint),
                 ),
                 (Action::FocusPane(NEW_GAME), "new"),
-                (Action::Help, "help"),
+                hints::HELP,
                 (Action::FocusPane(STATUS), "status"),
-                (Action::Commands, "commands"),
+                hints::COMMANDS,
             ],
-            _ => &[(Action::Accept, "choose"), (Action::Escape, "cancel")],
+            _ => self.ui.standard_hints(context).unwrap_or(hints::CHOOSE),
         };
         // Keep the scope and primary shortcuts visible on a compact board.
         let mode = if width < 30 {
@@ -121,7 +117,7 @@ impl App {
         } else {
             mode
         };
-        actions.hint_line(theme, width, mode, hints)
+        actions.hint_line(theme, width, mode, row)
     }
 }
 impl Reloadable for App {

@@ -34,6 +34,19 @@ fn task_selection_and_marks_survive_a_too_small_screen() {
 }
 
 #[test]
+fn details_shortcuts_fit_at_eighty_columns() {
+    let mut app = app();
+    draw(&mut app, 80, 24);
+    app.input(WidgetEvent::Key(KeyCode::Char('d').into()));
+    let details = draw(&mut app, 80, 24);
+    assert!(
+        details.contains("/ find · ? backward · n next · N previous"),
+        "{details}"
+    );
+    assert!(details.contains("y copy · t tasks"), "{details}");
+}
+
+#[test]
 fn details_search_keeps_task_shortcuts_and_selection_independent() {
     let mut app = app();
     let id = app.store.tasks[0].id;
@@ -50,7 +63,7 @@ fn details_search_keeps_task_shortcuts_and_selection_independent() {
     assert!(
         live.lines()
             .any(|row| row.contains("/sketch") && row.contains("[1/2]"))
-            && live.contains("SEARCH"),
+            && live.contains("SEARCH · Enter keep search · Esc cancel"),
         "{live}"
     );
     key(&mut app, KeyCode::Enter);
