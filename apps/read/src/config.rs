@@ -4,7 +4,7 @@ use myr::{
     commands::Command,
     event::KeyCode,
     focus::{Kind, Mode},
-    keys::{Action, CommandScope, DefaultBindings, Key, Keymap},
+    keys::{Action, BindingGroup, CommandScope, DefaultBindings, Key, Keymap},
     layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
     render::Size,
     table::TableOptions,
@@ -75,36 +75,22 @@ pub fn actions(reader: bool, has_config: bool) -> ActionCatalog {
         );
     }
     if reader {
-        for (action, label, command, key, pagekey) in [
-            (
-                Action::Custom("previousPage"),
-                "Previous page",
-                "previousPage",
-                'h',
-                KeyCode::PageUp,
-            ),
-            (
-                Action::Custom("nextPage"),
-                "Next page",
-                "nextPage",
-                'l',
-                KeyCode::PageDown,
-            ),
+        let page_key = |key| Shortcut {
+            modes: vec![Mode::Normal, Mode::Pane],
+            pane: Some(PAGE),
+            ..Shortcut::new(vec![key])
+        };
+        for (command, label, key, alternate) in [
+            ("previousPage", "Previous page", 'h', KeyCode::PageUp),
+            ("nextPage", "Next page", 'l', KeyCode::PageDown),
         ] {
             actions.define(
-                ActionDefinition::new(action, label)
-                    .scope(CommandScope::Screen)
+                ActionDefinition::new(Action::Custom(command), label)
+                    .scope(CommandScope::Pane)
+                    .group(BindingGroup::Movement)
                     .command(command)
-                    .shortcut(Shortcut {
-                        modes: vec![Mode::Pane],
-                        pane: Some(PAGE),
-                        ..Shortcut::new(vec![Key::char(key)])
-                    })
-                    .shortcut(Shortcut {
-                        modes: vec![Mode::Normal, Mode::Pane],
-                        pane: Some(PAGE),
-                        ..Shortcut::new(vec![Key::code(pagekey)])
-                    }),
+                    .shortcut(page_key(Key::code(alternate)))
+                    .shortcut(page_key(Key::char(key))),
             );
         }
         actions.define(

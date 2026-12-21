@@ -26,7 +26,7 @@ fn text(buffer: &Buffer) -> String {
 
 fn key(app: &mut App, code: KeyCode) {
     let modifiers = match code {
-        KeyCode::BackTab => KeyModifiers::SHIFT,
+        KeyCode::BackTab | KeyCode::Char('N') => KeyModifiers::SHIFT,
         _ => KeyModifiers::NONE,
     };
     terminal::dispatch(app, Event::Key(KeyEvent::new(code, modifiers)));
@@ -52,14 +52,18 @@ fn resize_and_back_follow_the_chosen_occurrence_by_keyboard_and_mouse() {
     fs::write(dir.path().join("Lower.md"), "# Lower").unwrap();
     draw(&mut app, 110, 36);
     assert_eq!(app.controls().context().mode, Mode::Normal);
-    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('n'));
     assert!(text(&draw(&mut app, 110, 36)).contains("[2/2] Lower.md"));
     assert!(text(&draw(&mut app, 66, 15)).contains("Lower.md"));
     assert!(page(&app).page > 0);
     key(&mut app, KeyCode::Enter);
     assert_eq!(page(&app).document.title, "Lower");
-    history(&mut app, 'o');
+    key(&mut app, KeyCode::Esc);
     draw(&mut app, 110, 36);
+    assert_eq!(page(&app).target(), Some("Lower.md"));
+    key(&mut app, KeyCode::Char('N'));
+    assert_eq!(page(&app).target(), Some("Upper.md"));
+    key(&mut app, KeyCode::Tab);
     assert_eq!(page(&app).target(), Some("Lower.md"));
     key(&mut app, KeyCode::BackTab);
     key(&mut app, KeyCode::Enter);
@@ -85,11 +89,61 @@ fn resize_and_back_follow_the_chosen_occurrence_by_keyboard_and_mouse() {
     let narrow = text(&draw(&mut app, 66, 15));
     assert!(narrow.contains("[1/1] Lower.md") && narrow.contains("e\u{301}"));
     key(&mut app, KeyCode::PageUp);
-    assert!(text(&draw(&mut app, 66, 15)).contains("No links"));
+    let no_links = text(&draw(&mut app, 66, 15));
+    assert!(no_links.contains("No links") && no_links.contains("h/l pages"));
+    assert!(!no_links.contains("n/N links"));
     let visit = app.router.current_id();
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.router.current_id(), visit);
     assert_eq!(page(&app).target(), None);
+}
+
+#[test]
+fn escape_closes_contents_then_retraces_links_to_the_filtered_library() {
+    let mut app = App::new(Library::demo(), None, None).unwrap();
+    let library = app.router.current_id();
+    draw(&mut app, 80, 24);
+    key(&mut app, KeyCode::Char('/'));
+    terminal::dispatch(&mut app, Event::Paste("welcome".into()));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Enter);
+    let welcome = app.router.current_id();
+    let screen = text(&draw(&mut app, 80, 24));
+    assert!(
+        screen.contains("h/l pages · n/N links") && screen.contains("Esc back"),
+        "{screen}"
+    );
+    key(&mut app, KeyCode::Char('N'));
+    assert_eq!(page(&app).target(), Some("#reading-notes"));
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(page(&app).target(), Some("field-guide.md"));
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Enter);
+    draw(&mut app, 80, 24);
+    let linked = app.router.current_id();
+    assert_eq!(page(&app).document.title, "The observatory");
+
+    key(&mut app, KeyCode::Char('c'));
+    draw(&mut app, 80, 24);
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.controls().active(), CONTENTS);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.controls().active(), PAGE);
+    assert_eq!(app.router.current_id(), linked);
+    key(&mut app, KeyCode::Esc);
+    draw(&mut app, 80, 24);
+    assert_eq!(app.router.current_id(), welcome);
+    assert_eq!(page(&app).target(), Some("observatory.md"));
+    key(&mut app, KeyCode::Esc);
+    let screen = text(&draw(&mut app, 80, 24));
+    assert_eq!(app.router.current_id(), library);
+    assert!(screen.contains("welcome.md") && !screen.contains("observatory.md"));
+    assert!(!screen.contains("Esc back"));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.router.current_id(), library);
+    history(&mut app, 'f');
+    assert_eq!(app.router.current_id(), welcome);
 }
 
 #[test]
@@ -176,10 +230,15 @@ fn library_and_page_fit_at_their_boundaries_and_keep_focus() {
 fn controls_follow_the_active_profile_and_contents_filter() {
     let (_dir, mut app) = chapter("# Book\n\n[Bad](missing.md) [Go](#book)");
     let screen = text(&draw(&mut app, 100, 30));
-    assert!(screen.contains("PgUp/PgDn pages"));
+    assert!(screen.contains("h/l pages · n/N links"), "{screen}");
+    assert!(!screen.contains("PgUp/PgDn pages"));
     assert!(screen.contains("Enter follow") && screen.contains("PANE · NORMAL"));
     key(&mut app, KeyCode::Char('?'));
-    assert!(text(&draw(&mut app, 100, 30)).contains("Next page"));
+    let help = text(&draw(&mut app, 100, 30));
+    assert!(
+        help.contains("Next page") && help.contains("Previous link"),
+        "{help}"
+    );
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("navigationKeys hl".into()));
@@ -204,7 +263,7 @@ fn controls_follow_the_active_profile_and_contents_filter() {
     key(&mut app, KeyCode::Char('/'));
     let filter = text(&draw(&mut app, 66, 15));
     assert!(filter.contains("FILTER") && !filter.contains("Cannot open link"));
-    assert!(!filter.contains("PgUp/PgDn pages"));
+    assert!(!filter.contains("h/l pages") && !filter.contains("n/N links"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.controls().active(), PAGE);

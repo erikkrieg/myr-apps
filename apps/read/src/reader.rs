@@ -3,7 +3,7 @@ use myr::{
     Widget,
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
-    keys::{Action, Binding, Key},
+    keys::{Action, Binding, CommandScope, Key},
     render::{Frame, Line, Modifier, Paragraph, Rect, Span},
     theme::Role,
     widget::{Event, Outcome, View},
@@ -168,9 +168,9 @@ impl Reader {
             }
         } else if let Some(index) = self.links.iter().position(|&(id, _)| id == current) {
             let next = if matches!(action, Action::Left | Action::Up) {
-                index.saturating_sub(1)
+                index.checked_sub(1).unwrap_or(self.links.len() - 1)
             } else {
-                (index + 1).min(self.links.len() - 1)
+                (index + 1) % self.links.len()
             };
             self.selected = Some(self.links[next].0);
             self.link_cursor = None;
@@ -195,8 +195,6 @@ impl Widget for Reader {
             return vec![];
         }
         [
-            (Key::char('h'), Action::Left, "Previous link"),
-            (Key::char('l'), Action::Right, "Next link"),
             (Key::char('j'), Action::Down, "Link below"),
             (Key::char('k'), Action::Up, "Link above"),
             (Key::code(KeyCode::Left), Action::Left, "Previous link"),
@@ -212,10 +210,16 @@ impl Widget for Reader {
                 Action::Left,
                 "Previous link",
             ),
+            (Key::char('n'), Action::Right, "Next link"),
+            (Key::char('N'), Action::Left, "Previous link"),
             (Key::code(KeyCode::Enter), Action::Accept, "Follow link"),
         ]
         .into_iter()
-        .map(|(key, action, label)| Binding::new(vec![key], action, label).pane(pane))
+        .map(|(key, action, label)| {
+            Binding::new(vec![key], action, label)
+                .pane(pane)
+                .command_scope(CommandScope::Pane)
+        })
         .collect()
     }
     fn copy_text(&self) -> Option<String> {

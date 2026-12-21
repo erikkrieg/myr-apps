@@ -16,6 +16,12 @@ may change the marked tasks belongs in Todo.
 Use `myr::render`, `myr::chart` and `myr::graphics` for drawing in every
 sample. Use `render::Surface` for in-memory previews.
 
+Keep navigation consistent across examples. Use lowercase `h/l` to move
+through the content, such as directories in [Files](apps/files/README.md)
+or pages in [myread](apps/read/README.md). Use `n/N` for the next and previous
+match or link, Enter to activate it and Shift+H/J/K/L to switch panes.
+Esc cancels local input or closes a dialog before going back through visits.
+
 If an app needs a framework change, describe the limitation with a small
 fictional example. Review the reusable behavior in Myr first. Link related
 public changes in the body of the app proposal. Use the public API through

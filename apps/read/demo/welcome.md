@@ -1,18 +1,18 @@
 # A small library of journeys
 
-Welcome to **myread**. This is a book you can explore with your keyboard: turn a page, enter its links, and follow a trail into another document.
+Welcome to **myread**. Turn a page, follow a link and find your way back without losing your place.
 
 Visit the [field guide](field-guide.md) or step into the [observatory](observatory.md). You can also jump ahead to [reading notes](#reading-notes).
 
 ## Find your rhythm
 
-Use **Page Up** and **Page Down** to turn pages. The terminal determines how much fits on a page. Resize it and your place stays with the text.
+Press **l** to turn the page and **h** to go back one page. Resize the terminal and your place stays with the text.
 
-With default controls, press **Enter** to focus links. Use Tab and Shift-Tab to move through them in reading order, or j/k to move between lines. Enter follows the selected link. Press **?** for the current controls.
+Press **n** for the next link and **N** for the previous one. Try selecting the observatory above. Press **Enter** to follow the link, then **Esc** to come back.
 
-> A page turn is not a new screen. A link is a new visit. Back brings you to the place you left.
+> Esc retraces your visits. You can turn as many pages as you like between visits.
 
-Use **Ctrl-o** for Back and **Ctrl-f** for Forward. Press **b** for the library. The contents pane opens with **c** or `:contents`.
+Use **Ctrl-f** to go forward again. Press **b** for the library, **c** for contents or **?** to see the current controls.
 
 ## Reading notes
 
@@ -26,12 +26,11 @@ The documents are synthetic examples. Open a directory or a Markdown file on the
 
 ## A little room to breathe
 
-A long document becomes a sequence of pages. At the end of a page, press Page Down to read on while keeping link focus.
+A long document becomes a sequence of pages. Press **l** to read on. The first link on the new page is ready to follow.
 
-A wider terminal gives each paragraph more room. A shorter terminal produces more pages. The page numbers may change, but the reader keeps a position in the document rather than treating a page number as permanent.
+A wider terminal gives each paragraph more room. A shorter terminal produces more pages. The reader remembers your position in the document as the page numbers change.
 
 ```rust
-// A location belongs to a document, not a terminal size.
 let reading_place = document.position();
 ```
 

@@ -168,13 +168,12 @@ impl Widget for Guide {
             view.theme
                 .line("Press ? for the current controls.", Role::Text),
             view.theme.line("", Role::Text),
-            view.theme.line("PgUp/PgDn · Turn pages", Role::Accent2),
-            view.theme.line("Tab · Next link in link mode", Role::Text),
+            view.theme.line("h/l · Previous/next page", Role::Accent2),
+            view.theme.line("n/N · Next/previous link", Role::Text),
             view.theme.line("Enter · Follow selected link", Role::Text),
             view.theme.line("b · Library", Role::Text),
             view.theme.line("", Role::Text),
-            view.theme
-                .line("Ctrl-o/Ctrl-f · Back/forward", Role::Accent3),
+            view.theme.line("Esc · Back", Role::Accent3),
             view.theme.line("c · Contents", Role::Text),
             view.theme.line(":theme · Change the palette", Role::Text),
         ];

@@ -12,7 +12,7 @@ mod views;
 use library::{Library, Source};
 use myr::{
     actions::{ActionCatalog, Hint, hints},
-    focus::{Context, Mode},
+    focus::{Context, Mode, NavigationKeys},
     keys::Action,
     layout::{
         ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
@@ -151,26 +151,41 @@ impl App {
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
         let mode = self.screens.input.mode_label(context);
         let theme = self.theme();
-        match &self.error {
-            Some(error) if width < 60 => theme.line(format!("! {error}"), Role::Negative),
-            Some(error) => theme.line(format!("{mode} · {error}"), Role::Negative),
-            None => {
-                let row: &[Hint<'_>] = match (context.mode, context.pane) {
-                    (Mode::Normal, PAGE) => &[
-                        (Action::Accept, "follow"),
-                        (Action::Right, "next link"),
-                        (Action::Custom("previousPage"), "pages"),
-                        (Action::Custom("nextPage"), "pages"),
-                        (Action::FocusPane(CONTENTS), "contents"),
-                        hints::HELP,
-                    ],
-                    (Mode::Normal, DOCUMENTS | CONTENTS) => {
-                        &[hints::FILTER, (Action::Accept, "open"), hints::HELP]
-                    }
-                    _ => self.ui.standard_hints(context).unwrap_or(&[hints::HELP]),
-                };
-                actions.hint_line(theme, width, mode, row)
+        if let Some(error) = &self.error {
+            let message = if width < 60 {
+                format!("! {error}")
+            } else {
+                format!("{mode} · {error}")
+            };
+            return theme.line(message, Role::Negative);
+        }
+        let row: &[Hint<'_>] = match (context.mode, context.pane) {
+            (Mode::Normal, PAGE) => &[
+                (Action::Custom("previousPage"), "pages"),
+                (Action::Custom("nextPage"), "pages"),
+                (Action::Right, "links"),
+                (Action::Left, "links"),
+                (Action::Accept, "follow"),
+                (Action::FocusPane(CONTENTS), "contents"),
+            ],
+            (Mode::Normal, DOCUMENTS | CONTENTS) => &[hints::FILTER, (Action::Accept, "open")],
+            _ => {
+                let standard = self.ui.standard_hints(context).unwrap_or(&[hints::HELP]);
+                return actions.hint_line(theme, width, mode, standard);
             }
+        };
+        let back = self.escape_goes_back().then_some((Action::Escape, "back"));
+        actions.hint_groups(theme, width, mode, &[row, back.as_slice(), &[hints::HELP]])
+    }
+
+    fn escape_goes_back(&self) -> bool {
+        if !self.router.can_go_back() || self.ui.host.floating().is_some() {
+            return false;
+        }
+        match self.ui.runtime.configuration().app().navigation_keys.value {
+            NavigationKeys::EscapeEnter => false,
+            NavigationKeys::ShiftHjkl => self.screens.screen.back_to_parent().value,
+            NavigationKeys::Hl => true,
         }
     }
 }
@@ -212,7 +227,9 @@ impl ConfiguredApplication for App {
 
     fn on_action(&mut self, action: Action, count: usize) -> bool {
         match action {
-            Action::Parent if self.ui.host.floating().is_none() => self.navigate(Location::Library),
+            Action::Parent | Action::Escape if self.ui.host.floating().is_none() => {
+                self.change_visit(ScreenNavigation::Back);
+            }
             Action::Custom("library") => self.navigate(Location::Library),
             Action::Back => self.change_visit(ScreenNavigation::Back),
             Action::Forward => self.change_visit(ScreenNavigation::Forward),
@@ -276,7 +293,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             Some("--demo") => demo = true,
             Some("--help" | "-h") => {
                 println!(
-                    "myread [PATH | --demo] [--config PATH | --no-config]\n\nRead a local Markdown file or browse a directory. No path opens the demo library.\nPgUp/PgDn pages · b library · ? current controls\nShift+H/J/K/L switch panes · Esc returns to the library\nLinks: Tab/Shift-Tab select · Enter follow\nCtrl-o back · Ctrl-f forward · c contents · :navigationKeys · :theme · q quit\nConfig: ~/.config/myread/ui.myr (or XDG_CONFIG_HOME/myread/ui.myr)"
+                    "myread [PATH | --demo] [--config PATH | --no-config]\n\n\
+                     Read a local Markdown file or browse a directory. Run without a path for the demo.\n\
+                     h/l previous/next page · n/N next/previous link · Enter follow\n\
+                     Esc or Ctrl-o back · Ctrl-f forward · b library · c contents\n\
+                     Shift+H/J/K/L switch panes · ? help · :navigationKeys · :theme · q quit\n\
+                     Config: ~/.config/myread/ui.myr (or XDG_CONFIG_HOME/myread/ui.myr)"
                 );
                 return Ok(());
             }

@@ -89,6 +89,9 @@ to reproduce a build or update the locked Myr revision.
 - Files shows the path relative to its starting directory above the
   columns. Click a folder in the path to open it. Filter and Sort move
   to the bottom border. Press `o` or run `:history` to restore a visit.
+- In [myread](apps/read/README.md#read-and-follow-links), `h/l` turn pages,
+  `n/N` cycle through links on the page and Enter follows the selected link.
+  Esc goes back one visit. Press `b` to open the library directly.
 - In Files, `h` goes up and selects the directory you left. `l` enters
   directories only. `Enter` enters a directory or opens a regular file
   with its default app. Use `e` to edit in `$EDITOR`.

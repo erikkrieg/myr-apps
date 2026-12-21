@@ -28,7 +28,7 @@ fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
     app.follow("missing.md".into());
     assert!(app.error.is_some());
     assert_eq!(app.router.history().count(), count);
-    app.action(Action::Back, 1);
+    key(&mut app, KeyCode::Esc);
     assert_eq!(app.router.current().state.page().unwrap().anchor, position);
     assert_eq!(app.controls().context().mode, Mode::Normal);
     app.action(Action::Forward, 1);
@@ -38,7 +38,7 @@ fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
     );
 }
 #[test]
-fn page_turns_are_screen_actions_and_never_create_history() {
+fn page_turns_and_escape_at_the_start_keep_the_opening_visit() {
     let mut app = App::new(
         Library::demo(),
         Some(Source::Demo("welcome.md".into())),
@@ -52,19 +52,27 @@ fn page_turns_are_screen_actions_and_never_create_history() {
         .page_mut()
         .unwrap()
         .reflow(40, 8);
-    key(&mut app, KeyCode::PageDown);
-    assert_eq!(app.router.current().state.page().unwrap().page, 1);
-    assert_eq!(app.router.history().count(), 1);
-    assert_eq!(app.controls().context().mode, Mode::Normal);
-    let page = app.router.current().state.page().unwrap().page;
-    key(&mut app, KeyCode::Char('l'));
-    assert_eq!(app.router.current().state.page().unwrap().page, page);
+    let opening = app.router.current_id();
+    for (code, index) in [
+        (KeyCode::Char('l'), 1),
+        (KeyCode::Char('h'), 0),
+        (KeyCode::PageDown, 1),
+        (KeyCode::PageUp, 0),
+    ] {
+        key(&mut app, code);
+        assert_eq!(app.router.current().state.page().unwrap().page, index);
+        assert_eq!(app.controls().context().mode, Mode::Normal);
+    }
     key(&mut app, KeyCode::Esc);
+    assert_eq!(app.router.current_id(), opening);
+    assert_eq!(app.router.history().count(), 1);
+
+    key(&mut app, KeyCode::Char('b'));
     assert_eq!(app.router.current().route(), &Location::Library);
     terminal::dispatch(&mut app, Event::Resize(80, 24));
-    assert_eq!(app.controls().context().mode, Mode::Normal);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current().route(), &Location::Library);
+    assert_eq!(app.router.current_id(), opening);
+    assert!(app.router.can_go_forward());
 }
 
 #[test]

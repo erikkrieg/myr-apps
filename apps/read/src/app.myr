@@ -5,7 +5,7 @@ pane page { title: 'page', maxWidth: 92 }
 pane contents { title: 'contents', filtering: true, sorting: false, floating: { width: 64, height: 20 } }
 pane help { title: 'help', floating: { width: 90, height: 26 } }
 pane commands { title: 'commands', input: 'bottomBorder', floating: { width: 80, height: 22 } }
-screen library { backToParent: false, floating: ['help', 'commands'] } [
+screen library { floating: ['help', 'commands'] } [
   documents documents guide
 ] cols < 90 [
   documents

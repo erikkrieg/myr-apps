@@ -29,4 +29,4 @@ Time       Direction      Note
 21:40      overhead       bright stars
 ```
 
-The notebook closes, but the sky remains. Use Ctrl-o to retrace your reading route, or Escape at screen level to return to the library.
+The notebook closes, but the sky remains. Press **Esc** to retrace your visits or **b** to open the library.

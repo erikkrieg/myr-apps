@@ -2,8 +2,8 @@
 
 [All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
 
-Read Markdown as a book: turn terminal-sized pages, enter links, and follow them
-into another document. Back restores the place you left.
+Read Markdown a page at a time. Follow a link into another document and
+press Esc to return to the same page and link.
 
 <details>
 <summary>Table of contents</summary>
@@ -17,7 +17,7 @@ into another document. Back restores the place you left.
 
 </details>
 
-![myread with a Markdown document and its focused link.](docs/read.png)
+![myread with the first link selected and shortcuts for page turns, links and Back.](docs/read.png)
 
 ## Try it
 
@@ -29,9 +29,9 @@ cargo run --locked -p myread -- --demo --no-config
 ```
 
 1. In **documents**, type `/welcome` and press Enter to apply the filter.
-2. Press Enter to open the document. Page Down and Page Up turn pages.
-3. Use `h/l` to select a link, then Enter to follow it.
-4. Press Ctrl-o to return to the previous document and reading position.
+2. Press Enter to open the document. Press `l` to turn the page and `h` to return.
+3. Press `n` to select the observatory link and Enter to follow it.
+4. Press Esc to return to the same link. Press Esc again to see the filtered library.
 
 ## Read and follow links
 
@@ -41,23 +41,28 @@ switching [navigation profiles](#configuration).
 | Context | Input | Action |
 | --- | --- | --- |
 | Any screen | Shift+H/J/K/L | Move focus left, down, up or right |
-| Links | `h/l` or Shift-Tab / Tab | Previous / next link in reading order |
+| Reader | `h` / `l` | Previous / next page |
+| Links | `n` / `N` | Next / previous link on this page, wrapping at either end |
 | Links | `j/k` or up / down | Nearest link on a line below / above |
 | Links | Enter or click | Follow a link |
-| Reader screen | Escape | Return to the library |
-| Reader | Page Up / Page Down | Turn pages without changing interaction scope |
+| Any screen | Esc | Cancel input, close a dialog or go back one visit |
 | Reader | `c` / `:contents` | Find a heading and jump to it |
-| Any screen | Ctrl-o / Ctrl-f | Back / forward through document visits |
+| Any screen | Ctrl-o / Ctrl-f | Back / forward through visits |
 | Any screen | `b` / `:library` | Open the library |
 | Any screen | `?` / `:` | Contextual help / commands |
 | Any screen | `:theme` | Preview and choose a theme |
 | Page entered | `y` | Copy the current page |
 | Any screen | `q` / `:q` | Quit |
 
-**Page turns keep the same visit.** Following a link or choosing a heading adds
-a visit when it changes your place, even if you jump to the same heading again.
-Back and Forward restore the reading position and selected link at the new
-terminal size. In link mode, `[2/3]` means the second of three links on this page.
+**Esc retraces visits.** Opening a document, following a link to a different
+position or jumping to a heading adds a visit. Turning pages and selecting
+links keep the current visit. Back and Forward restore your place and selected
+link even after a resize. Esc stops where you started, including when you
+opened a file directly. Press `b` to open the library from there.
+
+The counter `[2/3]` means the second of three links on this page. Tab and
+Shift-Tab also select the next and previous links. Page Up and Page Down
+still turn pages.
 
 ## Open your documents
 
@@ -101,22 +106,21 @@ User settings live at `~/.config/myread/ui.myr`, or
 `--no-config` for session-only preferences.
 
 ```myr
-app { theme: 'dracula', navigationKeys: 'escapeEnter' }
+app { theme: 'dracula', navigationKeys: 'shiftHjkl' }
 pane page { maxWidth: 80 }
-screen library { backToParent: false }
 ```
 
 `maxWidth` controls the reading measure in terminal columns (20–240; default 92).
 Smaller terminals still wrap to the available width. Layout and theme edits reload
 live without reopening the document.
 
-With `:navigationKeys escapeEnter`, use `h/l` at screen level to turn pages,
-Enter to focus links and Escape to leave them. Use `:navigationKeys shiftHjkl`
-to restore the default or `:navigationKeys hl` to select parent and open.
-In the h/l profile, use `p` to enter pane/page navigation and Escape to leave it.
-Page Up / Page Down remain available while using links. `:editConfig`,
-`:editScreenConfig` and `:editPaneConfig` open scoped configuration drafts in your
-editor.
+With `:navigationKeys escapeEnter`, press Enter to use the page, Esc to
+leave it, then Esc again to go back. You can turn pages with `h/l` in
+either mode. In the `:navigationKeys hl` profile, the page also keeps
+`h/l` for page turns. Use `:navigationKeys shiftHjkl` to restore the default.
+
+Use `:editConfig`, `:editScreenConfig` or `:editPaneConfig` to open a
+configuration draft in your editor.
 
 ## Framework integration
 
@@ -130,8 +134,9 @@ editor.
 
 [Each visit](src/views.rs) implements `PaneWidgets`. The reader's
 [`ConfiguredApplication` implementation](src/main.rs) passes the current
-visit to `AppSession::visit`. A screen action turns pages and the reader
-widget handles link selection. Both contribute shortcuts to the same Help pane.
+visit to `AppSession::visit`. The app binds page turns to the page pane.
+The reader widget handles link selection. Both contribute shortcuts to the
+same Help pane.
 During reload, `ScreenSession::refresh_visits` asks each visit to prepare
 its settings. A failure in forward history leaves the current view intact.
 
@@ -146,4 +151,4 @@ cargo test --locked -p myread
 ```
 
 Try the [bundled documents](#try-it) when changing navigation. Follow a
-link, then press Ctrl-O and check the original reading position.
+link, then press Esc and check the original reading position and selection.
