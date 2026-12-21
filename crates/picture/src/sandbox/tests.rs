@@ -1,4 +1,4 @@
-use super::decoder::preview_scale;
+use super::{DAMAGED, decoder::preview_scale, read_payload};
 use crate::{
     PreviewMode,
     picture::{fit, from_reply},
@@ -6,6 +6,31 @@ use crate::{
 use image::ImageFormat;
 use myr::render::Rect;
 use zune_jpeg::JpegScale;
+
+#[test]
+fn preview_reads_exactly_the_declared_bytes_without_waiting_for_eof() {
+    let mut input = b"image!".as_slice();
+    let bytes = read_payload(&mut input, PreviewMode::Thumbnail, 5).unwrap();
+    assert_eq!(bytes, b"image");
+    assert_eq!(input, b"!");
+    assert_eq!(
+        read_payload(&mut input, PreviewMode::FullPane, 2),
+        Err(DAMAGED)
+    );
+}
+
+#[test]
+fn preview_rejects_excess_lengths_before_reading_or_allocating_the_payload() {
+    for (mode, length) in [
+        (PreviewMode::Metadata, crate::PREVIEW_BYTES as u64 + 2),
+        (PreviewMode::Thumbnail, crate::FILE_LIMIT + 1),
+        (PreviewMode::FullPane, u64::MAX),
+    ] {
+        let mut input = b"x".as_slice();
+        assert_eq!(read_payload(&mut input, mode, length), Err(DAMAGED));
+        assert_eq!(input, b"x");
+    }
+}
 
 #[test]
 fn only_reduced_jpegs_can_exceed_the_full_decode_limit() {

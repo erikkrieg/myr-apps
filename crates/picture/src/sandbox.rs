@@ -4,7 +4,6 @@ use super::{
 };
 use std::{
     io::{self, Read, Write},
-    net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
@@ -48,29 +47,32 @@ fn serve() -> Result<(), i32> {
     let mut socket = policy::enter().map_err(|_| UNAVAILABLE)?;
     socket.write_all(&[READY]).map_err(|_| UNAVAILABLE)?;
 
-    let mut byte = [0];
-    socket.read_exact(&mut byte).map_err(|_| DAMAGED)?;
-    let Some(mode) = preview_mode(byte[0]) else {
+    let mut header = [0; 9];
+    socket.read_exact(&mut header).map_err(|_| DAMAGED)?;
+    let [kind, length @ ..] = header;
+    let Some(mode) = preview_mode(kind) else {
         #[cfg(test)]
-        return process_tests::probe(byte[0], socket);
+        return process_tests::probe(kind, socket);
         #[cfg(not(test))]
         return Err(DAMAGED);
     };
+    let bytes = read_payload(&mut socket, mode, u64::from_be_bytes(length))?;
+    let reply = decoder::decode(bytes, mode)?;
+    socket.write_all(&reply).map_err(|_| DAMAGED)
+}
+
+fn read_payload(input: &mut impl Read, mode: PreviewMode, length: u64) -> Result<Vec<u8>, i32> {
     let limit = if mode != PreviewMode::Metadata {
         FILE_LIMIT
     } else {
         super::PREVIEW_BYTES as u64 + 1
     };
-    let mut bytes = Vec::new();
-    (&mut socket)
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| DAMAGED)?;
-    if bytes.len() as u64 > limit {
+    if length > limit {
         return Err(DAMAGED);
     }
-    let reply = decoder::decode(bytes, mode)?;
-    socket.write_all(&reply).map_err(|_| DAMAGED)
+    let mut bytes = vec![0; length as usize];
+    input.read_exact(&mut bytes).map_err(|_| DAMAGED)?;
+    Ok(bytes)
 }
 
 fn command(decoder: Decoder) -> io::Result<Command> {
@@ -102,9 +104,10 @@ fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Resul
     if helper.transfer(|socket| socket.read(&mut ready))? != 1 || ready[0] != READY {
         return Err(io::Error::other("Image preview sandbox unavailable."));
     }
+    // Waiting for EOF after a socket half-close can stall the decoder on macOS.
     helper.send(&[mode])?;
+    helper.send(&(bytes.len() as u64).to_be_bytes())?;
     helper.send(bytes)?;
-    helper.socket.shutdown(Shutdown::Write)?;
 
     let edge = preview_mode(mode).map_or(0, PreviewMode::edge) as usize;
     let limit = HEADER_LEN + 3 * edge.pow(2);
