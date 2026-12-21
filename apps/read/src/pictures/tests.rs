@@ -122,22 +122,41 @@ fn focus_frames_one_occurrence_in_the_selected_text_color_without_moving_it() {
         .find(|cell| cell.symbol() == "S")
         .unwrap();
     assert!(text.modifier.contains(Modifier::REVERSED));
-    assert!(!start.text().contains('╭'));
+    let has_edge = |surface: &Surface| surface.text().contains(['▁', '▔', '▕', '▏']);
+    assert!(!has_edge(&start));
     let next = |reader: &mut Reader| {
         let _ = reader.event(Event::Action(Action::Right, 1), std::time::Instant::now());
     };
     next(&mut reader);
     let left = draw(&mut reader, theme, true);
-    assert_eq!(left.text().matches('╭').count(), 1);
-    assert!(!left.text().contains('▶'));
-    for cell in left
-        .buffer()
-        .content
-        .iter()
-        .filter(|cell| matches!(cell.symbol(), "╭" | "╮" | "╰" | "╯"))
-    {
-        assert_eq!(cell.fg, text.fg);
-    }
+    let check_border = |surface: &Surface| {
+        let buf = surface.buffer();
+        let edge = |symbol: &str| {
+            buf.content
+                .iter()
+                .enumerate()
+                .filter(|(_, cell)| cell.symbol() == symbol)
+                .map(|(index, cell)| {
+                    assert_eq!(cell.fg, text.fg);
+                    buf.pos_of(index)
+                })
+                .collect::<Vec<_>>()
+        };
+        let top = edge("▁");
+        let side = edge("▕");
+        let &(x, y) = top.first().expect("upper edge");
+        let w = top.len() as u16;
+        let h = side.len() as u16;
+        assert!(h > 0);
+        let row = |y| (x..x + w).map(|col| (col, y)).collect::<Vec<_>>();
+        let column = |x| (y + 1..=y + h).map(|row| (x, row)).collect::<Vec<_>>();
+        assert_eq!(top, row(y));
+        assert_eq!(edge("▔"), row(y + h + 1));
+        assert_eq!(side, column(x - 1));
+        assert_eq!(edge("▏"), column(x + w));
+        x
+    };
+    let left_x = check_border(&left);
     let check_table = |surface: &Surface| {
         for (i, cell) in start.buffer().content.iter().enumerate() {
             if cell.symbol() == "│" {
@@ -148,10 +167,9 @@ fn focus_frames_one_occurrence_in_the_selected_text_color_without_moving_it() {
     check_table(&left);
     next(&mut reader);
     let right = draw(&mut reader, theme, true);
-    assert_eq!(right.text().matches('╭').count(), 1);
-    assert!(right.text().find('╭') > left.text().find('╭'));
+    assert!(check_border(&right) > left_x);
     check_table(&right);
-    assert!(!draw(&mut reader, theme, false).text().contains('╭'));
+    assert!(!has_edge(&draw(&mut reader, theme, false)));
 }
 
 #[test]

@@ -4,7 +4,7 @@ use myr::{
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
-    render::{Color, Frame, Line, Modifier, Paragraph, Rect, Span, Style, Wrap},
+    render::{Frame, Line, Modifier, Paragraph, Rect, Span, Style, Wrap},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -244,26 +244,6 @@ impl Band {
     }
 }
 
-fn draw_image_border(frame: &mut Frame, area: Rect, color: Color) {
-    let (left, right) = (area.left(), area.right() - 1);
-    let (top, bottom) = (area.top(), area.bottom() - 1);
-    let mut put = |x, y, symbol| {
-        frame.buffer_mut()[(x, y)].set_char(symbol).set_fg(color);
-    };
-    for x in left + 1..right {
-        put(x, top, '─');
-        put(x, bottom, '─');
-    }
-    for y in top + 1..bottom {
-        put(left, y, '│');
-        put(right, y, '│');
-    }
-    put(left, top, '╭');
-    put(right, top, '╮');
-    put(left, bottom, '╰');
-    put(right, bottom, '╯');
-}
-
 impl Widget for Reader {
     type Settings = Settings;
     type Message = String;
@@ -475,9 +455,11 @@ impl Widget for Reader {
             if area.width <= border * 2 || area.height <= border * 2 {
                 continue;
             }
-            if view.focused && picture.link.is_some() && picture.link == self.selected {
+            if border > 0 && view.focused && picture.link.is_some() && picture.link == self.selected
+            {
                 // Selected text is reversed, so its visible highlight is the cursor foreground.
-                draw_image_border(frame, area, view.theme.cursor().fg.unwrap_or_default());
+                self.pictures
+                    .draw_border(frame, area, view.theme.cursor().fg.unwrap_or_default());
             }
             let area = Rect::new(
                 area.x + border,

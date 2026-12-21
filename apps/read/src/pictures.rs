@@ -1,4 +1,7 @@
-use myr::{graphics::Image, render::Rect};
+use myr::{
+    graphics::Image,
+    render::{Color, Frame, Rect},
+};
 use std::collections::HashMap;
 
 #[cfg(feature = "kitty")]
@@ -113,6 +116,28 @@ impl Pictures {
         self.cache.get(target)?.as_ref().ok()?.pixels.as_ref()
     }
 
+    pub fn draw_border(&self, frame: &mut Frame, area: Rect, color: Color) {
+        let Some(cell) = self.cell else { return };
+        let [w, h] = cell.map(|px| px.round().max(1.) as u32);
+        let stroke = ((w.min(h) + 5) / 10).clamp(1, 2);
+        let top = Rect::new(area.x + 1, area.y, area.width - 2, 1);
+        let bottom = Rect {
+            y: area.bottom() - 1,
+            ..top
+        };
+        let left = Rect::new(area.x, area.y + 1, 1, area.height - 2);
+        let right = Rect {
+            x: area.right() - 1,
+            ..left
+        };
+
+        // Stretch a single pixel row or column along each edge. The picture stays cached.
+        draw_edge(frame, top, color, '▁', [1, h], |_, y| y + stroke >= h);
+        draw_edge(frame, bottom, color, '▔', [1, h], |_, y| y < stroke);
+        draw_edge(frame, left, color, '▕', [w, 1], |x, _| x + stroke >= w);
+        draw_edge(frame, right, color, '▏', [w, 1], |x, _| x < stroke);
+    }
+
     pub fn label(&self) -> Option<&str> {
         match self.cache.get(&Target::Linked)? {
             Ok(cached) => Some(&cached.label),
@@ -168,6 +193,34 @@ impl Pictures {
         });
         self.cache.insert(target, image);
         true
+    }
+}
+
+fn draw_edge(
+    frame: &mut Frame,
+    area: Rect,
+    color: Color,
+    symbol: char,
+    [width, height]: [u32; 2],
+    on_edge: impl Fn(u32, u32) -> bool,
+) {
+    let buffer = frame.buffer_mut();
+    let background = buffer[(area.x, area.y)].bg;
+    for pos in area.positions() {
+        buffer[pos].set_char(symbol).set_fg(color);
+    }
+    // Terminal-defined colors have no known RGB value. Keep the edge-aligned glyphs.
+    let (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb)) = (color, background) else {
+        return;
+    };
+    if let Some(image) = Image::from_fn(width, height, |x, y| {
+        if on_edge(x, y) {
+            [r, g, b]
+        } else {
+            [br, bg, bb]
+        }
+    }) {
+        frame.render_widget(&image, area);
     }
 }
 
