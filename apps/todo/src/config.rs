@@ -36,7 +36,12 @@ pub fn screen_setup(
     screen: &layout::ResolvedScreen,
     has_config: bool,
 ) -> Result<layout::ScreenSetup, String> {
-    layout::ScreenSetup::standard(actions(has_config, screen))
+    let panes = screen.layout().panes();
+    let initial = [TASKS, DETAILS]
+        .into_iter()
+        .find(|id| panes.iter().any(|pane| pane.id == *id && pane.focusable))
+        .ok_or("No task panes")?;
+    Ok(layout::ScreenSetup::standard(actions(has_config, screen))?.focus(initial))
 }
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();

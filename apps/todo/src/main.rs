@@ -11,7 +11,7 @@ use myr::{
     focus::{Context, Kind, Mode, PaneId},
     form::SubmissionMode,
     keys::Action,
-    layout::{ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
+    layout::{ConfigArgs, Configuration, PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Line},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     text::{TextView, search},
@@ -84,38 +84,26 @@ struct App {
 }
 impl App {
     fn new(store: Store, path: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
-        let mut configuration = ConfigRuntime::watched(config::definition()?, path)?;
-        let error = configuration.take_error().map(|e| e.to_string());
-        let screen = configuration
-            .configuration()
-            .start_screen()
-            .ok_or("Missing tasks screen")?
-            .clone();
-        let targets = screen.layout().panes();
-        let initial = targets
-            .iter()
-            .find(|p| p.id == TASKS)
-            .or_else(|| targets.iter().find(|p| !matches!(p.id, EDITOR | UNSAVED)))
-            .ok_or("No task panes")?
-            .id;
-        let screens = ScreenSession::standalone(
-            &screen,
-            config::screen_setup(&screen, configuration.path().is_some())?.focus(initial),
+        let (mut ui, screens) = AppSession::start(
+            config::definition()?,
+            path,
+            HELP,
+            COMMANDS,
+            config::screen_setup,
         )?;
+        ui.utilities
+            .commands
+            .set_exact_name_actions(&[Action::Custom("forceQuit")]);
+        let initial = screens.focus.context().pane;
         let mut editor = Editor::new(&[]);
         editor.active = false;
-        let mut widgets = Widgets {
+        let widgets = Widgets {
             tasks: task_list(&store.tasks),
             details: Details::default(),
             editor,
             unsaved: unsaved(),
         };
-        let mut ui = AppSession::new(configuration, HELP, COMMANDS, TASKS)?;
-        ui.utilities
-            .commands
-            .set_exact_name_actions(&[Action::Custom("forceQuit")]);
-        ui.configure_widgets(&screen, &mut widgets)?;
-        Ok(Self {
+        let mut app = Self {
             ui,
             screens,
             widgets,
@@ -123,9 +111,11 @@ impl App {
             pending: None,
             last_content: initial,
             editor_origin: TASKS,
-            error,
+            error: None,
             detail_id: None,
-        })
+        };
+        app.apply_initial_config()?;
+        Ok(app)
     }
     fn active(&self) -> PaneId {
         self.ui.host.focus(&self.screens.focus).context().pane
