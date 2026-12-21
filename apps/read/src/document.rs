@@ -58,6 +58,7 @@ pub enum Format {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Link {
     Url(String),
+    Image(String),
     Summary(usize),
 }
 #[derive(Default, Debug)]
@@ -85,6 +86,7 @@ impl Document {
         let mut fence = None;
         let (mut bold, mut italic, mut strike) = (0usize, 0usize, 0usize);
         let mut link = None;
+        let mut image_link = None;
         let mut image_depth = 0usize;
         let mut quote = 0usize;
         let mut lists: Vec<Option<u64>> = vec![];
@@ -188,8 +190,15 @@ impl Document {
                 }
                 Event::End(TagEnd::Link) if image_depth == 0 => link = None,
                 Event::Start(Tag::Image { dest_url, .. }) => {
-                    if image_depth == 0 && !block.heading {
-                        block.start_figure(dest_url.into_string());
+                    if image_depth == 0 {
+                        let url = dest_url.into_string();
+                        if link.is_none() && !url.is_empty() {
+                            image_link = Some(doc.links.len());
+                            doc.links.push(Link::Image(url.clone()));
+                        }
+                        if !block.heading {
+                            block.start_figure(url);
+                        }
                     }
                     image_depth += 1;
                     text.push_str("[image: ");
@@ -232,9 +241,12 @@ impl Document {
                     bold: bold > 0,
                     italic: italic > 0,
                     strike: strike > 0,
-                    link,
+                    link: link.or(image_link),
                     ..g
                 }));
+            if image_depth == 0 {
+                image_link = None;
+            }
             if flush {
                 push_block(&mut doc.blocks, &mut block);
             }

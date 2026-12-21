@@ -43,9 +43,10 @@ switching [navigation profiles](#configuration).
 | --- | --- | --- |
 | Any screen | Shift+H/J/K/L | Move focus left, down, up or right |
 | Reader | `h` / `l` | Previous / next page |
-| Reader | `n` / `N` | Next / previous link or summary on this page, wrapping at either end |
-| Reader | `j/k` or up / down | Nearest link or summary below / above |
+| Reader | `n` / `N` | Cycle through links, images and summaries on this page |
+| Reader | `j/k` or up / down | Nearest link, image or summary below / above |
 | Link | Enter or click | Follow the link |
+| Image | Enter or click | Open the picture in the full pane |
 | Summary | Enter, Space or click | Expand or collapse the section |
 | Any screen | Esc | Cancel input, close a dialog or go back one visit |
 | Reader | `c` / `:contents` | Find a heading and jump to it |
@@ -54,18 +55,18 @@ switching [navigation profiles](#configuration).
 | Any screen | `?` / `:` | Contextual help / commands |
 | Any screen | `:theme` | Preview and choose a theme |
 | Document or text preview | `y` | Copy the current page |
-| File details or linked image | `y` | Copy the absolute file path |
+| File details or full-pane image | `y` | Copy the absolute file path |
 | Compatible terminal | `:graphics` | Switch between images and text |
 | Any screen | `q` / `:q` | Quit |
 
-**Esc retraces visits.** Opening a document, following a link to a different
-position or jumping to a heading adds a visit. Turning pages and selecting
-links keep the current visit. Back and Forward restore your place and selected
-link even after a resize. Esc stops where you started, including when you
-opened a file directly. Press `b` to open the library from there.
+**Esc retraces visits.** Opening a document or picture, following a link to a
+different position or jumping to a heading adds a visit. Turning pages and
+moving the selection keep the current visit. Back and Forward restore your
+place and selection even after a resize. Esc stops where you started, including
+when you opened a file directly. Press `b` to open the library from there.
 
-The counter `[2/3]` means the second of three visible links and summaries on
-this page. Tab and Shift-Tab also cycle through them. Page Up and Page Down
+The counter `[2/3]` means the second of three selectable items on this
+page. Tab and Shift-Tab also cycle through them. Page Up and Page Down
 still turn pages.
 
 **Try the table of contents.** Open this README in myread, select
@@ -139,10 +140,13 @@ Open this guide in Rex or Kitty to see the screenshot near the top.
 cargo run --locked -p myread -- apps/read/README.md --no-config
 ```
 
-An embedded image such as `![Reading a book](docs/read.png)` fits inside
-the page. Follow [the same image as a link](docs/read.png) to see it in
-the full pane. Press Esc to return to the link. In a table, give each
-picture its own cell.
+Press `n` until **▶** appears beside the screenshot. Press Enter to view it
+in the full pane, then Esc to return to the same picture. You can also
+click the picture to open it.
+
+This works for embedded images such as `![Reading a book](docs/read.png)`
+and for pictures in their own table cells. If an image is wrapped in a
+link, Enter follows that link so a thumbnail can point to a larger file.
 
 Type `:graphics` to switch to alt text and back. To start in text mode,
 set `app { graphics: 'text' }` in [your configuration](#configuration).
@@ -152,10 +156,14 @@ to omit the image helper.
 
 myread loads local PNG, JPEG, GIF and WebP images within the same library
 boundary as links. The [Files preview limits](../files/README.md#preview-behavior)
-apply, including a 16 MiB file limit and a 1,280 px thumbnail edge. The
-reader shows alt text for missing or unsupported images, when graphics
-are off, or when the sandbox is unavailable. If you restore a missing image,
-switch graphics off and back on to load it.
+apply to source files, including the 16 MiB size limit. The longest side of
+a preview is at most 1,280 pixels inline or 2,400 pixels in the full pane.
+Small images keep their original resolution.
+
+The reader shows alt text for missing or unsupported images, when graphics
+are off, or when the sandbox is unavailable. In text mode, Enter on a local
+image opens its file details. If you restore a missing image, switch graphics
+off and back on to load it.
 
 ## Configuration
 

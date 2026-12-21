@@ -1,5 +1,8 @@
 use super::decoder::preview_scale;
-use crate::picture::{fit, from_reply};
+use crate::{
+    PreviewMode,
+    picture::{fit, from_reply},
+};
 use image::ImageFormat;
 use myr::render::Rect;
 use zune_jpeg::JpegScale;
@@ -7,22 +10,32 @@ use zune_jpeg::JpegScale;
 #[test]
 fn only_reduced_jpegs_can_exceed_the_full_decode_limit() {
     use ImageFormat::{Jpeg, Png};
-    assert_eq!(preview_scale(Jpeg, 800, 1200).unwrap(), None);
+    let thumbnail = PreviewMode::Thumbnail.edge();
+    let full = PreviewMode::FullPane.edge();
     assert_eq!(
-        preview_scale(Jpeg, 3000, 4000).unwrap(),
+        preview_scale(Jpeg, 5120, 32, full).unwrap(),
         Some(JpegScale::Half)
     );
     assert_eq!(
-        preview_scale(Jpeg, 8000, 8000).unwrap(),
+        preview_scale(Jpeg, 4900, 4900, full).unwrap(),
+        Some(JpegScale::Half)
+    );
+    assert_eq!(preview_scale(Jpeg, 800, 1200, thumbnail).unwrap(), None);
+    assert_eq!(
+        preview_scale(Jpeg, 3000, 4000, thumbnail).unwrap(),
+        Some(JpegScale::Half)
+    );
+    assert_eq!(
+        preview_scale(Jpeg, 8000, 8000, thumbnail).unwrap(),
         Some(JpegScale::Quarter)
     );
     assert_eq!(
-        preview_scale(Jpeg, 12000, 4000).unwrap(),
+        preview_scale(Jpeg, 12000, 4000, thumbnail).unwrap(),
         Some(JpegScale::Eighth)
     );
-    assert!(preview_scale(Jpeg, 8000, 8001).is_err());
-    assert_eq!(preview_scale(Png, 6000, 4000).unwrap(), None);
-    assert!(preview_scale(Png, 6000, 4001).is_err());
+    assert!(preview_scale(Jpeg, 8000, 8001, thumbnail).is_err());
+    assert_eq!(preview_scale(Png, 6000, 4000, thumbnail).unwrap(), None);
+    assert!(preview_scale(Png, 6000, 4001, thumbnail).is_err());
 }
 
 #[test]
@@ -36,6 +49,21 @@ fn thumbnails_fit_the_pane_in_physical_pixels() {
 }
 
 #[test]
+fn the_reply_limit_follows_the_requested_preview_size() {
+    fn row(width: u16) -> Vec<u8> {
+        let mut bytes: Vec<_> = [width, 1, width, 1]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        bytes.resize(8 + usize::from(width) * 3, 0);
+        bytes
+    }
+    assert!(from_reply("PNG", PreviewMode::Thumbnail, row(1281)).is_err());
+    assert!(from_reply("PNG", PreviewMode::FullPane, row(1281)).is_ok());
+    assert!(from_reply("PNG", PreviewMode::FullPane, row(2401)).is_err());
+}
+
+#[test]
 fn invalid_or_unexpected_pixels_never_reach_the_renderer() {
     for bytes in [
         vec![0; 7],
@@ -44,7 +72,14 @@ fn invalid_or_unexpected_pixels_never_reach_the_renderer() {
         vec![1, 0, 1, 0, 1, 0, 1, 0, 0, 0],
         vec![1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0],
     ] {
-        assert!(from_reply("PNG", true, bytes).is_err());
+        assert!(from_reply("PNG", PreviewMode::Thumbnail, bytes).is_err());
     }
-    assert!(from_reply("PNG", false, vec![1, 0, 1, 0, 1, 0, 1, 0, 1, 2, 3]).is_err());
+    assert!(
+        from_reply(
+            "PNG",
+            PreviewMode::Metadata,
+            vec![1, 0, 1, 0, 1, 0, 1, 0, 1, 2, 3]
+        )
+        .is_err()
+    );
 }

@@ -317,6 +317,59 @@ fn linked_source_opens_at_the_requested_line_and_back_restores_the_link() {
 }
 
 #[test]
+fn enter_opens_the_selected_picture_and_back_restores_its_occurrence() {
+    let (dir, mut app) =
+        chapter("# Album\n\n![First](blue%20sky.png) and ![Second](blue%20sky.png) [More](#album)");
+    let file = dir.path().canonicalize().unwrap().join("blue sky.png");
+    fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
+    let start = app.router.current_id();
+    draw(&mut app, 110, 30);
+    key(&mut app, KeyCode::Char('n'));
+    let screen = text(&draw(&mut app, 110, 30));
+    let action = if page(&app).pictures.enabled() {
+        "Enter view image"
+    } else {
+        "Enter file details"
+    };
+    assert!(
+        screen.contains("[2/3] blue%20sky.png") && screen.contains(action),
+        "{screen}"
+    );
+    key(&mut app, KeyCode::Enter);
+    draw(&mut app, 110, 30);
+    assert_eq!(page(&app).document.title, "blue sky.png");
+    assert_eq!(page(&app).copy_text().as_deref(), file.to_str());
+    key(&mut app, KeyCode::Esc);
+    let screen = text(&draw(&mut app, 90, 20));
+    assert_eq!(app.router.current_id(), start);
+    assert!(screen.contains("[2/3] blue%20sky.png"), "{screen}");
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(page(&app).target(), Some("#album"));
+}
+
+#[test]
+fn pictures_respect_enclosing_links_and_the_library_boundary() {
+    let (dir, mut app) = chapter(
+        "[![Map](map.png)](guide.md) ![](../outside.png) ![Web](https://example.org/map.png)",
+    );
+    fs::write(dir.path().join("guide.md"), "# Guide").unwrap();
+    let start = app.router.current_id();
+    let screen = text(&draw(&mut app, 110, 30));
+    assert!(screen.contains("[1/3] guide.md") && screen.contains("Enter follow"));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(page(&app).document.title, "Guide");
+    key(&mut app, KeyCode::Esc);
+    for url in ["../outside.png", "https://example.org/map.png"] {
+        draw(&mut app, 110, 30);
+        key(&mut app, KeyCode::Char('n'));
+        assert_eq!(page(&app).target(), Some(url));
+        key(&mut app, KeyCode::Enter);
+        assert!(app.error.is_some());
+        assert_eq!(app.router.current_id(), start);
+    }
+}
+
+#[test]
 fn unavailable_text_has_file_details_and_a_copyable_path() {
     use myr::Widget;
     for (contents, reason) in [

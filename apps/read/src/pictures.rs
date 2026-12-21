@@ -35,10 +35,12 @@ impl Target {
         let Source::Preview(path) = source else {
             return Err("Expected a local picture".into());
         };
-        match crate::DECODER
-            .preview(open_file(&path)?, true)
-            .map_err(|e| e.to_string())?
-        {
+        let file = open_file(&path)?;
+        let preview = match self {
+            Self::Inline(_) => crate::DECODER.preview(file, true),
+            Self::Linked => crate::DECODER.large_preview(file),
+        };
+        match preview.map_err(|e| e.to_string())? {
             Preview::Picture(picture) => Ok(picture),
             Preview::Other(_) => Err("Unsupported image format".into()),
         }
@@ -70,6 +72,10 @@ impl Pictures {
         }
         self.cell = cell;
         true
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.cell.is_some()
     }
 
     pub fn size(&self, target: &Target) -> Option<[u32; 2]> {
@@ -104,7 +110,7 @@ impl Pictures {
 
     pub fn show<'a>(&mut self, targets: impl Iterator<Item = &'a Target>) {
         let previous = std::mem::take(&mut self.visible);
-        if self.cell.is_some() {
+        if self.enabled() {
             for target in targets {
                 if !self.visible.contains(target) && !matches!(self.cache.get(target), Some(Err(_)))
                 {

@@ -1,8 +1,8 @@
-use super::{BUFFER, DAMAGED, DIMENSIONS, JPEG_PIXELS, PIXELS, picture};
+use super::{BUFFER, DAMAGED, DIMENSIONS, JPEG_PIXELS, PIXELS, PreviewMode, picture};
 use image::{
     DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbImage, metadata::Orientation,
 };
-use picture::{SIDE, THUMBNAIL_EDGE};
+use picture::SIDE;
 use std::io::Cursor;
 use zune_jpeg::{JpegDecoder, JpegScale, zune_core::bytestream::ZCursor};
 
@@ -11,7 +11,7 @@ const PIXEL_LIMIT: u64 = 24_000_000;
 // Progressive JPEGs keep coefficients for the whole source even at reduced resolution.
 const JPEG_SOURCE_LIMIT: u64 = 64_000_000;
 
-pub(super) fn decode(bytes: Vec<u8>, graphics: bool) -> Result<Vec<u8>, i32> {
+pub(super) fn decode(bytes: Vec<u8>, mode: PreviewMode) -> Result<Vec<u8>, i32> {
     let (format, _) = picture::format(&bytes).ok_or(DAMAGED)?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(SIDE);
@@ -22,7 +22,7 @@ pub(super) fn decode(bytes: Vec<u8>, graphics: bool) -> Result<Vec<u8>, i32> {
     let mut decoder = match reader.into_decoder() {
         Ok(decoder) => decoder,
         // Metadata requests only carry a prefix. Some headers extend past it.
-        Err(_) if !graphics => return Ok(header(0, 0, 0, 0)),
+        Err(_) if mode == PreviewMode::Metadata => return Ok(header(0, 0, 0, 0)),
         Err(error) => return Err(decode_error(error)),
     };
     let (mut width, mut height) = decoder.dimensions();
@@ -40,10 +40,11 @@ pub(super) fn decode(bytes: Vec<u8>, graphics: bool) -> Result<Vec<u8>, i32> {
         std::mem::swap(&mut width, &mut height);
     }
 
-    if !graphics {
+    if mode == PreviewMode::Metadata {
         return Ok(header(width, height, 0, 0));
     }
-    let mut image = if let Some(scale) = preview_scale(format, width, height)? {
+    let edge = mode.edge();
+    let mut image = if let Some(scale) = preview_scale(format, width, height, edge)? {
         drop(decoder);
         reduced_jpeg(&bytes, scale)?
     } else {
@@ -53,8 +54,8 @@ pub(super) fn decode(bytes: Vec<u8>, graphics: bool) -> Result<Vec<u8>, i32> {
         DynamicImage::from_decoder(decoder).map_err(decode_error)?
     };
     drop(bytes);
-    if image.width().max(image.height()) > THUMBNAIL_EDGE {
-        image = image.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE);
+    if image.width().max(image.height()) > edge {
+        image = image.thumbnail(edge, edge);
     }
     image.apply_orientation(orientation);
     let rgb = opaque(image);
@@ -84,6 +85,7 @@ pub(super) fn preview_scale(
     format: ImageFormat,
     width: u32,
     height: u32,
+    target_edge: u32,
 ) -> Result<Option<JpegScale>, i32> {
     let source_pixels = u64::from(width) * u64::from(height);
     if format != ImageFormat::Jpeg {
@@ -98,7 +100,8 @@ pub(super) fn preview_scale(
     let edge = width.max(height) as usize;
     Ok([JpegScale::Eighth, JpegScale::Quarter, JpegScale::Half]
         .into_iter()
-        .find(|scale| edge / scale.denominator() >= THUMBNAIL_EDGE as usize))
+        .find(|scale| edge / scale.denominator() >= target_edge as usize)
+        .or_else(|| (source_pixels > PIXEL_LIMIT).then_some(JpegScale::Half)))
 }
 
 fn reduced_jpeg(bytes: &[u8], scale: JpegScale) -> Result<DynamicImage, i32> {

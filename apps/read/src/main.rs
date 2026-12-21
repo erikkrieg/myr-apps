@@ -197,11 +197,11 @@ impl App {
             }
         };
         let contents = (Action::FocusPane(CONTENTS), "contents");
-        let links: &[Hint<'_>] = match (format, page.and_then(|reader| reader.toggle_hint())) {
-            (Some(Format::Markdown), Some(action)) => {
-                &[(Action::Accept, action), (Action::Toggle, action), contents]
-            }
-            (Some(Format::Markdown), None) => &[(Action::Accept, "follow"), contents],
+        let links: &[Hint<'_>] = match (format, page) {
+            (Some(Format::Markdown), Some(reader)) => match reader.toggle_hint() {
+                Some(action) => &[(Action::Accept, action), (Action::Toggle, action), contents],
+                None => &[(Action::Accept, reader.follow_hint()), contents],
+            },
             _ => &[],
         };
         let back = self.escape_goes_back().then_some((Action::Escape, "back"));
@@ -364,7 +364,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!(
                     "myread [PATH | --demo] [--config PATH | --no-config]\n\n\
                      Read a local Markdown file or browse a directory. Run without a path for the demo.\n\
-                     h/l previous/next page · n/N next/previous link · Enter follow\n\
+                     h/l previous/next page · n/N next/previous link, image or summary · Enter open\n\
                      Esc or Ctrl-o back · Ctrl-f forward · b library · c contents\n\
                      Shift+H/J/K/L switch panes · ? help · :navigationKeys · :theme · q quit\n\
                      Config: ~/.config/myread/ui.myr (or XDG_CONFIG_HOME/myread/ui.myr)"

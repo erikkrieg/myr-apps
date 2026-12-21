@@ -1,6 +1,6 @@
 use super::{
-    Decoder, FILE_LIMIT,
-    picture::{self, HEADER_LEN, THUMBNAIL_EDGE},
+    Decoder, FILE_LIMIT, PreviewMode,
+    picture::{self, HEADER_LEN},
 };
 use std::{
     io::{self, Read, Write},
@@ -35,21 +35,28 @@ pub fn run_helper() -> ! {
     unsafe { libc::_exit(code) }
 }
 
+fn preview_mode(byte: u8) -> Option<PreviewMode> {
+    match byte {
+        0 => Some(PreviewMode::Metadata),
+        1 => Some(PreviewMode::Thumbnail),
+        2 => Some(PreviewMode::FullPane),
+        _ => None,
+    }
+}
+
 fn serve() -> Result<(), i32> {
     let mut socket = policy::enter().map_err(|_| UNAVAILABLE)?;
     socket.write_all(&[READY]).map_err(|_| UNAVAILABLE)?;
 
-    let mut mode = [0];
-    socket.read_exact(&mut mode).map_err(|_| DAMAGED)?;
-    let graphics = match mode[0] {
-        0 => false,
-        1 => true,
+    let mut byte = [0];
+    socket.read_exact(&mut byte).map_err(|_| DAMAGED)?;
+    let Some(mode) = preview_mode(byte[0]) else {
         #[cfg(test)]
-        test => return process_tests::probe(test, socket),
+        return process_tests::probe(byte[0], socket);
         #[cfg(not(test))]
-        _ => return Err(DAMAGED),
+        return Err(DAMAGED);
     };
-    let limit = if graphics {
+    let limit = if mode != PreviewMode::Metadata {
         FILE_LIMIT
     } else {
         super::PREVIEW_BYTES as u64 + 1
@@ -62,7 +69,7 @@ fn serve() -> Result<(), i32> {
     if bytes.len() as u64 > limit {
         return Err(DAMAGED);
     }
-    let reply = decoder::decode(bytes, graphics)?;
+    let reply = decoder::decode(bytes, mode)?;
     socket.write_all(&reply).map_err(|_| DAMAGED)
 }
 
@@ -83,8 +90,8 @@ fn command(decoder: Decoder) -> io::Result<Command> {
     Ok(command)
 }
 
-pub(super) fn request(decoder: Decoder, bytes: &[u8], graphics: bool) -> io::Result<Vec<u8>> {
-    run(decoder, bytes, u8::from(graphics), DEADLINE)
+pub(super) fn request(decoder: Decoder, bytes: &[u8], mode: PreviewMode) -> io::Result<Vec<u8>> {
+    run(decoder, bytes, mode as u8, DEADLINE)
 }
 
 fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Result<Vec<u8>> {
@@ -99,11 +106,8 @@ fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Resul
     helper.send(bytes)?;
     helper.socket.shutdown(Shutdown::Write)?;
 
-    let limit = if mode == 1 {
-        HEADER_LEN + 3 * (THUMBNAIL_EDGE as usize).pow(2)
-    } else {
-        HEADER_LEN
-    };
+    let edge = preview_mode(mode).map_or(0, PreviewMode::edge) as usize;
+    let limit = HEADER_LEN + 3 * edge.pow(2);
     let reply = helper.receive(limit)?;
     let status = helper.finish()?;
     match status.code() {

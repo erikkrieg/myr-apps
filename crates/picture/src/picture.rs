@@ -1,4 +1,4 @@
-use super::{FILE_LIMIT, sandbox};
+use super::{FILE_LIMIT, PreviewMode, sandbox};
 use image::ImageFormat;
 use myr::{
     graphics::{Graphic, Image},
@@ -13,7 +13,6 @@ use std::{
 };
 
 pub(super) const SIDE: u32 = 16_384;
-pub(super) const THUMBNAIL_EDGE: u32 = 1280;
 // Source and thumbnail dimensions, each a pair of little-endian u16s.
 pub(super) const HEADER_LEN: usize = 8;
 
@@ -42,9 +41,9 @@ pub(super) fn read(
     file: File,
     mut bytes: Vec<u8>,
     name: &str,
-    graphics: bool,
+    mode: PreviewMode,
 ) -> io::Result<Picture> {
-    if graphics {
+    if mode != PreviewMode::Metadata {
         if file.metadata()?.len() > FILE_LIMIT {
             return Err(too_large("16 MiB file"));
         }
@@ -55,22 +54,23 @@ pub(super) fn read(
             return Err(too_large("16 MiB file"));
         }
     }
-    let reply = sandbox::request(decoder, &bytes, graphics)?;
-    from_reply(name, graphics, reply)
+    let reply = sandbox::request(decoder, &bytes, mode)?;
+    from_reply(name, mode, reply)
 }
 
 pub(super) fn too_large(limit: &str) -> io::Error {
     io::Error::other(format!("Image exceeds preview limits ({limit})."))
 }
 
-pub(super) fn from_reply(name: &str, graphics: bool, mut reply: Vec<u8>) -> io::Result<Picture> {
+pub(super) fn from_reply(name: &str, mode: PreviewMode, mut reply: Vec<u8>) -> io::Result<Picture> {
     let invalid = || io::Error::other("Invalid image preview response.");
     let Some(header) = reply.first_chunk::<HEADER_LEN>() else {
         return Err(invalid());
     };
     let [width, height, w, h] =
         [0, 2, 4, 6].map(|i| u32::from(u16::from_le_bytes([header[i], header[i + 1]])));
-    if !graphics && reply.len() == HEADER_LEN && [width, height, w, h] == [0; 4] {
+    if mode == PreviewMode::Metadata && reply.len() == HEADER_LEN && [width, height, w, h] == [0; 4]
+    {
         return Ok(Picture {
             label: format!("{name} image"),
             pixels: None,
@@ -79,9 +79,8 @@ pub(super) fn from_reply(name: &str, graphics: bool, mut reply: Vec<u8>) -> io::
     if !(1..=SIDE).contains(&width) || !(1..=SIDE).contains(&height) {
         return Err(invalid());
     }
-    let pixels = if graphics {
-        if !(1..=width.min(THUMBNAIL_EDGE)).contains(&w)
-            || !(1..=height.min(THUMBNAIL_EDGE)).contains(&h)
+    let pixels = if mode != PreviewMode::Metadata {
+        if !(1..=width.min(mode.edge())).contains(&w) || !(1..=height.min(mode.edge())).contains(&h)
         {
             return Err(invalid());
         }

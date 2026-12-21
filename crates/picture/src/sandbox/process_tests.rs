@@ -84,6 +84,15 @@ fn reduced_jpeg_keeps_the_original_label_and_rotates_the_thumbnail() {
     assert_eq!(image.size(), [8, 1280]);
     assert!(image.pixels().first().unwrap()[0] > 240);
     assert!(image.pixels().last().unwrap()[2] > 240);
+
+    let Preview::Picture(large) = DECODER
+        .large_preview(fs::File::open(file.path()).unwrap())
+        .unwrap()
+    else {
+        panic!("expected a larger picture");
+    };
+    assert_eq!(large.label, summary.label);
+    assert_eq!(large.pixels.unwrap().size(), [15, 2400]);
 }
 
 #[test]
@@ -150,7 +159,7 @@ fn stalled_failed_and_oversized_helpers_leave_the_next_preview_working() {
         .write_to(&mut image, ImageFormat::Png)
         .unwrap();
     assert!(
-        super::request(DECODER, image.get_ref(), true)
+        super::request(DECODER, image.get_ref(), crate::PreviewMode::Thumbnail)
             .unwrap()
             .len()
             > 8

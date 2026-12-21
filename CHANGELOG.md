@@ -50,7 +50,8 @@ to reproduce a build or update the locked Myr revision.
   during decoding. The pane title keeps the original dimensions.
   Oversized files show which preview limit they exceeded.
 - [myread](apps/read/README.md#view-images) displays local Markdown images
-  inline, in table cells and on linked preview pages. Type `:graphics` to
+  inline and in table cells. Press Enter on a selected picture to see it
+  in the full pane. Esc returns to the same picture. Type `:graphics` to
   switch between pictures and text.
 - Files and myread isolate image headers and thumbnails in a memory- and time-limited
   subprocess on macOS and 64-bit x86 and ARM Linux. If the sandbox cannot
@@ -93,8 +94,8 @@ to reproduce a build or update the locked Myr revision.
   columns. Click a folder in the path to open it. Filter and Sort move
   to the bottom border. Press `o` or run `:history` to restore a visit.
 - In [myread](apps/read/README.md#read-and-follow-links), `h/l` turn pages,
-  `n/N` cycle through links on the page and Enter follows the selected link.
-  Esc goes back one visit. Press `b` to open the library directly.
+  `n/N` cycle through links, images and summaries on the page. Enter opens
+  the selection. Esc goes back one visit. Press `b` to open the library.
 - Toggle a [myread section](apps/read/README.md#read-and-follow-links)
   with Enter, Space or a click on its summary. Esc returns from a link
   to the same entry in the expanded table of contents.

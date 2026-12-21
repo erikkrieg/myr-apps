@@ -26,6 +26,23 @@ pub use sandbox::{HELPER, run_helper};
 pub const PREVIEW_BYTES: usize = 64 * 1024;
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreviewMode {
+    Metadata = 0,
+    Thumbnail = 1,
+    FullPane = 2,
+}
+
+impl PreviewMode {
+    fn edge(self) -> u32 {
+        match self {
+            Self::Metadata => 0,
+            Self::Thumbnail => 1280,
+            Self::FullPane => 2400,
+        }
+    }
+}
+
 pub enum Preview {
     Picture(Picture),
     Other(Vec<u8>),
@@ -69,15 +86,27 @@ register_decoder!(DECODER);
 
 impl Decoder {
     /// Return the original prefix for non-images so callers can continue with a text preview.
-    pub fn preview(self, mut file: File, graphics: bool) -> io::Result<Preview> {
+    pub fn preview(self, file: File, graphics: bool) -> io::Result<Preview> {
+        let mode = if graphics {
+            PreviewMode::Thumbnail
+        } else {
+            PreviewMode::Metadata
+        };
+        self.read(file, mode)
+    }
+
+    /// Request a higher resolution for a single picture occupying the whole pane.
+    pub fn large_preview(self, file: File) -> io::Result<Preview> {
+        self.read(file, PreviewMode::FullPane)
+    }
+
+    fn read(self, mut file: File, mode: PreviewMode) -> io::Result<Preview> {
         let mut bytes = Vec::new();
         file.by_ref()
             .take(PREVIEW_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
         match picture::format(&bytes) {
-            Some((_, name)) => {
-                picture::read(self, file, bytes, name, graphics).map(Preview::Picture)
-            }
+            Some((_, name)) => picture::read(self, file, bytes, name, mode).map(Preview::Picture),
             None => Ok(Preview::Other(bytes)),
         }
     }
@@ -89,7 +118,8 @@ impl Decoder {
             return Err(picture::too_large("16 MiB file"));
         }
         // Validate the exact file in the sandbox before returning the original encoded bytes.
-        picture::from_reply(name, true, sandbox::request(self, &bytes, true)?)?;
+        let mode = PreviewMode::Thumbnail;
+        picture::from_reply(name, mode, sandbox::request(self, &bytes, mode)?)?;
         Ok(match format {
             image::ImageFormat::Jpeg => Content::Jpeg(bytes),
             image::ImageFormat::Png => Content::Png(bytes),

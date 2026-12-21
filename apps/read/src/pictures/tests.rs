@@ -99,6 +99,7 @@ fn table_images_stay_inside_their_cells_and_reflow_into_a_stack() {
             let mut y = 0;
             for line in lines {
                 for p in line.placements(&doc) {
+                    assert_eq!(p.link, Some(regions.len()));
                     let mut region = p.area;
                     region.y += y;
                     assert!(region.bottom() <= height && region.right() <= width);

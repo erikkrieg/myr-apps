@@ -111,8 +111,15 @@ impl Reader {
     }
     pub fn target(&self) -> Option<&str> {
         match self.selection()? {
-            Link::Url(url) => Some(url),
+            Link::Url(url) | Link::Image(url) => Some(url),
             Link::Summary(_) => None,
+        }
+    }
+    pub fn follow_hint(&self) -> &'static str {
+        match self.selection() {
+            Some(Link::Image(_)) if self.pictures.enabled() => "view image",
+            Some(Link::Image(_)) => "file details",
+            _ => "follow",
         }
     }
     pub fn toggle_hint(&self) -> Option<&'static str> {
@@ -280,10 +287,11 @@ impl Widget for Reader {
             (
                 Key::code(KeyCode::Enter),
                 Action::Accept,
-                if self.toggle_hint().is_some() {
-                    "Toggle details"
-                } else {
-                    "Follow link"
+                match self.selection() {
+                    Some(Link::Summary(_)) => "Toggle details",
+                    Some(Link::Image(_)) if self.pictures.enabled() => "View image",
+                    Some(Link::Image(_)) => "Show file details",
+                    _ => "Follow link",
                 },
             ),
         ]
@@ -465,7 +473,7 @@ impl Widget for Reader {
                 && let Some(index) = self.links.iter().position(|&(link, _)| link == id)
             {
                 let target = match &self.document.links[id] {
-                    Link::Url(url) => url.as_str(),
+                    Link::Url(url) | Link::Image(url) => url.as_str(),
                     Link::Summary(block) if self.expanded.contains(block) => "Expanded",
                     Link::Summary(_) => "Collapsed",
                 };
