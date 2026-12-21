@@ -49,7 +49,10 @@ to reproduce a build or update the locked Myr revision.
 - Files previews JPEGs up to 64 megapixels by reducing the resolution
   during decoding. The pane title keeps the original dimensions.
   Oversized files show which preview limit they exceeded.
-- Files isolates image headers and thumbnails in a memory- and time-limited
+- [myread](apps/read/README.md#view-images) displays local Markdown images
+  inline, in table cells and on linked preview pages. Type `:graphics` to
+  switch between pictures and text.
+- Files and myread isolate image headers and thumbnails in a memory- and time-limited
   subprocess on macOS and 64-bit x86 and ARM Linux. If the sandbox cannot
   start, only the image preview is unavailable.
 - All six apps register panes, Help and Commands with `PaneCatalog::with_utilities`.

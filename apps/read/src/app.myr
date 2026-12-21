@@ -1,4 +1,4 @@
-app { startScreen: 'library', theme: 'catppuccin-mocha', floatingOverlay: true }
+app { startScreen: 'library', theme: 'catppuccin-mocha', graphics: 'kitty', floatingOverlay: true }
 pane documents { title: 'documents', filtering: true, sorting: true }
 pane guide { title: 'reading guide', focusable: false }
 pane page { title: 'page', maxWidth: 92 }

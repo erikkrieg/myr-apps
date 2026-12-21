@@ -34,6 +34,9 @@ use routes::{Catalog, Directory};
 use std::{error::Error, path::PathBuf, sync::Arc, time::Instant};
 use views::*;
 
+#[cfg(feature = "kitty")]
+myr_app_picture::register_decoder!(DECODER);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EditorOwner {
     File,

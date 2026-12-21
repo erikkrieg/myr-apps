@@ -9,7 +9,11 @@
       each = lib.genAttrs (lib.intersectLists systems lib.systems.flakeExposed);
       manifest = lib.importTOML ./Cargo.toml;
       members = [ ./. ] ++ map (path: ./. + "/${path}") manifest.workspace.members;
-      apps = builtins.filter (dir: dir != ./crates/syntax) members;
+      libraries = builtins.filter (dir: lib.hasPrefix "${toString ./crates}/" (toString dir)) members;
+      apps = lib.subtractLists libraries members;
+      librariesFor = root: let
+        deps = (lib.importTOML (root + "/Cargo.toml")).dependencies;
+      in builtins.filter (dir: builtins.hasAttr (lib.importTOML (dir + "/Cargo.toml")).package.name deps) libraries;
       projects = lib.listToAttrs (map (root: {
         name = (lib.importTOML (root + "/Cargo.toml")).package.name;
         value = root;
@@ -22,7 +26,7 @@
           ++ map (file: lib.fileset.maybeMissing (root + "/${file}")) [
             "build.rs" "demo" "examples"
           ]
-          ++ lib.optional ((lib.importTOML (root + "/Cargo.toml")).dependencies ? myr-app-syntax) ./crates/syntax
+          ++ librariesFor root
           ++ lib.optional (root == ./.) ./apps/monitor/examples
         );
       };
@@ -45,18 +49,17 @@
                 touch "$dir/main.rs"
               fi
             done
-            if [[ ! -d crates/syntax/src ]]; then
-              mkdir -p crates/syntax/src
-              touch crates/syntax/src/lib.rs
-            fi
+            for manifest in crates/*/Cargo.toml; do
+              dir="$(dirname "$manifest")/src"
+              if [[ ! -d "$dir" ]]; then
+                mkdir -p "$dir"
+                touch "$dir/lib.rs"
+              fi
+            done
           '';
           cargoArtifacts = null;
           cargoExtraArgs = "--locked --offline -p ${name}";
           cargoBuildExtraArgs = "--bin ${name}";
-          # The macOS builder cannot install Files' second sandbox. Run those
-          # subprocess tests in the host checks shell instead.
-          cargoTestExtraArgs = lib.optionalString (pkgs.stdenv.hostPlatform.isDarwin && name == "myr-files")
-            "-- --skip preview::sandbox::process_tests::";
           CARGO_PROFILE = "release";
           CARGO_BUILD_JOBS = 2;
           RUST_TEST_THREADS = 2;

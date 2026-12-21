@@ -8,16 +8,16 @@ also try the affected app with demo data from its [guide](../README.md#choose-an
 
 Run `nix build --no-link .#myrsweeper` to build the game and run its tests.
 Each named package uses its own code and assets with the workspace manifests
-and lockfile. Only Files and myread include the [shared syntax library](../crates/syntax).
+and lockfile. Only Files and myread include the shared libraries for
+[syntax highlighting](../crates/syntax) and [image previews](../crates/picture).
 `nix build --no-link` collects all six packages.
 
-On macOS, the Nix builder refuses the sandbox that Files installs in its
-image helper. The Files package runs the other tests in the builder. The
-macOS `terminal` check runs the subprocess tests on the host. To run just
-those tests in the development shell, use the following command.
+The image helper installs its own sandbox, which the macOS Nix builder
+disallows. The macOS `terminal` check runs the shared library's subprocess
+tests on the host. Run them in the development shell with this command.
 
 ```sh
-cargo test --locked -p myr-files --bin myr-files preview::sandbox::process_tests::
+cargo test --locked -p myr-app-picture sandbox::process_tests::
 ```
 
 ## Build all six apps

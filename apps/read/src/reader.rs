@@ -4,7 +4,7 @@ use myr::{
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
-    render::{Frame, Line, Modifier, Paragraph, Rect, Span, Style},
+    render::{Frame, Line, Modifier, Paragraph, Rect, Span, Style, Wrap},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -23,6 +23,7 @@ impl Default for Settings {
 }
 pub struct Reader {
     pub document: Arc<Document>,
+    pub pictures: crate::pictures::Pictures,
     pub anchor: Position,
     pub layout: Option<Pagination>,
     pub page: usize,
@@ -38,6 +39,7 @@ impl Reader {
     pub fn new(document: Arc<Document>, anchor: Position) -> Self {
         Self {
             document,
+            pictures: Default::default(),
             anchor,
             layout: None,
             page: 0,
@@ -58,13 +60,14 @@ impl Reader {
         {
             return;
         }
-        let layout = Pagination::new(&self.document, width, height);
+        let layout = Pagination::layout(&self.document, width, height, &self.pictures);
         self.page = layout.page_at(self.link_anchor.unwrap_or(self.anchor));
         self.layout = Some(layout);
         self.refresh_page_links();
     }
     pub fn release_layout(&mut self) {
         self.layout = None;
+        self.pictures.show(std::iter::empty());
         self.links.clear();
         self.hits.clear();
         self.link_cursor = None;
@@ -102,11 +105,13 @@ impl Reader {
     fn refresh_page_links(&mut self) {
         self.link_cursor = None;
         self.hits.clear();
-        self.links = self
-            .layout
-            .as_ref()
-            .unwrap()
-            .links(&self.document, self.page);
+        let layout = self.layout.as_ref().unwrap();
+        self.pictures.show(
+            layout.pages[self.page]
+                .iter()
+                .flat_map(|line| line.targets(&self.document)),
+        );
+        self.links = layout.links(&self.document, self.page);
         if self.link_anchor.is_some() {
             self.selected = self
                 .selected
@@ -292,15 +297,19 @@ impl Widget for Reader {
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
         let margin = 2.min(view.area.width.saturating_sub(1) / 2);
-        let width = view
-            .area
-            .width
-            .saturating_sub(margin * 2)
-            .min(self.settings.max_width)
-            .max(1);
+        let limit = if self
+            .pictures
+            .size(&crate::pictures::Target::Linked)
+            .is_some()
+        {
+            view.area.width
+        } else {
+            self.settings.max_width
+        };
+        let width = view.area.width.saturating_sub(margin * 2).min(limit).max(1);
         let height = view.area.height.saturating_sub(2).max(1);
         self.reflow(width, height);
-        if view.focused && self.link_anchor.is_none() {
+        if view.focused && self.link_anchor.is_none() && self.pictures.pending().is_none() {
             self.pin_link();
         }
         let area = Rect::new(
@@ -315,10 +324,19 @@ impl Widget for Reader {
         }
         self.hits.clear();
         let mut lines = vec![];
-        for (row, l) in self.layout.as_ref().unwrap().pages[self.page]
-            .iter()
-            .enumerate()
-        {
+        let mut pictures = vec![];
+        for l in &self.layout.as_ref().unwrap().pages[self.page] {
+            let row = lines.len();
+            for placement in l.placements(&self.document) {
+                let mut region = placement.area;
+                region.x += self.area.x;
+                region.y += self.area.y + row as u16;
+                let region = region.intersection(self.area);
+                if let Some(link) = placement.link {
+                    self.hits.push((link, region));
+                }
+                pictures.push((region, placement));
+            }
             if let Some(band) = l.band {
                 band.paint(frame, view, self.area, row as u16);
                 if matches!(band, Band::CodeBlock)
@@ -330,7 +348,7 @@ impl Widget for Reader {
             }
             let mut spans = vec![];
             let mut x = self.area.x;
-            for g in l.glyphs(&self.document) {
+            for g in l.text_runs(&self.document, false) {
                 let role = if g.link.is_some() {
                     Role::Accent2
                 } else {
@@ -369,8 +387,27 @@ impl Widget for Reader {
                 x += g.width;
             }
             lines.push(Line::from(spans));
+            lines.resize(row + usize::from(l.rows), Line::default());
         }
         frame.render_widget(Paragraph::new(lines), self.area);
+        for (area, picture) in pictures {
+            if view.focused
+                && picture.link.is_some()
+                && picture.link == self.selected
+                && !area.is_empty()
+                && area.left() > view.area.left()
+            {
+                let marker = Rect::new(area.left() - 1, area.y + area.height / 2, 1, 1);
+                frame.render_widget(Paragraph::new(view.theme.line("▶", Role::Accent2)), marker);
+            }
+            let label = Paragraph::new(picture.alt)
+                .style(view.theme.style(Role::Muted))
+                .centered()
+                .wrap(Wrap { trim: true });
+            let image = myr::graphics::Graphic::new(label)
+                .image(|| self.pictures.pixels(picture.target).cloned());
+            frame.render_widget(image, area);
+        }
         if view.area.height >= 2 {
             let progress = format!("page {} / {}", self.page + 1, self.page_count());
             let count = self.links.len();
@@ -383,7 +420,7 @@ impl Widget for Reader {
                 match self.document.format {
                     Format::Markdown => "No links",
                     Format::Source => "Text preview",
-                    Format::Details(_) => "File details",
+                    Format::Details(_) => self.pictures.label().unwrap_or("File details"),
                 }
                 .to_owned()
             } else {

@@ -11,6 +11,7 @@ press Esc to return to the same page and link.
 - [Try it](#try-it)
 - [Read and follow links](#read-and-follow-links)
 - [Open your documents](#open-your-documents)
+- [View images](#view-images)
 - [Configuration](#configuration)
 - [Framework integration](#framework-integration)
 - [Development](#development)
@@ -52,7 +53,8 @@ switching [navigation profiles](#configuration).
 | Any screen | `?` / `:` | Contextual help / commands |
 | Any screen | `:theme` | Preview and choose a theme |
 | Document or text preview | `y` | Copy the current page |
-| File details | `y` | Copy the absolute file path |
+| File details or linked image | `y` | Copy the absolute file path |
+| Compatible terminal | `:graphics` | Switch between images and text |
 | Any screen | `q` / `:q` | Quit |
 
 **Esc retraces visits.** Opening a document, following a link to a different
@@ -90,7 +92,8 @@ Missing files and blocked links leave your current visit intact.
 Follow a link to a local UTF-8 file to read it as text. Try [the page layout](src/app.myr)
 or [the reader source](src/reader.rs). A link like `[Source](src/reader.rs#L12)`
 opens the page containing line 12. Use `h` and `l` to turn pages and Esc to
-return to the link. Binary, non-UTF-8, empty and oversized files open a
+return to the link. [Images](#view-images) open on their own page. Other
+binary files, non-UTF-8 text, empty files and oversized text files open a
 details page with their size and path. Press `y` there to copy the path.
 
 `[Details](#details)` jumps within a chapter. Generated IDs keep lowercase
@@ -112,12 +115,36 @@ Fences and text previews use the [built-in grammars from Files](../files/README.
 myread skips highlighting for blocks or previews over 64 KiB or with a line
 over 4,096 bytes. The text stays readable.
 
-Images appear as alt-text placeholders. HTML appears as text. The reader
-does not fetch web pages or open external links.
-
+HTML appears as text. The reader never fetches web pages or remote images.
 Open a regular UTF-8 Markdown file (`.md` or `.markdown`) or a trusted local
-library. Documents and linked previews are read-only and limited to 1 MiB.
-Path checks assume files and directories stay in place during a read.
+library. Documents and linked text previews are read-only and limited to
+1 MiB. Path checks assume files and directories stay in place during a read.
+
+## View images
+
+Open this guide in Rex or Kitty to see the screenshot near the top.
+
+```sh
+cargo run --locked -p myread -- apps/read/README.md --no-config
+```
+
+An embedded image such as `![Reading a book](docs/read.png)` fits inside
+the page. Follow [the same image as a link](docs/read.png) to see it in
+the full pane. Press Esc to return to the link. In a table, give each
+picture its own cell.
+
+Type `:graphics` to switch to alt text and back. To start in text mode,
+set `app { graphics: 'text' }` in [your configuration](#configuration).
+Use `MYR_KITTY=1` for another compatible terminal or `MYR_KITTY=0` to
+disable detection. Build with `cargo build --locked -p myread --no-default-features`
+to omit the image helper.
+
+myread loads local PNG, JPEG, GIF and WebP images within the same library
+boundary as links. The [Files preview limits](../files/README.md#preview-behavior)
+apply, including a 16 MiB file limit and a 1,280 px thumbnail edge. The
+reader shows alt text for missing or unsupported images, when graphics
+are off, or when the sandbox is unavailable. If you restore a missing image,
+switch graphics off and back on to load it.
 
 ## Configuration
 
@@ -163,8 +190,11 @@ its settings. A failure in forward history leaves the current view intact.
 Markdown parsing uses [pulldown-cmark](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/).
 The [code renderer](src/document/code.rs) keeps syntax colors as Myr roles
 so changing the theme or reading width reuses the same tokens.
-The app caches parsed documents shared between retained visits and drops inactive
-pagination caches. It does not add a framework-owned document model.
+The [image loader](src/pictures.rs) sends visible pictures through the
+[shared sandbox](../../crates/picture/src/lib.rs) one at a time. The
+[page layout](src/document/figures.rs) keeps each image together and
+Myr handles placement and cleanup. The app shares parsed documents between
+visits and drops inactive pagination caches. It does not add a framework-owned document model.
 
 ## Development
 

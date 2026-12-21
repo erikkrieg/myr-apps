@@ -38,6 +38,7 @@ pub(super) fn format(prefix: &[u8]) -> Option<(ImageFormat, &'static str)> {
 }
 
 pub(super) fn read(
+    decoder: crate::Decoder,
     file: File,
     mut bytes: Vec<u8>,
     name: &str,
@@ -54,7 +55,7 @@ pub(super) fn read(
             return Err(too_large("16 MiB file"));
         }
     }
-    let reply = sandbox::request(&bytes, graphics)?;
+    let reply = sandbox::request(decoder, &bytes, graphics)?;
     from_reply(name, graphics, reply)
 }
 
@@ -125,7 +126,7 @@ impl myr::Widget for PictureView<'_> {
     }
 }
 
-fn cell_size() -> [f64; 2] {
+pub fn cell_size() -> [f64; 2] {
     if let Ok(size) = terminal::window_size()
         && size.width > 0
         && size.height > 0
@@ -140,7 +141,7 @@ fn cell_size() -> [f64; 2] {
     [10., 20.]
 }
 
-pub(super) fn fit(area: Rect, [width, height]: [u32; 2], [cw, ch]: [f64; 2]) -> Rect {
+pub fn fit(area: Rect, [width, height]: [u32; 2], [cw, ch]: [f64; 2]) -> Rect {
     if area.is_empty() {
         return area;
     }

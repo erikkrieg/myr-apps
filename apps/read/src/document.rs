@@ -4,6 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod code;
+mod figures;
 mod table;
 use code::Highlight;
 use table::Table;
@@ -32,6 +33,7 @@ pub struct Block {
     pub glyphs: Vec<Glyph>,
     pub heading: bool,
     pub literal: bool,
+    figures: Vec<figures::Figure>,
     highlight: Highlight,
     table: Option<Box<Table>>,
 }
@@ -72,6 +74,7 @@ impl Document {
         let mut fence = None;
         let (mut bold, mut italic, mut strike) = (0usize, 0usize, 0usize);
         let mut link = None;
+        let mut image_depth = 0usize;
         let mut quote = 0usize;
         let mut lists: Vec<Option<u64>> = vec![];
         let mut explicit_slug = None;
@@ -164,13 +167,25 @@ impl Document {
                 Event::End(TagEnd::Emphasis) => italic = italic.saturating_sub(1),
                 Event::Start(Tag::Strikethrough) => strike += 1,
                 Event::End(TagEnd::Strikethrough) => strike = strike.saturating_sub(1),
-                Event::Start(Tag::Link { dest_url, .. }) => {
+                Event::Start(Tag::Link { dest_url, .. }) if image_depth == 0 => {
                     link = Some(doc.links.len());
                     doc.links.push(dest_url.into_string());
                 }
-                Event::End(TagEnd::Link) => link = None,
-                Event::Start(Tag::Image { .. }) => text.push_str("[image: "),
-                Event::End(TagEnd::Image) => text.push(']'),
+                Event::End(TagEnd::Link) if image_depth == 0 => link = None,
+                Event::Start(Tag::Image { dest_url, .. }) => {
+                    if image_depth == 0 && !block.heading {
+                        block.start_figure(dest_url.into_string());
+                    }
+                    image_depth += 1;
+                    text.push_str("[image: ");
+                }
+                Event::End(TagEnd::Image) => {
+                    image_depth -= 1;
+                    if image_depth == 0 {
+                        block.end_figure();
+                    }
+                    text.push(']');
+                }
                 Event::Text(value) => text.push_str(&value),
                 Event::Code(value) => {
                     text.push_str(&value);
@@ -266,6 +281,10 @@ fn slug(text: &str) -> String {
 enum Run {
     Source(Range<usize>),
     Decoration(Glyph),
+    Picture {
+        range: Range<usize>,
+        area: myr::render::Rect,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -278,6 +297,7 @@ pub enum Band {
 #[derive(Clone, Debug)]
 pub struct Line {
     pub band: Option<Band>,
+    pub rows: u16,
     block: usize,
     runs: Vec<Run>,
     repeated: bool,
@@ -287,6 +307,7 @@ impl Line {
     fn new(block: usize) -> Self {
         Self {
             block,
+            rows: 1,
             runs: Vec::new(),
             repeated: false,
             band: None,
@@ -295,17 +316,27 @@ impl Line {
 
     fn text(block: usize, range: Range<usize>) -> Self {
         Self {
-            block,
             runs: vec![Run::Source(range)],
-            repeated: false,
-            band: None,
+            ..Self::new(block)
         }
     }
 
     pub fn glyphs<'a>(&'a self, doc: &'a Document) -> impl Iterator<Item = &'a Glyph> {
-        self.runs.iter().flat_map(|run| match run {
+        self.text_runs(doc, true)
+    }
+
+    pub fn text_runs<'a>(
+        &'a self,
+        doc: &'a Document,
+        include_alt: bool,
+    ) -> impl Iterator<Item = &'a Glyph> {
+        self.runs.iter().flat_map(move |run| match run {
             Run::Source(range) => &doc.blocks[self.block].glyphs[range.clone()],
             Run::Decoration(glyph) => std::slice::from_ref(glyph),
+            Run::Picture { range, .. } if include_alt => {
+                &doc.blocks[self.block].glyphs[range.clone()]
+            }
+            Run::Picture { .. } => &[],
         })
     }
 
@@ -313,6 +344,7 @@ impl Line {
         self.runs.iter().filter_map(|run| match run {
             Run::Source(range) => Some(range.clone()),
             Run::Decoration(_) => None,
+            Run::Picture { range, .. } => Some(range.clone()),
         })
     }
 
@@ -332,26 +364,35 @@ pub struct Pagination {
     pub pages: Vec<Vec<Line>>,
     pub width: u16,
     pub height: u16,
+    used: usize,
 }
 impl Pagination {
-    pub fn new(doc: &Document, width: u16, height: u16) -> Self {
+    #[cfg(test)]
+    fn new(doc: &Document, width: u16, height: u16) -> Self {
+        Self::layout(doc, width, height, &Default::default())
+    }
+
+    pub fn layout(
+        doc: &Document,
+        width: u16,
+        height: u16,
+        pictures: &crate::pictures::Pictures,
+    ) -> Self {
         let mut layout = Self {
             pages: vec![vec![]],
             width: width.max(1),
             height: height.max(1),
+            used: 0,
         };
         for (b, block) in doc.blocks.iter().enumerate() {
             if let Some(table) = &block.table {
-                table.paginate(&mut layout, doc, b);
+                table.paginate(&mut layout, doc, b, pictures);
             } else {
                 if block.heading {
                     layout.keep_together(3);
                 }
-                for range in block.wrap(0..block.glyphs.len(), usize::from(layout.width)) {
-                    let mut line = Line::text(b, range);
-                    line.band = block.literal.then_some(Band::CodeBlock);
-                    layout.push(line);
-                }
+                let start = block.paginate_figures(&mut layout, b, pictures);
+                layout.wrap(b, block, start..block.glyphs.len());
             }
             if layout.remaining() > 0 {
                 layout.push(Line::new(b));
@@ -360,13 +401,22 @@ impl Pagination {
         layout
     }
 
+    fn wrap(&mut self, index: usize, block: &Block, span: Range<usize>) {
+        for range in block.wrap(span, usize::from(self.width)) {
+            let mut line = Line::text(index, range);
+            line.band = block.literal.then_some(Band::CodeBlock);
+            self.push(line);
+        }
+    }
+
     fn remaining(&self) -> usize {
-        usize::from(self.height) - self.pages.last().unwrap().len()
+        usize::from(self.height) - self.used
     }
 
     fn keep_together(&mut self, lines: usize) {
         if self.remaining() < lines.min(usize::from(self.height)) {
             self.pages.push(vec![]);
+            self.used = 0;
         }
     }
 
@@ -382,6 +432,7 @@ impl Pagination {
             && page.len() - start + lines <= usize::from(self.height)
         {
             let heading = page.split_off(start);
+            self.used = heading.len();
             self.pages.push(heading);
         } else {
             self.keep_together(lines);
@@ -389,7 +440,9 @@ impl Pagination {
     }
 
     fn push(&mut self, line: Line) {
-        self.keep_together(1);
+        let rows = usize::from(line.rows);
+        self.keep_together(rows);
+        self.used += rows;
         self.pages.last_mut().unwrap().push(line);
     }
 

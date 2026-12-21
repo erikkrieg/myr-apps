@@ -7,7 +7,12 @@ edition = "2024"
 rust-version = "1.90"
 publish = false
 
+[features]
+default = ["kitty"]
+kitty = ["dep:myr-app-picture"]
+
 [dependencies]
+myr-app-picture = { workspace = true, optional = true }
 myr.workspace = true
 myr-app-syntax.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -15,6 +20,9 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

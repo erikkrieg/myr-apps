@@ -1,5 +1,5 @@
 use super::decoder::preview_scale;
-use crate::preview::picture::{fit, from_reply};
+use crate::picture::{fit, from_reply};
 use image::ImageFormat;
 use myr::render::Rect;
 use zune_jpeg::JpegScale;

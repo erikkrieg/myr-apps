@@ -1,0 +1,19 @@
+[package]
+name = "myr-app-picture"
+license.workspace = true
+repository.workspace = true
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+myr = { workspace = true, features = ["kitty-zlib"] }
+zune-jpeg = "0.5.17"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

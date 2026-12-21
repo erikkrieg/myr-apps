@@ -1,5 +1,5 @@
 use super::{
-    FILE_LIMIT,
+    Decoder, FILE_LIMIT,
     picture::{self, HEADER_LEN, THUMBNAIL_EDGE},
 };
 use std::{
@@ -15,7 +15,6 @@ mod policy;
 #[cfg(test)]
 mod process_tests;
 #[cfg(test)]
-#[path = "tests.rs"]
 mod tests;
 
 pub const HELPER: &str = "--internal-image-preview";
@@ -67,38 +66,29 @@ fn serve() -> Result<(), i32> {
     socket.write_all(&reply).map_err(|_| DAMAGED)
 }
 
-fn command() -> io::Result<Command> {
+fn command(decoder: Decoder) -> io::Result<Command> {
     #[cfg(target_os = "linux")]
     let mut command = Command::new("/proc/self/exe");
     #[cfg(not(target_os = "linux"))]
     let mut command = Command::new(std::env::current_exe()?);
-    #[cfg(not(test))]
-    command.arg(HELPER);
-    #[cfg(test)]
-    command.args([
-        "--exact",
-        "preview::sandbox::helper_entry",
-        "--ignored",
-        "--test-threads=1",
-    ]);
+    match decoder {
+        Decoder::Application => command.arg(HELPER),
+        Decoder::TestHarness => command.args([
+            "--exact",
+            "image_preview_helper",
+            "--ignored",
+            "--test-threads=1",
+        ]),
+    };
     Ok(command)
 }
 
-// The Rust unit-test executable has a test runner in place of main.
-#[test]
-#[ignore = "subprocess entry point"]
-fn helper_entry() {
-    if std::env::args().nth(2).as_deref() == Some("preview::sandbox::helper_entry") {
-        run_helper();
-    }
+pub(super) fn request(decoder: Decoder, bytes: &[u8], graphics: bool) -> io::Result<Vec<u8>> {
+    run(decoder, bytes, u8::from(graphics), DEADLINE)
 }
 
-pub(super) fn request(bytes: &[u8], graphics: bool) -> io::Result<Vec<u8>> {
-    run(bytes, u8::from(graphics), DEADLINE)
-}
-
-fn run(bytes: &[u8], mode: u8, timeout: Duration) -> io::Result<Vec<u8>> {
-    let mut helper = Helper::spawn(timeout)?;
+fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Result<Vec<u8>> {
+    let mut helper = Helper::spawn(decoder, timeout)?;
 
     // Do not release any image data until the child has installed its policy.
     let mut ready = [0];
@@ -137,12 +127,12 @@ struct Helper {
 }
 
 impl Helper {
-    fn spawn(timeout: Duration) -> io::Result<Self> {
+    fn spawn(decoder: Decoder, timeout: Duration) -> io::Result<Self> {
         let deadline = Instant::now() + timeout;
         let (socket, peer) = UnixStream::pair()?;
         socket.set_write_timeout(Some(CHECK_INTERVAL))?;
         socket.set_read_timeout(Some(CHECK_INTERVAL))?;
-        let child = command()?
+        let child = command(decoder)?
             .env_clear()
             .current_dir("/")
             .stdin(OwnedFd::from(peer))

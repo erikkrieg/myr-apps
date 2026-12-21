@@ -6,7 +6,7 @@ pub fn run_helper() -> ! {
     std::process::exit(1)
 }
 
-pub(super) fn request(_: &[u8], _: bool) -> io::Result<Vec<u8>> {
+pub(super) fn request(_: crate::Decoder, _: &[u8], _: bool) -> io::Result<Vec<u8>> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "Image preview sandbox unavailable on this platform.",

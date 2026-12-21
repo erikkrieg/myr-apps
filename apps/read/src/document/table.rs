@@ -1,4 +1,6 @@
 use super::{Band, Block, Document, Glyph, Ink, Line, Pagination, Run};
+use crate::pictures::Pictures;
+use myr::render::Rect;
 use pulldown_cmark::Alignment;
 use std::ops::Range;
 
@@ -6,6 +8,18 @@ use std::ops::Range;
 pub(super) struct Table {
     alignments: Vec<Alignment>,
     cells: Vec<Range<usize>>,
+}
+
+struct Cell {
+    text: Vec<Range<usize>>,
+    picture: Option<Rect>,
+}
+
+impl Cell {
+    fn height(&self) -> usize {
+        self.picture
+            .map_or(self.text.len(), |area| usize::from(area.height))
+    }
 }
 
 const GUTTER: usize = 3;
@@ -28,18 +42,23 @@ impl Table {
         self.cells.push(start..end);
     }
 
-    pub(super) fn paginate(&self, pages: &mut Pagination, doc: &Document, index: usize) {
+    pub(super) fn paginate(
+        &self,
+        pages: &mut Pagination,
+        doc: &Document,
+        index: usize,
+        pictures: &Pictures,
+    ) {
         let block = &doc.blocks[index];
         let width = usize::from(pages.width);
         let height = usize::from(pages.height);
         let mut rows = self.cells.chunks(self.alignments.len());
         let Some(titles) = rows.next() else { return };
-        let Some(widths) = self.widths(block, width) else {
-            self.stack(pages, doc, index);
+        let Some(widths) = self.widths(block, width, pictures) else {
+            self.stack(pages, doc, index, pictures);
             return;
         };
-        let grid_row = |row, band| self.row(index, block, row, &widths, band);
-        let mut header = grid_row(titles, Some(Band::TableHeader));
+        let mut header = self.row(index, block, titles, &widths, Some(Band::TableHeader), None);
         if header.len() + 1 < height {
             let mut rule = Line::new(index);
             rule.decoration(
@@ -52,9 +71,19 @@ impl Table {
             header.push(rule);
         }
 
+        let room = height.saturating_sub(header.len());
         let mut body = rows
             .enumerate()
-            .map(|(number, row)| grid_row(row, row_band(number)))
+            .map(|(number, row)| {
+                self.row(
+                    index,
+                    block,
+                    row,
+                    &widths,
+                    row_band(number),
+                    Some((pictures, room)),
+                )
+            })
             .peekable();
         pages.begin_table(doc, index, header.len() + body.peek().map_or(0, Vec::len));
         if header.len() > height / 2 || body.peek().is_none() {
@@ -83,7 +112,7 @@ impl Table {
         }
     }
 
-    fn stack(&self, pages: &mut Pagination, doc: &Document, index: usize) {
+    fn stack(&self, pages: &mut Pagination, doc: &Document, index: usize, pictures: &Pictures) {
         let block = &doc.blocks[index];
         let width = usize::from(pages.width);
         let indent = 2.min(width.saturating_sub(2));
@@ -109,6 +138,21 @@ impl Table {
                     lines.push(line);
                 }
                 if !header_only {
+                    if let Some(area) = block.cell_picture(
+                        cell,
+                        pictures,
+                        width,
+                        usize::from(pages.height).saturating_sub(2),
+                    ) {
+                        let mut line = Line::new(index);
+                        line.runs.push(Run::Picture {
+                            range: cell.clone(),
+                            area,
+                        });
+                        line.rows = area.height;
+                        lines.push(line);
+                        continue;
+                    }
                     for text in block.wrap(cell.clone(), width - indent) {
                         let mut line = Line::new(index);
                         line.decoration(" ".repeat(indent));
@@ -117,10 +161,11 @@ impl Table {
                     }
                 }
             }
+            let rows = lines.iter().map(|l| usize::from(l.rows)).sum::<usize>();
             if number == 0 {
-                pages.begin_table(doc, index, lines.len());
+                pages.begin_table(doc, index, rows);
             } else {
-                pages.keep_together(lines.len() + 1);
+                pages.keep_together(rows + 1);
                 if pages.remaining() < usize::from(pages.height) {
                     pages.push(Line::new(index));
                 }
@@ -132,7 +177,7 @@ impl Table {
         }
     }
 
-    fn widths(&self, block: &Block, width: usize) -> Option<Vec<usize>> {
+    fn widths(&self, block: &Block, width: usize, pictures: &Pictures) -> Option<Vec<usize>> {
         let columns = self.alignments.len();
         let available = width.checked_sub((columns - 1) * GUTTER)?;
         if available < columns {
@@ -140,8 +185,15 @@ impl Table {
         }
         let mut natural = vec![1; columns];
         for (cell, column) in self.cells.iter().zip((0..columns).cycle()) {
-            natural[column] =
-                natural[column].max(measure(&block.glyphs[cell.clone()]).min(available));
+            let width = if block
+                .figure_at(cell)
+                .is_some_and(|t| pictures.size(t).is_some())
+            {
+                available
+            } else {
+                measure(&block.glyphs[cell.clone()]).min(available)
+            };
+            natural[column] = natural[column].max(width);
         }
         let total = natural.iter().sum::<usize>();
         if let Some(spare) = available.checked_sub(total) {
@@ -182,13 +234,31 @@ impl Table {
         row: &[Range<usize>],
         widths: &[usize],
         band: Option<Band>,
+        images: Option<(&Pictures, usize)>,
     ) -> Vec<Line> {
-        let cells: Vec<_> = row
-            .iter()
-            .zip(widths)
-            .map(|(cell, &width)| block.wrap(cell.clone(), width))
-            .collect();
-        let height = cells.iter().map(Vec::len).max().unwrap_or(0).max(1);
+        let mut cells = Vec::with_capacity(row.len());
+        let mut x = 0;
+        for (range, &width) in row.iter().zip(widths) {
+            let picture = images.and_then(|(pictures, room)| {
+                let mut area = block.cell_picture(range, pictures, width, room)?;
+                area.x += x as u16;
+                Some(area)
+            });
+            cells.push(Cell {
+                text: block.wrap(range.clone(), width),
+                picture,
+            });
+            x += width + GUTTER;
+        }
+        // A row split over multiple pages cannot contain one continuous picture.
+        if let Some((_, room)) = images
+            && cells.iter().any(|cell| cell.height() > room)
+        {
+            for cell in &mut cells {
+                cell.picture = None;
+            }
+        }
+        let height = cells.iter().map(Cell::height).max().unwrap_or(0).max(1);
         let mut lines = Vec::with_capacity(height);
         for y in 0..height {
             let mut line = Line::new(index);
@@ -198,7 +268,18 @@ impl Table {
                 if column > 0 {
                     gap.push_str(" │ ");
                 }
-                let range = cell.get(y).cloned().unwrap_or_default();
+                if let Some(area) = cell.picture {
+                    if y == 0 {
+                        line.decoration(std::mem::take(&mut gap));
+                        line.runs.push(Run::Picture {
+                            range: row[column].clone(),
+                            area,
+                        });
+                    }
+                    gap.extend(std::iter::repeat_n(' ', widths[column]));
+                    continue;
+                }
+                let range = cell.text.get(y).cloned().unwrap_or_default();
                 let pad = widths[column].saturating_sub(measure(&block.glyphs[range.clone()]));
                 let left = match self.alignments[column] {
                     _ if range.is_empty() => 0,

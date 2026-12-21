@@ -1,0 +1,220 @@
+use myr::{graphics::Image, render::Rect};
+use std::collections::HashMap;
+
+#[cfg(feature = "kitty")]
+use {
+    crate::{
+        App,
+        library::{BookRoot, Source, open_file},
+        routes::Location,
+    },
+    myr::navigation::HistoryEntryId,
+    myr_app_picture::{Picture, Preview},
+    std::thread::{self, JoinHandle},
+};
+
+#[cfg(all(test, feature = "kitty"))]
+mod tests;
+
+// Bound the working set even for a page packed with tiny images.
+const MAX_VISIBLE: usize = 8;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Target {
+    Inline(String),
+    Linked,
+}
+
+#[cfg(feature = "kitty")]
+impl Target {
+    fn load(&self, root: &BookRoot, source: &Source) -> Result<Picture, String> {
+        let source = match self {
+            Self::Inline(url) => root.resolve(source, url)?.0,
+            Self::Linked => source.clone(),
+        };
+        let Source::Preview(path) = source else {
+            return Err("Expected a local picture".into());
+        };
+        match crate::DECODER
+            .preview(open_file(&path)?, true)
+            .map_err(|e| e.to_string())?
+        {
+            Preview::Picture(picture) => Ok(picture),
+            Preview::Other(_) => Err("Unsupported image format".into()),
+        }
+    }
+}
+
+struct Cached {
+    size: [u32; 2],
+    label: String,
+    pixels: Option<Image>,
+}
+
+#[derive(Default)]
+pub struct Pictures {
+    cell: Option<[f64; 2]>,
+    visible: Vec<Target>,
+    cache: HashMap<Target, Result<Cached, String>>,
+}
+
+impl Pictures {
+    #[cfg(feature = "kitty")]
+    pub fn configure(&mut self, enabled: bool) -> bool {
+        let cell = enabled.then(myr_app_picture::cell_size);
+        if self.cell == cell {
+            return false;
+        }
+        if !enabled {
+            self.cache.retain(|_, result| result.is_ok());
+        }
+        self.cell = cell;
+        true
+    }
+
+    pub fn size(&self, target: &Target) -> Option<[u32; 2]> {
+        self.cell?;
+        Some(self.cache.get(target)?.as_ref().ok()?.size)
+    }
+
+    #[cfg(feature = "kitty")]
+    pub fn fit(&self, target: &Target, width: u16, height: u16) -> Option<Rect> {
+        Some(myr_app_picture::fit(
+            Rect::new(0, 0, width, height),
+            self.size(target)?,
+            self.cell?,
+        ))
+    }
+
+    #[cfg(not(feature = "kitty"))]
+    pub fn fit(&self, _: &Target, _: u16, _: u16) -> Option<Rect> {
+        None
+    }
+
+    pub fn pixels(&self, target: &Target) -> Option<&Image> {
+        self.cache.get(target)?.as_ref().ok()?.pixels.as_ref()
+    }
+
+    pub fn label(&self) -> Option<&str> {
+        match self.cache.get(&Target::Linked)? {
+            Ok(cached) => Some(&cached.label),
+            Err(message) => Some(message),
+        }
+    }
+
+    pub fn show<'a>(&mut self, targets: impl Iterator<Item = &'a Target>) {
+        let previous = std::mem::take(&mut self.visible);
+        if self.cell.is_some() {
+            for target in targets {
+                if !self.visible.contains(target) && !matches!(self.cache.get(target), Some(Err(_)))
+                {
+                    self.visible.push(target.clone());
+                    if self.visible.len() == MAX_VISIBLE {
+                        break;
+                    }
+                }
+            }
+        }
+        // Keep sizes for pagination and history, but release off-page pixels.
+        for target in previous {
+            if !self.visible.contains(&target)
+                && let Some(Ok(image)) = self.cache.get_mut(&target)
+            {
+                image.pixels = None;
+            }
+        }
+    }
+
+    pub fn pending(&self) -> Option<&Target> {
+        self.visible
+            .iter()
+            .find(|target| match self.cache.get(target) {
+                Some(Ok(cached)) => cached.pixels.is_none(),
+                Some(Err(_)) => false,
+                None => true,
+            })
+    }
+
+    #[cfg(feature = "kitty")]
+    fn receive(&mut self, target: Target, result: Result<Picture, String>) -> bool {
+        if !self.visible.contains(&target) {
+            return false;
+        }
+        let image = result.and_then(|picture| {
+            let pixels = picture.pixels.ok_or("Image unavailable")?;
+            Ok(Cached {
+                size: pixels.size(),
+                label: picture.label,
+                pixels: Some(pixels),
+            })
+        });
+        self.cache.insert(target, image);
+        true
+    }
+}
+
+#[cfg(feature = "kitty")]
+pub struct Loading {
+    visit: HistoryEntryId,
+    target: Target,
+    task: JoinHandle<Result<Picture, String>>,
+}
+
+#[cfg(feature = "kitty")]
+impl App {
+    pub fn poll_pictures(&mut self) -> bool {
+        let visit = self.router.current_id();
+        if let Some(job) = &self.loading {
+            if !job.task.is_finished() {
+                return false;
+            }
+            let job = self.loading.take().unwrap();
+            if job.visit == visit {
+                let result = job
+                    .task
+                    .join()
+                    .unwrap_or_else(|_| Err("Preview stopped".into()));
+                return self.finish_picture(job.target, result);
+            }
+        }
+
+        let current = self.router.current();
+        let Some(target) = current
+            .state
+            .page()
+            .and_then(|page| page.pictures.pending())
+        else {
+            return false;
+        };
+        let Location::Document(source, _) = current.route() else {
+            return false;
+        };
+        let source = source.clone();
+        let root = self.library.root.clone();
+        let request = target.clone();
+        let task = thread::Builder::new()
+            .name("reader-image".into())
+            .spawn(move || request.load(&root, &source));
+        match task {
+            Ok(task) => {
+                self.loading = Some(Loading {
+                    visit,
+                    target: target.clone(),
+                    task,
+                });
+                false
+            }
+            Err(error) => self.finish_picture(target.clone(), Err(error.to_string())),
+        }
+    }
+
+    fn finish_picture(&mut self, target: Target, result: Result<Picture, String>) -> bool {
+        if let Some(reader) = self.router.current_mut().state.page_mut()
+            && reader.pictures.receive(target, result)
+        {
+            reader.layout = None;
+            return true;
+        }
+        false
+    }
+}

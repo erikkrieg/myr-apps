@@ -1,6 +1,7 @@
 mod config;
 mod document;
 mod library;
+mod pictures;
 mod reader;
 #[cfg(test)]
 mod reading_tests;
@@ -28,12 +29,17 @@ use routes::Location;
 use std::{error::Error, path::PathBuf, time::Instant};
 use views::*;
 
+#[cfg(feature = "kitty")]
+myr_app_picture::register_decoder!(DECODER);
+
 struct App {
     ui: AppSession,
     library: Library,
     router: Router<Location, Visit>,
     screens: ScreenSession,
     error: Option<String>,
+    #[cfg(feature = "kitty")]
+    loading: Option<pictures::Loading>,
 }
 impl App {
     fn new(
@@ -63,6 +69,8 @@ impl App {
             library,
             screens,
             error,
+            #[cfg(feature = "kitty")]
+            loading: None,
         };
         app.router
             .current_mut()
@@ -278,7 +286,19 @@ impl ConfiguredApplication for App {
         }
     }
 
+    fn use_background_output(&self) -> bool {
+        cfg!(feature = "kitty")
+    }
+
     fn render(&mut self, frame: &mut Frame) {
+        #[cfg(feature = "kitty")]
+        if let Some(reader) = self.router.current_mut().state.page_mut()
+            && reader
+                .pictures
+                .configure(self.ui.runtime.session().graphics().is_enabled())
+        {
+            reader.layout = None;
+        }
         let title = format!("myread / {}", self.router.title(&self.library));
         let subtitle = match self.router.current().route() {
             Location::Library => format!("{} documents", self.library.entries.len()),
@@ -291,11 +311,33 @@ impl ConfiguredApplication for App {
         ];
         self.draw_screen(frame, &header, Self::footer);
     }
+    #[cfg(feature = "kitty")]
+    fn wake_at(&self) -> Option<Instant> {
+        let pending = self.loading.is_some()
+            || self
+                .router
+                .current()
+                .state
+                .page()
+                .is_some_and(|reader| reader.pictures.pending().is_some());
+        pending.then(|| Instant::now() + std::time::Duration::from_millis(20))
+    }
+
     fn on_tick(&mut self, _: Instant) -> bool {
-        self.poll_config()
+        let changed = self.poll_config();
+        #[cfg(feature = "kitty")]
+        let changed = self.poll_pictures() || changed;
+        changed
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {
+    #[cfg(feature = "kitty")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == myr_app_picture::HELPER)
+    {
+        myr_app_picture::run_helper();
+    }
     let mut path = None;
     let mut demo = false;
     let mut config = ConfigArgs::new("myread");

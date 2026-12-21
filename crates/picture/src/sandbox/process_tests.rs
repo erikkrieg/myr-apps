@@ -1,12 +1,17 @@
 use super::{DEADLINE, run};
-use crate::preview::{Preview, reader};
+use crate::{DECODER, Preview};
 use image::{ImageEncoder, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage, codecs::jpeg::JpegEncoder};
 use std::{
     fs,
     io::{self, Write},
     net::TcpListener,
+    path::Path,
     time::Duration,
 };
+
+fn read(path: &Path, graphics: bool) -> io::Result<Preview> {
+    DECODER.preview(fs::File::open(path)?, graphics)
+}
 
 #[test]
 fn photo_contents_are_the_encoded_file_even_when_preview_is_scaled() {
@@ -15,8 +20,7 @@ fn photo_contents_are_the_encoded_file_even_when_preview_is_scaled() {
     RgbImage::new(1600, 900)
         .save_with_format(&file, ImageFormat::Jpeg)
         .unwrap();
-    let contents =
-        || crate::preview::contents(&file, crate::fs::list(dir.path()).unwrap().pop().unwrap());
+    let contents = || DECODER.contents(fs::read(&file).unwrap());
     let myr::clipboard::Content::Jpeg(bytes) = contents().unwrap() else {
         panic!("expected JPEG");
     };
@@ -27,7 +31,6 @@ fn photo_contents_are_the_encoded_file_even_when_preview_is_scaled() {
 
 #[test]
 fn preview_uses_the_signature_and_only_decodes_pixels_on_demand() {
-    let read = reader(None);
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("picture");
     let mut source = RgbaImage::new(2, 1);
@@ -35,12 +38,12 @@ fn preview_uses_the_signature_and_only_decodes_pixels_on_demand() {
     source.put_pixel(1, 0, Rgba([12, 34, 56, 0]));
     source.save_with_format(&file, ImageFormat::Png).unwrap();
 
-    let Preview::Image(summary) = read(&file, false).unwrap() else {
+    let Preview::Picture(summary) = read(&file, false).unwrap() else {
         panic!("expected image metadata");
     };
     assert_eq!(summary.label, "PNG · 2 × 1");
     assert!(summary.pixels.is_none());
-    let Preview::Image(preview) = read(&file, true).unwrap() else {
+    let Preview::Picture(preview) = read(&file, true).unwrap() else {
         panic!("expected a picture");
     };
     assert_eq!(preview.label, summary.label);
@@ -48,12 +51,11 @@ fn preview_uses_the_signature_and_only_decodes_pixels_on_demand() {
 
     let text = dir.path().join("notes.png");
     fs::write(&text, "read me").unwrap();
-    assert!(matches!(read(&text, true).unwrap(), Preview::Text { .. }));
+    assert!(matches!(read(&text, true).unwrap(), Preview::Other(_)));
 }
 
 #[test]
 fn reduced_jpeg_keeps_the_original_label_and_rotates_the_thumbnail() {
-    let read = reader(None);
     let source = RgbImage::from_fn(5120, 32, |x, _| {
         if x < 2560 {
             Rgb([255, 0, 0])
@@ -69,12 +71,12 @@ fn reduced_jpeg_keeps_the_original_label_and_rotates_the_thumbnail() {
     encoder.encode_image(&source).unwrap();
     let file = tempfile::NamedTempFile::new().unwrap();
     fs::write(file.path(), &bytes).unwrap();
-    let Preview::Image(summary) = read(file.path(), false).unwrap() else {
+    let Preview::Picture(summary) = read(file.path(), false).unwrap() else {
         panic!("expected image metadata");
     };
     assert_eq!(summary.label, "JPEG · 32 × 5120");
     assert!(summary.pixels.is_none());
-    let Preview::Image(preview) = read(file.path(), true).unwrap() else {
+    let Preview::Picture(preview) = read(file.path(), true).unwrap() else {
         panic!("expected a picture");
     };
     assert_eq!(preview.label, summary.label);
@@ -86,7 +88,6 @@ fn reduced_jpeg_keeps_the_original_label_and_rotates_the_thumbnail() {
 
 #[test]
 fn oversized_and_broken_pictures_have_bounded_error_states() {
-    let read = reader(None);
     let file = tempfile::NamedTempFile::new().unwrap();
     fs::write(file.path(), b"\x89PNG\r\n\x1a\n").unwrap();
     let error = read(file.path(), true).err().unwrap();
@@ -128,22 +129,30 @@ pub(super) fn probe(mode: u8, mut socket: fs::File) -> Result<(), i32> {
 
 #[test]
 fn sandbox_blocks_files_network_and_excess_memory() {
-    assert_eq!(run(&[], b'P', DEADLINE).unwrap(), [1, 1, 1]);
+    assert_eq!(run(DECODER, &[], b'P', DEADLINE).unwrap(), [1, 1, 1]);
 }
 
 #[test]
 fn stalled_failed_and_oversized_helpers_leave_the_next_preview_working() {
     for input in [&[][..], &vec![0; 2 << 20]] {
-        let error = run(input, b'S', Duration::from_millis(150)).unwrap_err();
+        let error = run(DECODER, input, b'S', Duration::from_millis(150)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
-    assert!(run(&[], b'X', DEADLINE).is_err());
+    assert!(run(DECODER, &[], b'X', DEADLINE).is_err());
     assert!(
-        run(&[], b'L', DEADLINE)
+        run(DECODER, &[], b'L', DEADLINE)
             .unwrap_err()
             .to_string()
             .contains("Oversized")
     );
-    let image = include_bytes!("../../../demo/sunset.png");
-    assert!(super::request(image, true).unwrap().len() > 8);
+    let mut image = io::Cursor::new(Vec::new());
+    RgbImage::new(2, 2)
+        .write_to(&mut image, ImageFormat::Png)
+        .unwrap();
+    assert!(
+        super::request(DECODER, image.get_ref(), true)
+            .unwrap()
+            .len()
+            > 8
+    );
 }

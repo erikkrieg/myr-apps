@@ -10,26 +10,8 @@ use std::{
 mod syntax;
 
 #[cfg(feature = "kitty")]
-mod picture;
-#[cfg(feature = "kitty")]
-pub use picture::PictureView;
-#[cfg(feature = "kitty")]
-#[cfg_attr(
-    not(any(
-        target_os = "macos",
-        all(
-            target_os = "linux",
-            target_pointer_width = "64",
-            target_endian = "little",
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        )
-    )),
-    path = "preview/unavailable.rs"
-)]
-mod sandbox;
-#[cfg(feature = "kitty")]
-pub use sandbox::{HELPER, run_helper};
-
+pub use myr_app_picture::{HELPER, PREVIEW_BYTES, PictureView, run_helper};
+#[cfg(not(feature = "kitty"))]
 pub const PREVIEW_BYTES: usize = 64 * 1024;
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 
@@ -38,7 +20,7 @@ pub enum Preview {
         lines: Vec<SemanticLine>,
     },
     #[cfg(feature = "kitty")]
-    Image(picture::Picture),
+    Image(myr_app_picture::Picture),
 }
 
 impl Preview {
@@ -101,15 +83,19 @@ fn read(
             "Special file\n\nOnly regular files are read for preview.",
         ));
     }
-    let mut file = open_regular(path)?;
-    let mut bytes = Vec::new();
-    file.by_ref()
-        .take((PREVIEW_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)?;
+    let file = open_regular(path)?;
     #[cfg(feature = "kitty")]
-    if let Some((_, name)) = picture::format(&bytes) {
-        return picture::read(file, bytes, name, _graphics).map(Preview::Image);
-    }
+    let bytes = match crate::DECODER.preview(file, _graphics)? {
+        myr_app_picture::Preview::Picture(picture) => return Ok(Preview::Image(picture)),
+        myr_app_picture::Preview::Other(bytes) => bytes,
+    };
+    #[cfg(not(feature = "kitty"))]
+    let bytes = {
+        let mut bytes = Vec::new();
+        file.take((PREVIEW_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        bytes
+    };
     Ok(text(bytes, highlight))
 }
 
@@ -137,16 +123,8 @@ pub fn contents(path: &Path, entry: Entry) -> io::Result<Content> {
         return Err(io::Error::other("File changed while copying."));
     }
     #[cfg(feature = "kitty")]
-    if let Some((format, name)) = picture::format(&bytes) {
-        // Validate this exact file in the sandbox. Only the original encoded bytes leave Files.
-        picture::from_reply(name, true, sandbox::request(&bytes, true)?)?;
-        return Ok(match format {
-            image::ImageFormat::Jpeg => Content::Jpeg(bytes),
-            image::ImageFormat::Png => Content::Png(bytes),
-            image::ImageFormat::Gif => Content::Gif(bytes),
-            image::ImageFormat::WebP => Content::WebP(bytes),
-            _ => return Err(io::Error::other("Unsupported clipboard image format.")),
-        });
+    if myr_app_picture::is_picture(&bytes) {
+        return crate::DECODER.contents(bytes);
     }
     let binary = || io::Error::other("Cannot copy binary data or non-UTF-8 text.");
     if bytes.contains(&0) {

@@ -20,7 +20,7 @@ pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
 pub enum Body {
     Library(Box<TableWidget<Source>>),
-    Reader(Reader),
+    Reader(Box<Reader>),
 }
 pub struct Visit {
     pub body: Body,
@@ -65,7 +65,7 @@ impl Visit {
             .collect();
         Self {
             contents: contents(&headings),
-            body: Body::Reader(reader),
+            body: Body::Reader(Box::new(reader)),
         }
     }
     pub fn prepare_settings(
@@ -80,7 +80,9 @@ impl Visit {
             Body::Library(table) => {
                 BodySettings::Library(*screen.prepare_widget(DOCUMENTS, table.as_ref())?)
             }
-            Body::Reader(reader) => BodySettings::Reader(*screen.prepare_widget(PAGE, reader)?),
+            Body::Reader(reader) => {
+                BodySettings::Reader(*screen.prepare_widget(PAGE, reader.as_ref())?)
+            }
         };
         let contents = *screen.prepare_widget(CONTENTS, &self.contents)?;
         Ok(move |visit: &mut Self| {
@@ -193,7 +195,7 @@ impl PaneWidgets for Visit {
         }
         match (&mut self.body, id) {
             (Body::Library(table), DOCUMENTS) => WidgetRef::new(table.as_mut(), Message::Open),
-            (Body::Reader(reader), PAGE) => WidgetRef::new(reader, Message::Link),
+            (Body::Reader(reader), PAGE) => WidgetRef::new(reader.as_mut(), Message::Link),
             _ => WidgetRef::new(Guide, |never| match never {}),
         }
     }

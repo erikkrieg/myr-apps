@@ -30,9 +30,12 @@ pub struct Entry {
     pub source: Source,
     pub label: String,
 }
+#[derive(Clone)]
+pub struct BookRoot(Option<PathBuf>);
+
 pub struct Library {
     pub entries: Vec<Entry>,
-    root: Option<PathBuf>,
+    pub root: BookRoot,
     cache: RefCell<BTreeMap<Source, Weak<Document>>>,
 }
 pub const DEMO: &[(&str, &str)] = &[
@@ -43,7 +46,7 @@ pub const DEMO: &[(&str, &str)] = &[
 impl Library {
     pub fn demo() -> Self {
         Self {
-            root: None,
+            root: BookRoot(None),
             entries: DEMO
                 .iter()
                 .map(|(name, _)| Entry {
@@ -61,7 +64,7 @@ impl Library {
             .to_string_lossy()
             .into_owned();
         Self {
-            root: path.parent().map(Path::to_owned),
+            root: BookRoot(path.parent().map(Path::to_owned)),
             entries: vec![Entry {
                 source: Source::File(path),
                 label,
@@ -106,7 +109,7 @@ impl Library {
         entries.sort_by_key(|e| e.label.to_lowercase());
         Ok(Self {
             entries,
-            root: Some(root),
+            root: BookRoot(Some(root)),
             cache: RefCell::default(),
         })
     }
@@ -131,6 +134,12 @@ impl Library {
         cache.insert(source.clone(), Arc::downgrade(&doc));
         Ok(doc)
     }
+    pub fn resolve(&self, from: &Source, link: &str) -> Result<(Source, String), String> {
+        self.root.resolve(from, link)
+    }
+}
+
+impl BookRoot {
     pub fn resolve(&self, from: &Source, link: &str) -> Result<(Source, String), String> {
         let (path, fragment) = link.split_once('#').unwrap_or((link, ""));
         let path: Vec<u8> = percent_decode_str(path).collect();
@@ -162,7 +171,7 @@ impl Library {
     }
     fn link_path(&self, from: &Path, relative: &Path) -> Result<PathBuf, String> {
         let denied = "Cannot open link outside the visible library";
-        let root = self.root.as_deref().ok_or(denied)?;
+        let root = self.0.as_deref().ok_or(denied)?;
         let mut path = from
             .parent()
             .filter(|p| p.starts_with(root))
@@ -200,11 +209,41 @@ impl Library {
     }
 }
 
-fn read_document(path: &Path, preview: bool) -> Result<Document, String> {
+pub fn open_file(path: &Path) -> Result<fs::File, String> {
     let failed = |e| format!("{}: {e}", path.display());
     let meta = fs::symlink_metadata(path).map_err(failed)?;
     if !meta.is_file() || path.canonicalize().ok().as_deref() != Some(path) {
         return Err("Document path changed since discovery".into());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A link target can be replaced by a FIFO or symlink after discovery.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(failed)?;
+    if !file.metadata().map_err(failed)?.is_file() {
+        return Err("Expected a regular file".into());
+    }
+    Ok(file)
+}
+
+fn read_document(path: &Path, preview: bool) -> Result<Document, String> {
+    let failed = |e| format!("{}: {e}", path.display());
+    let mut file = open_file(path)?;
+    let meta = file.metadata().map_err(failed)?;
+    let mut bytes = Vec::new();
+    #[cfg(feature = "kitty")]
+    if preview {
+        file.by_ref()
+            .take(12)
+            .read_to_end(&mut bytes)
+            .map_err(failed)?;
+        if myr_app_picture::is_picture(&bytes) {
+            return Ok(Document::picture(path, meta.len()));
+        }
     }
     let too_large = || {
         if preview {
@@ -220,9 +259,9 @@ fn read_document(path: &Path, preview: bool) -> Result<Document, String> {
     if meta.len() > MAX_BYTES {
         return too_large();
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    fs::File::open(path)
-        .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+    file.by_ref()
+        .take(MAX_BYTES + 1 - bytes.len() as u64)
+        .read_to_end(&mut bytes)
         .map_err(failed)?;
     if bytes.len() as u64 > MAX_BYTES {
         return too_large();

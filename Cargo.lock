@@ -612,6 +612,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "myr-app-picture"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "libc",
+ "myr",
+ "tempfile",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "myr-app-syntax"
 version = "0.1.0"
 dependencies = [
@@ -624,14 +635,13 @@ dependencies = [
 name = "myr-files"
 version = "0.1.0"
 dependencies = [
- "image",
  "libc",
  "myr",
+ "myr-app-picture",
  "myr-app-syntax",
  "serde",
  "serde_json",
  "tempfile",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -696,7 +706,9 @@ dependencies = [
 name = "myread"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "myr",
+ "myr-app-picture",
  "myr-app-syntax",
  "percent-encoding",
  "pulldown-cmark",

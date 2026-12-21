@@ -350,9 +350,10 @@ Myr's `TextView::semantic` uses it for scrolling and search. The
 to Myr roles once per text preview. The widget highlights matches across
 syntax spans and skips messages marked with `SemanticLine::without_search`.
 The worker requests pixels only for a visible graphical preview.
-The [sandbox supervisor](src/preview/sandbox.rs) enforces the deadline
-and bounds replies from the [decoder](src/preview/sandbox/decoder.rs).
-[`PictureView`](src/preview/picture.rs) pairs the thumbnail with a text fallback
+Files and [myread](../read/README.md#view-images) share the image helper.
+The [sandbox supervisor](../../crates/picture/src/sandbox.rs) enforces the deadline
+and bounds replies from the [decoder](../../crates/picture/src/sandbox/decoder.rs).
+[`PictureView`](../../crates/picture/src/picture.rs) pairs the thumbnail with a text fallback
 using `myr::graphics::Graphic`. Myr handles placement, overlays and cleanup.
 
 Myr's existing `FileBrowser` is a file-selection dialog. This app uses its generic
