@@ -1,4 +1,4 @@
-use super::{Block, Document, Glyph, Ink, Line, Pagination, Run, TableBand};
+use super::{Band, Block, Document, Glyph, Ink, Line, Pagination, Run};
 use pulldown_cmark::Alignment;
 use std::ops::Range;
 
@@ -11,10 +11,8 @@ pub(super) struct Table {
 const GUTTER: usize = 3;
 const MIN_TEXT_WIDTH: usize = 10;
 
-impl TableBand {
-    fn body(number: usize, width: u16) -> Option<Self> {
-        number.is_multiple_of(2).then_some(Self::Alternate(width))
-    }
+fn row_band(number: usize) -> Option<Band> {
+    number.is_multiple_of(2).then_some(Band::TableRow)
 }
 
 impl Table {
@@ -41,8 +39,7 @@ impl Table {
             return;
         };
         let grid_row = |row, band| self.row(index, block, row, &widths, band);
-        let table_width = (widths.iter().sum::<usize>() + GUTTER * (widths.len() - 1)) as u16;
-        let mut header = grid_row(titles, Some(TableBand::Header(table_width)));
+        let mut header = grid_row(titles, Some(Band::TableHeader));
         if header.len() + 1 < height {
             let mut rule = Line::new(index);
             rule.decoration(
@@ -57,7 +54,7 @@ impl Table {
 
         let mut body = rows
             .enumerate()
-            .map(|(number, row)| grid_row(row, TableBand::body(number, table_width)))
+            .map(|(number, row)| grid_row(row, row_band(number)))
             .peekable();
         pages.begin_table(doc, index, header.len() + body.peek().map_or(0, Vec::len));
         if header.len() > height / 2 || body.peek().is_none() {
@@ -129,7 +126,7 @@ impl Table {
                 }
             }
             for mut line in lines {
-                line.band = TableBand::body(number, pages.width);
+                line.band = row_band(number);
                 pages.push(line);
             }
         }
@@ -146,7 +143,14 @@ impl Table {
             natural[column] =
                 natural[column].max(measure(&block.glyphs[cell.clone()]).min(available));
         }
-        // Keep short columns compact. Share spare space in proportion to unmet demand.
+        let total = natural.iter().sum::<usize>();
+        if let Some(spare) = available.checked_sub(total) {
+            for (index, width) in natural.iter_mut().enumerate() {
+                *width += spare / columns + usize::from(index < spare % columns);
+            }
+            return Some(natural);
+        }
+        // Share the remaining width in proportion to how much each column would wrap.
         let title_limit = (available / columns).max(MIN_TEXT_WIDTH);
         let mut widths: Vec<_> = natural
             .iter()
@@ -157,13 +161,13 @@ impl Table {
             .collect();
         let minimum = widths.iter().sum::<usize>();
         let mut spare = available.checked_sub(minimum)?;
-        let mut demand = natural.iter().sum::<usize>() - minimum;
+        let mut demand = total - minimum;
         for (current, desired) in widths.iter_mut().zip(natural) {
             if demand == 0 {
                 break;
             }
             let needed = desired - *current;
-            let extra = needed.min(spare * needed / demand);
+            let extra = spare * needed / demand;
             *current += extra;
             spare -= extra;
             demand -= needed;
@@ -177,7 +181,7 @@ impl Table {
         block: &Block,
         row: &[Range<usize>],
         widths: &[usize],
-        band: Option<TableBand>,
+        band: Option<Band>,
     ) -> Vec<Line> {
         let cells: Vec<_> = row
             .iter()

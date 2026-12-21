@@ -92,8 +92,9 @@ to reproduce a build or update the locked Myr revision.
 - In [myread](apps/read/README.md#read-and-follow-links), `h/l` turn pages,
   `n/N` cycle through links on the page and Enter follows the selected link.
   Esc goes back one visit. Press `b` to open the library directly.
-- [myread](apps/read/README.md#open-your-documents) wraps Markdown tables
-  by column, repeats headings across pages and stacks fields in narrow panes.
+- [myread](apps/read/README.md#open-your-documents) fills the reading width
+  with Markdown tables, repeats column headings across pages and stacks
+  fields in narrow panes. Code blocks have a distinct background.
 - In Files, `h` goes up and selects the directory you left. `l` enters
   directories only. `Enter` enters a directory or opens a regular file
   with its default app. Use `e` to edit in `$EDITOR`.

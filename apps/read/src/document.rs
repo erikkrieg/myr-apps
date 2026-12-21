@@ -220,8 +220,9 @@ impl Document {
     }
 }
 fn push_block(blocks: &mut Vec<Block>, block: &mut Block) {
+    let block = std::mem::take(block);
     if block.table.is_some() || !block.glyphs.is_empty() {
-        blocks.push(std::mem::take(block));
+        blocks.push(block);
     }
 }
 fn unique_slug(base: String, next_suffix: &mut BTreeMap<String, usize>) -> String {
@@ -258,14 +259,15 @@ enum Run {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum TableBand {
-    Header(u16),
-    Alternate(u16),
+pub enum Band {
+    TableHeader,
+    TableRow,
+    CodeBlock,
 }
 
 #[derive(Clone, Debug)]
 pub struct Line {
-    pub band: Option<TableBand>,
+    pub band: Option<Band>,
     block: usize,
     runs: Vec<Run>,
     repeated: bool,
@@ -336,7 +338,9 @@ impl Pagination {
                     layout.keep_together(3);
                 }
                 for range in block.wrap(0..block.glyphs.len(), usize::from(layout.width)) {
-                    layout.push(Line::text(b, range));
+                    let mut line = Line::text(b, range);
+                    line.band = block.literal.then_some(Band::CodeBlock);
+                    layout.push(line);
                 }
             }
             if layout.remaining() > 0 {

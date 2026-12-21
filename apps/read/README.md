@@ -92,9 +92,12 @@ hyphens. Repeated headings receive `-1`, `-2` and so on, skipping IDs already
 used. Explicit IDs such as `## Details {#Part-One}` preserve spelling and case.
 
 The reader displays headings, paragraphs, lists, emphasis, quotes, code and links.
-It wraps Markdown tables within the reading width and repeats column headings
-on later pages when space allows. In narrow panes, rows stack into labeled
-fields. Use `n` and `N` to select links inside cells.
+Tables fill the [reading width](#configuration). Text wraps inside each cell,
+and column headings repeat on later pages when space allows. In narrow panes,
+rows stack into labeled fields. Use `n` and `N` to select links inside cells.
+
+Code blocks have a shaded background, including blank and wrapped lines.
+When the theme can't show shading, thin lines mark the sides of each block.
 
 Images appear as alt-text placeholders. HTML appears as text. The reader
 does not fetch web pages or open external links.

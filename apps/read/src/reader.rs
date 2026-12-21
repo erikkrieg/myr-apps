@@ -1,4 +1,4 @@
-use crate::document::{Document, Ink, Pagination, Position, TableBand};
+use crate::document::{Band, Document, Ink, Pagination, Position};
 use myr::{
     Widget,
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
@@ -164,16 +164,18 @@ impl Reader {
     }
 }
 
-impl TableBand {
-    fn paint(self, frame: &mut Frame, view: View, x: u16, y: u16) {
+impl Band {
+    fn paint(self, frame: &mut Frame, view: View, area: Rect, row: u16) {
         let palette = view.theme.palette();
-        let (width, end, amount) = match self {
-            Self::Header(width) => (width, palette.accent, 0.28),
-            Self::Alternate(width) => (width, palette.text, 0.10),
+        let (end, amount) = match self {
+            Self::TableHeader => (palette.accent, 0.28),
+            Self::TableRow => (palette.text, 0.10),
+            Self::CodeBlock => (palette.accent3, 0.13),
         };
         let tint = view.theme.gradient(palette.background, end).at(amount);
-        let band =
-            Rect::new(x.saturating_sub(1), y, width.saturating_add(2), 1).intersection(view.area);
+        let y = area.y + row;
+        let band = Rect::new(area.x.saturating_sub(1), y, area.width.saturating_add(2), 1)
+            .intersection(view.area);
         if Some(tint) != view.theme.base_style().bg {
             frame
                 .buffer_mut()
@@ -315,7 +317,7 @@ impl Widget for Reader {
             .enumerate()
         {
             if let Some(band) = l.band {
-                band.paint(frame, view, self.area.x, self.area.y + row as u16);
+                band.paint(frame, view, self.area, row as u16);
             }
             let mut spans = vec![];
             let mut x = self.area.x;
@@ -555,13 +557,55 @@ mod tests {
             "test",
         ));
         let mut reader = Reader::new(doc, Position::default());
-        reader.reflow(32, 20);
+        reader.reflow(19, 20);
         let copy = reader.copy_text().unwrap();
         assert!(copy.contains("Name │ Side │ Score"), "{copy}");
         assert!(copy.contains("界   │  e\u{301}   │     7"), "{copy}");
         assert!(copy.contains("A|B  │ east │  1200"), "{copy}");
         assert!(copy.contains("xyz  │      │     0"), "{copy}");
         assert!(copy.contains("Code | only\n--- | ---"), "{copy}");
+
+        for width in [20, 32, 92, 240] {
+            reader.reflow(width, 20);
+            let copy = reader.copy_text().unwrap();
+            for row in copy.lines().take(5) {
+                assert_eq!(
+                    unicode_width::UnicodeWidthStr::width(row),
+                    usize::from(width),
+                    "{row}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn code_blocks_fill_the_reading_width_including_wrapped_and_blank_lines() {
+        let doc = Arc::new(Document::parse(
+            "`inline`\n\n```sh\n0123456789012345678901\n\n  echo ok\n```\n\n    indented\n\n```\n```\n\nProse follows.",
+            "test",
+        ));
+        let mut reader = Reader::new(doc, Position::default());
+        for name in [BuiltinTheme::CatppuccinMocha, BuiltinTheme::CatppuccinLatte] {
+            let page = surface(&mut reader, 24, 16, Theme::builtin(name, true));
+            let cells = page.buffer();
+            let paper = cells[(0, 0)].bg;
+            let code = cells[(2, 2)].bg;
+            assert_ne!(code, paper);
+            for y in [2, 3, 4, 5, 7] {
+                assert!((1..23).all(|x| cells[(x, y)].bg == code));
+                assert_eq!(cells[(0, y)].bg, paper);
+                assert_eq!(cells[(23, y)].bg, paper);
+            }
+            for y in [0, 1, 6, 8, 9] {
+                assert_eq!(cells[(2, y)].bg, paper);
+            }
+            assert!(
+                reader
+                    .copy_text()
+                    .unwrap()
+                    .contains("01\n\n  echo ok\n\nindented\n\nProse follows.")
+            );
+        }
     }
 
     #[test]
