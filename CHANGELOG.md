@@ -23,8 +23,11 @@ to reproduce a build or update the locked Myr revision.
 
 - All six apps use Myr's `Reloadable` for live configuration changes. Files
   and myread validate retained visits before updating them.
-- Shortcut hints follow the active bindings. Each app still chooses the
-  actions to highlight and their order.
+- Todo, Myrsweeper, Files, myread and Paint use Myr's
+  `AppSession::standard_hints` for common shortcuts. [Files](apps/files/src/main.rs)
+  and [Todo](apps/todo/src/main.rs) combine shared text search hints with
+  their own actions using `hint_groups`. Todo now shows `? backward` in Details.
+  Hints follow the active bindings.
 - All six apps use `ConfiguredApplication` and `PaneControls` for focus,
   commands, themes and quit handling. [Todo](apps/todo/src/main.rs) and
   [Paint](apps/paint/src/main.rs) guard unsaved edits.

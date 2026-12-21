@@ -14,7 +14,7 @@ mod yank;
 
 use myr::{
     Widget,
-    actions::ActionCatalog,
+    actions::{ActionCatalog, Hint, hints},
     event::WidgetEvent,
     focus::{Context, Mode, PaneId},
     history::HistoryResult,
@@ -351,6 +351,10 @@ impl App {
             let noun = if count == 1 { "entry" } else { "entries" };
             text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
         }
+        let theme = self.theme();
+        if let Some(standard) = self.ui.standard_hints(context) {
+            return actions.hint_line(theme, width, &text, standard);
+        }
         let image = state.preview.value().is_some_and(Preview::is_picture);
         let copy = match context.pane {
             PREVIEW if image => "copy image",
@@ -358,32 +362,31 @@ impl App {
             DETAILS => "copy details",
             _ => "copy path",
         };
-        let hints: &[(Action, &str)] = if context.pane == HISTORY && context.mode == Mode::Filter {
-            &[(Action::Accept, "keep filter"), (Action::Escape, "cancel")]
-        } else if context.pane == HISTORY
+        if searching_text {
+            let local = [hints::HELP, (Action::Yank, copy)];
+            return actions.hint_groups(theme, width, &text, &[hints::TEXT_SEARCH, &local]);
+        }
+        let row: &[Hint<'_>] = if context.pane == HISTORY
             && context.mode == Mode::Normal
             && self.history.selected().is_none()
         {
-            &[(Action::Filter, "filter"), (Action::Escape, "return")]
+            &[hints::FILTER, (Action::Escape, "return")]
         } else if context.pane == HISTORY && context.mode == Mode::Normal {
             &[
                 (Action::Accept, "jump"),
                 (Action::Escape, "return"),
-                (Action::Help, "help"),
+                hints::HELP,
             ]
         } else if context.pane == BOOKMARKS && self.bookmarks.paths.is_empty() {
             &[
-                (Action::Help, "help"),
+                hints::HELP,
                 (Action::Custom("bookmark"), "bookmark directory"),
             ]
         } else if context.pane == FILES
             && files.rows.ids().is_empty()
             && listing.is_some_and(|l| l.entries.len() > files.items().len())
         {
-            &[
-                (Action::Help, "help"),
-                (Action::Custom("hidden"), "show dotfiles"),
-            ]
+            &[hints::HELP, (Action::Custom("hidden"), "show dotfiles")]
         } else if context.pane == FILES
             && context.mode == Mode::Normal
             && state
@@ -392,41 +395,26 @@ impl App {
         {
             if image {
                 &[
-                    (Action::Help, "help"),
+                    hints::HELP,
                     (Action::Accept, "open"),
                     (Action::Yank, copy),
                     (Action::Custom("graphics"), "toggle image"),
                 ]
             } else {
-                &[
-                    (Action::Help, "help"),
-                    (Action::Accept, "open"),
-                    (Action::Yank, copy),
-                ]
+                &[hints::HELP, (Action::Accept, "open"), (Action::Yank, copy)]
             }
-        } else if searching_text && context.mode == Mode::Filter {
-            &[(Action::Accept, "keep search"), (Action::Escape, "cancel")]
-        } else if searching_text {
-            &[
-                (search::FORWARD, "find"),
-                (search::BACKWARD, "backward"),
-                (search::NEXT, "next"),
-                (search::PREVIOUS, "previous"),
-                (Action::Help, "help"),
-                (Action::Yank, copy),
-            ]
         } else if image && context.pane == PREVIEW {
             &[
-                (Action::Help, "help"),
+                hints::HELP,
                 (Action::Yank, copy),
                 (Action::Custom("graphics"), "toggle image"),
             ]
         } else if matches!(context.pane, FILES | PREVIEW | DETAILS | BOOKMARKS) {
-            &[(Action::Help, "help"), (Action::Yank, copy)]
+            &[hints::HELP, (Action::Yank, copy)]
         } else {
-            &[(Action::Help, "help")]
+            &[hints::HELP]
         };
-        actions.hint_line(self.theme(), width, &text, hints)
+        actions.hint_line(theme, width, &text, row)
     }
 }
 impl Reloadable for App {

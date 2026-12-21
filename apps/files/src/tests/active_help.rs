@@ -35,6 +35,10 @@ fn filter_takes_text_keys_without_advertising_help_or_hiding_editor_errors() {
         filtered.contains("0 entries · dotfiles hidden"),
         "{filtered}"
     );
+    assert!(
+        filtered.contains("Enter apply filter · Esc cancel"),
+        "{filtered}"
+    );
     assert!(!filtered.contains("? help"), "{filtered}");
     assert!(!filtered.contains("Use .") && !filtered.contains(". show dotfiles"));
 
@@ -86,7 +90,9 @@ fn help_and_sort_follow_the_entered_pane_after_a_profile_switch() {
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("sort".into()));
-    assert!(!draw(&mut app, 120).contains("? help"));
+    let prompt = draw(&mut app, 120);
+    assert!(prompt.contains("Enter run · Esc cancel"), "{prompt}");
+    assert!(!prompt.contains("? help"));
     press(&mut app, KeyCode::Enter);
     assert!(draw(&mut app, 120).contains("ascending"));
     press(&mut app, KeyCode::Esc);

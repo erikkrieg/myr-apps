@@ -11,7 +11,7 @@ mod views;
 
 use library::{Library, Source};
 use myr::{
-    actions::ActionCatalog,
+    actions::{ActionCatalog, Hint, hints},
     focus::{Context, Mode},
     keys::Action,
     layout::{
@@ -155,27 +155,21 @@ impl App {
             Some(error) if width < 60 => theme.line(format!("! {error}"), Role::Negative),
             Some(error) => theme.line(format!("{mode} · {error}"), Role::Negative),
             None => {
-                let hints: &[(Action, &str)] = match (context.mode, context.pane) {
-                    (Mode::Filter, _) => &[(Action::Accept, "apply"), (Action::Escape, "cancel")],
-                    (_, COMMANDS) => &[(Action::Accept, "run"), (Action::Escape, "cancel")],
-                    (_, HELP) => &[(Action::Filter, "filter"), (Action::Escape, "close")],
-                    (Mode::Pane, _) => &[(Action::NormalMode, "use pane"), (Action::Help, "help")],
-                    (_, PAGE) => &[
+                let row: &[Hint<'_>] = match (context.mode, context.pane) {
+                    (Mode::Normal, PAGE) => &[
                         (Action::Accept, "follow"),
                         (Action::Right, "next link"),
                         (Action::Custom("previousPage"), "pages"),
                         (Action::Custom("nextPage"), "pages"),
                         (Action::FocusPane(CONTENTS), "contents"),
-                        (Action::Help, "help"),
+                        hints::HELP,
                     ],
-                    (_, DOCUMENTS | CONTENTS) => &[
-                        (Action::Filter, "filter"),
-                        (Action::Accept, "open"),
-                        (Action::Help, "help"),
-                    ],
-                    _ => &[(Action::Help, "help")],
+                    (Mode::Normal, DOCUMENTS | CONTENTS) => {
+                        &[hints::FILTER, (Action::Accept, "open"), hints::HELP]
+                    }
+                    _ => self.ui.standard_hints(context).unwrap_or(&[hints::HELP]),
                 };
-                actions.hint_line(theme, width, mode, hints)
+                actions.hint_line(theme, width, mode, row)
             }
         }
     }

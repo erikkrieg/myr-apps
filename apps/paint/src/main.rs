@@ -10,7 +10,7 @@ mod views;
 use editors::{ColorEditor, Editor};
 use files::{Decision, FileState, Prompt};
 use myr::{
-    actions::ActionCatalog,
+    actions::{ActionCatalog, Hint, hints},
     event::WidgetEvent,
     focus::{Context, Focus, Mode, PaneId},
     keys::Action,
@@ -280,7 +280,7 @@ impl App {
     }
 
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
-        use Action::{Accept, Custom, Escape, Filter, FocusNext, Help, Insert, NormalMode};
+        use Action::{Accept, Custom, Escape, FocusNext, Insert};
         let theme = self.theme();
         let mode = self.screens.input.mode_label(context);
         if let Some(error) = &self.error {
@@ -292,80 +292,72 @@ impl App {
         {
             return theme.line(format!("{mode} · {notice}"), Role::Muted);
         }
-        let hints = |title: &str, entries: &[(Action, &str)]| {
+        let row = |title: &str, entries: &[Hint<'_>]| {
             if title.is_empty() {
                 actions.hint_line(theme, width, mode, entries)
             } else {
                 actions.hint_line(theme, width, &format!("{mode} · {title}"), entries)
             }
         };
+        if context.mode == Mode::Filter && context.pane == OPEN_FILE {
+            return row("", &[(Accept, "accept"), (Escape, "cancel filter")]);
+        }
+        if let Some(standard) = self.ui.standard_hints(context) {
+            return row("", standard);
+        }
+        if context.mode == Mode::Insert {
+            return row("Edit field", &[(Accept, "finish input"), hints::CANCEL]);
+        }
         let form = |title: &str, submit: &str| {
-            hints(
+            row(
                 title,
-                &[
-                    (Insert, "edit"),
-                    (Custom("submit"), submit),
-                    (Escape, "cancel"),
-                ],
+                &[(Insert, "edit"), (Custom("submit"), submit), hints::CANCEL],
             )
         };
-        let select = |title: &str| hints(title, &[(Accept, "select"), (FocusNext, "next")]);
-        let choose = |title: &str| hints(title, &[(Accept, "choose"), (Escape, "cancel")]);
-        match (context.mode, context.pane) {
-            (Mode::Pane, _) => hints("Select pane", &[(NormalMode, "focus")]),
-            (Mode::Filter, _) => hints("", &[(Accept, "accept"), (Escape, "cancel filter")]),
-            (Mode::Insert, _) => hints(
-                "Edit field",
-                &[(Accept, "finish input"), (Escape, "cancel")],
-            ),
-            (Mode::Command, _) | (_, COMMANDS) => hints("", &[(Accept, "run"), (Escape, "cancel")]),
-            (_, CANVAS) => {
+        let select = |title: &str| row(title, &[(Accept, "select"), (FocusNext, "next")]);
+        match context.pane {
+            CANVAS => {
                 let verb = match self.ink.tool {
                     Tool::Pencil => "paint",
                     Tool::Eraser => "erase",
                 };
-                hints(
+                row(
                     "",
-                    &[
-                        (Custom("dab"), verb),
-                        (Custom("undo"), "undo"),
-                        (Help, "help"),
-                    ],
+                    &[(Custom("dab"), verb), (Custom("undo"), "undo"), hints::HELP],
                 )
             }
-            (_, OPEN_FILE) if self.widgets.open.loader.loading() => hints("Loading document…", &[]),
-            (_, OPEN_FILE) if self.widgets.open.path_focused() => {
-                hints("Path", &[(Custom("submit"), "open"), (Escape, "list")])
+            OPEN_FILE if self.widgets.open.loader.loading() => row("Loading document…", &[]),
+            OPEN_FILE if self.widgets.open.path_focused() => {
+                row("Path", &[(Custom("submit"), "open"), (Escape, "list")])
             }
-            (_, OPEN_FILE) if self.widgets.open.selected().is_none() => hints(
+            OPEN_FILE if self.widgets.open.selected().is_none() => row(
                 "",
                 &[
                     (Custom("editPath"), "path"),
-                    (Filter, "filter"),
+                    hints::FILTER,
                     (Escape, "back"),
                 ],
             ),
-            (_, OPEN_FILE) => hints(
+            OPEN_FILE => row(
                 "",
                 &[
                     (Accept, "open"),
                     (Escape, "back"),
                     (Custom("editPath"), "path"),
-                    (Filter, "filter"),
+                    hints::FILTER,
                 ],
             ),
-            (_, UNSAVED) => choose("Unsaved"),
-            (_, OVERWRITE) => choose("Conflict"),
-            (_, SAVE_FILE) => form("", "save"),
-            (_, EXPORT_FILE) => form("", "export"),
-            (_, BRUSH) => form("Brush", "apply"),
-            (_, RESIZE) => form("Resize", "apply"),
-            (_, COLOR_PICKER) => form("Color", "apply"),
-            (_, TOOLS) => select("Tools"),
-            (_, PALETTE) => select("Colors"),
-            (_, PRESETS) => select("Palettes"),
-            (_, HELP) => hints("", &[(Filter, "filter"), (Escape, "back")]),
-            _ => hints("", &[(Filter, "filter"), (Escape, "back"), (Help, "help")]),
+            UNSAVED => row("Unsaved", hints::CHOOSE),
+            OVERWRITE => row("Conflict", hints::CHOOSE),
+            SAVE_FILE => form("", "save"),
+            EXPORT_FILE => form("", "export"),
+            BRUSH => form("Brush", "apply"),
+            RESIZE => form("Resize", "apply"),
+            COLOR_PICKER => form("Color", "apply"),
+            TOOLS => select("Tools"),
+            PALETTE => select("Colors"),
+            PRESETS => select("Palettes"),
+            _ => row("", &[hints::FILTER, (Escape, "back"), hints::HELP]),
         }
     }
     fn switch_screen(&mut self, name: &str, initial: PaneId) -> Result<(), String> {
