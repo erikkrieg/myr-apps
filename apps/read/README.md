@@ -92,8 +92,12 @@ hyphens. Repeated headings receive `-1`, `-2` and so on, skipping IDs already
 used. Explicit IDs such as `## Details {#Part-One}` preserve spelling and case.
 
 The reader displays headings, paragraphs, lists, emphasis, quotes, code and links.
-Images appear as alt-text placeholders; HTML appears as text. This first version
-does not render tables as grids, fetch web pages or open external links.
+It wraps Markdown tables within the reading width and repeats column headings
+on later pages when space allows. In narrow panes, rows stack into labeled
+fields. Use `n` and `N` to select links inside cells.
+
+Images appear as alt-text placeholders. HTML appears as text. The reader
+does not fetch web pages or open external links.
 
 Documents are read-only. Use regular UTF-8 Markdown files (`.md` or `.markdown`)
 up to 1 MiB. Open trusted local libraries. Path checks assume files and

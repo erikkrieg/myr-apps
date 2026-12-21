@@ -80,9 +80,7 @@ impl Reader {
         };
         if page != self.page {
             self.page = page;
-            self.anchor = layout.pages[page]
-                .first()
-                .map_or(Position::default(), |l| l.position());
+            self.anchor = layout.page_start(page);
             self.link_anchor = None;
             self.refresh_page_links();
         }
@@ -104,23 +102,11 @@ impl Reader {
     fn refresh_page_links(&mut self) {
         self.link_cursor = None;
         self.hits.clear();
-        self.links.clear();
-        for line in &self.layout.as_ref().unwrap().pages[self.page] {
-            for glyph in line.start..line.end {
-                let g = &self.document.blocks[line.block].glyphs[glyph];
-                if let Some(id) = g.link
-                    && g.width > 0
-                    && g.text != " "
-                    && self.links.last().is_none_or(|&(last, _)| id != last)
-                {
-                    let position = Position {
-                        block: line.block,
-                        glyph,
-                    };
-                    self.links.push((id, position));
-                }
-            }
-        }
+        self.links = self
+            .layout
+            .as_ref()
+            .unwrap()
+            .links(&self.document, self.page);
         if self.link_anchor.is_some() {
             self.selected = self
                 .selected
@@ -227,8 +213,7 @@ impl Widget for Reader {
             p.pages[self.page]
                 .iter()
                 .map(|l| {
-                    self.document.blocks[l.block].glyphs[l.start..l.end]
-                        .iter()
+                    l.glyphs(&self.document)
                         .map(|g| g.text.as_str())
                         .collect::<String>()
                 })
@@ -303,7 +288,7 @@ impl Widget for Reader {
         {
             let mut spans = vec![];
             let mut x = self.area.x;
-            for g in &self.document.blocks[l.block].glyphs[l.start..l.end] {
+            for g in l.glyphs(&self.document) {
                 let role = if g.link.is_some() {
                     Role::Accent2
                 } else {
@@ -311,7 +296,7 @@ impl Widget for Reader {
                         Ink::Text => Role::Text,
                         Ink::Heading => Role::Accent,
                         Ink::Code => Role::Accent3,
-                        Ink::Quote => Role::Muted,
+                        Ink::Muted => Role::Muted,
                     }
                 };
                 let mut style = view.theme.style(role);
@@ -401,6 +386,132 @@ mod tests {
             )
         });
         terminal.text()
+    }
+
+    #[test]
+    fn table_cells_wrap_in_their_own_columns_and_copy_in_place() {
+        let doc = Arc::new(Document::parse(
+            "| Key or command | Action |\n| --- | --- |\n\
+             | `j` / `k` | Move through the files in the current directory |\n\
+             | `n` | [Next match](#match) |",
+            "test",
+        ));
+        let mut reader = Reader::new(doc, Position::default());
+        let screen = draw(&mut reader, 46, 16, true);
+        let copy = reader.copy_text().unwrap();
+        assert!(!copy.contains('|'), "{copy}");
+        let lines: Vec<_> = copy.lines().collect();
+        let column = lines[0].find("Action").unwrap();
+        let next = lines
+            .iter()
+            .find(|line| line.contains("Next match"))
+            .unwrap();
+        assert_eq!(lines[2].find("Move through"), Some(column));
+        assert_eq!(next.find("Next match"), Some(column));
+        assert!(next.starts_with('n'));
+        assert!(lines[3].starts_with(' '));
+        assert!(screen.contains("Next match"));
+        assert_eq!(reader.target(), Some("#match"));
+        assert_eq!(
+            reader.hits[0].1.x,
+            reader.area.x + unicode_width::UnicodeWidthStr::width(&lines[0][..column]) as u16
+        );
+    }
+
+    #[test]
+    fn controls_heading_travels_with_the_header_and_rows_stay_intact() {
+        let doc = Arc::new(Document::parse(
+            "Intro\n\nBefore\n\n## Controls\n\n\
+             | Key | Action |\n| --- | --- |\n\
+             | One | The first action |\n\
+             | Two | The second action |\n\
+             | Three | The third action extends over two lines |\n\
+             | Four | The last action |\n",
+            "test",
+        ));
+        let mut reader = Reader::new(doc, Position::default());
+        reader.reflow(30, 7);
+        let copy = reader.copy_text().unwrap();
+        assert!(!copy.contains("Controls"), "{copy}");
+        reader.turn(true, 1);
+        let first = reader.copy_text().unwrap();
+        assert!(first.starts_with("Controls\n\nKey"), "{first}");
+        assert!(first.contains("One") && first.contains("Two") && !first.contains("Three"));
+        reader.turn(true, 1);
+        let second = reader.copy_text().unwrap();
+        assert!(
+            second.starts_with("Key") && second.contains("Three") && second.contains("Four"),
+            "{second}"
+        );
+        let anchor = reader.anchor;
+        reader.reflow(23, 7);
+        let current = reader.copy_text().unwrap();
+        assert!(current.contains("Three"), "{current}");
+        assert_eq!(reader.layout.as_ref().unwrap().page_at(anchor), reader.page);
+    }
+
+    #[test]
+    fn wrapped_links_in_neighboring_cells_each_have_one_stop() {
+        let doc = Arc::new(Document::parse(
+            "First | Second\n---|---\n\
+             [An example of a wrapped left cell](left.md) | [A link in the right cell](right.md)",
+            "test",
+        ));
+        let mut reader = Reader::new(doc, Position::default());
+        draw(&mut reader, 34, 16, true);
+        assert_eq!(reader.links.len(), 2);
+        assert_eq!(reader.target(), Some("left.md"));
+        reader.event(Event::Action(Action::Right, 1), Instant::now());
+        assert_eq!(reader.target(), Some("right.md"));
+        draw(&mut reader, 22, 18, false);
+        assert_eq!(reader.target(), Some("right.md"));
+        assert!(
+            reader
+                .copy_text()
+                .unwrap()
+                .contains("Second\n  A link in the")
+        );
+        reader.event(Event::Action(Action::Right, 1), Instant::now());
+        assert_eq!(reader.target(), Some("left.md"));
+    }
+
+    #[test]
+    fn tables_measure_display_cells_and_respect_markdown_alignment() {
+        let doc = Arc::new(Document::parse(
+            "Name | Side | Score\n:---|:---:|---:\n\
+             **界** | e\u{301} | 7\n\
+             A\\|B | east | 1200\n\
+             xyz | | 0\n\n\
+             ```\nCode | only\n--- | ---\n```",
+            "test",
+        ));
+        let mut reader = Reader::new(doc, Position::default());
+        reader.reflow(32, 20);
+        let copy = reader.copy_text().unwrap();
+        assert!(copy.contains("Name │ Side │ Score"), "{copy}");
+        assert!(copy.contains("界   │  e\u{301}   │     7"), "{copy}");
+        assert!(copy.contains("A|B  │ east │  1200"), "{copy}");
+        assert!(copy.contains("xyz  │      │     0"), "{copy}");
+        assert!(copy.contains("Code | only\n--- | ---"), "{copy}");
+    }
+
+    #[test]
+    fn reflow_at_a_repeated_header_keeps_the_visible_body_row() {
+        let text = format!(
+            "[Key](keys.md) | Value\n--- | ---\n{}",
+            (1..=20)
+                .map(|i| format!("a{i} | row-{i:02}\n"))
+                .collect::<String>()
+        );
+        let doc = Arc::new(Document::parse(&text, "test"));
+        let mut reader = Reader::new(doc, Position::default());
+        draw(&mut reader, 42, 10, true);
+        reader.turn(true, 1);
+        draw(&mut reader, 42, 10, true);
+        assert!(reader.copy_text().unwrap().contains("row-07"));
+        assert_eq!(reader.target(), Some("keys.md"));
+        draw(&mut reader, 36, 10, true);
+        assert!(reader.copy_text().unwrap().contains("row-07"));
     }
 
     #[test]
