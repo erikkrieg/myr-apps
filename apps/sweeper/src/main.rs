@@ -19,7 +19,7 @@ use myr::{
     event::WidgetEvent,
     focus::{Context, Mode},
     keys::Action,
-    layout::{ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
+    layout::{Configuration, PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Line, Size},
     scroll::ScrollState,
     table::SelectionEvent,
@@ -55,22 +55,18 @@ impl App {
         seed: u64,
         path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
-        let mut runtime = ConfigRuntime::watched(config::definition()?, path)?;
-        let error = runtime.take_error().map(|e| e.to_string());
-        let screen = runtime
-            .configuration()
-            .start_screen()
-            .ok_or("Missing game screen")?
-            .clone();
-        let screens = ScreenSession::standalone(
-            &screen,
-            config::screen_setup(&screen, runtime.path().is_some())?,
+        let (ui, screens) = AppSession::start(
+            config::definition()?,
+            path,
+            HELP,
+            COMMANDS,
+            config::screen_setup,
         )?;
         let mut choices = difficulties();
         choices.session.picker.rows.select(&difficulty);
         let mut app = Self {
             screens,
-            ui: AppSession::new(runtime, HELP, COMMANDS, BOARD)?,
+            ui,
             prefer_voxel: false,
             widgets: Widgets {
                 perf: None,
@@ -83,17 +79,9 @@ impl App {
             random: fastrand::Rng::with_seed(seed),
             clock: Instant::now(),
             displayed_second: 0,
-            error,
+            error: None,
         };
-        let view = app.view_state();
-        app.ui.configure_widgets(
-            &app.screens.screen,
-            GameWidgets {
-                widgets: &mut app.widgets,
-                game: &app.game,
-                view,
-            },
-        )?;
+        app.apply_initial_config()?;
         Ok(app)
     }
     fn view_state(&self) -> ViewState {

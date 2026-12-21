@@ -43,7 +43,7 @@ struct App {
 impl App {
     fn new(demo: bool, path: Option<PathBuf>, live: bool) -> Result<Self, Box<dyn Error>> {
         let definition = config::definition()?;
-        let mut runtime = if live {
+        let runtime = if live {
             ConfigRuntime::watched(definition, path)?
         } else {
             ConfigRuntime::load(
@@ -53,21 +53,9 @@ impl App {
                 std::env::var_os("NO_COLOR").is_none(),
             )?
         };
-        let mut diagnostics = Diagnostics::default();
-        if let Some(error) = runtime.take_error() {
-            diagnostics.config_error(error);
-        }
-        let configuration = runtime.configuration();
-        let screen = configuration
-            .start_screen()
-            .ok_or("Missing start screen")?
-            .clone();
-        let settings = *configuration.app().custom.get::<Settings>().unwrap();
-        let screens = ScreenSession::standalone(
-            &screen,
-            actions::screen_setup(&screen, runtime.path().is_some())?,
-        )?;
-        let origin = screens.focus.context().pane;
+        let (ui, screens) =
+            AppSession::start_with_runtime(runtime, HELP, COMMANDS, actions::screen_setup)?;
+        let settings = Settings::from_config(ui.runtime.configuration())?;
         let mut model = Model::default();
         if demo {
             for i in 0..60 {
@@ -87,7 +75,7 @@ impl App {
             None
         };
         let mut app = Self {
-            ui: AppSession::new(runtime, HELP, COMMANDS, origin)?,
+            ui,
             screens,
             settings,
             utility_context: None,
@@ -97,17 +85,9 @@ impl App {
             sampler,
             paused: false,
             demo,
-            diagnostics,
+            diagnostics: Diagnostics::default(),
         };
-        app.ui.configure_widgets(
-            &app.screens.screen,
-            content::Widgets {
-                logs: &mut app.diagnostics.pane,
-                views: &mut app.views,
-                model: &app.model,
-                history_seconds: app.settings.history_seconds as f64,
-            },
-        )?;
+        app.apply_initial_config()?;
         app.update_utilities();
         Ok(app)
     }
@@ -165,11 +145,7 @@ impl Reloadable for App {
         }
     }
     fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
-        let settings = *configuration
-            .app()
-            .custom
-            .get::<Settings>()
-            .ok_or("Missing monitor settings")?;
+        let settings = Settings::from_config(configuration)?;
 
         self.ui.reload_screen(
             &mut self.screens,

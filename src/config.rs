@@ -17,6 +17,18 @@ pub struct Settings {
     pub interval_ms: u64,
     pub history_seconds: u64,
 }
+
+impl Settings {
+    pub fn from_config(config: &layout::Configuration) -> Result<Self, &'static str> {
+        config
+            .app()
+            .custom
+            .get::<Self>()
+            .copied()
+            .ok_or("Missing monitor settings")
+    }
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PanelSettings {

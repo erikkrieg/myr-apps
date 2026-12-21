@@ -40,7 +40,12 @@ pub fn screen_setup(
 ) -> Result<layout::ScreenSetup, String> {
     let actions = actions(has_config, screen);
     let keymap = keymap(&actions)?;
-    Ok(layout::ScreenSetup::new(actions, keymap))
+    let initial = if screen.name() == "documents" {
+        OPEN_FILE
+    } else {
+        CANVAS
+    };
+    Ok(layout::ScreenSetup::new(actions, keymap).focus(initial))
 }
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();

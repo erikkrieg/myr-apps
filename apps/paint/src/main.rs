@@ -14,10 +14,7 @@ use myr::{
     event::WidgetEvent,
     focus::{Context, Focus, Mode, PaneId},
     keys::Action,
-    layout::{
-        ConfigArgs, ConfigRuntime, ConfigSession, Configuration, PaneControls, PaneWidgets,
-        ScreenSession,
-    },
+    layout::{ConfigArgs, ConfigSession, Configuration, PaneControls, PaneWidgets, ScreenSession},
     pane::PaneHost,
     render::{Frame, Line, Size},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
@@ -210,22 +207,16 @@ struct App {
 }
 impl App {
     fn new(demo: bool, path: Option<PathBuf>, documents: PathBuf) -> Result<Self, Box<dyn Error>> {
-        let mut runtime = ConfigRuntime::watched(config::definition()?, path)?;
-        let error = runtime.take_error().map(|e| e.to_string());
-        let screen = runtime
-            .configuration()
-            .start_screen()
-            .ok_or("Missing paint screen")?
-            .clone();
-        let initial_pane = if screen.name() == "documents" {
-            OPEN_FILE
-        } else {
-            CANVAS
-        };
-        let screens = ScreenSession::standalone(
-            &screen,
-            config::screen_setup(&screen, runtime.path().is_some())?.focus(initial_pane),
+        let (mut ui, screens) = AppSession::start(
+            config::definition()?,
+            path,
+            HELP,
+            COMMANDS,
+            config::screen_setup,
         )?;
+        ui.utilities
+            .commands
+            .set_exact_name_actions(&[Action::Custom("forceQuit")]);
         let initial = screens.focus.context().pane;
         let canvas = if demo {
             Canvas::demo()
@@ -238,7 +229,7 @@ impl App {
         palette.table.content.session.picker.rows.select(&ink.color);
         let mut app = Self {
             screens,
-            ui: AppSession::new(runtime, HELP, COMMANDS, CANVAS)?,
+            ui,
             widgets: Widgets {
                 canvas: CanvasView::default(),
                 tools: Choices::tools(),
@@ -268,19 +259,12 @@ impl App {
                 initial
             },
             browser_origin: CANVAS,
-            error,
+            error: None,
         };
-        app.ui
-            .utilities
-            .commands
-            .set_exact_name_actions(&[Action::Custom("forceQuit")]);
         if app.screens.screen.name() == "documents" {
             app.prepare_file_pane(OPEN_FILE);
         }
-        app.ui.configure_widgets(
-            &app.screens.screen,
-            app.widgets.panes(&app.canvas, &app.ink),
-        )?;
+        app.apply_initial_config()?;
         Ok(app)
     }
     fn active(&self) -> PaneId {

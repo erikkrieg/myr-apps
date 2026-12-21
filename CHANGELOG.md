@@ -11,6 +11,10 @@ to reproduce a build or update the locked Myr revision.
   package name. Each named package builds and tests independently.
 - [Load the Nix shell with direnv](README.md#run), discover apps with
   `just list` and launch one with `just run myrsweeper`.
+- [Todo](apps/todo/src/main.rs), Paint and Myrsweeper start their screens
+  with `AppSession::start`. [Monitor](src/main.rs) uses `start_with_runtime`
+  to choose when to watch the config file. Files and myread choose their
+  first screen from the path or document they open.
 - All six apps use Myr's `ConfigArgs` for the default `ui.myr` location,
   `--config PATH` and `--no-config`. The watcher picks up a new override
   file even if it was absent at startup.
