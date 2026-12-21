@@ -1,10 +1,10 @@
-use crate::document::{Document, Ink, Pagination, Position};
+use crate::document::{Document, Ink, Pagination, Position, TableBand};
 use myr::{
     Widget,
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
-    render::{Frame, Line, Modifier, Paragraph, Rect, Span},
+    render::{Frame, Line, Modifier, Paragraph, Rect, Span, Style},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -163,6 +163,34 @@ impl Reader {
         }
     }
 }
+
+impl TableBand {
+    fn paint(self, frame: &mut Frame, view: View, x: u16, y: u16) {
+        let palette = view.theme.palette();
+        let (width, end, amount) = match self {
+            Self::Header(width) => (width, palette.accent, 0.28),
+            Self::Alternate(width) => (width, palette.text, 0.10),
+        };
+        let tint = view.theme.gradient(palette.background, end).at(amount);
+        let band =
+            Rect::new(x.saturating_sub(1), y, width.saturating_add(2), 1).intersection(view.area);
+        if Some(tint) != view.theme.base_style().bg {
+            frame
+                .buffer_mut()
+                .set_style(band, Style::default().bg(tint));
+        } else if !band.is_empty()
+            && band.left() > view.area.left()
+            && band.right() < view.area.right()
+        {
+            for edge in [band.left() - 1, band.right()] {
+                frame.buffer_mut()[(edge, y)]
+                    .set_symbol("│")
+                    .set_style(view.theme.style(Role::Muted));
+            }
+        }
+    }
+}
+
 impl Widget for Reader {
     type Settings = Settings;
     type Message = String;
@@ -286,6 +314,9 @@ impl Widget for Reader {
             .iter()
             .enumerate()
         {
+            if let Some(band) = l.band {
+                band.paint(frame, view, self.area.x, self.area.y + row as u16);
+            }
             let mut spans = vec![];
             let mut x = self.area.x;
             for g in l.glyphs(&self.document) {
@@ -296,10 +327,13 @@ impl Widget for Reader {
                         Ink::Text => Role::Text,
                         Ink::Heading => Role::Accent,
                         Ink::Code => Role::Accent3,
-                        Ink::Muted => Role::Muted,
+                        Ink::Muted | Ink::Rule => Role::Muted,
                     }
                 };
                 let mut style = view.theme.style(role);
+                if g.ink == Ink::Rule && view.theme.color {
+                    style = style.remove_modifier(Modifier::DIM);
+                }
                 if g.bold || g.ink == Ink::Heading {
                     style = style.add_modifier(Modifier::BOLD);
                 }
@@ -369,11 +403,16 @@ impl Widget for Reader {
 mod tests {
     use super::*;
     use myr::render::Surface;
-    use myr::theme::Theme;
+    use myr::theme::{BuiltinTheme, Theme};
 
     fn draw(reader: &mut Reader, width: u16, height: u16, color: bool) -> String {
+        surface(reader, width, height, Theme::new(color)).text()
+    }
+
+    fn surface(reader: &mut Reader, width: u16, height: u16, theme: Theme) -> Surface {
         let mut terminal = Surface::new(width, height);
         terminal.draw(|frame| {
+            theme.background(frame, frame.area());
             reader.render(
                 frame,
                 View {
@@ -381,11 +420,41 @@ mod tests {
                     outer: frame.area(),
                     focused: true,
                     bordered: false,
-                    theme: Theme::new(color),
+                    theme,
                 },
             )
         });
-        terminal.text()
+        terminal
+    }
+
+    #[test]
+    fn banding_follows_the_row_across_wraps_and_page_breaks() {
+        let doc = Arc::new(Document::parse(
+            "Key | Action\n--- | ---\nA | The first action wraps here\nB | Second\nC | Third\n",
+            "test",
+        ));
+        let mut reader = Reader::new(doc, Position::default());
+        let theme = Theme::builtin(BuiltinTheme::CatppuccinMocha, true);
+        let first = surface(&mut reader, 30, 6, theme);
+        let cells = first.buffer();
+        let header = cells[(2, 0)].bg;
+        let stripe = cells[(2, 2)].bg;
+        let paper = cells[(0, 2)].bg;
+        assert_ne!(header, paper);
+        assert_ne!(header, stripe);
+        assert_ne!(stripe, paper);
+        assert!((1..29).all(|x| cells[(x, 2)].bg == stripe && cells[(x, 3)].bg == stripe));
+
+        reader.turn(true, 1);
+        let next = surface(&mut reader, 30, 6, theme);
+        assert_eq!(next.buffer()[(2, 0)].bg, header);
+        assert_eq!(next.buffer()[(2, 2)].bg, paper);
+        assert_eq!(next.buffer()[(2, 3)].bg, stripe);
+        let copy = reader.copy_text();
+        let mono = surface(&mut reader, 30, 6, Theme::new(false));
+        assert_eq!(mono.buffer()[(0, 2)].symbol(), " ");
+        assert_eq!(mono.buffer()[(0, 3)].symbol(), "│");
+        assert_eq!(reader.copy_text(), copy);
     }
 
     #[test]

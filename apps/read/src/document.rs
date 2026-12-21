@@ -13,6 +13,7 @@ pub enum Ink {
     Heading,
     Code,
     Muted,
+    Rule,
 }
 #[derive(Clone, Debug)]
 pub struct Glyph {
@@ -256,8 +257,15 @@ enum Run {
     Decoration(Glyph),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum TableBand {
+    Header(u16),
+    Alternate(u16),
+}
+
 #[derive(Clone, Debug)]
 pub struct Line {
+    pub band: Option<TableBand>,
     block: usize,
     runs: Vec<Run>,
     repeated: bool,
@@ -269,6 +277,7 @@ impl Line {
             block,
             runs: Vec::new(),
             repeated: false,
+            band: None,
         }
     }
 
@@ -277,6 +286,7 @@ impl Line {
             block,
             runs: vec![Run::Source(range)],
             repeated: false,
+            band: None,
         }
     }
 

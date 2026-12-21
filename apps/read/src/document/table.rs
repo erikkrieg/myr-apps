@@ -1,4 +1,4 @@
-use super::{Block, Document, Glyph, Ink, Line, Pagination, Run};
+use super::{Block, Document, Glyph, Ink, Line, Pagination, Run, TableBand};
 use pulldown_cmark::Alignment;
 use std::ops::Range;
 
@@ -10,6 +10,12 @@ pub(super) struct Table {
 
 const GUTTER: usize = 3;
 const MIN_TEXT_WIDTH: usize = 10;
+
+impl TableBand {
+    fn body(number: usize, width: u16) -> Option<Self> {
+        number.is_multiple_of(2).then_some(Self::Alternate(width))
+    }
+}
 
 impl Table {
     pub(super) fn new(alignments: Vec<Alignment>) -> Self {
@@ -34,8 +40,9 @@ impl Table {
             self.stack(pages, doc, index);
             return;
         };
-        let grid_row = |row| self.row(index, block, row, &widths);
-        let mut header = grid_row(titles);
+        let grid_row = |row, band| self.row(index, block, row, &widths, band);
+        let table_width = (widths.iter().sum::<usize>() + GUTTER * (widths.len() - 1)) as u16;
+        let mut header = grid_row(titles, Some(TableBand::Header(table_width)));
         if header.len() + 1 < height {
             let mut rule = Line::new(index);
             rule.decoration(
@@ -48,7 +55,10 @@ impl Table {
             header.push(rule);
         }
 
-        let mut body = rows.map(grid_row).peekable();
+        let mut body = rows
+            .enumerate()
+            .map(|(number, row)| grid_row(row, TableBand::body(number, table_width)))
+            .peekable();
         pages.begin_table(doc, index, header.len() + body.peek().map_or(0, Vec::len));
         if header.len() > height / 2 || body.peek().is_none() {
             for line in header.drain(..) {
@@ -118,7 +128,8 @@ impl Table {
                     pages.push(Line::new(index));
                 }
             }
-            for line in lines {
+            for mut line in lines {
+                line.band = TableBand::body(number, pages.width);
                 pages.push(line);
             }
         }
@@ -166,6 +177,7 @@ impl Table {
         block: &Block,
         row: &[Range<usize>],
         widths: &[usize],
+        band: Option<TableBand>,
     ) -> Vec<Line> {
         let cells: Vec<_> = row
             .iter()
@@ -176,6 +188,7 @@ impl Table {
         let mut lines = Vec::with_capacity(height);
         for y in 0..height {
             let mut line = Line::new(index);
+            line.band = band;
             let mut gap = String::new();
             for (column, cell) in cells.iter().enumerate() {
                 if column > 0 {
@@ -216,7 +229,7 @@ impl Line {
             self.runs.push(Run::Decoration(Glyph {
                 width: text.chars().count() as u16,
                 text,
-                ink: Ink::Muted,
+                ink: Ink::Rule,
                 bold: false,
                 italic: false,
                 strike: false,
