@@ -95,6 +95,9 @@ to reproduce a build or update the locked Myr revision.
 - In [myread](apps/read/README.md#read-and-follow-links), `h/l` turn pages,
   `n/N` cycle through links on the page and Enter follows the selected link.
   Esc goes back one visit. Press `b` to open the library directly.
+- Toggle a [myread section](apps/read/README.md#read-and-follow-links)
+  with Enter, Space or a click on its summary. Esc returns from a link
+  to the same entry in the expanded table of contents.
 - [myread](apps/read/README.md#open-your-documents) fills the reading width
   with Markdown tables, repeats column headings across pages and stacks
   fields in narrow panes. Fenced code uses the same syntax colors as Files

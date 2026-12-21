@@ -43,9 +43,10 @@ switching [navigation profiles](#configuration).
 | --- | --- | --- |
 | Any screen | Shift+H/J/K/L | Move focus left, down, up or right |
 | Reader | `h` / `l` | Previous / next page |
-| Links | `n` / `N` | Next / previous link on this page, wrapping at either end |
-| Links | `j/k` or up / down | Nearest link on a line below / above |
-| Links | Enter or click | Follow a link |
+| Reader | `n` / `N` | Next / previous link or summary on this page, wrapping at either end |
+| Reader | `j/k` or up / down | Nearest link or summary below / above |
+| Link | Enter or click | Follow the link |
+| Summary | Enter, Space or click | Expand or collapse the section |
 | Any screen | Esc | Cancel input, close a dialog or go back one visit |
 | Reader | `c` / `:contents` | Find a heading and jump to it |
 | Any screen | Ctrl-o / Ctrl-f | Back / forward through visits |
@@ -63,9 +64,14 @@ links keep the current visit. Back and Forward restore your place and selected
 link even after a resize. Esc stops where you started, including when you
 opened a file directly. Press `b` to open the library from there.
 
-The counter `[2/3]` means the second of three links on this page. Tab and
-Shift-Tab also select the next and previous links. Page Up and Page Down
+The counter `[2/3]` means the second of three visible links and summaries on
+this page. Tab and Shift-Tab also cycle through them. Page Up and Page Down
 still turn pages.
+
+**Try the table of contents.** Open this README in myread, select
+**▸ Table of contents** with `n` and press Space. Follow an entry with
+Enter. Esc returns to the open list with that entry selected. To search
+all headings, including those inside collapsed sections, press `c`.
 
 ## Open your documents
 
@@ -115,7 +121,12 @@ Fences and text previews use the [built-in grammars from Files](../files/README.
 myread skips highlighting for blocks or previews over 64 KiB or with a line
 over 4,096 bytes. The text stays readable.
 
-HTML appears as text. The reader never fetches web pages or remote images.
+A `<details>` section starts collapsed unless it has the `open` attribute.
+Its `<summary>` supplies the label, which defaults to **Details**. Nested
+sections toggle independently. Jumping to a heading opens its enclosing
+sections. Other HTML in the document body appears as text.
+
+The reader never fetches web pages or remote images.
 Open a regular UTF-8 Markdown file (`.md` or `.markdown`) or a trusted local
 library. Documents and linked text previews are read-only and limited to
 1 MiB. Path checks assume files and directories stay in place during a read.

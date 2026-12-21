@@ -56,6 +56,31 @@ fn inline_images_fit_one_page_and_keep_their_outer_link_and_copy_text() {
 }
 
 #[test]
+fn collapsed_sections_do_not_request_or_keep_image_pixels() {
+    use myr::{keys::Action, widget::Event};
+
+    let doc = Document::parse(
+        "<details>\n<summary>Photos</summary>\n\n![Sky](sky.png)\n\n</details>",
+        "guide",
+    );
+    let mut reader = Reader::new(Arc::new(doc), Position::default());
+    reader.pictures = graphics();
+    reader.reflow(60, 24);
+    let sky = Target::Inline("sky.png".into());
+    assert!(reader.pictures.pending().is_none());
+    let toggle = Event::Action(Action::Toggle, 1);
+    let _ = reader.event(toggle, std::time::Instant::now());
+    assert_eq!(reader.pictures.pending(), Some(&sky));
+    assert!(reader.pictures.receive(sky.clone(), Ok(image())));
+    reader.reflow(61, 24);
+    assert!(reader.pictures.pixels(&sky).is_some());
+    let _ = reader.event(Event::Action(Action::Toggle, 1), std::time::Instant::now());
+    assert!(reader.pictures.pixels(&sky).is_none());
+    assert!(reader.pictures.pending().is_none());
+    assert!(!reader.copy_text().unwrap().contains("Sky"));
+}
+
+#[test]
 fn table_images_stay_inside_their_cells_and_reflow_into_a_stack() {
     let doc = Document::parse(
         "| Tiles | Island |\n| --- | --- |\n| ![A](a) | ![Long description](b) |",
@@ -68,7 +93,7 @@ fn table_images_stay_inside_their_cells_and_reflow_into_a_stack() {
         assert!(pics.receive(t, Ok(image())));
     }
     for (width, height) in [(61, 22), (18, 12), (8, 6)] {
-        let layout = Pagination::layout(&doc, width, height, &pics);
+        let layout = Pagination::layout(&doc, width, height, &pics, &Default::default());
         let mut regions = vec![];
         for (i, lines) in layout.pages.iter().enumerate() {
             let mut y = 0;

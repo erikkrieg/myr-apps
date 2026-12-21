@@ -1,5 +1,6 @@
 use super::*;
 use myr::{
+    Widget,
     event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     render::{Buffer, Surface},
 };
@@ -39,6 +40,103 @@ fn history(app: &mut App, key: char) {
 
 fn page(app: &App) -> &reader::Reader {
     app.router.current().state.page().unwrap()
+}
+
+#[test]
+fn contents_toggles_in_place_and_back_restores_the_open_list() {
+    let (_dir, mut app) = chapter(&format!(
+        "# Book\n\n<details>\n<summary>Table of contents</summary>\n\n\
+         - [First chapter](#first)\n- [Second chapter](#second)\n\n</details>\n\n\
+         [Cover](#book)\n\n## First\n\n{}\n## Second\n",
+        "Paragraph.\n\n".repeat(24)
+    ));
+    let start = app.router.current_id();
+    let screen = text(&draw(&mut app, 90, 24));
+    assert!(screen.contains("▸ Table of contents") && screen.contains("[1/2]"));
+    assert!(!screen.contains("First chapter") && !screen.contains("<details>"));
+    assert!(screen.contains("Enter/Space expand"), "{screen}");
+    assert!(!page(&app).copy_text().unwrap().contains("First chapter"));
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(page(&app).target(), Some("#book"));
+    key(&mut app, KeyCode::Char('N'));
+    key(&mut app, KeyCode::Enter);
+    let expanded = text(&draw(&mut app, 90, 24));
+    assert!(expanded.contains("▾ Table of contents") && expanded.contains("[1/4]"));
+    assert!(expanded.contains("First chapter"));
+    assert!(expanded.contains("Enter/Space collapse"), "{expanded}");
+    assert!(
+        page(&app)
+            .copy_text()
+            .unwrap()
+            .contains("▾ Table of contents\n  • First chapter\n  • Second chapter")
+    );
+    assert_eq!(app.router.current_id(), start);
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(page(&app).target(), Some("#second"));
+    key(&mut app, KeyCode::Enter);
+    assert!(text(&draw(&mut app, 90, 24)).contains("Second"));
+    assert!(page(&app).page > 0);
+    key(&mut app, KeyCode::Esc);
+    let back = draw(&mut app, 62, 18);
+    assert_eq!(app.router.current_id(), start);
+    assert_eq!(page(&app).target(), Some("#second"));
+    let arrow = back.content.iter().position(|c| c.symbol() == "▾").unwrap();
+    terminal::dispatch(
+        &mut app,
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: (arrow % 62) as u16,
+            row: (arrow / 62) as u16,
+            modifiers: KeyModifiers::NONE,
+        }),
+    );
+    let collapsed = text(&draw(&mut app, 62, 18));
+    assert!(collapsed.contains("▸ Table of contents") && !collapsed.contains("First chapter"));
+    key(&mut app, KeyCode::Char(' '));
+    assert!(text(&draw(&mut app, 62, 18)).contains("▾ Table of contents"));
+    assert_eq!(app.router.current_id(), start);
+}
+
+#[test]
+fn nested_details_keep_their_state_and_jumps_reveal_the_target_heading() {
+    let (_dir, mut app) = chapter(
+        "# Book\n\n[Jump](#hidden)\n\n<details title='not open' data-open='yes'>\n\
+         <summary>Outer</summary>\n\n<DETAILS title=\"a > b\" OPEN=\"\">\n\
+         <summary><strong>Inner</strong> &amp; more</summary>\n\n## Hidden\n\n\
+         [Read][ref]\n\n</details>\n</details>\n\n[ref]: #book",
+    );
+    let closed = text(&draw(&mut app, 92, 32));
+    assert!(closed.contains("▸ Outer") && !closed.contains("Inner") && !closed.contains("Hidden"));
+    key(&mut app, KeyCode::Enter);
+    let revealed = text(&draw(&mut app, 92, 32));
+    assert!(revealed.contains("▾ Outer") && revealed.contains("▾ Inner & more"));
+    assert!(revealed.contains("Hidden") && revealed.contains("Read"));
+    key(&mut app, KeyCode::Esc);
+    assert!(!text(&draw(&mut app, 92, 32)).contains("Hidden"));
+    key(&mut app, KeyCode::Char('c'));
+    draw(&mut app, 92, 32);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    assert!(text(&draw(&mut app, 92, 32)).contains("▾ Outer"));
+    key(&mut app, KeyCode::Esc);
+    assert!(!text(&draw(&mut app, 92, 32)).contains("Hidden"));
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char(' '));
+    assert!(text(&draw(&mut app, 92, 32)).contains("▾ Inner & more"));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    let inner = text(&draw(&mut app, 92, 32));
+    assert!(inner.contains("▸ Inner") && !inner.contains("Hidden"));
+    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Enter);
+    assert!(!text(&draw(&mut app, 92, 32)).contains("Inner"));
+    key(&mut app, KeyCode::Enter);
+    assert!(text(&draw(&mut app, 92, 32)).contains("▸ Inner"));
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(page(&app).target(), Some("#book"));
 }
 
 #[test]

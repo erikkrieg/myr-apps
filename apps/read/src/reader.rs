@@ -1,4 +1,4 @@
-use crate::document::{Band, Document, Format, Ink, Pagination, Position};
+use crate::document::{Band, Document, Format, Ink, Link, Pagination, Position};
 use myr::{
     Widget,
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
@@ -9,7 +9,7 @@ use myr::{
     widget::{Event, Outcome, View},
 };
 use serde::Deserialize;
-use std::{sync::Arc, time::Instant};
+use std::{collections::BTreeSet, sync::Arc, time::Instant};
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -29,6 +29,7 @@ pub struct Reader {
     pub page: usize,
     pub selected: Option<usize>,
     links: Vec<(usize, Position)>,
+    expanded: BTreeSet<usize>,
     link_anchor: Option<Position>,
     settings: Settings,
     hits: Vec<(usize, Rect)>,
@@ -38,6 +39,7 @@ pub struct Reader {
 impl Reader {
     pub fn new(document: Arc<Document>, anchor: Position) -> Self {
         Self {
+            expanded: document.expanded_at(anchor),
             document,
             pictures: Default::default(),
             anchor,
@@ -60,7 +62,13 @@ impl Reader {
         {
             return;
         }
-        let layout = Pagination::layout(&self.document, width, height, &self.pictures);
+        let layout = Pagination::layout(
+            &self.document,
+            width,
+            height,
+            &self.pictures,
+            &self.expanded,
+        );
         self.page = layout.page_at(self.link_anchor.unwrap_or(self.anchor));
         self.layout = Some(layout);
         self.refresh_page_links();
@@ -98,9 +106,40 @@ impl Reader {
     pub fn page_count(&self) -> usize {
         self.layout.as_ref().map_or(1, |p| p.pages.len())
     }
+    fn selection(&self) -> Option<&Link> {
+        self.document.links.get(self.selected?)
+    }
     pub fn target(&self) -> Option<&str> {
-        self.selected
-            .and_then(|id| self.document.links.get(id).map(String::as_str))
+        match self.selection()? {
+            Link::Url(url) => Some(url),
+            Link::Summary(_) => None,
+        }
+    }
+    pub fn toggle_hint(&self) -> Option<&'static str> {
+        let Link::Summary(block) = self.selection()? else {
+            return None;
+        };
+        Some(if self.expanded.contains(block) {
+            "collapse"
+        } else {
+            "expand"
+        })
+    }
+    fn activate(&mut self) -> Outcome<String> {
+        self.pin_link();
+        if let Some(url) = self.target() {
+            return Outcome::Message(url.to_owned());
+        }
+        if let Some(&Link::Summary(block)) = self.selection() {
+            if !self.expanded.remove(&block) {
+                self.expanded.insert(block);
+            }
+            self.anchor = Position { block, glyph: 0 };
+            if let Some(layout) = self.layout.take() {
+                self.reflow(layout.width, layout.height);
+            }
+        }
+        Outcome::Handled
     }
     fn refresh_page_links(&mut self) {
         self.link_cursor = None;
@@ -215,6 +254,11 @@ impl Widget for Reader {
         if self.layout.is_some() && self.selected.is_none() {
             return vec![];
         }
+        let toggle = (self.layout.is_none() || self.toggle_hint().is_some()).then_some((
+            Key::char(' '),
+            Action::Toggle,
+            "Toggle details",
+        ));
         [
             (Key::char('j'), Action::Down, "Link below"),
             (Key::char('k'), Action::Up, "Link above"),
@@ -233,9 +277,18 @@ impl Widget for Reader {
             ),
             (Key::char('n'), Action::Right, "Next link"),
             (Key::char('N'), Action::Left, "Previous link"),
-            (Key::code(KeyCode::Enter), Action::Accept, "Follow link"),
+            (
+                Key::code(KeyCode::Enter),
+                Action::Accept,
+                if self.toggle_hint().is_some() {
+                    "Toggle details"
+                } else {
+                    "Follow link"
+                },
+            ),
         ]
         .into_iter()
+        .chain(toggle)
         .map(|(key, action, label)| {
             Binding::new(vec![key], action, label)
                 .pane(pane)
@@ -274,11 +327,8 @@ impl Widget for Reader {
                 self.pin_link();
                 Outcome::Handled
             }
-            Event::Action(Action::Accept, _) => {
-                self.pin_link();
-                self.target()
-                    .map_or(Outcome::Handled, |s| Outcome::Message(s.to_string()))
-            }
+            Event::Action(Action::Accept, _) => self.activate(),
+            Event::Action(Action::Toggle, _) if self.toggle_hint().is_some() => self.activate(),
             Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(&(id, _)) = self
                     .hits
@@ -287,8 +337,7 @@ impl Widget for Reader {
                 {
                     self.selected = Some(id);
                     self.link_cursor = Some((m.column, m.row));
-                    self.pin_link();
-                    return Outcome::Message(self.document.links[id].clone());
+                    return self.activate();
                 }
                 Outcome::Handled
             }
@@ -415,7 +464,12 @@ impl Widget for Reader {
                 && let Some(id) = self.selected
                 && let Some(index) = self.links.iter().position(|&(link, _)| link == id)
             {
-                format!("[{}/{count}] {}", index + 1, self.document.links[id])
+                let target = match &self.document.links[id] {
+                    Link::Url(url) => url.as_str(),
+                    Link::Summary(block) if self.expanded.contains(block) => "Expanded",
+                    Link::Summary(_) => "Collapsed",
+                };
+                format!("[{}/{count}] {target}", index + 1)
             } else if count == 0 {
                 match self.document.format {
                     Format::Markdown => "No links",
@@ -478,6 +532,29 @@ mod tests {
             )
         });
         terminal
+    }
+
+    #[test]
+    fn compact_details_parse_markdown_and_leave_code_and_unmatched_tags_alone() {
+        let doc = Document::parse(
+            "<details><summary><h3>**More** `info`</h3></summary>[Part](#part)</details>\n\n\
+             <details open>Visible text</details>\n\n\
+             `<details>inline</details>`\n\n\
+             ```html\n<details><summary>sample</summary></details>\n```\n\n\
+             <details>\n<summary>Unfinished</summary>\n\nStill visible",
+            "guide",
+        );
+        let mut reader = Reader::new(Arc::new(doc), Position::default());
+        let screen = draw(&mut reader, 82, 32, true);
+        assert!(screen.contains("▸ More info") && !screen.contains("Part"));
+        assert!(screen.contains("▾ Details") && screen.contains("Visible text"));
+        assert!(screen.contains("<details>inline</details>"));
+        assert!(screen.contains("<details><summary>sample</summary></details>"));
+        assert!(screen.contains("Still visible"));
+        assert_eq!(reader.links.len(), 2);
+        reader.activate();
+        reader.move_link(Action::Right);
+        assert_eq!(reader.target(), Some("#part"));
     }
 
     #[test]

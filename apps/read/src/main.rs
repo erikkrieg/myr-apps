@@ -168,14 +168,15 @@ impl App {
             };
             return theme.line(message, Role::Negative);
         }
+        let page = self
+            .router
+            .current()
+            .state
+            .page()
+            .filter(|_| context.pane == PAGE);
+        let format = page.map(|reader| &reader.document.format);
         let row: &[Hint<'_>] = match (context.mode, context.pane) {
-            (Mode::Normal, PAGE) => match self
-                .router
-                .current()
-                .state
-                .page()
-                .map(|r| &r.document.format)
-            {
+            (Mode::Normal, PAGE) => match format {
                 Some(Format::Details(_)) => &[(Action::Yank, "copy path")],
                 Some(Format::Source) => &[
                     (Action::Custom("previousPage"), "pages"),
@@ -187,8 +188,6 @@ impl App {
                     (Action::Custom("nextPage"), "pages"),
                     (Action::Right, "links"),
                     (Action::Left, "links"),
-                    (Action::Accept, "follow"),
-                    (Action::FocusPane(CONTENTS), "contents"),
                 ],
             },
             (Mode::Normal, DOCUMENTS | CONTENTS) => &[hints::FILTER, (Action::Accept, "open")],
@@ -197,8 +196,21 @@ impl App {
                 return actions.hint_line(theme, width, mode, standard);
             }
         };
+        let contents = (Action::FocusPane(CONTENTS), "contents");
+        let links: &[Hint<'_>] = match (format, page.and_then(|reader| reader.toggle_hint())) {
+            (Some(Format::Markdown), Some(action)) => {
+                &[(Action::Accept, action), (Action::Toggle, action), contents]
+            }
+            (Some(Format::Markdown), None) => &[(Action::Accept, "follow"), contents],
+            _ => &[],
+        };
         let back = self.escape_goes_back().then_some((Action::Escape, "back"));
-        actions.hint_groups(theme, width, mode, &[row, back.as_slice(), &[hints::HELP]])
+        actions.hint_groups(
+            theme,
+            width,
+            mode,
+            &[row, links, back.as_slice(), &[hints::HELP]],
+        )
     }
 
     fn escape_goes_back(&self) -> bool {

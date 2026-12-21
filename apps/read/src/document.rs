@@ -1,9 +1,13 @@
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use std::{collections::BTreeMap, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 mod code;
+mod details;
 mod figures;
 mod table;
 use code::Highlight;
@@ -33,6 +37,7 @@ pub struct Block {
     pub glyphs: Vec<Glyph>,
     pub heading: bool,
     pub literal: bool,
+    detail_item: bool,
     figures: Vec<figures::Figure>,
     highlight: Highlight,
     table: Option<Box<Table>>,
@@ -50,12 +55,18 @@ pub enum Format {
     Source,
     Details(String),
 }
+#[derive(Debug, PartialEq, Eq)]
+pub enum Link {
+    Url(String),
+    Summary(usize),
+}
 #[derive(Default, Debug)]
 pub struct Document {
     pub format: Format,
     pub title: String,
     pub blocks: Vec<Block>,
-    pub links: Vec<String>,
+    pub links: Vec<Link>,
+    sections: BTreeMap<usize, details::Section>,
     pub headings: Vec<Heading>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,7 +94,9 @@ impl Document {
             | Options::ENABLE_STRIKETHROUGH
             | Options::ENABLE_TASKLISTS
             | Options::ENABLE_HEADING_ATTRIBUTES;
-        for event in Parser::new_ext(source, options) {
+        let (markdown, mut boundaries) = details::prepare(source, options);
+        let mut sections = Vec::new();
+        for (event, span) in Parser::new_ext(&markdown, options).into_offset_iter() {
             let mut text = String::new();
             let mut flush = false;
             let mut local_ink = ink;
@@ -151,7 +164,9 @@ impl Document {
                 }
                 Event::Start(Tag::Item) => {
                     push_block(&mut doc.blocks, &mut block);
-                    text.push_str(&"  ".repeat(lists.len().saturating_sub(1)));
+                    block.detail_item = !sections.is_empty();
+                    let indent = lists.len().saturating_sub(1) + usize::from(block.detail_item);
+                    text.push_str(&"  ".repeat(indent));
                     match lists.last_mut() {
                         Some(Some(n)) => {
                             text.push_str(&format!("{n}. "));
@@ -169,7 +184,7 @@ impl Document {
                 Event::End(TagEnd::Strikethrough) => strike = strike.saturating_sub(1),
                 Event::Start(Tag::Link { dest_url, .. }) if image_depth == 0 => {
                     link = Some(doc.links.len());
-                    doc.links.push(dest_url.into_string());
+                    doc.links.push(Link::Url(dest_url.into_string()));
                 }
                 Event::End(TagEnd::Link) if image_depth == 0 => link = None,
                 Event::Start(Tag::Image { dest_url, .. }) => {
@@ -200,6 +215,11 @@ impl Document {
                     flush = true;
                 }
                 Event::Html(value) | Event::InlineHtml(value) => {
+                    if let Some(edge) = boundaries.remove(&span.start) {
+                        push_block(&mut doc.blocks, &mut block);
+                        doc.boundary(edge, &mut sections);
+                        continue;
+                    }
                     text.push_str(&value);
                     local_ink = Ink::Code;
                 }
@@ -224,6 +244,15 @@ impl Document {
             doc.blocks.push(Block::default());
         }
         doc
+    }
+    pub fn expanded_at(&self, anchor: Position) -> BTreeSet<usize> {
+        self.sections
+            .iter()
+            .filter_map(|(&start, section)| {
+                (section.open || start < anchor.block && anchor.block < section.end)
+                    .then_some(start)
+            })
+            .collect()
     }
     pub fn anchor(&self, fragment: &str) -> Result<Position, String> {
         if fragment.is_empty() {
@@ -369,7 +398,13 @@ pub struct Pagination {
 impl Pagination {
     #[cfg(test)]
     fn new(doc: &Document, width: u16, height: u16) -> Self {
-        Self::layout(doc, width, height, &Default::default())
+        Self::layout(
+            doc,
+            width,
+            height,
+            &Default::default(),
+            &doc.expanded_at(Position::default()),
+        )
     }
 
     pub fn layout(
@@ -377,6 +412,7 @@ impl Pagination {
         width: u16,
         height: u16,
         pictures: &crate::pictures::Pictures,
+        expanded: &BTreeSet<usize>,
     ) -> Self {
         let mut layout = Self {
             pages: vec![vec![]],
@@ -384,8 +420,20 @@ impl Pagination {
             height: height.max(1),
             used: 0,
         };
+        let mut skip_until = 0;
         for (b, block) in doc.blocks.iter().enumerate() {
-            if let Some(table) = &block.table {
+            if b < skip_until {
+                continue;
+            }
+            if let Some(section) = doc.sections.get(&b) {
+                let open = expanded.contains(&b);
+                if !open {
+                    skip_until = section.end;
+                } else if section.end > b + 1 {
+                    layout.keep_together(2);
+                }
+                layout.summary(b, block, open);
+            } else if let Some(table) = &block.table {
                 table.paginate(&mut layout, doc, b, pictures);
             } else {
                 if block.heading {
@@ -394,7 +442,9 @@ impl Pagination {
                 let start = block.paginate_figures(&mut layout, b, pictures);
                 layout.wrap(b, block, start..block.glyphs.len());
             }
-            if layout.remaining() > 0 {
+            let continues_list = (block.detail_item || expanded.contains(&b))
+                && doc.blocks.get(b + 1).is_some_and(|next| next.detail_item);
+            if !continues_list && layout.remaining() > 0 {
                 layout.push(Line::new(b));
             }
         }
@@ -571,7 +621,7 @@ mod tests {
             "fallback",
         );
         assert_eq!(d.title, "Hello world");
-        assert_eq!(d.links, ["two.md#part"]);
+        assert_eq!(d.links, [Link::Url("two.md#part".into())]);
         assert_eq!(d.headings[1].slug, "hello-world-1");
         assert!(
             d.blocks[1]
