@@ -49,13 +49,15 @@ const HELP: &str = "myr-particles [--scene physarum|galaxies] [options]
   --width N       Kitty source width, 160 to 1920 px (default 640)
   --fps N         Frame cap, 1 to 120 (default 30)
   --tiles         Split the scene into Kitty tiles
-  --perf          Show performance readings (default)
-  --no-perf       Hide the overlay for unobstructed frame measurements
+  --perf          Show the controls and performance inspector (default)
+  --no-perf       Start with the full canvas and no inspector
   --frames N      Print a summary after 1 to 10000 animated frames and exit
   --config PATH   Override the ui.myr path
   --no-config     Skip user configuration
 
-v switches scenes, m changes preset, Space pauses, r replays, ? shows help, q quits.
+j/k select a field, h/l adjust, Enter chooses a value, e edits a run.
+v switches scenes, m changes preset, Space pauses, r replays, p toggles the inspector.
+Press ? for help or q to quit.
 Drag to paint Physarum or orbit the galaxies. Use :graphics to switch Kitty and text.";
 
 pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>, Box<dyn Error>> {

@@ -31,15 +31,6 @@ pub enum Pattern {
 }
 
 impl Pattern {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Veins => Self::Bloom,
-            Self::Bloom => Self::Foam,
-            Self::Foam => Self::Currents,
-            Self::Currents => Self::Veins,
-        }
-    }
-
     fn rule(self) -> Rule {
         match self {
             Self::Veins => Rule {

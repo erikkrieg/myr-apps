@@ -54,7 +54,10 @@ fn animation_waits_for_a_draw_and_stops_behind_help_or_when_hidden() {
     draw(&mut app, 100, 32);
     press(&mut app, '?');
     let help = draw(&mut app, 100, 32);
-    assert!(help.contains("Toggle performance"), "{help}");
+    assert!(
+        help.contains("Next setting") && help.contains("Edit run settings"),
+        "{help}"
+    );
     assert!(app.wake_at().is_none());
     press(&mut app, 'v');
     assert!(matches!(app.lab.world, World::Colony(_)));
@@ -72,7 +75,7 @@ fn animation_waits_for_a_draw_and_stops_behind_help_or_when_hidden() {
 }
 
 #[test]
-fn overlay_distinguishes_animated_output_from_the_cap_and_discards_stale_rates() {
+fn inspector_distinguishes_animated_output_from_the_cap_and_discards_stale_rates() {
     let mut app = app();
     let t = Instant::now();
     let flush = |app: &mut App, after, bytes| {
@@ -98,7 +101,7 @@ fn overlay_distinguishes_animated_output_from_the_cap_and_discards_stale_rates()
         "4 sent/s"
     };
     assert!(
-        text.contains(expected) && text.contains("max gap"),
+        text.contains(expected) && text.contains("Max gap"),
         "{text}"
     );
     press(&mut app, '?');
@@ -117,7 +120,7 @@ fn commands_controls_and_text_rendering_share_the_same_world() {
     draw(&mut app, 100, 30);
     press(&mut app, ' ');
     let paused = draw(&mut app, 100, 30);
-    assert!(paused.contains("PAUSED") && paused.contains("Text"));
+    assert!(paused.contains("Paused") && paused.contains("Text"));
     assert!(app.wake_at().is_none());
     press(&mut app, '.');
     assert_eq!(app.lab.step, 1);
@@ -136,7 +139,9 @@ fn commands_controls_and_text_rendering_share_the_same_world() {
     press(&mut app, 'm');
     assert!(draw(&mut app, 100, 30).contains("Bloom"));
     press(&mut app, 'v');
+    key(&mut app, KeyCode::Esc);
     let stars = draw(&mut app, 100, 30);
+    assert_eq!(app.controls().active(), view::SIM);
     assert!(stars.contains("Galaxies 3D") && stars.contains("Flyby"));
     press(&mut app, 'l');
     press(&mut app, 'i');
@@ -265,4 +270,248 @@ fn full_and_tiled_frames_cover_the_same_cells_and_pixels() {
         assert_eq!(cells.len(), area.area() as usize);
         assert!(seen.into_iter().all(|v| v));
     }
+}
+
+#[test]
+fn inspector_edits_the_selected_field_without_stealing_canvas_keys() {
+    let mut app = app();
+    let text = draw(&mut app, 112, 32);
+    for label in [
+        "canvas",
+        "controls",
+        "performance",
+        "Particles",
+        "‹ 1,500 ›",
+        "j/k field",
+        "h/l adjust",
+    ] {
+        assert!(text.contains(label), "{label} missing:\n{text}");
+    }
+    assert_eq!(app.controls().active(), view::CONTROLS);
+    press(&mut app, 'v');
+    press(&mut app, '.');
+    let camera = app.stage.orbit.yaw;
+    press(&mut app, 'l');
+    assert_eq!(app.lab.settings.count, 2_000);
+    assert_eq!(app.lab.step, 0);
+    assert_eq!(app.stage.orbit.yaw, camera);
+    press(&mut app, 'H');
+    assert_eq!(app.controls().active(), view::SIM);
+    press(&mut app, 'l');
+    assert!(app.stage.orbit.yaw > camera);
+    press(&mut app, 'L');
+    assert_eq!(app.controls().active(), view::CONTROLS);
+    press(&mut app, 'j');
+    assert_eq!(app.stage.controls.field, inspector::Field::Seed);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.lab.settings.seed, 99);
+    assert!(app.lab.paused);
+}
+
+#[test]
+fn choosing_values_supports_filter_cancel_and_apply() {
+    let mut app = app();
+    draw(&mut app, 100, 32);
+    key(&mut app, KeyCode::Enter);
+    let text = draw(&mut app, 100, 32);
+    assert!(
+        text.contains("choose value") && text.contains("1,500"),
+        "{text}"
+    );
+    assert!(app.wake_at().is_none());
+    press(&mut app, 'j');
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.lab.settings.count, 1_500);
+    assert_eq!(app.controls().active(), view::CONTROLS);
+    draw(&mut app, 100, 32);
+    assert!(app.wake_at().is_some());
+    key(&mut app, KeyCode::Enter);
+    draw(&mut app, 100, 32);
+    press(&mut app, '/');
+    terminal::dispatch(&mut app, Event::Paste("40000".into()));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.lab.settings.count, 40_000);
+    assert_eq!(app.controls().active(), view::CONTROLS);
+}
+
+#[test]
+fn edit_run_stages_changes_until_enter_and_cancels_cleanly() {
+    let mut app = app();
+    draw(&mut app, 80, 24);
+    press(&mut app, '.');
+    let before = app.lab.settings;
+    press(&mut app, 'e');
+    let edit = draw(&mut app, 80, 24);
+    assert!(
+        edit.contains("Enter apply") && edit.contains("Esc cancel"),
+        "{edit}"
+    );
+    press(&mut app, 'l');
+    assert_eq!(app.stage.draft.count, 2000);
+    assert_eq!(app.lab.settings, before);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.controls().active(), view::CONTROLS);
+    press(&mut app, 'e');
+    draw(&mut app, 80, 24);
+    assert_eq!(app.stage.draft, before);
+    press(&mut app, 'h');
+    press(&mut app, 'j');
+    press(&mut app, 'l');
+    assert_eq!(app.lab.step, 1);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.lab.settings.count, 1000);
+    assert_eq!(app.lab.settings.seed, 99);
+    assert_eq!(app.lab.step, 0);
+    assert!(app.lab.paused);
+    assert_eq!(app.controls().active(), view::CONTROLS);
+}
+
+#[test]
+fn fullscreen_and_resizing_keep_world_and_renderer_settings() {
+    let mut app = app();
+    let with_inspector = draw(&mut app, 80, 24);
+    assert!(with_inspector.contains("controls") && with_inspector.contains("performance"));
+    let initial = app.stage.area;
+    press(&mut app, 'v');
+    press(&mut app, '.');
+    press(&mut app, 'H');
+    press(&mut app, 'l');
+    let yaw = app.stage.orbit.yaw;
+    press(&mut app, 'p');
+    let full = draw(&mut app, 80, 24);
+    assert!(!full.contains("p95 frame"), "{full}");
+    assert_eq!(app.stage.area, Rect::new(0, 1, 80, 22));
+    assert_eq!(app.controls().active(), view::SIM);
+    press(&mut app, 'p');
+    draw(&mut app, 80, 24);
+    assert_eq!(app.stage.area, initial);
+    let compact = draw(&mut app, 48, 16);
+    assert!(!compact.contains("performance"), "{compact}");
+    assert_eq!(app.controls().active(), view::SIM);
+    press(&mut app, 'c');
+    let editor = draw(&mut app, 48, 16);
+    assert!(
+        editor.contains("edit run") && editor.contains("Particles"),
+        "{editor}"
+    );
+    key(&mut app, KeyCode::Esc);
+    draw(&mut app, 80, 24);
+    assert_eq!(app.lab.step, 1);
+    assert_eq!(app.stage.orbit.yaw, yaw);
+    assert!(app.lab.paused);
+}
+
+#[test]
+fn pointer_opens_settings_and_canvas_buttons_act_once() {
+    fn click(app: &mut App, text: &str, label: &str) {
+        let (row, line) = text
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(label))
+            .unwrap();
+        let column = line[..line.find(label).unwrap()].chars().count();
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            terminal::dispatch(
+                app,
+                Event::Mouse(MouseEvent {
+                    kind,
+                    column: column as u16,
+                    row: row as u16,
+                    modifiers: KeyModifiers::NONE,
+                }),
+            );
+        }
+    }
+    let mut app = app();
+    let screen = draw(&mut app, 112, 32);
+    click(&mut app, &screen, "Space pause");
+    assert!(app.lab.paused);
+    let screen = draw(&mut app, 112, 32);
+    click(&mut app, &screen, ". step");
+    assert_eq!(app.lab.step, 1);
+    let screen = draw(&mut app, 112, 32);
+    click(&mut app, &screen, "Target");
+    assert_eq!(app.controls().active(), view::CHOICES);
+    draw(&mut app, 112, 32);
+    press(&mut app, 'j');
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.lab.settings.fps, 60);
+    assert_eq!(app.lab.step, 1);
+    let screen = draw(&mut app, 112, 32);
+    click(&mut app, &screen, "[ e edit run ]");
+    let dialog = draw(&mut app, 112, 32);
+    assert_eq!(app.controls().active(), view::EDIT);
+    press(&mut app, 'l');
+    click(&mut app, &dialog, "[ Esc cancel ]");
+    assert_eq!(app.lab.settings.fps, 60);
+    assert_eq!(app.controls().active(), view::CONTROLS);
+}
+
+#[test]
+fn renderer_edits_do_not_replay_the_scene_or_reset_the_camera() {
+    let mut app = app();
+    let screen = draw(&mut app, 112, 32);
+    assert_eq!(screen.contains("Upload"), app.stage.kitty);
+    press(&mut app, 'v');
+    press(&mut app, '.');
+    press(&mut app, 'H');
+    press(&mut app, 'l');
+    let yaw = app.stage.orbit.yaw;
+    press(&mut app, 'c');
+    press(&mut app, 'j');
+    press(&mut app, 'j');
+    if app.stage.kitty {
+        assert_eq!(app.stage.controls.field, inspector::Field::Width);
+        press(&mut app, 'l');
+        assert_eq!(app.lab.settings.width, 800);
+        press(&mut app, 'j');
+    }
+    assert_eq!(app.stage.controls.field, inspector::Field::Rate);
+    press(&mut app, 'l');
+    assert_eq!(app.lab.settings.fps, 60);
+    if app.stage.kitty {
+        press(&mut app, 'j');
+        press(&mut app, 'l');
+        assert!(app.lab.settings.tiles);
+    }
+    assert_eq!(app.lab.step, 1);
+    assert_eq!(app.stage.orbit.yaw, yaw);
+    assert!(app.lab.paused);
+}
+
+#[test]
+fn custom_numeric_values_are_selected_and_bounded() {
+    use inspector::Field;
+    let s = Settings {
+        seed: u64::MAX,
+        width: 901,
+        fps: 47,
+        count: 1_500,
+        ..Settings::default()
+    };
+    for field in [
+        Field::Scene,
+        Field::Preset,
+        Field::Seed,
+        Field::Count,
+        Field::Width,
+        Field::Rate,
+        Field::Upload,
+    ] {
+        let index = *field.picker(s).picker.rows.current().unwrap();
+        assert_eq!(field.values(s)[index], s);
+    }
+    assert_eq!(Field::Width.adjust(s, false).width, 800);
+    assert_eq!(Field::Rate.adjust(s, true).fps, 60);
+    let bounds = Settings {
+        count: cli::MIN_COUNT,
+        width: cli::MAX_WIDTH,
+        ..s
+    };
+    assert_eq!(Field::Count.adjust(bounds, false), bounds);
+    assert_eq!(Field::Width.adjust(bounds, true), bounds);
 }

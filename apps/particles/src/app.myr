@@ -1,6 +1,21 @@
 app { startScreen: 'lab', theme: 'catppuccin-mocha', graphics: 'kitty' }
-pane simulation { title: '', border: false }
-pane help { title: 'help', floating: { width: 88, height: 27 } }
-pane commands { title: 'commands', input: 'reserved', floating: { width: 84, height: 24 } }
 
-screen lab { floating: ['help', 'commands'] } [simulation]
+pane simulation { title: 'canvas' }
+pane controls { title: 'controls', floating: { width: 44, height: 16 } }
+pane performance { title: 'performance', focusable: false }
+pane settings { title: 'edit run', floating: { width: 44, height: 16 } }
+pane choices { title: 'choose value', floating: { width: 34, height: 16 } }
+pane help { title: 'help', floating: { width: 92, height: 28 } }
+pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
+
+screen lab { floating: ['settings', 'choices', 'help', 'commands'] } [
+  simulation simulation controls
+  simulation simulation performance
+] cols < 69 || rows < 22 [
+  simulation
+]
+
+screen fullscreen {
+  floating: ['controls', 'settings', 'choices', 'help', 'commands'],
+  panes: { simulation: { title: '', border: false } }
+} [ simulation ]

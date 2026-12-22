@@ -10,16 +10,15 @@ how quickly Myr can draw and flush each frame.
 - [Run](#run)
 - [Controls](#controls)
 - [Compare Kitty uploads](#compare-kitty-uploads)
-- [Read the overlay](#read-the-overlay)
+- [Read the performance pane](#read-the-performance-pane)
 - [How the scenes work](#how-the-scenes-work)
 
 </details>
 
-| Physarum at step 90 | Colliding galaxies at step 290 |
-| --- | --- |
-| ![Branching trails loop around dark gaps.](docs/physarum.png) | ![Two star disks stretch into curved tails around their passing cores.](docs/galaxies.png) |
+![The Inspector shows colliding galaxies, simulation and renderer settings, and performance readings.](docs/inspector.png)
 
-Both Kitty frames use 20,000 particles, seed 42 and `--no-perf`.
+[Physarum trails](docs/physarum.png) and [colliding galaxies](docs/galaxies.png)
+also run in fullscreen with `--no-perf`.
 
 ## Run
 
@@ -29,17 +28,20 @@ From this folder, use a release build in Rex or Kitty.
 cargo run --release --locked -- --no-config
 ```
 
-The header should show **Physarum 2D**, **Kitty full** and the actual
-image size. Drag through the trails, then press `v` to see the galaxies.
-Press `?` for help and `q` to quit. From the repository root, you can also
-run `nix run .#myr-particles -- --no-config --scene galaxies`.
+The Inspector starts with **Physarum 2D** and **Particles** selected.
+Press `l` to raise the count to 40,000 and watch the timings change.
+Drag through the trails, then press `v` to see the galaxies. Press `?`
+for help and `q` to quit. From the repository root, you can also run
+`nix run .#myr-particles -- --no-config --scene galaxies`.
 
 If the header says **Text**, the app is shading terminal cells. Use
 `:graphics` to switch when Kitty graphics are available. For another
 compatible terminal, try `MYR_KITTY=1` before the command. Set
 `MYR_KITTY=0` to test the text fallback.
 
-The [built-in layout](src/app.myr) fills one pane with the simulation.
+The [built-in layout](src/app.myr) puts the controls and performance
+pane beside the canvas. Below 69 columns or 22 rows, press `e` to open
+the settings over the canvas. A compact meter fits in the header.
 Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 `--config PATH`. If set, `$XDG_CONFIG_HOME` replaces `~/.config`.
 
@@ -47,6 +49,12 @@ Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 
 | Input | Effect |
 | --- | --- |
+| `j`, `k` or Down, Up | Select a field in Controls. |
+| `h`, `l` or Left, Right | Adjust the selected value. |
+| Enter in Controls | Choose a value from a list. Use `/` to filter and Enter to confirm. |
+| `e` | Edit several fields together. Enter applies the draft and Esc discards it. |
+| `H`, `L` | Move focus between the canvas and Controls with the default navigation keys. |
+| Esc in Controls, `c` on the canvas | Return to the canvas or open the controls. |
 | `v` | Switch between Physarum and galaxies. |
 | `m` | Cycle Veins, Bloom, Foam and Currents, or switch Flyby and Head-on. |
 | Space, `.` | Pause or resume, or advance one step and stay paused. |
@@ -55,13 +63,17 @@ Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 | `-`, `=` | Halve or double the requested Kitty image width. |
 | `t` | Switch between a single image and tiles of 16 × 8 terminal cells. |
 | `f` | Cycle the frame cap through 15, 30, 60 and 120 Hz. |
-| `p` or `:perf` | Hide or show the performance overlay. |
+| `p` or `:perf` | Switch between the Inspector and fullscreen without restarting. |
 | Left drag | Seed a trail in Physarum or orbit the galaxies. |
-| Arrows or `h j k l` | Rotate the galaxy view. |
-| Wheel or `i`, `o` | Zoom the galaxy view in or out. |
+| Arrows or `h j k l` on the canvas | Rotate the galaxy view. |
+| Wheel or `i`, `o` on the canvas | Zoom the galaxy view in or out. |
 
-Animation sleeps while Help or Commands is open, the pane is too small,
-or the terminal reports a loss of focus. Each animated frame advances
+Changing the scene, preset, particle count or seed restarts the simulation.
+Width, target rate and upload strategy leave the current scene and camera
+intact. Width and upload controls appear when Kitty graphics are active.
+
+Animation sleeps while a dialog is open, the pane is too small or
+the terminal reports a loss of focus. Each animated frame advances
 one simulation step, so a slow renderer also slows the action.
 
 ## Compare Kitty uploads
@@ -77,8 +89,8 @@ cargo run --release --locked -- --no-config --scene physarum --seed 42 \
 ```
 
 Each run returns to the shell with its settings and a summary of 300
-animated frames. The first static draw is excluded. Hiding the overlay
-keeps Myr from clipping the image around the panel. Leave the controls
+animated frames. The first static draw is excluded. Both runs use
+fullscreen to give the canvas identical dimensions. Leave the controls
 alone during a run so the summary covers one workload.
 
 - Change `--width` to `1280` to increase raster and output work while
@@ -99,24 +111,25 @@ in both commands.
 
 Run `cargo run --release --locked -- --help` for defaults and limits.
 
-## Read the overlay
+## Read the performance pane
 
-The panel refreshes about four times per second using up to one second
-of completed animation frames. On small screens it becomes a single line.
-The header shows the requested frame cap. Compare it with the output rate
-and the longest gap between updates.
+The panel refreshes about four times per second. It counts frames
+completed in the last second and measures their full intervals, so a
+long stall still counts when the next frame arrives. Compare the cap in
+the header with the output rate and the longest gap between updates.
+Wider panes show the frame time history and taller ones add Kitty traffic.
 
 | Reading | Meaning |
 | --- | --- |
 | sent/s | Animated frames flushed with Kitty traffic per second. In text mode, this counts animated redraws. |
-| max gap | Longest gap between sends in the sample, including time since the last send. |
+| Max gap | Longest gap between sends in the sample, including time since the last send. |
 | Kitty | Graphics bytes per second in MiB, including placements and deletions. Text and synchronization commands are excluded. |
-| per frame | Mean graphics traffic in KiB per animated frame. |
-| step | Mean time advancing the simulation. |
-| raster | Mean time drawing the scene and preparing its images or text. |
-| frame | Mean time from the start of Myr's draw through the output flush, including raster work. |
+| Per frame | Mean graphics traffic in KiB per animated frame. |
+| Step | Mean time advancing the simulation. |
+| Raster | Mean time drawing the scene and preparing its images or text. |
+| Draw + flush (Frame) | Mean time from the start of Myr's draw through the output flush, including raster work. |
 | p95 frame | 95th percentile of draw-to-flush time. A `!` marks values over the frame budget, about 16.7 ms at 60 Hz. |
-| last input | Time from handling input to flushing the frame that reflects it. |
+| Last input | Time from handling input to flushing the frame that reflects it. |
 
 Myr can write one frame while the next simulation step runs. These times
 overlap. The run summary counts completed steps separately so an unchanged

@@ -1,8 +1,9 @@
 use myr::{
-    pane::{Placement, clear_overlay},
-    render::{Frame, Readout, Rect},
+    chart::Sparkline,
+    render::{Frame, Line, Readout},
     terminal::FrameStats,
     theme::{Role, Theme},
+    widget::View,
 };
 use std::{
     collections::VecDeque,
@@ -149,6 +150,7 @@ impl Meter {
         self.start.get_or_insert(start);
         if submission.current {
             self.window_start.get_or_insert(start);
+            self.last_update.get_or_insert(start);
             if let Some(input) = submission.input {
                 self.latency = Some(output.finished.saturating_duration_since(input));
             }
@@ -158,10 +160,7 @@ impl Meter {
         };
         // A text-only flush (e.g. a changed step counter) can leave the Kitty image untouched.
         let sent = !submission.kitty || output.graphics_bytes > 0;
-        let previous = self
-            .last_update
-            .or(self.window_start)
-            .unwrap_or(output.started);
+        let previous = self.last_update.unwrap_or(output.started);
         let sample = Sample {
             output,
             step,
@@ -185,13 +184,19 @@ impl Meter {
     fn record(&mut self, sample: Sample) {
         let now = sample.output.finished;
         self.samples.push_back(sample);
-        let start = self.window_start.unwrap_or(sample.output.started);
+        let mut start = self.window_start.unwrap_or(sample.output.started);
         if now.duration_since(self.refreshed.unwrap_or(start)) >= Duration::from_millis(250) {
             self.refreshed = Some(now);
-            self.samples
-                .retain(|s| now.duration_since(s.output.finished) < Duration::from_secs(1));
-            let elapsed = now.duration_since(start).min(Duration::from_secs(1));
-            self.summary = Summary::from_samples(self.samples.iter(), elapsed);
+            // Include the full interval before the oldest counted frame. Clipping
+            // the denominator to one second biases the rate upward under jitter.
+            while let Some(first) = self.samples.front()
+                && now.duration_since(first.output.finished) >= Duration::from_secs(1)
+            {
+                start = first.output.finished;
+                self.samples.pop_front();
+            }
+            self.window_start = Some(start);
+            self.summary = Summary::from_samples(self.samples.iter(), now.duration_since(start));
         }
     }
 
@@ -219,68 +224,142 @@ impl Meter {
         ))
     }
 
-    pub fn draw(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        theme: Theme,
-        kitty: bool,
-        paused: bool,
-        fps: u32,
-    ) {
-        let s = &self.summary;
-        let title = if paused {
-            "Paused".to_owned()
-        } else if self.refreshed.is_none() {
+    fn rate(&self) -> String {
+        if self.refreshed.is_none() {
             "Measuring".to_owned()
         } else {
-            format!("{:.0} sent/s", s.sent_per_sec)
-        };
-        let mut panel = Readout::new(title).hint("p", "hide");
-        if kitty {
-            panel = panel.row("Kitty", format!("{:.2} MiB/s", s.mib), Role::Accent2);
+            format!("{:.0} sent/s", self.summary.sent_per_sec)
         }
-        let budget = 1000. / f64::from(fps);
-        let (p95, role) = if s.p95 > budget {
-            ("p95 frame !", Role::Warning)
-        } else {
-            ("p95 frame", Role::Strong)
-        };
-        panel = panel
-            .row(
-                "max gap",
-                format!("{:.1} ms", ms(s.max_gap)),
-                if ms(s.max_gap) > budget * 2. {
-                    Role::Warning
-                } else {
-                    Role::Text
-                },
-            )
-            .row("step", format!("{:.2} ms", s.step), Role::Text)
-            .row("raster", format!("{:.2} ms", s.raster), Role::Text)
-            .row("frame", format!("{:.2} ms", s.frame), Role::Strong)
-            .row(p95, format!("{:.2} ms", s.p95), role);
+    }
+
+    pub fn compact(&self, t: Theme, width: u16, kitty: bool, running: bool) -> Line<'static> {
+        if !running {
+            return Line::default();
+        }
+        let mut panel = Readout::new(self.rate()).row(
+            "gap",
+            format!("{:.1} ms", ms(self.summary.max_gap)),
+            Role::Text,
+        );
         if kitty {
             panel = panel.row(
-                "per frame",
+                "Kitty",
+                format!("{:.1} MiB/s", self.summary.mib),
+                Role::Accent2,
+            );
+        }
+        panel.compact(t, width)
+    }
+
+    pub fn draw(&self, frame: &mut Frame, view: View, kitty: bool, paused: bool, fps: u32) {
+        use crate::view::{entry, inset, row};
+        let t = view.theme;
+        let a = inset(view.area);
+        let s = &self.summary;
+        let budget = 1000. / f64::from(fps);
+        let mut y = 0;
+        let mut show = |label: &str, value: String, role: Role| {
+            entry(frame, t, row(a, y), label, &value, role, false);
+            y += 1;
+        };
+        if paused {
+            show("Output", "Paused".into(), Role::Warning);
+        } else {
+            show(
+                "Output",
+                self.rate(),
+                if self.refreshed.is_some() && s.sent_per_sec == 0. {
+                    Role::Warning
+                } else {
+                    Role::Positive
+                },
+            );
+        }
+        show(
+            if s.p95 > budget {
+                "p95 frame !"
+            } else {
+                "p95 frame"
+            },
+            format!("{:.2} ms", s.p95),
+            if s.p95 > budget {
+                Role::Warning
+            } else {
+                Role::Strong
+            },
+        );
+        show(
+            "Max gap",
+            format!("{:.1} ms", ms(s.max_gap)),
+            if ms(s.max_gap) > 2. * budget {
+                Role::Warning
+            } else {
+                Role::Text
+            },
+        );
+        if kitty {
+            show("Kitty", format!("{:.1} MiB/s", s.mib), Role::Accent2);
+        }
+        if a.height >= 13 {
+            show("", String::new(), Role::Muted);
+        }
+        show("Step", format!("{:.2} ms", s.step), Role::Text);
+        show("Raster", format!("{:.2} ms", s.raster), Role::Text);
+        show(
+            if a.width >= 22 {
+                "Draw + flush"
+            } else {
+                "Frame"
+            },
+            format!("{:.2} ms", s.frame),
+            Role::Strong,
+        );
+        if kitty {
+            show(
+                "Per frame",
                 format!("{:.1} KiB", s.kib_per_frame),
                 Role::Accent2,
             );
         }
-        panel = panel.row(
-            "last input",
+        show(
+            "Last input",
             self.latency
                 .map_or_else(|| "—".to_owned(), |d| format!("{:.1} ms", ms(d))),
             Role::Text,
         );
-        if area.width >= 70 && area.height >= 18 {
-            let rect = Rect::new(area.right() - 25, area.y, 25, panel.height());
-            clear_overlay(frame, rect, Placement::Fill);
-            panel.draw(frame, rect, theme);
-        } else {
-            let rect = Rect::new(area.x, area.y, area.width, 1);
-            clear_overlay(frame, rect, Placement::Fill);
-            frame.render_widget(panel.compact(theme, rect.width), rect);
+        for (label, role, traffic) in [
+            ("Frame time", Role::Accent, false),
+            ("Kitty traffic", Role::Accent2, true),
+        ] {
+            if a.height < y + 3 || traffic && !kitty {
+                break;
+            }
+            let mut samples = vec![0u64; usize::from(a.width)];
+            for (point, sample) in samples.iter_mut().rev().zip(self.samples.iter().rev()) {
+                let out = sample.output;
+                *point = if traffic {
+                    out.graphics_bytes as u64
+                } else {
+                    out.finished.duration_since(out.started).as_micros() as u64
+                };
+            }
+            let peak = samples.iter().copied().max().unwrap_or(0) as f64;
+            let value = if traffic {
+                format!("{:.0} KiB", peak / 1024.)
+            } else {
+                format!("{:.1} ms", peak / 1000.)
+            };
+            let value = if a.width >= 28 {
+                format!("peak {value}")
+            } else {
+                value
+            };
+            entry(frame, t, row(a, y + 1), label, &value, Role::Muted, false);
+            frame.render_widget(
+                Sparkline::default().data(samples).style(t.style(role)),
+                row(a, y + 2),
+            );
+            y += 3;
         }
     }
 }
@@ -369,6 +448,36 @@ mod tests {
     }
 
     #[test]
+    fn rolling_rate_uses_complete_intervals_and_idle_gaps_survive_eviction() {
+        let start = Instant::now();
+        let mut meter = Meter::new(None);
+        for i in 0..=120 {
+            let elapsed = Duration::from_secs_f64(i as f64 / 30.) + Duration::from_micros(120 - i);
+            let finished = start + elapsed;
+            meter.submit((i != 0).then_some(Duration::ZERO), Duration::ZERO, true);
+            meter.presented(FrameStats {
+                started: finished - Duration::from_micros(50),
+                finished,
+                graphics_bytes: 64,
+            });
+        }
+        assert!((meter.summary.sent_per_sec - 30.).abs() < 0.01);
+
+        meter.reset_window();
+        for i in 0..=10 {
+            let finished = start + Duration::from_millis(250 * i);
+            meter.submit((i != 0).then_some(Duration::ZERO), Duration::ZERO, true);
+            meter.presented(FrameStats {
+                started: finished,
+                finished,
+                graphics_bytes: 0,
+            });
+        }
+        assert_eq!(meter.summary.sent_per_sec, 0.);
+        assert_eq!(meter.summary.max_gap, Duration::from_millis(2500));
+    }
+
+    #[test]
     fn percentile_uses_the_nearest_rank_and_the_window_expires() {
         let mut meter = Meter::new(None);
         let start = Instant::now();
@@ -387,7 +496,7 @@ mod tests {
         assert_eq!(meter.summary.p95, 20.);
         flush(&mut meter, 2000, 3);
         assert_eq!(meter.summary.p95, 3.);
-        assert_eq!(meter.summary.sent_per_sec, 1.);
+        assert_eq!(meter.summary.sent_per_sec, 1. / 1.475);
         assert_eq!(meter.summary.max_gap, Duration::from_millis(1475));
         assert!(meter.report().is_none());
     }

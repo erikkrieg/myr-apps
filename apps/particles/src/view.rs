@@ -1,12 +1,14 @@
 use crate::{
     Lab, World,
-    cli::Scene,
+    cli::{Scene, Settings},
+    inspector::{Cursor, Field, Fields},
     perf::Meter,
     raster::{self, Orbit},
 };
 use myr::{
     Widget,
-    actions::ActionCatalog,
+    actions::{ActionCatalog, Hint, hints},
+    choice::{ChoiceDialog, ChoiceResult, ChoiceSettings},
     commands::Command,
     event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Kind, PaneId},
@@ -14,21 +16,39 @@ use myr::{
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec, PaneWidgets},
     render::{Frame, Line, Rect, Size},
     theme::{Role, Theme},
-    widget::{Event, Outcome, View, WidgetRef},
+    widget::{Draw, Event, Outcome, View, WidgetRef},
 };
 use std::time::{Duration, Instant};
 
 pub const SIM: PaneId = PaneId("simulation");
+pub const CONTROLS: PaneId = PaneId("controls");
+pub const PERFORMANCE: PaneId = PaneId("performance");
+pub const EDIT: PaneId = PaneId("settings");
+pub const CHOICES: PaneId = PaneId("choices");
 pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
-const PANES: myr::pane_hotkeys::PaneSet<3> =
-    myr::pane_set![(SIM, "simulation"), (HELP, "help"), (COMMANDS, "commands")];
+const PANES: myr::pane_hotkeys::PaneSet<7> = myr::pane_set![
+    (SIM, "canvas"),
+    (CONTROLS, "controls"),
+    (PERFORMANCE, "performance"),
+    (EDIT, "edit run"),
+    (CHOICES, "choose value"),
+    (HELP, "help"),
+    (COMMANDS, "commands")
+];
 
 pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
     let panes = PaneCatalog::with_utilities(
         HELP,
         COMMANDS,
-        [PaneSpec::new(SIM, Kind::Display, Size::new(16, 5))],
+        [
+            PaneSpec::new(SIM, Kind::Display, Size::new(16, 5)),
+            PaneSpec::new(CONTROLS, Kind::Rows, Size::new(20, 9)),
+            PaneSpec::new(PERFORMANCE, Kind::Display, Size::new(20, 7)),
+            PaneSpec::new(EDIT, Kind::Rows, Size::new(22, 10)),
+            PaneSpec::new(CHOICES, Kind::List, Size::new(18, 6))
+                .with_settings(ChoiceSettings::registration()),
+        ],
     )?;
     layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
@@ -41,25 +61,62 @@ pub fn setup(
     actions.define(Command::quit().aliases(&["q", "q!"]).into());
     actions.add_panes(screen, &PANES);
     actions.add_standard_commands(has_config);
-    Ok(layout::ScreenSetup::standard(actions)?.focus(SIM))
+    let initial = if screen.name() == "lab" {
+        CONTROLS
+    } else {
+        SIM
+    };
+    Ok(layout::ScreenSetup::standard(actions)?.focus(initial))
 }
 
 pub enum Message {
     Control(&'static str),
     Paint(f32, f32),
+    Choose,
+    Choice(ChoiceResult<usize>),
+    Draft(Settings),
+    Apply(Settings),
+    Cancel,
 }
 
-#[derive(Default)]
 pub struct Stage {
     pub area: Rect,
     pub pixels: [u32; 2],
     pub kitty: bool,
     pub perf: bool,
+    pub compact: bool,
     pub meter: Meter,
     pub orbit: Orbit,
     pub raster: Duration,
     pub ratio: Option<f32>,
     pub drag: Option<(u16, u16)>,
+    pub controls: Cursor,
+    pub editor: Cursor,
+    pub draft: Settings,
+    pub picker: ChoiceDialog<usize>,
+    buttons: Vec<(Rect, &'static str)>,
+}
+
+impl Stage {
+    pub fn new(s: Settings, kitty: bool, frames: Option<usize>) -> Self {
+        Self {
+            area: Rect::default(),
+            pixels: [0; 2],
+            kitty,
+            perf: true,
+            compact: false,
+            meter: Meter::new(frames),
+            orbit: Orbit::default(),
+            raster: Duration::ZERO,
+            ratio: None,
+            drag: None,
+            controls: Cursor::default(),
+            editor: Cursor::default(),
+            draft: s,
+            picker: Field::Count.picker(s),
+            buttons: Vec::new(),
+        }
+    }
 }
 
 fn cell_ratio() -> f32 {
@@ -78,45 +135,101 @@ pub struct Panels<'a> {
 
 impl PaneWidgets for Panels<'_> {
     type Message = Message;
-    fn select(&mut self, _: PaneId) -> WidgetRef<'_, Message> {
-        WidgetRef::new(self, |m| m)
+    fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
+        match id {
+            CONTROLS | EDIT => {
+                let editing = id == EDIT;
+                WidgetRef::new(
+                    Fields {
+                        cursor: if editing {
+                            &mut self.stage.editor
+                        } else {
+                            &mut self.stage.controls
+                        },
+                        settings: if editing {
+                            self.stage.draft
+                        } else {
+                            self.lab.settings
+                        },
+                        editing,
+                        kitty: self.stage.kitty,
+                    },
+                    |m| m,
+                )
+            }
+            CHOICES => WidgetRef::new(&mut self.stage.picker, Message::Choice),
+            PERFORMANCE => WidgetRef::new(
+                Draw(|frame: &mut Frame, view: View| {
+                    self.stage.meter.draw(
+                        frame,
+                        view,
+                        self.stage.kitty,
+                        self.lab.paused,
+                        self.lab.settings.fps,
+                    )
+                }),
+                |never| match never {},
+            ),
+            _ => WidgetRef::new(self, |m| m),
+        }
+    }
+}
+
+const SHORTCUTS: &[(char, &str, &str)] = &[
+    ('v', "scene", "Switch Physarum / colliding galaxies"),
+    ('m', "preset", "Change pattern or encounter"),
+    (' ', "pause", "Pause / resume"),
+    ('.', "step", "Pause and advance one step"),
+    ('r', "restart", "Replay the same seed and reset the camera"),
+    ('p', "perf", "Toggle performance inspector / fullscreen"),
+    ('e', "editRun", "Edit run settings together"),
+    ('[', "fewer", "Halve particle count and restart"),
+    (']', "more", "Double particle count and restart"),
+    ('f', "fps", "Cycle the frame cap (15 / 30 / 60 / 120)"),
+];
+const KITTY: &[(char, &str, &str)] = &[
+    ('t', "tiles", "Switch full frame / tiled uploads"),
+    ('-', "smaller", "Reduce render resolution"),
+    ('=', "larger", "Increase render resolution"),
+];
+
+fn binding(pane: PaneId, key: Key, action: &'static str, label: &'static str) -> Binding {
+    Binding::new(vec![key], Action::Custom(action), label)
+        .command(action)
+        .pane(pane)
+        .command_scope(CommandScope::Pane)
+        .group(BindingGroup::Custom("Simulation"))
+}
+
+pub fn shortcuts(pane: PaneId, kitty: bool) -> Vec<Binding> {
+    SHORTCUTS
+        .iter()
+        .chain(KITTY.iter().filter(|_| kitty))
+        .map(|&(key, action, label)| binding(pane, Key::char(key), action, label))
+        .collect()
+}
+
+pub fn shortcut(action: &'static str) -> Outcome<Message> {
+    if SHORTCUTS
+        .iter()
+        .chain(KITTY)
+        .any(|&(_, name, _)| name == action)
+    {
+        Outcome::Message(Message::Control(action))
+    } else {
+        Outcome::Ignored
     }
 }
 
 impl Widget for Panels<'_> {
-    type Settings = ();
     type Message = Message;
+    type Settings = ();
     fn configure(&mut self, _: &()) {}
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        let mut keys = Vec::new();
-        let mut bind = |key, action, label| {
-            keys.push(
-                Binding::new(vec![key], Action::Custom(action), label)
-                    .command(action)
-                    .pane(pane)
-                    .kind(Kind::Display)
-                    .command_scope(CommandScope::Pane)
-                    .group(BindingGroup::Custom("Simulation")),
-            );
-        };
-        for (key, action, label) in [
-            ('v', "scene", "Switch Physarum / colliding galaxies"),
-            ('m', "preset", "Change pattern or encounter"),
-            (' ', "pause", "Pause / resume"),
-            ('.', "step", "Pause and advance one step"),
-            ('r', "restart", "Replay the same seed and reset the camera"),
-            ('p', "perf", "Toggle performance overlay"),
-            ('[', "fewer", "Halve particle count and restart"),
-            (']', "more", "Double particle count and restart"),
-            ('f', "fps", "Cycle the frame cap (15 / 30 / 60 / 120)"),
-        ] {
-            bind(Key::char(key), action, label);
-        }
-        if self.stage.kitty {
-            bind(Key::char('t'), "tiles", "Switch full frame / tiled uploads");
-            bind(Key::char('-'), "smaller", "Reduce render resolution");
-            bind(Key::char('='), "larger", "Increase render resolution");
-        }
+        let mut keys = shortcuts(pane, self.stage.kitty);
+        let mut bind = |key, action, label| keys.push(binding(pane, key, action, label));
+        bind(Key::char('c'), "controls", "Focus controls");
+        bind(Key::code(KeyCode::Enter), "controls", "Focus controls");
         if matches!(self.lab.world, World::Encounter(_)) {
             for (key, arrow, action, label) in [
                 ('h', KeyCode::Left, "left", "Orbit left"),
@@ -148,16 +261,21 @@ impl Widget for Panels<'_> {
                 "down" => camera.tilt -= 0.12,
                 "zoomIn" => camera.zoom = (camera.zoom * 1.2).min(6.),
                 "zoomOut" => camera.zoom = (camera.zoom / 1.2).max(0.2),
-                "pause" | "step" | "perf" | "scene" | "preset" | "restart" | "more" | "fewer"
-                | "fps" | "smaller" | "larger" | "tiles" => {
-                    return Outcome::Message(Message::Control(action));
-                }
-                _ => return Outcome::Ignored,
+                "controls" => return Outcome::Message(Message::Control(action)),
+                _ => return shortcut(action),
             },
             Event::PointerCancelled(MouseButton::Left) => stage.drag = None,
             Event::Mouse(mouse) => {
                 let (x, y) = (mouse.column, mouse.row);
                 let area = stage.area;
+                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && let Some(&(_, action)) = stage
+                        .buttons
+                        .iter()
+                        .find(|(r, _)| r.contains((x, y).into()))
+                {
+                    return Outcome::Message(Message::Control(action));
+                }
                 match mouse.kind {
                     MouseEventKind::Up(MouseButton::Left) => stage.drag = None,
                     MouseEventKind::Down(MouseButton::Left)
@@ -190,11 +308,47 @@ impl Widget for Panels<'_> {
     }
 
     fn render(&mut self, frame: &mut Frame, view: View) {
-        let area = view.area;
+        let mut area = view.area;
         if area.is_empty() {
             return;
         }
         let stage = &mut self.stage;
+        stage.buttons.clear();
+        if stage.perf && area.height >= 7 {
+            area.height -= 1;
+            let buttons = inset(row(view.area, area.height));
+            let mut x = buttons.x;
+            for (key, label, action) in [
+                (
+                    "Space",
+                    if self.lab.paused { "play" } else { "pause" },
+                    "pause",
+                ),
+                (".", "step", "step"),
+                ("r", "restart", "restart"),
+            ] {
+                let text = format!("[ {key} {label} ]");
+                let width = text.len() as u16;
+                if buttons.right().saturating_sub(x) < width {
+                    break;
+                }
+                let rect = Rect::new(x, buttons.y, width, 1);
+                frame.render_widget(view.theme.line(text, Role::Strong), rect);
+                stage.buttons.push((rect, action));
+                x = rect.right().saturating_add(1);
+            }
+            let hint = match self.lab.world {
+                World::Colony(_) => "drag to seed trails",
+                World::Encounter(_) => "drag to orbit · wheel to zoom",
+            };
+            let width = hint.chars().count() as u16;
+            if buttons.right().saturating_sub(x) > width {
+                frame.render_widget(
+                    view.theme.line(hint, Role::Muted),
+                    Rect::new(buttons.right() - width, buttons.y, width, 1),
+                );
+            }
+        }
         stage.area = area;
         let settings = self.lab.settings;
         let ratio = *stage.ratio.get_or_insert_with(cell_ratio);
@@ -209,62 +363,208 @@ impl Widget for Panels<'_> {
             raster::text(frame, area, &canvas, view.theme.color);
         }
         stage.raster = start.elapsed();
-        if stage.perf && view.focused {
-            stage.meter.draw(
-                frame,
-                area,
-                view.theme,
-                stage.kitty,
-                self.lab.paused,
-                settings.fps,
-            );
-        }
     }
 }
 
-pub fn header(lab: &Lab, stage: &Stage, theme: Theme, width: u16) -> Line<'static> {
-    let s = lab.settings;
-    let (scene, particles, preset) = match s.scene {
-        Scene::Physarum(pattern) => ("Physarum 2D", "agents", format!("{pattern:?}")),
-        Scene::Galaxies { head_on } => (
-            "Galaxies 3D",
-            "stars",
-            if head_on { "Head-on" } else { "Flyby" }.to_owned(),
-        ),
+pub fn row(area: Rect, offset: u16) -> Rect {
+    if offset >= area.height {
+        Rect::default()
+    } else {
+        Rect::new(area.x, area.y + offset, area.width, 1)
+    }
+}
+
+pub fn inset(mut area: Rect) -> Rect {
+    if area.width >= 20 {
+        area.x += 1;
+        area.width -= 2;
+    }
+    area
+}
+
+fn split(mut left: Line<'static>, right: Line<'static>, width: u16) -> Line<'static> {
+    if let Some(n) = usize::from(width).checked_sub(left.width() + right.width())
+        && n > 0
+    {
+        left.spans.push(" ".repeat(n).into());
+        left.spans.extend(right.spans);
+    }
+    left
+}
+
+pub fn entry(
+    frame: &mut Frame,
+    t: Theme,
+    area: Rect,
+    label: &str,
+    value: &str,
+    role: Role,
+    selected: bool,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let value = t.line(value, role);
+    let label = t.line(label, if selected { Role::Strong } else { Role::Text });
+    let room = usize::from(area.width).saturating_sub(value.width() + 1);
+    let mut line = if room == 0 {
+        value
+    } else {
+        split(myr::table::clip(&label, room), value, area.width)
     };
-    let output = if !stage.kitty {
+    if selected {
+        t.on_cursor(&mut line);
+        frame.buffer_mut().set_style(area, t.cursor());
+    }
+    frame.render_widget(line, area);
+}
+
+fn renderer(lab: &Lab, stage: &Stage) -> String {
+    let [w, h] = stage.pixels;
+    let mode = if !stage.kitty {
         "Text"
-    } else if s.tiles {
+    } else if lab.settings.tiles {
         "Kitty tiles"
     } else {
         "Kitty full"
     };
-    let [w, h] = stage.pixels;
-    let mut line = theme.line(scene, Role::Accent);
-    if lab.paused {
-        line.spans.push(theme.span("  PAUSED", Role::Warning));
+    format!("{mode} · {w}×{h} · cap {} Hz", lab.settings.fps)
+}
+
+pub fn run_label(lab: &Lab, stage: &Stage) -> String {
+    let s = lab.settings;
+    format!(
+        "{} · {} {} · {} · {} · step {} · seed {}",
+        s.scene.title(),
+        s.count,
+        if matches!(s.scene, Scene::Physarum(_)) {
+            "agents"
+        } else {
+            "stars"
+        },
+        renderer(lab, stage),
+        s.scene.preset(),
+        lab.step,
+        s.seed
+    )
+}
+
+pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme, status: &str) {
+    let s = lab.settings;
+    let label = format!("{} · {}", s.scene.title(), s.scene.preset());
+    let title = if area.width >= 54 && stage.perf {
+        format!("myr particles · {label}")
+    } else {
+        label
+    };
+    let running = status == "Running";
+    let mut progress = t.line(
+        status,
+        if running {
+            Role::Positive
+        } else {
+            Role::Warning
+        },
+    );
+    progress
+        .spans
+        .push(t.span(format!(" · step {}", lab.step), Role::Muted));
+    let mut output = t.line(renderer(lab, stage), Role::Muted);
+    if output.width() + progress.width() >= usize::from(area.width) {
+        output = t.line(format!("cap {} Hz", s.fps), Role::Muted);
     }
-    let mut progress = [
-        (format!("cap {} Hz", s.fps), Role::Text),
-        (preset, Role::Positive),
-        (format!("step {}", lab.step), Role::Muted),
-    ];
-    if lab.paused {
-        progress.swap(0, 2);
+    if !stage.perf {
+        let mut left = t.line(title, Role::Strong);
+        left.spans.push(t.span(" · ", Role::Muted));
+        left.spans.extend(progress.spans);
+        if left.width() + output.width() >= usize::from(area.width) {
+            output = t.line(format!("cap {} Hz", s.fps), Role::Muted);
+        }
+        frame.render_widget(split(left, output, area.width), row(area, 0));
+        return;
     }
-    for (text, role) in [
-        (format!("{} {particles}", s.count), Role::Strong),
-        (output.to_owned(), Role::Accent2),
-        (format!("{w}×{h}"), Role::Text),
-    ]
-    .into_iter()
-    .chain(progress)
-    .chain([(format!("seed {}", s.seed), Role::Muted)])
-    {
-        if line.width() + 3 + text.chars().count() <= width as usize {
-            line.spans.push(theme.span(" · ", Role::Muted));
-            line.spans.push(theme.span(text, role));
+    let right = if stage.compact {
+        stage.meter.compact(
+            t,
+            area.width.saturating_sub(title.chars().count() as u16 + 1),
+            stage.kitty,
+            running,
+        )
+    } else if status == "Editing" {
+        Line::default()
+    } else {
+        t.hint_line(&[("e", "edit run"), ("p", "fullscreen")])
+    };
+    frame.render_widget(
+        split(t.line(title, Role::Strong), right, area.width),
+        row(area, 0),
+    );
+    let noun = if matches!(s.scene, Scene::Physarum(_)) {
+        "agents"
+    } else {
+        "stars"
+    };
+    for label in [
+        format!("{} {noun}", s.count_label()),
+        format!("seed {}", s.seed),
+    ] {
+        if progress.width() + 3 + label.len() + output.width() < usize::from(area.width) {
+            progress
+                .spans
+                .push(t.span(format!(" · {label}"), Role::Muted));
         }
     }
-    line
+    frame.render_widget(split(progress, output, area.width), row(area, 1));
+}
+
+pub fn hints_for(actions: &mut ActionCatalog, pane: PaneId, paused: bool) -> Vec<Hint<'static>> {
+    for entry in &mut actions.entries {
+        if matches!(
+            entry.action,
+            Action::Up | Action::Down | Action::Left | Action::Right
+        ) {
+            entry
+                .shortcuts
+                .sort_by_key(|s| !matches!(s.keys.first().map(|k| k.code), Some(KeyCode::Char(_))));
+        }
+    }
+    match pane {
+        CONTROLS | EDIT => vec![
+            (Action::Down, "field"),
+            (Action::Up, "field"),
+            (Action::Left, "adjust"),
+            (Action::Right, "adjust"),
+            (
+                Action::Accept,
+                if pane == EDIT { "apply" } else { "choose" },
+            ),
+            (
+                if pane == CONTROLS && actions.hint_key(Action::FocusLeft).is_some() {
+                    Action::FocusLeft
+                } else {
+                    Action::Escape
+                },
+                if pane == EDIT { "discard" } else { "canvas" },
+            ),
+            hints::HELP,
+            hints::COMMANDS,
+        ],
+        CHOICES => vec![(Action::Accept, "select"), hints::FILTER, hints::CANCEL],
+        _ => vec![
+            (Action::Custom("controls"), "controls"),
+            (
+                Action::Custom("pause"),
+                if paused { "play" } else { "pause" },
+            ),
+            (Action::Custom("step"), "step"),
+            (Action::Custom("scene"), "scene"),
+            (Action::Custom("perf"), "inspector"),
+            hints::HELP,
+            hints::COMMANDS,
+            (Action::Custom("preset"), "preset"),
+            (Action::Custom("tiles"), "uploads"),
+            (Action::Custom("fps"), "cap"),
+            (Action::Custom("restart"), "replay"),
+        ],
+    }
 }

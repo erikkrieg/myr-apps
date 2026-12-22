@@ -1,5 +1,6 @@
 mod cli;
 mod galaxies;
+mod inspector;
 mod perf;
 mod physarum;
 mod raster;
@@ -10,14 +11,13 @@ mod view;
 use cli::{Options, Scene, Settings};
 use galaxies::Encounter;
 use myr::{
-    actions::hints,
+    choice::ChoiceResult,
     event::WidgetEvent,
-    focus::Mode,
-    keys::Action,
+    focus::{Mode, PaneId},
     layout::{Configuration, PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Rect, Size},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
-    theme::{Role, Theme},
+    theme::Role,
 };
 use physarum::Colony;
 use std::{
@@ -87,12 +87,11 @@ impl App {
         )?;
         let settings = options.settings;
         let mut app = Self {
-            stage: Stage {
-                perf: options.perf,
-                meter: perf::Meter::new(options.frames),
-                kitty: ui.runtime.session().graphics().is_enabled(),
-                ..Stage::default()
-            },
+            stage: Stage::new(
+                settings,
+                ui.runtime.session().graphics().is_enabled(),
+                options.frames,
+            ),
             ui,
             screens,
             lab: Lab {
@@ -106,6 +105,10 @@ impl App {
             pending: None,
             error: None,
         };
+        app.stage.perf = app.screens.screen.name() != "fullscreen";
+        if !options.perf && app.stage.perf {
+            app.show_inspector(false)?;
+        }
         app.apply_initial_config()?;
         Ok(app)
     }
@@ -120,56 +123,95 @@ impl App {
         self.pending = Some(start.elapsed());
     }
 
+    fn show_inspector(&mut self, visible: bool) -> Result<(), String> {
+        let name = if visible { "lab" } else { "fullscreen" };
+        let screen = self
+            .ui
+            .runtime
+            .configuration()
+            .screen(name)
+            .ok_or_else(|| format!("Missing screen {name}"))?;
+        let setup = view::setup(screen, self.ui.runtime.path().is_some())?;
+        let next = ScreenSession::standalone(screen, setup)?;
+        self.ui
+            .configure_widgets(
+                &next.screen,
+                Panels {
+                    lab: &self.lab,
+                    stage: &mut self.stage,
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        self.ui.host.close(&mut self.screens.focus);
+        self.screens = next;
+        self.stage.perf = visible;
+        self.stage.drag = None;
+        self.stage.meter.reset_window();
+        Ok(())
+    }
+
+    fn apply(&mut self, new: Settings, replay: bool) {
+        let old = self.lab.settings;
+        if !replay && old == new {
+            return;
+        }
+        self.lab.settings = new;
+        if replay || (old.scene, old.seed, old.count) != (new.scene, new.seed, new.count) {
+            self.lab.restart();
+            self.stage.orbit = raster::Orbit::default();
+            self.stage.drag = None;
+            self.pending = None;
+        }
+        self.next = None;
+        self.stage.meter.reset_window();
+    }
+
     fn control(&mut self, action: &str) {
-        let settings = &mut self.lab.settings;
+        let mut s = self.lab.settings;
         match action {
-            "pause" => self.lab.paused = !self.lab.paused,
+            "pause" => {
+                self.lab.paused = !self.lab.paused;
+                self.next = None;
+                if !self.lab.paused {
+                    self.stage.meter.reset_window();
+                }
+            }
             "step" => {
                 self.lab.paused = true;
                 self.advance();
-                return;
             }
-            "perf" => self.stage.perf = !self.stage.perf,
-            "tiles" => settings.tiles = !settings.tiles,
-            "fps" => {
-                settings.fps = match settings.fps {
-                    0..=14 => 15,
-                    15..=29 => 30,
-                    30..=59 => 60,
-                    60..=119 => 120,
-                    _ => 15,
+            "perf" => {
+                if let Err(e) = self.show_inspector(!self.stage.perf) {
+                    self.error = Some(e);
                 }
             }
-            "larger" => settings.width = (settings.width * 2).min(cli::MAX_WIDTH),
-            "smaller" => settings.width = (settings.width / 2).max(cli::MIN_WIDTH),
-            "restart" | "scene" | "preset" | "more" | "fewer" => {
+            "controls" => self.focus_pane(if self.stage.compact || !self.stage.perf {
+                view::EDIT
+            } else {
+                view::CONTROLS
+            }),
+            "editRun" => self.focus_pane(view::EDIT),
+            "restart" => self.apply(s, true),
+            _ => {
                 match action {
-                    "scene" => {
-                        settings.scene = match settings.scene {
-                            Scene::Galaxies { .. } => Scene::Physarum(physarum::Pattern::Veins),
-                            Scene::Physarum(_) => Scene::Galaxies { head_on: false },
-                        };
-                    }
-                    "preset" => {
-                        settings.scene = match settings.scene {
-                            Scene::Physarum(pattern) => Scene::Physarum(pattern.next()),
-                            Scene::Galaxies { head_on } => Scene::Galaxies { head_on: !head_on },
-                        }
-                    }
-                    "more" => settings.count = (settings.count * 2).min(cli::MAX_COUNT),
-                    "fewer" => settings.count = (settings.count / 2).max(cli::MIN_COUNT),
-                    _ => {}
+                    "tiles" => s.tiles = !s.tiles,
+                    "fps" => s = inspector::Field::Rate.adjust(s, true),
+                    "larger" => s.width = (s.width * 2).min(cli::MAX_WIDTH),
+                    "smaller" => s.width = (s.width / 2).max(cli::MIN_WIDTH),
+                    "scene" => s = inspector::Field::Scene.adjust(s, true),
+                    "preset" => s = inspector::Field::Preset.adjust(s, true),
+                    "more" => s.count = (s.count * 2).min(cli::MAX_COUNT),
+                    "fewer" => s.count = (s.count / 2).max(cli::MIN_COUNT),
+                    _ => return,
                 }
-                self.lab.restart();
-                self.stage.orbit = raster::Orbit::default();
-                self.stage.drag = None;
-                self.pending = None;
+                self.apply(s, false)
             }
-            _ => return,
         }
-        self.next = None;
-        if !self.lab.paused || action != "pause" {
-            self.stage.meter.reset_window();
+    }
+
+    fn dismiss(&mut self) {
+        if !self.ui.host.close(&mut self.screens.focus) {
+            self.focus_pane(view::SIM);
         }
     }
 }
@@ -210,9 +252,40 @@ impl ConfiguredApplication for App {
         self.error = error;
     }
 
+    fn focus_pane(&mut self, id: PaneId) {
+        if id == view::EDIT && self.ui.host.floating() != Some(id) {
+            self.stage.draft = self.lab.settings;
+            self.stage.editor.field = self.stage.controls.field;
+        }
+        if id == view::CHOICES && self.ui.host.floating() != Some(id) {
+            self.stage.picker = self.stage.controls.field.picker(self.lab.settings);
+        }
+        let result = self.controls().open(id);
+        if let Err(error) = result {
+            self.error = Some(error);
+        }
+    }
+
     fn message(&mut self, message: Message) {
         match message {
             Message::Control(action) => self.control(action),
+            Message::Choose => self.focus_pane(view::CHOICES),
+            Message::Choice(ChoiceResult::Accept(index)) => {
+                let values = self.stage.controls.field.values(self.lab.settings);
+                self.dismiss();
+                if let Some(&s) = values.get(index) {
+                    self.apply(s, false);
+                }
+            }
+            Message::Choice(ChoiceResult::None) => {}
+            Message::Choice(ChoiceResult::Close) | Message::Cancel => self.dismiss(),
+            Message::Draft(s) => self.stage.draft = s,
+            Message::Apply(s) => {
+                if self.ui.host.floating() == Some(view::EDIT) {
+                    self.dismiss();
+                }
+                self.apply(s, false);
+            }
             Message::Paint(x, y) => {
                 if let World::Colony(colony) = &mut self.lab.world {
                     colony.paint(x, y)
@@ -228,12 +301,19 @@ impl ConfiguredApplication for App {
             self.stage.meter.reset_window();
         }
         self.stage.area = Rect::default();
-        let screen = self.prepare_screen(frame, 1, None);
-        let actions = self.current_actions();
+        let screen = self.prepare_screen(frame, if self.stage.perf { 2 } else { 1 }, None);
+        self.stage.compact = !screen
+            .panes
+            .fixed_targets()
+            .iter()
+            .any(|t| t.id == view::PERFORMANCE);
+        let mut actions = self.current_actions();
         let context = self.draw_widgets(frame, screen.panes);
         let visible = !self.stage.area.is_empty();
-        let active =
-            visible && context.pane == view::SIM && context.mode == Mode::Normal && self.focused;
+        let active = visible
+            && matches!(context.pane, view::SIM | view::CONTROLS)
+            && context.mode == Mode::Normal
+            && self.focused;
         if active && !self.lab.paused {
             let period = self.period();
             self.next.get_or_insert_with(|| Instant::now() + period);
@@ -244,28 +324,17 @@ impl ConfiguredApplication for App {
             self.next = None;
         }
         let theme = self.theme();
-        frame.render_widget(
-            view::header(&self.lab, &self.stage, theme, screen.header.width),
-            screen.header,
-        );
-        let local = [
-            (Action::Custom("scene"), "scene"),
-            (
-                Action::Custom("pause"),
-                if self.lab.paused { "play" } else { "pause" },
-            ),
-            (Action::Custom("perf"), "perf"),
-            hints::HELP,
-            (Action::Custom("preset"), "preset"),
-            (Action::Custom("tiles"), "uploads"),
-            (Action::Custom("more"), "more"),
-            (Action::Custom("fewer"), "fewer"),
-            (Action::Custom("larger"), "larger"),
-            (Action::Custom("smaller"), "smaller"),
-            (Action::Custom("fps"), "cap"),
-            (Action::Custom("restart"), "replay"),
-            hints::COMMANDS,
-        ];
+        let status = if !self.focused {
+            "Inactive"
+        } else if matches!(context.pane, view::EDIT | view::CHOICES) {
+            "Editing"
+        } else if self.lab.paused || !active {
+            "Paused"
+        } else {
+            "Running"
+        };
+        view::heading(frame, screen.header, &self.lab, &self.stage, theme, status);
+        let local = view::hints_for(&mut actions, context.pane, self.lab.paused);
         let footer = if let Some(error) = &self.error {
             theme.line(error, Role::Negative)
         } else {
@@ -288,6 +357,7 @@ impl ConfiguredApplication for App {
     }
 
     fn on_input(&mut self, event: WidgetEvent) -> bool {
+        self.error = None;
         let now = Instant::now();
         let handled = self.widget_event(event);
         if handled {
@@ -347,9 +417,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = App::new(options)?;
     terminal::run(&mut app)?;
     if let Some(report) = app.stage.meter.report() {
-        let run = view::header(&app.lab, &app.stage, Theme::new(false), u16::MAX);
-        let overlay = if app.stage.perf { "on" } else { "off" };
-        println!("{run} · overlay {overlay}\n{report}");
+        let run = view::run_label(&app.lab, &app.stage);
+        let inspector = if app.stage.perf { "on" } else { "off" };
+        println!("{run} · inspector {inspector}\n{report}");
     }
     Ok(())
 }
