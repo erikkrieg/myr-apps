@@ -144,6 +144,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Building the apps
 
+- Dependency checks cover every app and both shared libraries. Files and
+  myread use a [pinned Syntect revision](docs/dependencies.md#shared-syntax-highlighting)
+  with built-in Zsh support. Cargo fetches it from GitHub on the first build.
 - CI checks the committed Myr pins and local Markdown links in the Rust job.
   [Update the Cargo and Nix locks](docs/release-policy.md#update-the-myr-dependency)
   when you want to try a new Myr revision.

@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 myr = { workspace = true, features = ["json5"] }
 myr-language = { git = "https://github.com/erikkrieg/myr.git", branch = "main" }
-syntect = { version = "5.3", default-features = false, features = ["regex-fancy", "yaml-load"] }
+syntect.workspace = true
 
 [build-dependencies]
-syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy", "yaml-load"] }
+syntect = { workspace = true, features = ["default-syntaxes"] }

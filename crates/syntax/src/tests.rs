@@ -28,6 +28,12 @@ fn file_types_use_the_active_theme_without_changing_text() {
         ("install.bash", "echo 'ok'", "ok", Role::CodeString),
         (".zshrc", "setopt EXTENDED_GLOB", "setopt", Role::Accent3),
         (
+            ".zcompdump",
+            "autoload -Uz compinit",
+            "autoload",
+            Role::Accent3,
+        ),
+        (
             "script.zsh",
             "autoload -Uz compinit",
             "autoload",

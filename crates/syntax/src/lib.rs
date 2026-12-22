@@ -112,9 +112,9 @@ impl Highlighter {
         let mut stack = ScopeStack::new();
         let mut lines = Vec::new();
         for source in text.split_inclusive('\n') {
-            let ops = state.parse_line(source, &self.set).ok()?;
+            let parsed = state.parse_line(source, &self.set).ok()?;
             let mut line = SemanticLine::default();
-            for (region, op) in ScopeRegionIterator::new(&ops, source) {
+            for (region, op) in ScopeRegionIterator::new(&parsed.ops, source) {
                 stack.apply(op).ok()?;
                 let part = region.trim_end_matches('\n');
                 if !part.is_empty() {

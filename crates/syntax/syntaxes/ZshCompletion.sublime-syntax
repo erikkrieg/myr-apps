@@ -1,0 +1,8 @@
+%YAML 1.2
+---
+name: Zsh completion cache
+scope: source.shell.zsh.completion
+file_extensions: [.zcompdump]
+contexts:
+  main:
+    - include: scope:source.shell.zsh

@@ -8,3 +8,5 @@ repository = "https://github.com/erikkrieg/myr-apps"
 
 [workspace.dependencies]
 myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
+# Use a release once it replaces bincode and yaml-rust in the syntax bundle.
+syntect = { git = "https://github.com/trishume/syntect.git", rev = "8e5b9a72db01a99037efde3e8852e217947d929d", default-features = false, features = ["regex-fancy", "yaml-load"] }

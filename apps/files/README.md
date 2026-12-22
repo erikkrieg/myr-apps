@@ -248,9 +248,10 @@ in the active Myr theme. Press `v` to scroll the preview. Highlighting
 works in a text terminal and leaves [copied contents](#copy-paths-and-contents)
 unchanged.
 
-Files uses [Syntect](https://docs.rs/syntect/5.3.0/syntect/) for Rust,
-Markdown, HTML, CSS, JavaScript, Python, Go, Bash and other bundled syntaxes.
-The [extra grammars](../../crates/syntax/syntaxes) add TypeScript, TSX, JSX, TOML, Nix and Zsh rules.
+Files uses [Syntect](https://github.com/trishume/syntect) for Rust,
+Markdown, HTML, CSS, JavaScript, Python, Go, Bash, Zsh and other bundled syntaxes.
+The [extra grammars](../../crates/syntax/syntaxes) cover TypeScript, TSX, JSX,
+TOML, Nix and Zsh completion caches.
 Myr supplies the tokens for `.myr`, JSON and JSON5. Files checks the
 filename and extension before trying the first line, so a shebang can
 identify a script without an extension.
