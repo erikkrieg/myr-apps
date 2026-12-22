@@ -19,20 +19,20 @@ to reproduce a build or update the locked Myr revision.
   with `AppSession::start`. [Monitor](apps/monitor/src/main.rs) uses Myr's
   router for the dashboard, processes and details. Files and myread choose their
   first screen from the path or document they open.
-- All six apps use Myr's `ConfigArgs` for the default `ui.myr` location,
+- All apps use Myr's `ConfigArgs` for the default `ui.myr` location,
   `--config PATH` and `--no-config`. The watcher picks up a new override
   file even if it was absent at startup.
 
 ### Handling input with Myr
 
-- All six apps use Myr's `Reloadable` for live configuration changes. Files
+- All apps use Myr's `Reloadable` for live configuration changes. Files
   and myread validate retained visits before updating them.
 - Todo, Myrsweeper, Files, myread and Paint use Myr's
   `AppSession::standard_hints` for common shortcuts. [Files](apps/files/src/main.rs)
   and [Todo](apps/todo/src/main.rs) combine shared text search hints with
   their own actions using `hint_groups`. Todo now shows `? backward` in Details.
   Hints follow the active bindings.
-- All six apps use `ConfiguredApplication` and `PaneControls` for focus,
+- All apps use `ConfiguredApplication` and `PaneControls` for focus,
   commands, themes and quit handling. [Todo](apps/todo/src/main.rs) and
   [Paint](apps/paint/src/main.rs) guard unsaved edits.
 - Apps use `myr::event` for keyboard, mouse and paste events.
@@ -43,6 +43,18 @@ to reproduce a build or update the locked Myr revision.
 
 ### Drawing with Myr
 
+- [Particles](apps/particles/README.md) simulates Physarum trails in 2D
+  and colliding galaxies in 3D. Flyby continues through successive passes
+  until you press `r` to restart. Each seed gives the two disks independent
+  spin axes. Step through seeds one at a time or type any unsigned 64-bit
+  seed in the Inspector. Compare full frames and tiled Kitty uploads
+  in the Inspector or run a fixed number of frames. Use `j/k` to select a
+  setting, `h/l` to change it, `e` to edit a batch and `p` for fullscreen.
+  Focus the canvas and press `y` to copy the current frame as a PNG on
+  local macOS. The canvas now extends to the bottom of its pane.
+  The performance pane shows sends per second and the longest gap between
+  sends. The run summary also reports simulation steps per second. Use
+  `:marker` to [count visible updates in a recording](apps/particles/README.md#count-frames-in-a-recording).
 - [Files](apps/files/README.md#syntax-highlighting) highlights source code
   in the active theme. Add local `.sublime-syntax` definitions to support
   more file types or override the built-in rules.
@@ -60,15 +72,15 @@ to reproduce a build or update the locked Myr revision.
 - Files and myread isolate image headers and thumbnails in a memory- and time-limited
   subprocess on macOS and 64-bit x86 and ARM Linux. If the sandbox cannot
   start, only the image preview is unavailable.
-- All six apps register panes, Help and Commands with `PaneCatalog::with_utilities`.
+- All apps register panes, Help and Commands with `PaneCatalog::with_utilities`.
   [Todo](apps/todo/src/config.rs) shows how to add table, text and form
   settings to a `PaneSpec`. [Monitor](apps/monitor/src/config.rs) defines custom settings
   for its charts and tables.
-- All six apps share Myr’s header, pane layout, footer and resize guidance.
+- All apps share Myr’s header, pane layout, footer and resize guidance.
   [myread](apps/read/src/main.rs) uses `draw_screen` for the whole screen.
   [Files](apps/files/src/main.rs) uses `prepare_screen` and `draw_widgets`
   to update its clickable path after Myr resolves focus.
-- All six apps use Myr’s rendering API for custom drawing and previews.
+- All apps use Myr’s rendering API for custom drawing and previews.
   [Monitor](apps/monitor/README.md#controls) now uses Kitty graphics for CPU,
   memory and network history in compatible terminals. Type `:graphics` to
   switch between shaded lines and text graphs without losing samples.
@@ -120,7 +132,7 @@ to reproduce a build or update the locked Myr revision.
   with its default app. Use `e` to edit in `$EDITOR`.
   Use `v` to focus Preview. `Esc` cancels, leaves a secondary pane or goes
   back through directory history.
-- All six apps now start in their primary pane. Shift+H/J/K/L moves
+- All apps now start in their primary pane. Shift+H/J/K/L moves
   between panes. Use `:navigationKeys escapeEnter` for the previous Todo
   and myread controls or `:navigationKeys hl` for the other apps' previous
   navigation. Existing user settings take precedence.

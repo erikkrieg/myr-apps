@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Reproduce a problem in one of the six apps
+about: Reproduce a problem in one of the apps
 ---
 
 **Possible vulnerability?** Stop here and follow SECURITY.md privately.
