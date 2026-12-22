@@ -515,3 +515,63 @@ fn custom_numeric_values_are_selected_and_bounded() {
     assert_eq!(Field::Count.adjust(bounds, false), bounds);
     assert_eq!(Field::Width.adjust(bounds, true), bounds);
 }
+
+#[test]
+fn opt_in_frame_ids_advance_with_animation_and_survive_replay() {
+    let mut app = app();
+    assert_eq!(app.stage.frame_marker, None);
+    app.stage.frame_marker = Some(u16::MAX);
+    draw(&mut app, 112, 32);
+    press(&mut app, 'v');
+    press(&mut app, '.');
+    assert_eq!(app.stage.frame_marker, Some(0));
+    press(&mut app, 'r');
+    draw(&mut app, 112, 32);
+    assert_eq!(app.stage.frame_marker, Some(0));
+    press(&mut app, '.');
+    assert_eq!(app.stage.frame_marker, Some(1));
+}
+
+#[test]
+fn recording_marker_encodes_both_bytes_and_check_in_the_image() {
+    for (width, height) in [(160, 90), (640, 475), (1920, 1080)] {
+        let mut canvas = Canvas::new(width, height, [12; 3]).unwrap();
+        raster::mark_frame(&mut canvas, 0x849e);
+        let cell = (width / 128).max(2);
+        let sample = |col, row| {
+            canvas.pixels()[(((row * cell + cell / 2) * width) + col * cell + cell / 2) as usize]
+        };
+        let byte = |row| {
+            (0..8).fold(0u8, |value, col| {
+                value | ((sample(col + 1, row)[1] / 255) << col)
+            })
+        };
+        assert_eq!(byte(1), 0x9e);
+        assert_eq!(byte(2), 0x84);
+        assert_eq!(byte(3), 0x9e ^ 0x84 ^ 0xa5);
+        assert_eq!(sample(0, 0), [255, 20, 220]);
+        assert_eq!(sample(10, 5), [12; 3]);
+    }
+    let mut tiny = Canvas::new(4, 3, [42; 3]).unwrap();
+    raster::mark_frame(&mut tiny, 128);
+    assert!(tiny.pixels().iter().all(|p| *p == [42; 3]));
+}
+
+#[test]
+fn marker_command_is_explicit_and_respects_text_fallback() {
+    let mut app = app();
+    draw(&mut app, 112, 32);
+    command(&mut app, "marker");
+    if app.stage.kitty {
+        assert_eq!(app.stage.frame_marker, Some(0));
+        press(&mut app, '.');
+        assert_eq!(app.stage.frame_marker, Some(1));
+        command(&mut app, "marker");
+        assert_eq!(app.stage.frame_marker, None);
+        command(&mut app, "graphics text");
+        draw(&mut app, 112, 32);
+        command(&mut app, "marker");
+    }
+    assert!(app.stage.frame_marker.is_none());
+    assert!(draw(&mut app, 112, 32).contains("Frame markers require Kitty"));
+}

@@ -48,7 +48,8 @@ to reproduce a build or update the locked Myr revision.
   in the Inspector or run a fixed number of frames. Use `j/k` to select a
   setting, `h/l` to change it, `e` to edit a batch and `p` for fullscreen.
   The performance pane shows sends per second and the longest gap between
-  sends. The run summary also reports simulation steps per second.
+  sends. The run summary also reports simulation steps per second. Use
+  `:marker` to [count visible updates in a recording](apps/particles/README.md#count-frames-in-a-recording).
 - [Files](apps/files/README.md#syntax-highlighting) highlights source code
   in the active theme. Add local `.sublime-syntax` definitions to support
   more file types or override the built-in rules.

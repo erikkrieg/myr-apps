@@ -38,6 +38,7 @@ impl Default for Settings {
 pub struct Options {
     pub settings: Settings,
     pub perf: bool,
+    pub frame_marker: bool,
     pub frames: Option<usize>,
     pub config: ConfigArgs,
 }
@@ -49,6 +50,7 @@ const HELP: &str = "myr-particles [--scene physarum|galaxies] [options]
   --width N       Kitty source width, 160 to 1920 px (default 640)
   --fps N         Frame cap, 1 to 120 (default 30)
   --tiles         Split the scene into Kitty tiles
+  --frame-marker  Embed a frame ID in the Kitty image for recording analysis
   --perf          Show the controls and performance inspector (default)
   --no-perf       Start with the full canvas and no inspector
   --frames N      Print a summary after 1 to 10000 animated frames and exit
@@ -64,6 +66,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>
     let mut config = ConfigArgs::new("myr-particles");
     let mut settings = Settings::default();
     let mut perf = true;
+    let mut frame_marker = false;
     let mut frames = None;
     while let Some(arg) = args.next() {
         if config.consume(&arg, &mut args)? {
@@ -104,6 +107,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>
             "--fps" => settings.fps = number(1, 120)? as u32,
             "--frames" => frames = Some(number(1, 10000)?),
             "--tiles" => settings.tiles = true,
+            "--frame-marker" => frame_marker = true,
             "--no-perf" => perf = false,
             "--perf" => perf = true,
             _ => return Err(format!("Unknown option {flag}. Try --help.").into()),
@@ -111,6 +115,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>
     }
     Ok(Some(Options {
         config,
+        frame_marker,
         settings,
         perf,
         frames,

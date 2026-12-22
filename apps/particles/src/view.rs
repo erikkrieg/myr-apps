@@ -59,6 +59,14 @@ pub fn setup(
 ) -> Result<layout::ScreenSetup, String> {
     let mut actions = ActionCatalog::default();
     actions.define(Command::quit().aliases(&["q", "q!"]).into());
+    actions.define(
+        Command::new(
+            "marker",
+            "Toggle the frame ID for recording analysis",
+            Action::Custom("marker"),
+        )
+        .into(),
+    );
     actions.add_panes(screen, &PANES);
     actions.add_standard_commands(has_config);
     let initial = if screen.name() == "lab" {
@@ -86,6 +94,7 @@ pub struct Stage {
     pub perf: bool,
     pub compact: bool,
     pub meter: Meter,
+    pub frame_marker: Option<u16>,
     pub orbit: Orbit,
     pub raster: Duration,
     pub ratio: Option<f32>,
@@ -106,6 +115,7 @@ impl Stage {
             perf: true,
             compact: false,
             meter: Meter::new(frames),
+            frame_marker: None,
             orbit: Orbit::default(),
             raster: Duration::ZERO,
             ratio: None,
@@ -354,8 +364,11 @@ impl Widget for Panels<'_> {
         let ratio = *stage.ratio.get_or_insert_with(cell_ratio);
         stage.pixels = raster::size(area, settings.width, ratio, stage.kitty);
         let start = Instant::now();
-        let canvas = raster::render(&self.lab.world, stage.orbit, stage.pixels);
+        let mut canvas = raster::render(&self.lab.world, stage.orbit, stage.pixels);
         if stage.kitty {
+            if let Some(id) = stage.frame_marker {
+                raster::mark_frame(&mut canvas, id);
+            }
             for (rect, image) in raster::images(canvas, area, settings.tiles) {
                 frame.render_widget(&image, rect);
             }
@@ -469,36 +482,33 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
     progress
         .spans
         .push(t.span(format!(" · step {}", lab.step), Role::Muted));
+    if stage.perf {
+        let right = if stage.compact {
+            stage.meter.compact(
+                t,
+                area.width.saturating_sub(title.chars().count() as u16 + 1),
+                stage.kitty,
+                running,
+            )
+        } else if status == "Editing" {
+            Line::default()
+        } else {
+            t.hint_line(&[("e", "edit run"), ("p", "fullscreen")])
+        };
+        frame.render_widget(
+            split(t.line(title, Role::Strong), right, area.width),
+            row(area, 0),
+        );
+    } else {
+        let mut left = t.line(title, Role::Strong);
+        left.spans.push(t.span(" · ", Role::Muted));
+        left.spans.extend(progress.spans);
+        progress = left;
+    }
     let mut output = t.line(renderer(lab, stage), Role::Muted);
     if output.width() + progress.width() >= usize::from(area.width) {
         output = t.line(format!("cap {} Hz", s.fps), Role::Muted);
     }
-    if !stage.perf {
-        let mut left = t.line(title, Role::Strong);
-        left.spans.push(t.span(" · ", Role::Muted));
-        left.spans.extend(progress.spans);
-        if left.width() + output.width() >= usize::from(area.width) {
-            output = t.line(format!("cap {} Hz", s.fps), Role::Muted);
-        }
-        frame.render_widget(split(left, output, area.width), row(area, 0));
-        return;
-    }
-    let right = if stage.compact {
-        stage.meter.compact(
-            t,
-            area.width.saturating_sub(title.chars().count() as u16 + 1),
-            stage.kitty,
-            running,
-        )
-    } else if status == "Editing" {
-        Line::default()
-    } else {
-        t.hint_line(&[("e", "edit run"), ("p", "fullscreen")])
-    };
-    frame.render_widget(
-        split(t.line(title, Role::Strong), right, area.width),
-        row(area, 0),
-    );
     let noun = if matches!(s.scene, Scene::Physarum(_)) {
         "agents"
     } else {
@@ -514,7 +524,10 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
                 .push(t.span(format!(" · {label}"), Role::Muted));
         }
     }
-    frame.render_widget(split(progress, output, area.width), row(area, 1));
+    frame.render_widget(
+        split(progress, output, area.width),
+        row(area, u16::from(stage.perf)),
+    );
 }
 
 pub fn hints_for(actions: &mut ActionCatalog, pane: PaneId, paused: bool) -> Vec<Hint<'static>> {

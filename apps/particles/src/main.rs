@@ -14,6 +14,7 @@ use myr::{
     choice::ChoiceResult,
     event::WidgetEvent,
     focus::{Mode, PaneId},
+    keys::Action,
     layout::{Configuration, PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Rect, Size},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
@@ -105,6 +106,12 @@ impl App {
             pending: None,
             error: None,
         };
+        if options.frame_marker {
+            if !app.stage.kitty {
+                return Err("--frame-marker requires Kitty graphics".into());
+            }
+            app.stage.frame_marker = Some(0);
+        }
         app.stage.perf = app.screens.screen.name() != "fullscreen";
         if !options.perf && app.stage.perf {
             app.show_inspector(false)?;
@@ -121,6 +128,9 @@ impl App {
         let start = Instant::now();
         self.lab.advance();
         self.pending = Some(start.elapsed());
+        if let Some(id) = &mut self.stage.frame_marker {
+            *id = id.wrapping_add(1);
+        }
     }
 
     fn show_inspector(&mut self, visible: bool) -> Result<(), String> {
@@ -250,6 +260,21 @@ impl ConfiguredApplication for App {
 
     fn set_error(&mut self, error: Option<String>) {
         self.error = error;
+    }
+
+    fn on_action(&mut self, action: Action, _: usize) -> bool {
+        if action != Action::Custom("marker") {
+            return false;
+        }
+        if self.stage.frame_marker.is_some() {
+            self.stage.frame_marker = None;
+        } else if self.stage.kitty {
+            self.stage.frame_marker = Some(0);
+        } else {
+            self.error = Some("Frame markers require Kitty graphics".into());
+        }
+        self.stage.meter.reset_window();
+        true
     }
 
     fn focus_pane(&mut self, id: PaneId) {
@@ -419,7 +444,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(report) = app.stage.meter.report() {
         let run = view::run_label(&app.lab, &app.stage);
         let inspector = if app.stage.perf { "on" } else { "off" };
-        println!("{run} · inspector {inspector}\n{report}");
+        let marker = if app.stage.frame_marker.is_some() {
+            " · frame marker"
+        } else {
+            ""
+        };
+        println!("{run} · inspector {inspector}{marker}\n{report}");
     }
     Ok(())
 }

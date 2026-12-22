@@ -11,6 +11,7 @@ how quickly Myr can draw and flush each frame.
 - [Controls](#controls)
 - [Compare Kitty uploads](#compare-kitty-uploads)
 - [Read the performance pane](#read-the-performance-pane)
+- [Count frames in a recording](#count-frames-in-a-recording)
 - [How the scenes work](#how-the-scenes-work)
 
 </details>
@@ -64,6 +65,7 @@ Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 | `t` | Switch between a single image and tiles of 16 × 8 terminal cells. |
 | `f` | Cycle the frame cap through 15, 30, 60 and 120 Hz. |
 | `p` or `:perf` | Switch between the Inspector and fullscreen without restarting. |
+| `:marker` | Toggle a frame ID for [recording analysis](#count-frames-in-a-recording) in Kitty mode. |
 | Left drag | Seed a trail in Physarum or orbit the galaxies. |
 | Arrows or `h j k l` on the canvas | Rotate the galaxy view. |
 | Wheel or `i`, `o` on the canvas | Zoom the galaxy view in or out. |
@@ -117,7 +119,7 @@ The panel refreshes about four times per second. It counts frames
 completed in the last second and measures their full intervals, so a
 long stall still counts when the next frame arrives. Compare the cap in
 the header with the output rate and the longest gap between updates.
-Wider panes show the frame time history and taller ones add Kitty traffic.
+With enough rows the pane plots frame time and Kitty traffic.
 
 | Reading | Meaning |
 | --- | --- |
@@ -139,6 +141,35 @@ The terminal can combine, delay or drop frames after a flush. Its visible
 frame rate is unknown to the app. If motion stalls while `sent/s` stays
 high, try `t` for full images, `-` for a smaller image or `f` for a lower
 cap. Compare MiB/s and the maximum gap before and after each change.
+
+## Count frames in a recording
+
+When `sent/s` stays high during a stall, measure how often the image changes
+in a recording. The [macOS reader](tools/visible-fps.swift) uses AVFoundation
+and Swift from the Xcode Command Line Tools. It reads a local video file.
+It has no screen capture or upload step.
+
+1. Type `:marker` and press Enter in a running Kitty scene, or launch with
+   `--frame-marker`. A pink rectangle in the top left of the **image**
+   carries a number that advances with each simulation step.
+2. Record one continuous run at native size. Include the whole marker and
+   keep the app focused. A small crop around the marker is enough. Try a
+   30 Hz cap with a 60 fps recording first.
+3. Run the reader from `apps/particles` with the path to your recording.
+
+   ```sh
+   swift -O tools/visible-fps.swift /path/to/recording.mov
+   ```
+
+The reader counts distinct frame IDs over the marked interval using video
+timestamps. A repeated ID extends the time the last image was held. Check
+the longest interval and how many samples decoded successfully. If IDs
+are missing, the terminal, the recorder or both may have skipped updates.
+A 60 fps recording cannot verify 120 visible frames per second.
+
+With tiles, the marker tracks its own tile. Other tiles can update on a
+different schedule. The marker also changes the bytes sent, so disable
+it with `:marker` before measuring normal traffic.
 
 ## How the scenes work
 

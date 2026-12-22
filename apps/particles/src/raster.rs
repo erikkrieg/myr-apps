@@ -169,6 +169,37 @@ pub fn text(frame: &mut Frame, area: Rect, canvas: &Canvas, color: bool) {
     }
 }
 
+// Keep the ID inside the same image as the simulation. A terminal can
+// refresh the text independently. The third byte checks the recording.
+pub fn mark_frame(canvas: &mut Canvas, id: u16) {
+    let [w, h] = canvas.size().map(|n| n as usize);
+    let cell = (w / 128).max(2).min(w / 10).min(h / 5);
+    if cell == 0 {
+        return;
+    }
+    let [low, high] = id.to_le_bytes();
+    let rows = [low, high, low ^ high ^ 0xa5];
+    for (y, line) in canvas
+        .pixels_mut()
+        .chunks_exact_mut(w)
+        .take(5 * cell)
+        .enumerate()
+    {
+        for (x, pixel) in line.iter_mut().take(10 * cell).enumerate() {
+            *pixel = match (x / cell, y / cell) {
+                (col @ 1..=8, row @ 1..=3) => {
+                    [if rows[row - 1] & (1 << (col - 1)) != 0 {
+                        255
+                    } else {
+                        0
+                    }; 3]
+                }
+                _ => [255, 20, 220],
+            }
+        }
+    }
+}
+
 pub fn images(canvas: Canvas, area: Rect, tiles: bool) -> Vec<(Rect, Image)> {
     if !tiles {
         return vec![(area, canvas.into_image())];
