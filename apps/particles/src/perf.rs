@@ -14,11 +14,14 @@ struct Sample {
     output: FrameStats,
     step: Duration,
     raster: Duration,
+    sent: bool,
+    gap: Duration,
 }
 
 #[derive(Default)]
 struct Summary {
-    fps: f64,
+    sent_per_sec: f64,
+    max_gap: Duration,
     mib: f64,
     kib_per_frame: f64,
     step: f64,
@@ -35,6 +38,8 @@ impl Summary {
     fn from_samples<'a>(samples: impl Iterator<Item = &'a Sample>, elapsed: Duration) -> Self {
         let mut frames = Vec::new();
         let mut bytes = 0;
+        let mut sent = 0;
+        let mut max_gap = Duration::ZERO;
         let mut step = 0.;
         let mut raster = 0.;
         let mut total = 0.;
@@ -44,6 +49,8 @@ impl Summary {
             frames.push(dt);
             total += ms(dt);
             bytes += frame.graphics_bytes;
+            sent += usize::from(sample.sent);
+            max_gap = max_gap.max(sample.gap);
             step += ms(sample.step);
             raster += ms(sample.raster);
         }
@@ -54,7 +61,8 @@ impl Summary {
         let percentile = (n * 95).div_ceil(100) - 1;
         let p95 = ms(*frames.select_nth_unstable(percentile).1);
         Self {
-            fps: n as f64 / elapsed.as_secs_f64(),
+            sent_per_sec: sent as f64 / elapsed.as_secs_f64(),
+            max_gap,
             mib: bytes as f64 / (1024. * 1024.) / elapsed.as_secs_f64(),
             kib_per_frame: bytes as f64 / 1024. / n as f64,
             step: step / n as f64,
@@ -68,6 +76,7 @@ impl Summary {
 struct Submission {
     step: Option<Duration>,
     raster: Duration,
+    kitty: bool,
     input: Option<Instant>,
     current: bool,
 }
@@ -77,6 +86,7 @@ pub struct Meter {
     submitted: Option<Submission>,
     samples: VecDeque<Sample>,
     window_start: Option<Instant>,
+    last_update: Option<Instant>,
     refreshed: Option<Instant>,
     summary: Summary,
     input: Option<Instant>,
@@ -100,6 +110,7 @@ impl Meter {
         }
         self.samples.clear();
         self.window_start = None;
+        self.last_update = None;
         self.refreshed = None;
         self.summary = Summary::default();
         self.latency = None;
@@ -115,34 +126,53 @@ impl Meter {
             .is_none_or(|n| self.run.len() + usize::from(in_flight) < n)
     }
 
-    pub fn submit(&mut self, step: Option<Duration>, raster: Duration) {
+    pub fn submit(&mut self, step: Option<Duration>, raster: Duration, kitty: bool) {
         // Input can arrive for the next frame while this one is being encoded.
         self.submitted = Some(Submission {
             step,
             raster,
+            kitty,
             input: self.input.take(),
             current: true,
         });
     }
 
     pub fn presented(&mut self, output: FrameStats) -> bool {
-        let Some(sent) = self.submitted.take() else {
+        let Some(submission) = self.submitted.take() else {
             return false;
         };
-        self.start.get_or_insert(output.finished);
-        if sent.current {
-            self.window_start.get_or_insert(output.finished);
-            if let Some(input) = sent.input {
+        let start = if submission.step.is_some() {
+            output.started
+        } else {
+            output.finished
+        };
+        self.start.get_or_insert(start);
+        if submission.current {
+            self.window_start.get_or_insert(start);
+            if let Some(input) = submission.input {
                 self.latency = Some(output.finished.saturating_duration_since(input));
             }
         }
-        let Some(step) = sent.step else { return false };
+        let Some(step) = submission.step else {
+            return false;
+        };
+        // A text-only flush (e.g. a changed step counter) can leave the Kitty image untouched.
+        let sent = !submission.kitty || output.graphics_bytes > 0;
+        let previous = self
+            .last_update
+            .or(self.window_start)
+            .unwrap_or(output.started);
         let sample = Sample {
             output,
             step,
-            raster: sent.raster,
+            raster: submission.raster,
+            sent,
+            gap: output.finished.saturating_duration_since(previous),
         };
-        if sent.current {
+        if submission.current {
+            if sent {
+                self.last_update = Some(output.finished);
+            }
             self.record(sample);
         }
         if let Some(n) = self.limit {
@@ -155,16 +185,12 @@ impl Meter {
     fn record(&mut self, sample: Sample) {
         let now = sample.output.finished;
         self.samples.push_back(sample);
-        if self
-            .refreshed
-            .is_none_or(|time| now.duration_since(time) >= Duration::from_millis(250))
-        {
+        let start = self.window_start.unwrap_or(sample.output.started);
+        if now.duration_since(self.refreshed.unwrap_or(start)) >= Duration::from_millis(250) {
             self.refreshed = Some(now);
             self.samples
                 .retain(|s| now.duration_since(s.output.finished) < Duration::from_secs(1));
-            let elapsed = now
-                .duration_since(*self.window_start.get_or_insert(now))
-                .min(Duration::from_secs(1));
+            let elapsed = now.duration_since(start).min(Duration::from_secs(1));
             self.summary = Summary::from_samples(self.samples.iter(), elapsed);
         }
     }
@@ -178,10 +204,12 @@ impl Meter {
             "frames"
         };
         Some(format!(
-            "{} {unit} in {:.2} s | {:.1} fps | step {:.2} ms | raster {:.2} ms | frame {:.2} ms (p95 {:.2} ms) | Kitty {:.2} MiB/s ({:.1} KiB/frame)",
+            "{} {unit} in {:.2} s | {:.1} steps/s | {:.1} sent/s | max gap {:.1} ms | step {:.2} ms | raster {:.2} ms | frame {:.2} ms (p95 {:.2} ms) | Kitty {:.2} MiB/s ({:.1} KiB/frame)",
             self.run.len(),
             elapsed.as_secs_f64(),
-            s.fps,
+            self.run.len() as f64 / elapsed.as_secs_f64(),
+            s.sent_per_sec,
+            ms(s.max_gap),
             s.step,
             s.raster,
             s.frame,
@@ -203,21 +231,31 @@ impl Meter {
         let s = &self.summary;
         let title = if paused {
             "Paused".to_owned()
-        } else if s.fps == 0. {
+        } else if self.refreshed.is_none() {
             "Measuring".to_owned()
         } else {
-            format!("{:.0} fps", s.fps)
+            format!("{:.0} sent/s", s.sent_per_sec)
         };
         let mut panel = Readout::new(title).hint("p", "hide");
         if kitty {
             panel = panel.row("Kitty", format!("{:.2} MiB/s", s.mib), Role::Accent2);
         }
-        let (p95, role) = if s.p95 > 1000. / f64::from(fps) {
+        let budget = 1000. / f64::from(fps);
+        let (p95, role) = if s.p95 > budget {
             ("p95 frame !", Role::Warning)
         } else {
             ("p95 frame", Role::Strong)
         };
         panel = panel
+            .row(
+                "max gap",
+                format!("{:.1} ms", ms(s.max_gap)),
+                if ms(s.max_gap) > budget * 2. {
+                    Role::Warning
+                } else {
+                    Role::Text
+                },
+            )
             .row("step", format!("{:.2} ms", s.step), Role::Text)
             .row("raster", format!("{:.2} ms", s.raster), Role::Text)
             .row("frame", format!("{:.2} ms", s.frame), Role::Strong)
@@ -260,30 +298,65 @@ mod tests {
             graphics_bytes: 524288,
         };
         let mut meter = Meter::new(Some(2));
-        meter.submit(None, Duration::ZERO);
+        meter.submit(None, Duration::ZERO, true);
         assert!(!meter.presented(frame(10)));
-        meter.submit(Some(Duration::from_millis(1)), Duration::from_millis(2));
+        meter.submit(
+            Some(Duration::from_millis(1)),
+            Duration::from_millis(2),
+            true,
+        );
         meter.input(at(505));
         assert!(!meter.presented(frame(510)));
         assert!(meter.latency.is_none());
         assert!(meter.can_step());
-        meter.submit(Some(Duration::from_millis(1)), Duration::from_millis(2));
+        meter.submit(
+            Some(Duration::from_millis(1)),
+            Duration::from_millis(2),
+            true,
+        );
         assert!(!meter.can_step());
         assert!(meter.presented(frame(1010)));
         assert_eq!(meter.latency, Some(Duration::from_millis(505)));
         assert_eq!(meter.summary.mib, 1.);
         assert_eq!(meter.summary.kib_per_frame, 512.);
-        assert_eq!(meter.summary.fps, 2.);
+        assert_eq!(meter.summary.sent_per_sec, 2.);
         assert_eq!(meter.summary.step, 1.);
         assert_eq!(meter.summary.raster, 2.);
         assert_eq!(meter.summary.p95, 3.);
-        assert!(meter.report().unwrap().contains("2.0 fps"));
+        assert!(meter.report().unwrap().contains("2.0 sent/s"));
+    }
+
+    #[test]
+    fn unchanged_kitty_frames_count_toward_the_run_but_not_the_send_rate() {
+        let mut meter = Meter::new(Some(120));
+        let start = Instant::now();
+        for i in 0..=120 {
+            let finished = start + Duration::from_secs_f64(i as f64 / 120.);
+            meter.submit((i != 0).then_some(Duration::ZERO), Duration::ZERO, true);
+            let done = meter.presented(FrameStats {
+                started: finished - Duration::from_millis(1),
+                finished,
+                graphics_bytes: if i == 0 || i == 30 { 1024 } else { 0 },
+            });
+            assert_eq!(done, i == 120);
+        }
+        assert_eq!(meter.summary.sent_per_sec, 1.);
+        assert_eq!(meter.summary.max_gap, Duration::from_millis(750));
+        assert!(
+            meter
+                .report()
+                .unwrap()
+                .contains("120.0 steps/s | 1.0 sent/s")
+        );
+        meter.reset_window();
+        assert!(meter.last_update.is_none());
+        assert_eq!(meter.summary.sent_per_sec, 0.);
     }
 
     #[test]
     fn changing_workload_excludes_unfinished_output_from_the_live_window() {
         let mut meter = Meter::new(Some(1));
-        meter.submit(Some(Duration::from_millis(5)), Duration::ZERO);
+        meter.submit(Some(Duration::from_millis(5)), Duration::ZERO, true);
         meter.reset_window();
         let now = Instant::now();
         assert!(meter.presented(FrameStats {
@@ -301,7 +374,7 @@ mod tests {
         let start = Instant::now();
         let flush = |meter: &mut Meter, at, duration| {
             let finished = start + Duration::from_millis(at);
-            meter.submit(Some(Duration::ZERO), Duration::ZERO);
+            meter.submit(Some(Duration::ZERO), Duration::ZERO, false);
             meter.presented(FrameStats {
                 started: finished - Duration::from_millis(duration),
                 finished,
@@ -314,7 +387,8 @@ mod tests {
         assert_eq!(meter.summary.p95, 20.);
         flush(&mut meter, 2000, 3);
         assert_eq!(meter.summary.p95, 3.);
-        assert_eq!(meter.summary.fps, 1.);
+        assert_eq!(meter.summary.sent_per_sec, 1.);
+        assert_eq!(meter.summary.max_gap, Duration::from_millis(1475));
         assert!(meter.report().is_none());
     }
 }

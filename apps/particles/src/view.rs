@@ -245,7 +245,7 @@ pub fn header(lab: &Lab, stage: &Stage, theme: Theme, width: u16) -> Line<'stati
         line.spans.push(theme.span("  PAUSED", Role::Warning));
     }
     let mut progress = [
-        (format!("{} Hz", s.fps), Role::Text),
+        (format!("cap {} Hz", s.fps), Role::Text),
         (preset, Role::Positive),
         (format!("step {}", lab.step), Role::Muted),
     ];

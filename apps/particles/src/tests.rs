@@ -72,6 +72,42 @@ fn animation_waits_for_a_draw_and_stops_behind_help_or_when_hidden() {
 }
 
 #[test]
+fn overlay_distinguishes_animated_output_from_the_cap_and_discards_stale_rates() {
+    let mut app = app();
+    let t = Instant::now();
+    let flush = |app: &mut App, after, bytes| {
+        let finished = t + Duration::from_millis(after);
+        app.on_frame(terminal::FrameStats {
+            started: finished - Duration::from_millis(2),
+            finished,
+            graphics_bytes: bytes,
+        });
+    };
+    let first = draw(&mut app, 110, 35);
+    assert!(first.contains("cap 30 Hz") && first.contains("Measuring"));
+    flush(&mut app, 2, 512);
+    for i in 1..=4 {
+        app.advance();
+        draw(&mut app, 110, 35);
+        flush(&mut app, 2 + i * 250, if i == 1 { 512 } else { 0 });
+    }
+    let text = draw(&mut app, 110, 35);
+    let expected = if app.stage.kitty {
+        "1 sent/s"
+    } else {
+        "4 sent/s"
+    };
+    assert!(
+        text.contains(expected) && text.contains("max gap"),
+        "{text}"
+    );
+    press(&mut app, '?');
+    draw(&mut app, 110, 35);
+    key(&mut app, KeyCode::Esc);
+    assert!(draw(&mut app, 110, 35).contains("Measuring"));
+}
+
+#[test]
 fn commands_controls_and_text_rendering_share_the_same_world() {
     let mut app = app();
     app.ui

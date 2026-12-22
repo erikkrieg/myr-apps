@@ -98,11 +98,13 @@ Run `cargo run --release --locked -- --help` for defaults and limits.
 
 The panel refreshes about four times per second using up to one second
 of completed animation frames. On small screens it becomes a single line.
-The header shows the requested frame cap. Compare it with the measured fps.
+The header shows the requested frame cap. Compare it with the output rate
+and the longest gap between updates.
 
 | Reading | Meaning |
 | --- | --- |
-| fps | Animated frames flushed per second. |
+| sent/s | Animated frames flushed with Kitty traffic per second. In text mode, this counts animated redraws. |
+| max gap | Longest gap between sends in the sample, including time since the last send. |
 | Kitty | Graphics bytes per second in MiB, including placements and deletions. Text and synchronization commands are excluded. |
 | per frame | Mean graphics traffic in KiB per animated frame. |
 | step | Mean time advancing the simulation. |
@@ -112,9 +114,13 @@ The header shows the requested frame cap. Compare it with the measured fps.
 | last input | Time from handling input to flushing the frame that reflects it. |
 
 Myr can write one frame while the next simulation step runs. These times
-overlap. The terminal may combine frames or display them later, so fps
-measures application output. Use KiB per frame alongside MiB/s to tell
-smaller uploads from a lower frame rate.
+overlap. The run summary counts completed steps separately so an unchanged
+image can advance the simulation without increasing the Kitty send rate.
+
+The terminal can combine, delay or drop frames after a flush. Its visible
+frame rate is unknown to the app. If motion stalls while `sent/s` stays
+high, try `t` for full images, `-` for a smaller image or `f` for a lower
+cap. Compare MiB/s and the maximum gap before and after each change.
 
 ## How the scenes work
 

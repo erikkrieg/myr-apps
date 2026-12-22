@@ -238,7 +238,10 @@ impl ConfiguredApplication for App {
             let period = self.period();
             self.next.get_or_insert_with(|| Instant::now() + period);
         } else {
-            self.next = None
+            if !active && self.next.is_some() {
+                self.stage.meter.reset_window();
+            }
+            self.next = None;
         }
         let theme = self.theme();
         frame.render_widget(
@@ -275,7 +278,7 @@ impl ConfiguredApplication for App {
         };
         frame.render_widget(footer, screen.footer);
         let step = self.pending.take().filter(|_| active);
-        self.stage.meter.submit(step, self.stage.raster);
+        self.stage.meter.submit(step, self.stage.raster, kitty);
     }
 
     fn on_frame(&mut self, stats: terminal::FrameStats) {
@@ -324,6 +327,7 @@ impl ConfiguredApplication for App {
     fn on_terminal_focus(&mut self, focused: bool) -> bool {
         self.focused = focused;
         self.next = None;
+        self.stage.meter.reset_window();
         true
     }
 

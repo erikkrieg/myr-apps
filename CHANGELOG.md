@@ -45,7 +45,9 @@ to reproduce a build or update the locked Myr revision.
 
 - [Particles](apps/particles/README.md) simulates Physarum trails in 2D
   and colliding galaxies in 3D. Compare full frames and tiled Kitty uploads
-  with a live performance overlay or a fixed number of frames.
+  with a live performance overlay or a fixed number of frames. The meter
+  shows sends per second and the longest gap between sends. The run
+  summary also reports simulation steps per second.
 - [Files](apps/files/README.md#syntax-highlighting) highlights source code
   in the active theme. Add local `.sublime-syntax` definitions to support
   more file types or override the built-in rules.
