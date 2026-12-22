@@ -60,6 +60,7 @@ const HELP: &str = "myr-particles [--scene physarum|galaxies] [options]
 j/k select a field, h/l adjust, Enter chooses a value, e edits a run.
 On Seed, h/l change by one. Type or paste a number and press Enter to set it.
 v switches scenes, m changes preset, Space pauses, r replays, p toggles the inspector.
+Focus the canvas with H and press y to copy a PNG on local macOS.
 Press ? for help or q to quit.
 Drag to paint Physarum or orbit the galaxies. Use :graphics to switch Kitty and text.";
 

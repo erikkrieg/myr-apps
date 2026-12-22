@@ -200,10 +200,31 @@ pub fn mark_frame(canvas: &mut Canvas, id: u16) {
     }
 }
 
-pub fn images(canvas: Canvas, area: Rect, tiles: bool) -> Vec<(Rect, Image)> {
-    if !tiles {
-        return vec![(area, canvas.into_image())];
+// Retain the existing RGB buffer. Only full-frame uploads consume the canvas.
+pub enum Snapshot {
+    Image(Image),
+    Canvas(Canvas),
+}
+
+impl Snapshot {
+    pub fn png(&self) -> Result<Vec<u8>, png::EncodingError> {
+        let ([width, height], pixels) = match self {
+            Self::Image(image) => (image.size(), image.pixels()),
+            Self::Canvas(canvas) => (canvas.size(), canvas.pixels()),
+        };
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(pixels.as_flattened())?;
+        writer.finish()?;
+        Ok(bytes)
     }
+}
+
+pub fn tiles(canvas: &Canvas, area: Rect) -> Vec<(Rect, Image)> {
     let [w, h] = canvas.size();
     let mut images = Vec::new();
     // Cut on cell boundaries, rounding shared edges identically for adjacent tiles.

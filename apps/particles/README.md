@@ -58,6 +58,7 @@ Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 | `e` | Edit several fields together. Enter applies the draft and Esc discards it. |
 | `H`, `L` | Move focus between the canvas and Controls with the default navigation keys. |
 | Esc in Controls, `c` on the canvas | Return to the canvas or open the controls. |
+| `y` or `:yank` on the canvas | Copy the current frame as a PNG in a local macOS session. |
 | `v` | Switch between Physarum and galaxies. |
 | `m` | Cycle Veins, Bloom, Foam and Currents, or switch Flyby and Head-on. |
 | Space, `.` | Pause or resume, or advance one step and stay paused. |
@@ -71,6 +72,13 @@ Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 | Left drag | Seed a trail in Physarum or orbit the galaxies. |
 | Arrows or `h j k l` on the canvas | Rotate the galaxy view. |
 | Wheel or `i`, `o` on the canvas | Zoom the galaxy view in or out. |
+
+Press `H` then `y` to copy while the simulation runs. For a particular
+step, pause with Space and use `.` to advance before copying. The PNG
+contains the last canvas frame sent to the terminal at its source
+resolution, including any frame marker. Tiled uploads produce one image.
+Text mode copies the underlying RGB pixels. Image copying requires Myr's
+`native-clipboard` feature (enabled by default) and is unavailable over SSH.
 
 Select **Seed** and type or paste any integer from `0` to
 `18446744073709551615`, the same range as `--seed`. In **Edit Run**,

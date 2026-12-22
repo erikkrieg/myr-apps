@@ -12,6 +12,7 @@ use cli::{Options, Scene, Settings};
 use galaxies::Encounter;
 use myr::{
     choice::ChoiceResult,
+    clipboard::Content,
     event::WidgetEvent,
     focus::{Mode, PaneId},
     keys::Action,
@@ -23,6 +24,7 @@ use myr::{
 use physarum::Colony;
 use std::{
     error::Error,
+    io,
     time::{Duration, Instant},
 };
 use view::{Message, Panels, Stage};
@@ -74,6 +76,8 @@ struct App {
     screens: ScreenSession,
     lab: Lab,
     stage: Stage,
+    last_canvas: Option<raster::Snapshot>,
+    copied_until: Option<Instant>,
     next: Option<Instant>,
     pending: Option<Duration>,
     focused: bool,
@@ -82,13 +86,14 @@ struct App {
 
 impl App {
     fn new(options: Options) -> Result<Self, Box<dyn Error>> {
-        let (ui, screens) = AppSession::start(
+        let (ui, mut screens) = AppSession::start(
             view::definition()?,
             options.config.path,
             view::HELP,
             view::COMMANDS,
             view::setup,
         )?;
+        screens.input.delegate_yank([view::SIM]);
         let settings = options.settings;
         let mut app = Self {
             stage: Stage::new(
@@ -105,6 +110,8 @@ impl App {
                 step: 0,
             },
             focused: true,
+            last_canvas: None,
+            copied_until: None,
             next: None,
             pending: None,
             error: None,
@@ -127,6 +134,30 @@ impl App {
         Duration::from_secs_f64(1. / self.lab.settings.fps as f64)
     }
 
+    fn next_step(&self) -> Option<Instant> {
+        // Hold at most one unsent update while the background writer is busy.
+        self.next.filter(|_| {
+            self.pending.is_none()
+                && self.focused
+                && !self.lab.paused
+                && self.stage.meter.can_step()
+        })
+    }
+
+    fn yank_canvas(&mut self) -> io::Result<()> {
+        let png = self
+            .last_canvas
+            .as_ref()
+            .ok_or_else(|| io::Error::other("No canvas frame to copy yet."))?
+            .png()?;
+        self.screens
+            .input
+            .clipboard()
+            .write(view::SIM, Content::Png(png), Some(Vec::new()))?;
+        self.copied_until = Some(Instant::now() + Duration::from_secs(2));
+        Ok(())
+    }
+
     fn advance(&mut self) {
         let start = Instant::now();
         self.lab.advance();
@@ -145,7 +176,8 @@ impl App {
             .screen(name)
             .ok_or_else(|| format!("Missing screen {name}"))?;
         let setup = view::setup(screen, self.ui.runtime.path().is_some())?;
-        let next = ScreenSession::standalone(screen, setup)?;
+        let mut next = ScreenSession::standalone(screen, setup)?;
+        next.input.delegate_yank([view::SIM]);
         self.ui
             .configure_widgets(
                 &next.screen,
@@ -273,6 +305,17 @@ impl ConfiguredApplication for App {
     }
 
     fn on_action(&mut self, action: Action, _: usize) -> bool {
+        if action == Action::Yank && self.controls().active() == view::SIM {
+            if let Err(error) = self.yank_canvas() {
+                self.error = Some(match error.kind() {
+                    io::ErrorKind::Unsupported => {
+                        "PNG copy needs the local macOS clipboard.".into()
+                    }
+                    _ => error.to_string(),
+                });
+            }
+            return true;
+        }
         if action != Action::Custom("marker") {
             return false;
         }
@@ -347,6 +390,7 @@ impl ConfiguredApplication for App {
             self.stage.meter.reset_window();
         }
         self.stage.area = Rect::default();
+        self.stage.drawn = None;
         let screen = self.prepare_screen(frame, if self.stage.perf { 2 } else { 1 }, None);
         self.stage.compact = !screen
             .panes
@@ -381,9 +425,11 @@ impl ConfiguredApplication for App {
             "Running"
         };
         view::heading(frame, screen.header, &self.lab, &self.stage, theme, status);
-        let local = view::hints_for(&mut actions, context, self.lab.paused);
+        let local = view::hints_for(&mut actions, context, self.lab.paused, screen.footer.width);
         let footer = if let Some(error) = &self.error {
             theme.line(error, Role::Negative)
+        } else if self.copied_until.is_some() {
+            theme.line("Copied canvas as PNG", Role::Positive)
         } else {
             actions.hint_line(
                 theme,
@@ -398,13 +444,19 @@ impl ConfiguredApplication for App {
     }
 
     fn on_frame(&mut self, stats: terminal::FrameStats) {
+        // Input can arrive while the next frame is still being written.
+        self.last_canvas = self.stage.drawn.take();
         if self.stage.meter.presented(stats) {
             self.ui.finish();
         }
     }
 
-    fn on_input(&mut self, event: WidgetEvent) -> bool {
+    fn input_handled(&mut self) {
         self.error = None;
+        self.copied_until = None;
+    }
+
+    fn on_input(&mut self, event: WidgetEvent) -> bool {
         let now = Instant::now();
         let handled = self.widget_event(event);
         if handled {
@@ -414,8 +466,12 @@ impl ConfiguredApplication for App {
     }
 
     fn on_tick(&mut self, now: Instant) -> bool {
-        let changed = self.poll_config();
-        if let Some(due) = self.wake_at()
+        let mut changed = self.poll_config();
+        if self.copied_until.is_some_and(|until| now >= until) {
+            self.copied_until = None;
+            changed = true;
+        }
+        if let Some(due) = self.next_step()
             && now >= due
         {
             self.advance();
@@ -427,13 +483,7 @@ impl ConfiguredApplication for App {
     }
 
     fn wake_at(&self) -> Option<Instant> {
-        // Hold at most one unsent update while the background writer is busy.
-        self.next.filter(|_| {
-            self.pending.is_none()
-                && self.focused
-                && !self.lab.paused
-                && self.stage.meter.can_step()
-        })
+        self.next_step().into_iter().chain(self.copied_until).min()
     }
 
     fn on_resize(&mut self, _: Size) {

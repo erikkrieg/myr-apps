@@ -23,6 +23,15 @@ fn draw(app: &mut App, w: u16, h: u16) -> String {
     surface.text()
 }
 
+fn finish_frame(app: &mut App) {
+    let now = Instant::now();
+    app.on_frame(terminal::FrameStats {
+        started: now,
+        finished: now,
+        graphics_bytes: 0,
+    });
+}
+
 fn key(app: &mut App, c: KeyCode) {
     terminal::dispatch(app, Event::Key(KeyEvent::new(c, KeyModifiers::NONE)));
 }
@@ -213,14 +222,16 @@ fn flyby_keeps_evolving_until_restart_but_head_on_replays() {
 #[test]
 fn dragging_paints_trails_or_orbits_the_camera() {
     let mut app = app();
-    draw(&mut app, 90, 30);
+    let screen = draw(&mut app, 90, 30);
+    assert!(!screen.contains("[ Space") && !screen.contains("drag to"));
+    assert_eq!(app.stage.area.bottom(), 28);
     let mouse = |app: &mut App, kind, x| {
         terminal::dispatch(
             app,
             Event::Mouse(MouseEvent {
                 kind,
                 column: x,
-                row: 12,
+                row: 27,
                 modifiers: KeyModifiers::NONE,
             }),
         );
@@ -230,11 +241,13 @@ fn dragging_paints_trails_or_orbits_the_camera() {
         _ => unreachable!(),
     };
     let initial = trail(&app);
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 25);
-    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 25);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 8);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 8);
     assert_ne!(trail(&app), initial);
+    assert!(!app.lab.paused);
     press(&mut app, 'v');
-    draw(&mut app, 90, 30);
+    let screen = draw(&mut app, 90, 30);
+    assert!(!screen.contains("[ Space") && !screen.contains("drag to"));
     let original = app.stage.orbit.yaw;
     mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 25);
     mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 35);
@@ -265,7 +278,119 @@ fn kitty_controls_only_change_output() {
 }
 
 #[test]
-fn full_and_tiled_frames_cover_the_same_cells_and_pixels() {
+fn canvas_yank_is_scoped_to_the_canvas_in_both_layouts() {
+    let mut app = app();
+    draw(&mut app, 112, 32);
+    press(&mut app, 'y');
+    let controls = app.screens.input.clipboard().take_copy().unwrap();
+    assert!(controls.contains("Seed"));
+    press(&mut app, 'H');
+    for _ in 0..2 {
+        let text = draw(&mut app, 112, 32);
+        assert!(
+            text.lines().last().unwrap().contains("y copy PNG"),
+            "{text}"
+        );
+        // A draw without a completed flush exercises dispatch without touching the OS clipboard.
+        assert!(app.last_canvas.is_none());
+        press(&mut app, 'y');
+        assert_eq!(app.error.as_deref(), Some("No canvas frame to copy yet."));
+        command(&mut app, "yank");
+        assert_eq!(app.error.as_deref(), Some("No canvas frame to copy yet."));
+        assert!(app.screens.input.clipboard().take_copy().is_none());
+        press(&mut app, 'p');
+    }
+}
+
+#[test]
+#[cfg(not(all(target_os = "macos", feature = "native-clipboard")))]
+fn unsupported_image_yank_leaves_the_terminal_clipboard_empty() {
+    let mut app = app();
+    draw(&mut app, 48, 16);
+    finish_frame(&mut app);
+    press(&mut app, 'y');
+    let text = draw(&mut app, 48, 16);
+    assert!(
+        text.lines()
+            .last()
+            .unwrap()
+            .contains("PNG copy needs the local macOS clipboard.")
+    );
+    assert!(app.screens.input.clipboard().take_copy().is_none());
+    assert!(!app.lab.paused);
+    assert_eq!(app.lab.step, 0);
+}
+
+#[test]
+fn canvas_png_matches_the_last_completed_frame_even_with_a_new_upload_in_flight() {
+    let mut app = app();
+    draw(&mut app, 112, 32);
+    press(&mut app, 'H');
+    for mode in ["full", "tiles", "text"] {
+        match mode {
+            "full" if app.stage.kitty => command(&mut app, "marker"),
+            "tiles" if app.stage.kitty => press(&mut app, 't'),
+            "text" => command(&mut app, "graphics text"),
+            _ => continue,
+        }
+        for _ in 0..2 {
+            press(&mut app, 'v');
+            press(&mut app, '.');
+            draw(&mut app, 112, 32);
+            finish_frame(&mut app);
+            let mut expected = raster::render(&app.lab.world, app.stage.orbit, app.stage.pixels);
+            if app.stage.kitty {
+                raster::mark_frame(&mut expected, app.stage.frame_marker.unwrap());
+            }
+            app.advance();
+            draw(&mut app, 98, 26);
+            let bytes = app.last_canvas.as_ref().unwrap().png().unwrap();
+            let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+                .read_info()
+                .unwrap();
+            let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut rgb).unwrap();
+            assert_eq!([info.width, info.height], expected.size());
+            assert_eq!(info.color_type, png::ColorType::Rgb);
+            assert_eq!(info.bit_depth, png::BitDepth::Eight);
+            assert!(
+                rgb == expected.pixels().as_flattened(),
+                "{mode} PNG pixels changed"
+            );
+            finish_frame(&mut app);
+            assert!(bytes != app.last_canvas.as_ref().unwrap().png().unwrap());
+        }
+    }
+    draw(&mut app, 5, 3);
+    finish_frame(&mut app);
+    assert!(app.last_canvas.is_none());
+}
+
+#[test]
+fn copy_confirmation_expires_in_the_app_footer_without_advancing_a_paused_scene() {
+    let mut app = app();
+    draw(&mut app, 112, 32);
+    press(&mut app, 'H');
+    press(&mut app, ' ');
+    let deadline = Instant::now() + Duration::from_secs(2);
+    app.copied_until = Some(deadline);
+    let text = draw(&mut app, 112, 32);
+    assert!(
+        text.lines()
+            .last()
+            .unwrap()
+            .contains("Copied canvas as PNG")
+    );
+    key(&mut app, KeyCode::F(24));
+    assert_eq!(app.wake_at(), Some(deadline));
+    assert!(app.on_tick(deadline));
+    assert!(draw(&mut app, 112, 32).contains("y copy PNG"));
+    assert!(app.wake_at().is_none());
+    assert_eq!(app.lab.step, 0);
+}
+
+#[test]
+fn tiles_cover_each_cell_and_source_pixel_once() {
     for (cols, rows, w, h) in [
         (97, 31, 639, 341),
         (5, 1, 3, 2),
@@ -277,13 +402,9 @@ fn full_and_tiled_frames_cover_the_same_cells_and_pixels() {
         for (i, p) in canvas.pixels_mut().iter_mut().enumerate() {
             *p = [i as u8, (i >> 8) as u8, (i >> 16) as u8];
         }
-        let whole = raster::images(canvas.clone(), area, false);
-        assert_eq!(whole.len(), 1);
-        assert_eq!(whole[0].0, area);
-        assert_eq!(whole[0].1.pixels(), canvas.pixels());
         let mut cells = std::collections::HashSet::new();
         let mut seen = vec![false; (w * h) as usize];
-        for (rect, image) in raster::images(canvas, area, true) {
+        for (rect, image) in raster::tiles(&canvas, area) {
             assert_eq!(rect, area.intersection(rect));
             assert!(rect.positions().all(|p| cells.insert(p)));
             let start =
@@ -295,7 +416,7 @@ fn full_and_tiled_frames_cover_the_same_cells_and_pixels() {
                 let y = oy + i as u32 / image.size()[0];
                 let index = (y * w + x) as usize;
                 assert!(!std::mem::replace(&mut seen[index], true));
-                assert_eq!(*pixel, whole[0].1.pixels()[index]);
+                assert_eq!(*pixel, canvas.pixels()[index]);
             }
         }
         assert_eq!(cells.len(), area.area() as usize);
@@ -425,6 +546,7 @@ fn fullscreen_and_resizing_keep_world_and_renderer_settings() {
     assert_eq!(app.stage.area, initial);
     let compact = draw(&mut app, 48, 16);
     assert!(!compact.contains("performance"), "{compact}");
+    assert!(compact.contains("e edit · Space play · y PNG"), "{compact}");
     assert_eq!(app.controls().active(), view::SIM);
     press(&mut app, 'c');
     let editor = draw(&mut app, 48, 16);
@@ -440,7 +562,7 @@ fn fullscreen_and_resizing_keep_world_and_renderer_settings() {
 }
 
 #[test]
-fn pointer_opens_settings_and_canvas_buttons_act_once() {
+fn pointer_opens_settings_and_edits_the_paused_run() {
     fn click(app: &mut App, text: &str, label: &str) {
         let (row, line) = text
             .lines()
@@ -464,11 +586,8 @@ fn pointer_opens_settings_and_canvas_buttons_act_once() {
         }
     }
     let mut app = app();
-    let screen = draw(&mut app, 112, 32);
-    click(&mut app, &screen, "Space pause");
-    assert!(app.lab.paused);
-    let screen = draw(&mut app, 112, 32);
-    click(&mut app, &screen, ". step");
+    draw(&mut app, 112, 32);
+    press(&mut app, '.');
     assert_eq!(app.lab.step, 1);
     let screen = draw(&mut app, 112, 32);
     click(&mut app, &screen, "Target");

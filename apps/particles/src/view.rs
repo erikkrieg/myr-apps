@@ -3,7 +3,7 @@ use crate::{
     cli::{Scene, Settings},
     inspector::{Cursor, Field, Fields},
     perf::Meter,
-    raster::{self, Orbit},
+    raster::{self, Orbit, Snapshot},
 };
 use myr::{
     Widget,
@@ -91,6 +91,7 @@ pub enum Message {
 pub struct Stage {
     pub area: Rect,
     pub pixels: [u32; 2],
+    pub drawn: Option<Snapshot>,
     pub kitty: bool,
     pub perf: bool,
     pub compact: bool,
@@ -104,7 +105,6 @@ pub struct Stage {
     pub editor: Cursor,
     pub draft: Settings,
     pub picker: ChoiceDialog<usize>,
-    buttons: Vec<(Rect, &'static str)>,
 }
 
 impl Stage {
@@ -112,6 +112,7 @@ impl Stage {
         Self {
             area: Rect::default(),
             pixels: [0; 2],
+            drawn: None,
             kitty,
             perf: true,
             compact: false,
@@ -125,7 +126,6 @@ impl Stage {
             editor: Cursor::default(),
             draft: s,
             picker: Field::Count.picker(s),
-            buttons: Vec::new(),
         }
     }
 }
@@ -254,6 +254,11 @@ impl Widget for Panels<'_> {
             bind(Key::char('i'), "zoomIn", "Zoom in");
             bind(Key::char('o'), "zoomOut", "Zoom out");
         }
+        keys.push(
+            Binding::new(vec![Key::char('y')], Action::Yank, "Copy the canvas as PNG")
+                .pane(pane)
+                .command_scope(CommandScope::Pane),
+        );
         keys
     }
 
@@ -279,14 +284,6 @@ impl Widget for Panels<'_> {
             Event::Mouse(mouse) => {
                 let (x, y) = (mouse.column, mouse.row);
                 let area = stage.area;
-                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
-                    && let Some(&(_, action)) = stage
-                        .buttons
-                        .iter()
-                        .find(|(r, _)| r.contains((x, y).into()))
-                {
-                    return Outcome::Message(Message::Control(action));
-                }
                 match mouse.kind {
                     MouseEventKind::Up(MouseButton::Left) => stage.drag = None,
                     MouseEventKind::Down(MouseButton::Left)
@@ -319,63 +316,36 @@ impl Widget for Panels<'_> {
     }
 
     fn render(&mut self, frame: &mut Frame, view: View) {
-        let mut area = view.area;
+        let area = view.area;
         if area.is_empty() {
             return;
         }
         let stage = &mut self.stage;
-        stage.buttons.clear();
-        if stage.perf && area.height >= 7 {
-            area.height -= 1;
-            let buttons = inset(row(view.area, area.height));
-            let mut x = buttons.x;
-            for (key, label, action) in [
-                (
-                    "Space",
-                    if self.lab.paused { "play" } else { "pause" },
-                    "pause",
-                ),
-                (".", "step", "step"),
-                ("r", "restart", "restart"),
-            ] {
-                let text = format!("[ {key} {label} ]");
-                let width = text.len() as u16;
-                if buttons.right().saturating_sub(x) < width {
-                    break;
-                }
-                let rect = Rect::new(x, buttons.y, width, 1);
-                frame.render_widget(view.theme.line(text, Role::Strong), rect);
-                stage.buttons.push((rect, action));
-                x = rect.right().saturating_add(1);
-            }
-            let hint = match self.lab.world {
-                World::Colony(_) => "drag to seed trails",
-                World::Encounter(_) => "drag to orbit · wheel to zoom",
-            };
-            let width = hint.chars().count() as u16;
-            if buttons.right().saturating_sub(x) > width {
-                frame.render_widget(
-                    view.theme.line(hint, Role::Muted),
-                    Rect::new(buttons.right() - width, buttons.y, width, 1),
-                );
-            }
-        }
         stage.area = area;
         let settings = self.lab.settings;
         let ratio = *stage.ratio.get_or_insert_with(cell_ratio);
         stage.pixels = raster::size(area, settings.width, ratio, stage.kitty);
         let start = Instant::now();
         let mut canvas = raster::render(&self.lab.world, stage.orbit, stage.pixels);
-        if stage.kitty {
-            if let Some(id) = stage.frame_marker {
-                raster::mark_frame(&mut canvas, id);
-            }
-            for (rect, image) in raster::images(canvas, area, settings.tiles) {
+        if stage.kitty
+            && let Some(id) = stage.frame_marker
+        {
+            raster::mark_frame(&mut canvas, id);
+        }
+        let snapshot = if !stage.kitty {
+            raster::text(frame, area, &canvas, view.theme.color);
+            Snapshot::Canvas(canvas)
+        } else if settings.tiles {
+            for (rect, image) in raster::tiles(&canvas, area) {
                 frame.render_widget(&image, rect);
             }
+            Snapshot::Canvas(canvas)
         } else {
-            raster::text(frame, area, &canvas, view.theme.color);
-        }
+            let image = canvas.into_image();
+            frame.render_widget(&image, area);
+            Snapshot::Image(image)
+        };
+        stage.drawn = Some(snapshot);
         stage.raster = start.elapsed();
     }
 }
@@ -544,6 +514,7 @@ pub fn hints_for(
     actions: &mut ActionCatalog,
     context: Context,
     paused: bool,
+    width: u16,
 ) -> Vec<Hint<'static>> {
     let pane = context.pane;
     if context.mode == Mode::Insert {
@@ -559,6 +530,7 @@ pub fn hints_for(
                 .sort_by_key(|s| !matches!(s.keys.first().map(|k| k.code), Some(KeyCode::Char(_))));
         }
     }
+    let narrow = width < 57;
     match pane {
         CONTROLS | EDIT => vec![
             (Action::Insert, "type seed"),
@@ -589,12 +561,18 @@ pub fn hints_for(
         ],
         CHOICES => vec![(Action::Accept, "select"), hints::FILTER, hints::CANCEL],
         _ => vec![
-            (Action::Custom("controls"), "controls"),
+            if narrow {
+                (Action::Custom("editRun"), "edit")
+            } else {
+                (Action::Custom("controls"), "controls")
+            },
             (
                 Action::Custom("pause"),
                 if paused { "play" } else { "pause" },
             ),
+            (Action::Yank, if narrow { "PNG" } else { "copy PNG" }),
             (Action::Custom("step"), "step"),
+            (Action::Custom("restart"), "restart"),
             (Action::Custom("scene"), "scene"),
             (Action::Custom("perf"), "inspector"),
             hints::HELP,
@@ -602,7 +580,6 @@ pub fn hints_for(
             (Action::Custom("preset"), "preset"),
             (Action::Custom("tiles"), "uploads"),
             (Action::Custom("fps"), "cap"),
-            (Action::Custom("restart"), "replay"),
         ],
     }
 }

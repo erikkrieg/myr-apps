@@ -11,10 +11,12 @@ rust-version = "1.90"
 publish = false
 
 [features]
-default = ["kitty-zlib"]
+default = ["kitty-zlib", "native-clipboard"]
 kitty = ["myr/kitty"]
 kitty-zlib = ["kitty", "myr/kitty-zlib"]
+native-clipboard = ["myr/native-clipboard"]
 
 [dependencies]
 myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config", "draw-3d"] }
 fastrand = "2"
+png = "0.18"
