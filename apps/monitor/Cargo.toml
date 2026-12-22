@@ -10,6 +10,10 @@ edition = "2024"
 rust-version = "1.90"
 publish = false
 
+[features]
+default = ["kitty"]
+kitty = ["myr/kitty-zlib", "myr/draw-2d"]
+
 [dependencies]
 myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
 sysinfo = { version = "0.37.2", default-features = false, features = ["system", "disk", "network"] }

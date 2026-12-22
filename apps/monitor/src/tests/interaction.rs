@@ -28,6 +28,57 @@ fn filter(app: &mut App, query: &str) {
     terminal::dispatch(app, Event::Paste(query.into()));
 }
 
+#[test]
+fn graphics_switches_only_the_graphs_and_keeps_the_paused_interface() {
+    use myr::{graphics::Mode as Graphics, layout::GraphicsPreference};
+
+    let mut app = App::new(true, None, false).unwrap();
+    let mode = |app: &App| app.ui.runtime.session().graphics();
+    assert_eq!(
+        app.ui.runtime.configuration().app().graphics.value,
+        GraphicsPreference::Kitty
+    );
+    let initial = render(&mut app, 150, 48);
+    assert!(initial.contains("100%") && initial.contains("−60s → now"));
+    assert!(
+        initial
+            .chars()
+            .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
+    );
+    assert_eq!(initial.contains(":graphics"), mode(&app).is_available());
+    if !mode(&app).is_available() {
+        assert!(
+            !app.ui
+                .runtime
+                .session_mut()
+                .set_graphics(GraphicsPreference::Kitty)
+        );
+        return;
+    }
+
+    assert_eq!(mode(&app), Graphics::Graphics);
+    press(&mut app, ' ');
+    press(&mut app, 'n');
+    filter(&mut app, "en1");
+    key(&mut app, KeyCode::Enter);
+    let paused = render(&mut app, 150, 48);
+    let history = app.model.network_history.clone();
+    for (input, expected) in [
+        ("graphics", Graphics::Text),
+        ("graphics", Graphics::Graphics),
+        ("graphics text", Graphics::Text),
+        ("graphics kitty", Graphics::Graphics),
+    ] {
+        command(&mut app, input);
+        assert_eq!(mode(&app), expected);
+        assert!(app.paused);
+        assert_eq!(app.controls().active(), NETWORK);
+        assert_eq!(app.views.network.session.picker.query.value(), "en1");
+        assert_eq!(app.model.network_history, history);
+        assert_eq!(render(&mut app, 150, 48), paused);
+    }
+}
+
 fn expect_copy(app: &mut App, expected: Option<&str>) {
     for by_command in [false, true] {
         render(app, 140, 42);

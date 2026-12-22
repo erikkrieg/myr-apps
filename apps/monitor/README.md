@@ -37,6 +37,11 @@ cargo run --locked -- --demo --no-config
 To sample this computer, run `cargo run --locked` from `apps/monitor`.
 Readings update once a second. CPU and throughput need a second sample.
 
+Rex and Kitty start with shaded line graphs for CPU, memory, download and
+upload history. Other terminals get text graphs. To compare the same readings,
+type `:pause`, then `:graphics` and press Enter. Repeat `:graphics` to
+switch back and `:pause` to resume.
+
 ## Controls
 
 | Key | Action |
@@ -52,6 +57,8 @@ Readings update once a second. CPU and throughput need a second sample.
 | `V`, then `j` / `k` | Select a range in a table |
 | `y` / `:yank` | Copy selected table rows, or the focused row |
 | `:pause` | Pause / resume sampling from any pane |
+| `:graphics` | Toggle text and Kitty graphs for this session on compatible terminals |
+| `:graphics text` / `:graphics kitty` | Choose a graph mode directly |
 | `?` | Contextual help |
 | `:` | Commands, including `panes`, `pause`, `theme`, and `logs` |
 | `:theme` | Open the floating theme picker; focus a theme to preview the whole monitor |
@@ -129,11 +136,17 @@ panes at 90×30. Narrow tables hide optional columns first.
 | Defaults in `app` | Accepted values |
 | --- | --- |
 | `theme: 'lavender'` | Any built-in theme or configured custom theme |
+| `graphics: 'kitty'` | Prefer `'kitty'` when supported or start with `'text'` |
 | `intervalMs: 1000` | `500` to `10000` milliseconds between samples |
 | `historySeconds: 60` | `10` to `300` seconds of history |
 
 The built-in themes are `terminal`, `lavender`, `slate`, `paper`,
 `catppuccin-mocha`, `catppuccin-latte` and `dracula`.
+
+Set `app { graphics: 'text' }` to start with text and keep the toggle.
+For another terminal that supports the Kitty graphics protocol, try
+`MYR_KITTY=1`. With `MYR_KITTY=0` or `NO_COLOR` set, Monitor uses text
+and omits the command.
 
 | Pane defaults | Effect |
 | --- | --- |
@@ -186,6 +199,11 @@ An em dash means a rate is not yet available, including the first sample or a co
 
 Start with [main.rs](src/main.rs), then follow a sample from
 [metrics.rs](src/metrics.rs) to the [network table](src/views.rs).
+The [history widget](src/views/history.rs) pairs a Braille chart with a
+[pixel renderer](src/views/history/pixels.rs) using Myr’s `Graphic`.
+Both use the same time window and scale. Build with
+`cargo build --locked --no-default-features` for a text-only binary.
+
 Monitor implements `ConfiguredApplication`.
 Its [pane selector](src/content.rs) borrows the latest sample and
 retained widgets while Myr routes input. The [framework assessment](docs/framework-feedback.md)

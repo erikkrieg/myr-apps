@@ -32,7 +32,7 @@ struct App {
     screens: ScreenSession,
     settings: Settings,
     utility_context: Option<(Context, Theme, &'static str)>,
-    hint: Option<Line<'static>>,
+    hints: Vec<Line<'static>>,
     model: Model,
     views: Views,
     sampler: Option<Sampler>,
@@ -79,7 +79,7 @@ impl App {
             screens,
             settings,
             utility_context: None,
-            hint: None,
+            hints: Vec::new(),
             model,
             views,
             sampler,
@@ -107,7 +107,16 @@ impl App {
         match result {
             Ok(actions) => {
                 self.utility_context = Some(source);
-                self.hint = actions::hint(context, &actions, theme);
+                self.hints = actions::hint(context, &actions, theme)
+                    .into_iter()
+                    .collect();
+                if context.mode == myr::focus::Mode::Normal
+                    && matches!(context.pane, CPU | MEMORY | NETWORK)
+                    && self.views.show_history(context.pane)
+                    && let Some(key) = actions.hint_key(Action::Custom("graphics"))
+                {
+                    self.hints.push(theme.hint_line(&[(&key, "toggle graphs")]));
+                }
             }
             Err(error) => self.diagnostics.record("help", error),
         }
@@ -293,13 +302,15 @@ impl ConfiguredApplication for App {
         }
         if let Some(error) = self.diagnostics.latest() {
             status.insert(2, theme.span(format!(" · {error}"), Role::Negative));
-        } else if !self.ui.utilities.owns(context.pane)
-            && let Some(hint) = &self.hint
-            && status.iter().map(|span| span.width()).sum::<usize>() + hint.width() + 3
-                <= usize::from(screen.footer.width)
-        {
-            status.push(theme.span(" · ", Role::Muted));
-            status.extend(hint.spans.iter().cloned());
+        } else if !self.ui.utilities.owns(context.pane) {
+            let mut used = status.iter().map(|span| span.width()).sum::<usize>();
+            for hint in &self.hints {
+                if used + hint.width() + 3 <= usize::from(screen.footer.width) {
+                    status.push(theme.span(" · ", Role::Muted));
+                    status.extend(hint.spans.iter().cloned());
+                    used += hint.width() + 3;
+                }
+            }
         }
         frame.render_widget(Line::from(status), screen.footer);
     }

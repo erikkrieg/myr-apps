@@ -54,7 +54,8 @@ just run myread README.md
 keep personal files and live readings out of the examples.
 
 For custom drawing, start with [Myr’s rendering guide](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/ui-styling.md#draw-in-terminal-cells).
-[Monitor](apps/monitor/src/views.rs) plots network history with `myr::chart`.
+[Monitor](apps/monitor/src/views/history.rs) pairs `myr::chart` with Kitty
+graphics for the same history data.
 [Myrsweeper](apps/sweeper/src/perf.rs) uses `myr::render::Readout`
 to fit performance readings around the board.
 

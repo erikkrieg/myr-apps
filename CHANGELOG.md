@@ -69,7 +69,9 @@ to reproduce a build or update the locked Myr revision.
   [Files](apps/files/src/main.rs) uses `prepare_screen` and `draw_widgets`
   to update its clickable path after Myr resolves focus.
 - All six apps use Myr’s rendering API for custom drawing and previews.
-  [Monitor](apps/monitor/src/views.rs) plots network activity with `myr::chart`.
+  [Monitor](apps/monitor/README.md#controls) now uses Kitty graphics for CPU,
+  memory and network history in compatible terminals. Type `:graphics` to
+  switch between shaded lines and text graphs without losing samples.
   [Myrsweeper](apps/sweeper/src/perf.rs) uses `Readout` for both the
   performance panel and its single-line version.
 

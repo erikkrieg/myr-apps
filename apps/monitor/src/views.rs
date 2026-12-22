@@ -1,7 +1,6 @@
 use crate::metrics::{Interface, Model, Sample, Volume, percent};
 use myr::{
     Widget,
-    chart::{Axis, Chart, Dataset, GraphType, Marker},
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
     picker::{Item, Picker},
@@ -11,6 +10,9 @@ use myr::{
     widget::{Event, Outcome, View},
 };
 use std::collections::BTreeMap;
+
+mod history;
+use history::{Histories, Series};
 
 #[cfg(all(test, not(debug_assertions)))]
 mod refresh;
@@ -104,115 +106,6 @@ fn meter(
     }
 }
 
-fn history(
-    frame: &mut Frame,
-    area: Rect,
-    series: &[(&[(f64, f64)], Role)],
-    window: (f64, f64),
-    theme: Theme,
-) {
-    let (now, seconds) = window;
-    if area.width < 12 || area.height < 3 {
-        return;
-    }
-    let datasets = series
-        .iter()
-        .map(|(data, role)| {
-            Dataset::default()
-                .data(data)
-                .graph_type(GraphType::Line)
-                .marker(Marker::Braille)
-                .style(theme.style(*role))
-        })
-        .collect();
-    frame.render_widget(
-        Chart::new(datasets)
-            .style(theme.base_style())
-            .x_axis(
-                Axis::default()
-                    .bounds([now - seconds, now])
-                    .labels([format!("−{seconds:.0}s"), "now".into()])
-                    .style(theme.style(Role::Muted)),
-            )
-            .y_axis(
-                Axis::default()
-                    .bounds([0.0, 100.0])
-                    .labels(["0", "100%"])
-                    .style(theme.style(Role::Muted)),
-            ),
-        area,
-    );
-}
-
-fn network_history(
-    frame: &mut Frame,
-    area: Rect,
-    down: &[(f64, f64)],
-    up: &[(f64, f64)],
-    window: (f64, f64),
-    max: f64,
-    theme: Theme,
-) {
-    if area.width < 12 || area.height < 5 {
-        return;
-    }
-    let (now, seconds) = window;
-    let height = (area.height - 1) / 2;
-    let palette = theme.palette();
-    let lanes = [
-        (
-            "Down",
-            down,
-            Role::Accent,
-            theme.gradient(palette.accent, palette.warning),
-        ),
-        (
-            "Up",
-            up,
-            Role::Accent2,
-            theme.gradient(palette.accent2, palette.positive),
-        ),
-    ];
-    for (index, (label, data, role, ramp)) in lanes.into_iter().enumerate() {
-        let y = area.y + index as u16 * height;
-        line(frame, Rect::new(area.x, y, 4, 1), theme.line(label, role));
-        let plot = Rect::new(area.x + 5, y, area.width - 5, height);
-        let trace = Dataset::default()
-            .data(data)
-            .graph_type(GraphType::Line)
-            .marker(Marker::Braille)
-            .style(theme.style(role));
-        frame.render_widget(
-            Chart::new(vec![trace])
-                .style(theme.base_style())
-                .x_axis(Axis::default().bounds([now - seconds, now]))
-                .y_axis(Axis::default().bounds([0.0, max.max(1.0)])),
-            plot,
-        );
-        for row in 0..height {
-            let color = ramp.step(usize::from(height - 1 - row), usize::from(height));
-            for x in plot.left()..plot.right() {
-                let cell = &mut frame.buffer_mut()[(x, y + row)];
-                if cell
-                    .symbol()
-                    .chars()
-                    .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
-                {
-                    cell.set_fg(color);
-                }
-            }
-        }
-    }
-    line(
-        frame,
-        Rect::new(area.x, area.bottom() - 1, area.width, 1),
-        theme.line(
-            format!("−{seconds:.0}s → now · {}", speed(Some(max))),
-            Role::Muted,
-        ),
-    );
-}
-
 #[derive(Clone, Copy)]
 pub struct MetricSettings {
     pub show_history: bool,
@@ -220,6 +113,7 @@ pub struct MetricSettings {
 }
 
 pub struct Views {
+    charts: Histories,
     history_visible: std::collections::BTreeSet<PaneId>,
     pub sampling_failed: bool,
     range_anchors: BTreeMap<PaneId, String>,
@@ -230,6 +124,7 @@ pub struct Views {
 impl Views {
     pub fn new(sample: &Sample) -> Self {
         Self {
+            charts: Histories::default(),
             history_visible: [CPU, MEMORY, DISKS, NETWORK].into_iter().collect(),
             sampling_failed: false,
             range_anchors: BTreeMap::new(),
@@ -557,10 +452,11 @@ impl MetricWidget<'_> {
         if self.views.show_history(self.id) && area.height >= 7 {
             let h = (area.height / 2).clamp(4, 9);
             let data: Vec<_> = self.model.cpu_history.iter().copied().collect();
-            history(
+            self.views.charts.percent(
                 frame,
                 top(&mut area, h),
-                &[(&data, Role::Accent)],
+                Series::Cpu,
+                &data,
                 (sample.elapsed, self.history_seconds),
                 view.theme,
             );
@@ -663,10 +559,11 @@ impl MetricWidget<'_> {
         if self.views.show_history(self.id) && area.height >= 8 {
             let data: Vec<_> = self.model.memory_history.iter().copied().collect();
             let h = area.height.saturating_sub(4);
-            history(
+            self.views.charts.percent(
                 frame,
                 top(&mut area, h),
-                &[(&data, Role::Accent2)],
+                Series::Memory,
+                &data,
                 (s.elapsed, self.history_seconds),
                 view.theme,
             );
@@ -790,11 +687,10 @@ impl MetricWidget<'_> {
                     .fold(1024.0_f64, f64::max)
                     * 1.1;
                 let h = if view.area.height >= 12 { 7 } else { 5 };
-                network_history(
+                self.views.charts.network(
                     frame,
                     top(&mut view.area, h),
-                    &down,
-                    &up,
+                    [&down, &up],
                     (self.model.sample.elapsed, self.history_seconds),
                     max,
                     view.theme,
@@ -860,7 +756,7 @@ mod gradient_tests {
             let mut terminal = Surface::new(32, 9);
             terminal.draw(|frame| {
                 theme.background(frame, frame.area());
-                network_history(frame, area, &down, &up, (60.0, 60.0), 100.0, theme)
+                Histories::default().network(frame, area, [&down, &up], (60.0, 60.0), 100.0, theme)
             });
             let buffer = terminal.buffer();
             let row = |y| (2..30).map(|x| buffer[(x, y)].symbol()).collect::<String>();
