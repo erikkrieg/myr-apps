@@ -1,12 +1,13 @@
 set positional-arguments
 
 @list:
-    cargo metadata --locked --no-deps --format-version 1 | \
-        jq -er '[.packages[] | select(any(.targets[]; .kind == ["bin"])) | .name] | sort[]'
+    jq -r 'keys[]' tools/apps.json
 
 run app="" *args:
     #!/usr/bin/env bash
+    set -eu
     if [[ -z "$1" ]]; then
         exec just list
     fi
-    exec cargo run --locked -p "$1" -- "${@:2}"
+    dir=$(jq -er --arg name "$1" '.[$name] // error("Unknown app. Run just list.")' tools/apps.json)
+    exec cargo run --locked --manifest-path "apps/$dir/Cargo.toml" -- "${@:2}"

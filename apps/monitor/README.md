@@ -1,6 +1,6 @@
 # Myr Monitor
 
-[All apps](../../README.md#choose-an-app) · [Source](../../src/main.rs)
+[All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
 
 A small btop-style system monitor built with [Myr](https://github.com/erikkrieg/myr). Watch CPU cores, memory, disks, and network traffic in live, rearrangeable panes.
 
@@ -20,11 +20,12 @@ A small btop-style system monitor built with [Myr](https://github.com/erikkrieg/
 
 ## Run
 
-From the repository root, use [Rust or the Nix shell](../../README.md#run)
-to start with fictional readings.
+Use [Rust or the Nix shell](../../README.md#run). From the repository root,
+enter the Monitor workspace and start with fictional readings.
 
 ```sh
-cargo run --locked -p myr-monitor -- --demo --no-config
+cd apps/monitor
+cargo run --locked -- --demo --no-config
 ```
 
 1. Look for **myr monitor · demo** and press `n` to focus **network**.
@@ -33,7 +34,7 @@ cargo run --locked -p myr-monitor -- --demo --no-config
 3. Press `s` to see sort choices and Esc to cancel. If the pane is
    floating, Esc closes it. Press `q` to quit.
 
-To sample this computer, run `cargo run --locked -p myr-monitor`.
+To sample this computer, run `cargo run --locked` from `apps/monitor`.
 Readings update once a second. CPU and throughput need a second sample.
 
 ## Controls
@@ -141,7 +142,7 @@ The built-in themes are `terminal`, `lavender`, `slate`, `paper`,
 | `showHistory: true` | Show the history chart in the CPU, memory or network pane. |
 
 Myr's `title`, `border` and `floating` settings control pane presentation.
-See the [built-in configuration](../../src/app.myr) for each pane's defaults.
+See the [built-in configuration](src/app.myr) for each pane's defaults.
 
 Custom palettes and reusable JSON5 theme files use Myr's
 [theme configuration](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/recipes/themes.md).
@@ -163,8 +164,8 @@ minutes of history and puts the logs beside the disk and network tables.
 
 ```sh
 sample_config=$(mktemp -d) &&
-  cp apps/monitor/examples/monitor.myr "$sample_config/ui.myr" &&
-  cargo run --locked -p myr-monitor -- --demo --config "$sample_config/ui.myr"
+  cp examples/monitor.myr "$sample_config/ui.myr" &&
+  cargo run --locked -- --demo --config "$sample_config/ui.myr"
 ```
 
 Open `:logs` to focus diagnostics. In the temporary copy, set
@@ -183,22 +184,22 @@ An em dash means a rate is not yet available, including the first sample or a co
 
 ## Development
 
-Monitor is the root Cargo package. Start with [main.rs](../../src/main.rs),
-then follow a sample from [metrics.rs](../../src/metrics.rs) to the
-[network table](../../src/views.rs). Monitor implements `ConfiguredApplication`.
-Its [pane selector](../../src/content.rs) borrows the latest sample and
+Start with [main.rs](src/main.rs), then follow a sample from
+[metrics.rs](src/metrics.rs) to the [network table](src/views.rs).
+Monitor implements `ConfiguredApplication`.
+Its [pane selector](src/content.rs) borrows the latest sample and
 retained widgets while Myr routes input. The [framework assessment](docs/framework-feedback.md)
 explains how the app uses Myr for focus, tables and configuration.
 
 ```sh
-cargo test --locked -p myr-monitor
+cargo test --locked
 ```
 
 To profile changing synthetic network snapshots, run the ignored measurement
 separately in the release test binary.
 
 ```sh
-cargo test --locked --release -p myr-monitor --bin myr-monitor views::refresh::changing_device_snapshots -- --exact --ignored --nocapture --test-threads=1
+cargo test --locked --release --bin myr-monitor views::refresh::changing_device_snapshots -- --exact --ignored --nocapture --test-threads=1
 ```
 
 It reports elapsed times and allocation requests on the test thread, including

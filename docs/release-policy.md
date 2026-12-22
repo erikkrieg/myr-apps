@@ -18,13 +18,13 @@ binary archives.
 
 ## Choose a revision
 
-[Cargo.toml](../Cargo.toml) and [flake.nix](../flake.nix) track Myr's
-`main` branch over HTTPS. The committed locks determine what you actually
-test.
+Each [app](../apps) and the [shared libraries](../crates/Cargo.toml) track
+Myr's `main` branch over HTTPS, as does [flake.nix](../flake.nix). Each
+workspace resolves its own dependencies and pins the same Myr revision.
 
 | File | What to check |
 | --- | --- |
-| [Cargo.lock](../Cargo.lock) | The commit after `#` in every Myr Git source. Cargo builds the apps against this revision. |
+| `apps/*/Cargo.lock` and [crates/Cargo.lock](../crates/Cargo.lock) | The commit after `#` in every Myr Git source, for example in [Monitor](../apps/monitor/Cargo.lock). |
 | [flake.lock](../flake.lock) | The `myr` input's locked `rev` and `narHash`. The development shell uses this input. |
 | [rust-toolchain.toml](../rust-toolchain.toml) | The pinned compiler. Check it against the shell and every package's minimum. |
 
@@ -60,15 +60,17 @@ and use that exact revision for Cargo.
 ```sh
 nix flake update myr --refresh
 revision=$(jq -er '.nodes.myr.locked.rev' flake.lock)
-cargo update -p myr --precise "$revision"
+for manifest in apps/*/Cargo.toml crates/Cargo.toml; do
+  cargo update --manifest-path "$manifest" -p myr --precise "$revision" || exit 1
+done
 nix eval --offline --file tools/check-locks.nix
-git diff -- Cargo.lock flake.lock
+git diff -- apps/*/Cargo.lock crates/Cargo.lock flake.lock
 ```
 
-Review both diffs, including transitive changes. Compare the printed revision
+Review the diffs, including transitive changes. Compare the printed revision
 with the Myr commit you intended to adopt and check the compiler minimums.
 Re-enter the checks shell with the new locks. Run the [project checks](ci.md)
-and try the same demo before committing both locks together.
+and try the same demo before committing the locks together.
 
 Before claiming anonymous installation, repeat from an empty environment
 over HTTPS with no user Git configuration, credentials or SSH agent,
@@ -86,7 +88,7 @@ have separate version 1 file formats. Try an unknown version in a
 disposable copy and verify rejection without overwriting the file.
 
 If the candidate fails, preserve any new work separately. Restore the old
-apps commit and both locks together. Rebuild and repeat the same interaction
+apps commit and its lockfiles together. Rebuild and repeat the same interaction
 with the original compatible copies. Never edit a version number to force
 a load. Unsaved Todo and Paint edits can be lost on exit.
 

@@ -6,8 +6,8 @@ and new output names. These commands exit before loading saved settings,
 sampling metrics or browsing files.
 
 ```sh
-cargo run --locked -p myr-monitor -- --export-catalog /work/catalogs/monitor.json
-cargo run --locked -p myr-files -- --export-catalog /work/catalogs/files.json
+cargo run --locked --manifest-path apps/monitor/Cargo.toml -- --export-catalog /work/catalogs/monitor.json
+cargo run --locked --manifest-path apps/files/Cargo.toml -- --export-catalog /work/catalogs/files.json
 ```
 
 With `myr-lsp` on PATH and the [Neovim runtime](https://github.com/erikkrieg/myr/tree/main/editors/neovim)

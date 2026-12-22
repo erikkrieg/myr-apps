@@ -1,14 +1,15 @@
 # Checking dependencies
 
 Enter `nix develop .#checks` and run the advisory scan against the
-committed lockfile. It needs network access to refresh the advisory database.
+committed lockfiles. It needs network access to refresh the advisory database.
+Inspect individual dependency paths from the app's workspace.
 
 ```sh
 bash tools/ci.sh advisories
-cargo tree --workspace --locked --all-features -i serde_json -e features
+(cd apps/files && cargo tree --locked --all-features -i serde_json -e features)
 ```
 
-Check the lockfile and fresh dependency resolution. Files reads bookmark
+Check each affected lockfile and fresh dependency resolution. Files reads bookmark
 state into typed data, Todo reads tasks and Paint reads a document including
 a palette and pixels. Keep their direct JSON requirements at 1.0.157 or later
 and exercise old and new files after any update.
@@ -26,6 +27,8 @@ After a dependency update, check that neither `myr-period` nor `chrono`
 appears in the apps' runtime dependencies.
 
 ```sh
-tree=$(cargo tree --locked --workspace --no-default-features -e normal --prefix none --color never) || exit 1
-if printf '%s\n' "$tree" | grep -E '^(myr-period|chrono) '; then exit 1; fi
+for manifest in apps/*/Cargo.toml; do
+  tree=$(cargo tree --manifest-path "$manifest" --locked --no-default-features -e normal --prefix none --color never) || exit 1
+  if printf '%s\n' "$tree" | grep -E '^(myr-period|chrono) '; then exit 1; fi
+done
 ```

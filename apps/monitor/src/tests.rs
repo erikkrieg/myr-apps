@@ -10,7 +10,7 @@ use myr::{
     render::Surface,
 };
 
-const EXAMPLE_LAYOUT: &str = include_str!("../apps/monitor/examples/monitor.myr");
+const EXAMPLE_LAYOUT: &str = include_str!("../examples/monitor.myr");
 
 fn render(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Surface::new(width, height);

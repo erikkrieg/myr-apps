@@ -7,27 +7,18 @@
       inherit (nixpkgs) lib;
       systems = [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ];
       each = lib.genAttrs (lib.intersectLists systems lib.systems.flakeExposed);
-      manifest = lib.importTOML ./Cargo.toml;
-      members = [ ./. ] ++ map (path: ./. + "/${path}") manifest.workspace.members;
-      libraries = builtins.filter (dir: lib.hasPrefix "${toString ./crates}/" (toString dir)) members;
-      apps = lib.subtractLists libraries members;
-      librariesFor = root: let
-        deps = (lib.importTOML (root + "/Cargo.toml")).dependencies;
-      in builtins.filter (dir: builtins.hasAttr (lib.importTOML (dir + "/Cargo.toml")).package.name deps) libraries;
-      projects = lib.listToAttrs (map (root: {
-        name = (lib.importTOML (root + "/Cargo.toml")).package.name;
-        value = root;
-      }) apps);
-      sourceFor = root: lib.fileset.toSource {
+      projects = lib.importJSON ./tools/apps.json;
+      sourceFor = root: manifest: let
+        local = builtins.filter (dep: builtins.isAttrs dep && dep ? path)
+          (lib.attrValues manifest.dependencies);
+      in lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.unions (
-          [ ./Cargo.lock ./.cargo/config.toml (root + "/src") ]
-          ++ map (dir: dir + "/Cargo.toml") members
-          ++ map (file: lib.fileset.maybeMissing (root + "/${file}")) [
-            "build.rs" "demo" "examples"
-          ]
-          ++ librariesFor root
-          ++ lib.optional (root == ./.) ./apps/monitor/examples
+          [ ./.cargo/config.toml ]
+          ++ map (file: root + "/${file}") [ "Cargo.toml" "Cargo.lock" "src" ]
+          ++ map (file: lib.fileset.maybeMissing (root + "/${file}")) [ "build.rs" "demo" "examples" ]
+          ++ lib.optional (local != []) ./crates/Cargo.toml
+          ++ map (dep: root + "/${dep.path}") local
         );
       };
     in {
@@ -35,30 +26,17 @@
         pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
         toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
         craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
-        buildApp = name: root: craneLib.buildPackage {
+        buildApp = name: dir: let
+          root = ./apps + "/${dir}";
+          manifest = lib.importTOML (root + "/Cargo.toml");
+        in craneLib.buildPackage {
           pname = name;
           inherit (manifest.package) version;
-          src = sourceFor root;
-          # Cargo discovers targets for every workspace member, even with -p.
-          # Give omitted members a target without importing their sources.
-          postPatch = ''
-            for manifest in Cargo.toml apps/*/Cargo.toml; do
-              dir="$(dirname "$manifest")/src"
-              if [[ ! -d "$dir" ]]; then
-                mkdir -p "$dir"
-                touch "$dir/main.rs"
-              fi
-            done
-            for manifest in crates/*/Cargo.toml; do
-              dir="$(dirname "$manifest")/src"
-              if [[ ! -d "$dir" ]]; then
-                mkdir -p "$dir"
-                touch "$dir/lib.rs"
-              fi
-            done
-          '';
+          src = sourceFor root manifest;
+          postUnpack = ''sourceRoot="$sourceRoot/apps/${dir}"'';
+          cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = root + "/Cargo.lock"; };
           cargoArtifacts = null;
-          cargoExtraArgs = "--locked --offline -p ${name}";
+          cargoExtraArgs = "--locked --offline";
           cargoBuildExtraArgs = "--bin ${name}";
           CARGO_PROFILE = "release";
           CARGO_BUILD_JOBS = 2;
@@ -68,7 +46,7 @@
         binaries = lib.mapAttrs buildApp projects;
       in binaries // {
         default = pkgs.symlinkJoin {
-          name = "myr-apps-${manifest.package.version}";
+          name = "myr-apps";
           paths = lib.attrValues binaries;
         };
       });

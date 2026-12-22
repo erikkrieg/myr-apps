@@ -1,7 +1,8 @@
 # Myr apps
 
-Six Rust examples built with [Myr](https://github.com/erikkrieg/myr). Each guide
-includes a demo, controls and a look at how the app uses the framework.
+Six Rust examples built with [Myr](https://github.com/erikkrieg/myr). Each app
+has its own Cargo workspace, lockfile and guide. You can build and run one
+without compiling the others.
 
 ## Run
 
@@ -12,14 +13,14 @@ Myr over HTTPS on the first build.
 ```sh
 git clone https://github.com/erikkrieg/myr-apps.git
 cd myr-apps
-cargo run --locked -p myr-monitor -- --demo --no-config
+cargo run --locked --manifest-path apps/monitor/Cargo.toml -- --demo --no-config
 ```
 
 Press `?` for help and `q` to quit in normal mode. The demo uses fictional
-readings. Run the commands in each app's guide from the repository root.
+readings. To work inside an app, change to its folder under `apps/` and
+omit `--manifest-path`. Each guide uses that app's folder for Cargo commands.
 
-With Nix flakes, run one app from the checkout without compiling the other
-five. Pass app arguments after `--`.
+With Nix flakes, run an app from the repository root. Pass arguments after `--`.
 
 ```sh
 nix run .#myrsweeper
@@ -42,7 +43,7 @@ just run myread README.md
 
 | Guide | Try it | Source |
 | --- | --- | --- |
-| [Monitor](apps/monitor/README.md) | Filter network interfaces while the graphs update | [main.rs](src/main.rs) |
+| [Monitor](apps/monitor/README.md) | Filter network interfaces while the graphs update | [main.rs](apps/monitor/src/main.rs) |
 | [Files](apps/files/README.md) | Browse a demo directory and preview text and images | [main.rs](apps/files/src/main.rs) |
 | [Todo](apps/todo/README.md) | Edit several tasks in one form | [main.rs](apps/todo/src/main.rs) |
 | [myread](apps/read/README.md) | Follow Markdown links and return to your reading position | [main.rs](apps/read/src/main.rs) |
@@ -53,7 +54,7 @@ just run myread README.md
 keep personal files and live readings out of the examples.
 
 For custom drawing, start with [Myr’s rendering guide](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/ui-styling.md#draw-in-terminal-cells).
-[Monitor](src/views.rs) plots network history with `myr::chart`.
+[Monitor](apps/monitor/src/views.rs) plots network history with `myr::chart`.
 [Myrsweeper](apps/sweeper/src/perf.rs) uses `myr::render::Readout`
 to fit performance readings around the board.
 
@@ -69,23 +70,27 @@ to fit performance readings around the board.
 
 ## Configuration
 
-Settings live in `~/.config/<package>/ui.myr`. The package is the name
-after `-p`. If set, `$XDG_CONFIG_HOME` replaces `~/.config`.
+Settings live in `~/.config/<package>/ui.myr`. Use the package name from
+`just list`, such as `myr-monitor`. If set, `$XDG_CONFIG_HOME` replaces `~/.config`.
 Try the [Files](apps/files/README.md#try-a-layout) or
 [Monitor](apps/monitor/README.md#try-a-layout) layout on a temporary copy.
 See [editor catalogs](docs/catalogs.md) to get completions for both apps.
 
 ## Development
 
-Each `main.rs` shows how to handle events and draw panes. The adjacent
-`app.myr` defines the default layout. The [workspace](Cargo.toml) uses
-Myr's public Git dependency. [Cargo.lock](Cargo.lock) and
-[flake.lock](flake.lock) pin the same revision.
+Each app's `src/main.rs` shows how to handle events and draw panes. The
+adjacent `app.myr` defines the default layout. From the repository root,
+try the [Monitor workspace](apps/monitor/Cargo.toml).
 
 ```sh
-cargo test --locked --workspace
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cd apps/monitor
+cargo test --locked
+cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
+
+The apps share a build cache in `target/`. Files and myread use two local
+libraries in the [shared library workspace](crates/Cargo.toml). Each
+`Cargo.lock` pins the same public Myr revision as [flake.lock](flake.lock).
 
 See [Contributing](CONTRIBUTING.md) for the [project checks](docs/ci.md)
 and [code of conduct](CODE_OF_CONDUCT.md). Use [Support](SUPPORT.md) for

@@ -25,16 +25,18 @@ Bookmark useful locations and open files in their default app or your editor.
 
 ## Run
 
-From the repository root, with the [development environment](../../README.md#run) available:
+Use [Rust or the Nix shell](../../README.md#run). From the repository root,
+enter the Files workspace and open a directory.
 
 ```sh
-cargo run --locked -p myr-files -- /path/to/directory
+cd apps/files
+cargo run --locked -- /path/to/directory
 ```
 
 Omit the path to browse the current directory. To try disposable sample files:
 
 ```sh
-cargo run --locked -p myr-files -- --demo --no-config
+cargo run --locked -- --demo --no-config
 ```
 
 The demo starts on `sunset.png` when graphics are enabled, including in
@@ -106,7 +108,7 @@ replaces `~/.config`. Demo bookmarks last only for that run. `--no-config` disab
 saved configuration and bookmarks. You can provide separate paths explicitly:
 
 ```sh
-cargo run --locked -p myr-files -- . --config /tmp/files.myr --bookmarks /tmp/bookmarks.json
+cargo run --locked -- . --config /tmp/files.myr --bookmarks /tmp/bookmarks.json
 ```
 
 UTF-8 bookmarks remain JSON strings. Other names use a platform-tagged native
@@ -230,8 +232,8 @@ on a temporary copy so theme changes stay out of your usual settings.
 
 ```sh
 sample_config=$(mktemp -d) &&
-  cp apps/files/examples/files.myr "$sample_config/ui.myr" &&
-  cargo run --locked -p myr-files -- --demo --config "$sample_config/ui.myr"
+  cp examples/files.myr "$sample_config/ui.myr" &&
+  cargo run --locked -- --demo --config "$sample_config/ui.myr"
 ```
 
 Press `b` for bookmarks, `v` for preview and `o` for floating history.
@@ -241,7 +243,7 @@ and open `:panes` to reach omitted views.
 
 ## Syntax highlighting
 
-Select `Cargo.toml`, `flake.nix` or `apps/files/src/main.rs` to see code
+In `apps/files`, select `Cargo.toml` or `src/main.rs` to see code
 in the active Myr theme. Press `v` to scroll the preview. Highlighting
 works in a text terminal and leaves [copied contents](#copy-paths-and-contents)
 unchanged.
@@ -284,7 +286,7 @@ checkerboard. Animated files show their first frame.
 Myr detects Rex and Kitty automatically. Set `app { graphics: 'text' }` in
 `ui.myr` to start in text mode. Use `MYR_KITTY=1` to opt in on another
 compatible terminal or `MYR_KITTY=0` to disable graphics. To build without
-the decoder, run `cargo run --locked -p myr-files --no-default-features`.
+the decoder, run `cargo run --locked --no-default-features`.
 
 Files starts a fresh sandboxed process for each image preview, including
 text summaries. The browser checks the file signature and sends bytes over

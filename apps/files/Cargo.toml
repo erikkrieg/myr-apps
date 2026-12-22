@@ -1,7 +1,10 @@
+[workspace]
+resolver = "2"
+
 [package]
 name = "myr-files"
-license.workspace = true
-repository.workspace = true
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/erikkrieg/myr-apps"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
@@ -13,9 +16,9 @@ kitty = ["dep:myr-app-picture"]
 native-clipboard = ["myr/native-clipboard"]
 
 [dependencies]
-myr.workspace = true
-myr-app-picture = { workspace = true, optional = true }
-myr-app-syntax.workspace = true
+myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
+myr-app-picture = { path = "../../crates/picture", optional = true }
+myr-app-syntax = { path = "../../crates/syntax" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3"

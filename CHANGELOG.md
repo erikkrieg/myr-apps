@@ -7,12 +7,16 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Each app now has its own Cargo workspace and lockfile. Monitor moved to
+  [apps/monitor](apps/monitor). Replace root `cargo run -p myr-monitor` with
+  `(cd apps/monitor && cargo run --locked)`, or keep using
+  `just run myr-monitor` and `nix run .#myr-monitor` from the root.
 - [Run a single app](README.md#run) with `nix run .#myrsweeper` or another
   package name. Each named package builds and tests independently.
 - [Load the Nix shell with direnv](README.md#run), discover apps with
   `just list` and launch one with `just run myrsweeper`.
 - [Todo](apps/todo/src/main.rs), Paint and Myrsweeper start their screens
-  with `AppSession::start`. [Monitor](src/main.rs) uses `start_with_runtime`
+  with `AppSession::start`. [Monitor](apps/monitor/src/main.rs) uses `start_with_runtime`
   to choose when to watch the config file. Files and myread choose their
   first screen from the path or document they open.
 - All six apps use Myr's `ConfigArgs` for the default `ui.myr` location,
@@ -58,14 +62,14 @@ to reproduce a build or update the locked Myr revision.
   start, only the image preview is unavailable.
 - All six apps register panes, Help and Commands with `PaneCatalog::with_utilities`.
   [Todo](apps/todo/src/config.rs) shows how to add table, text and form
-  settings to a `PaneSpec`. [Monitor](src/config.rs) defines custom settings
+  settings to a `PaneSpec`. [Monitor](apps/monitor/src/config.rs) defines custom settings
   for its charts and tables.
 - All six apps share Myr’s header, pane layout, footer and resize guidance.
   [myread](apps/read/src/main.rs) uses `draw_screen` for the whole screen.
   [Files](apps/files/src/main.rs) uses `prepare_screen` and `draw_widgets`
   to update its clickable path after Myr resolves focus.
 - All six apps use Myr’s rendering API for custom drawing and previews.
-  [Monitor](src/views.rs) plots network activity with `myr::chart`.
+  [Monitor](apps/monitor/src/views.rs) plots network activity with `myr::chart`.
   [Myrsweeper](apps/sweeper/src/perf.rs) uses `Readout` for both the
   performance panel and its single-line version.
 
@@ -141,11 +145,11 @@ to reproduce a build or update the locked Myr revision.
 ### Building the apps
 
 - CI checks the committed Myr pins and local Markdown links in the Rust job.
-  [Update both locks](docs/release-policy.md#update-the-myr-dependency)
+  [Update the Cargo and Nix locks](docs/release-policy.md#update-the-myr-dependency)
   when you want to try a new Myr revision.
 - The optional [commit hook](docs/commits.md) now uses Bash and jq.
   Keep jq on your Git client's `PATH` if you use the hook.
-- Cargo and Nix track Myr over HTTPS. Keep both committed locks when
+- Cargo and Nix track Myr over HTTPS. Keep the committed locks when
   reproducing a build. The default Nix shell supplies Rust and Git.
   Use `nix develop .#checks` for [repository checks](docs/ci.md).
 - Each app now owns its guide, screenshots and sample layouts. The terminal

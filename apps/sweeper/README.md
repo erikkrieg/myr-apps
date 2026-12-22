@@ -23,17 +23,19 @@ Myr draws each view, [follow a cell through the example](#inside-the-sample).
 
 ## Play
 
-With [Rust or the Nix shell](../../README.md#run), run this from the repository root.
+With [Rust or the Nix shell](../../README.md#run), enter the Myrsweeper
+workspace from the repository root.
 
 ```sh
-cargo run --locked -p myrsweeper
+cd apps/sweeper
+cargo run --locked
 ```
 
 Try Expert, or use a fixed seed and ignore saved UI settings.
 
 ```sh
-cargo run --locked -p myrsweeper -- --difficulty expert
-cargo run --locked -p myrsweeper -- --seed 42 --no-config
+cargo run --locked -- --difficulty expert
+cargo run --locked -- --seed 42 --no-config
 ```
 
 Press Enter to reveal the first cell. Move with the arrow keys or `hjkl`
@@ -106,14 +108,14 @@ The default build uses text. Build with the `kitty` feature for pixel tiles
 in Rex or Kitty.
 
 ```sh
-cargo run --locked -p myrsweeper --features kitty -- --seed 42
+cargo run --locked --features kitty -- --seed 42
 ```
 
 For all three views, enable `voxel`. Use a release build for smooth animation.
 Pass `--voxel` to start on **Voxel Island** or omit it to start with pixel tiles.
 
 ```sh
-cargo run --release --locked -p myrsweeper --features voxel -- --voxel --seed 42 --no-config
+cargo run --release --locked --features voxel -- --voxel --seed 42 --no-config
 ```
 
 | Kitty tiles | Voxel Island |
@@ -210,7 +212,7 @@ To compare explosions on the same board, start this release build in a
 graphics-capable terminal.
 
 ```sh
-cargo run --release --locked -p myrsweeper --features voxel -- \
+cargo run --release --locked --features voxel -- \
   --voxel --perf --difficulty expert --seed 42 --no-config
 ```
 
@@ -330,9 +332,9 @@ renders, including restarts during and after the explosion.
 Run the Rust tests for the build you're changing.
 
 ```sh
-cargo test --locked -p myrsweeper
-cargo test --locked -p myrsweeper --features kitty
-cargo test --locked -p myrsweeper --features voxel
+cargo test --locked
+cargo test --locked --features kitty
+cargo test --locked --features voxel
 ```
 
 For a visual comparison, start the [seeded island](#optional-graphics)

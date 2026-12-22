@@ -22,11 +22,12 @@ press Esc to return to the same page and link.
 
 ## Try it
 
-From the myr-apps checkout, use [Rust or the development shell](../../README.md#run)
+From the repository root, use [Rust or the Nix shell](../../README.md#run)
 to open the bundled library.
 
 ```sh
-cargo run --locked -p myread -- --demo --no-config
+cd apps/read
+cargo run --locked -- --demo --no-config
 ```
 
 1. In **documents**, type `/welcome` and press Enter to apply the filter.
@@ -79,8 +80,8 @@ all headings, including those inside collapsed sections, press `c`.
 Pass a Markdown file to read it directly, or a directory to browse its documents:
 
 ```sh
-cargo run --locked -p myread -- /path/to/book.md
-cargo run --locked -p myread -- /path/to/library
+cargo run --locked -- /path/to/book.md
+cargo run --locked -- /path/to/library
 ```
 
 Opening a directory lists Markdown files recursively. Discovery skips dotfiles,
@@ -137,7 +138,7 @@ library. Documents and linked text previews are read-only and limited to
 Open this guide in Rex or Kitty to see the screenshot near the top.
 
 ```sh
-cargo run --locked -p myread -- apps/read/README.md --no-config
+cargo run --locked -- README.md --no-config
 ```
 
 Press `n` until a thin border appears around the screenshot. The border
@@ -151,7 +152,7 @@ link, Enter follows that link so a thumbnail can point to a larger file.
 Type `:graphics` to switch to alt text and back. To start in text mode,
 set `app { graphics: 'text' }` in [your configuration](#configuration).
 Use `MYR_KITTY=1` for another compatible terminal or `MYR_KITTY=0` to
-disable detection. Build with `cargo build --locked -p myread --no-default-features`
+disable detection. Build with `cargo build --locked --no-default-features`
 to omit the image helper.
 
 myread loads local PNG, JPEG, GIF and WebP images within the same library
@@ -218,7 +219,7 @@ visits and drops inactive pagination caches. It does not add a framework-owned d
 ## Development
 
 ```sh
-cargo test --locked -p myread
+cargo test --locked
 ```
 
 Try the [bundled documents](#try-it) when changing navigation. Follow a

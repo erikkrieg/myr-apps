@@ -6,6 +6,9 @@ export CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 export GIT_TERMINAL_PROMPT=0
 
+apps=(apps/*/Cargo.toml)
+workspaces=("${apps[@]}" crates/Cargo.toml)
+
 rustc -vV
 cargo -V
 
@@ -13,24 +16,32 @@ case "${1:-}" in
   rust)
     nix eval --offline --file tools/check-locks.nix
     rumdl check --no-config --no-cache --enable MD051,MD052,MD057 .
-    cargo fmt --all --check
-    cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
-    # Exercise graphical sessions even when the runner has no terminal.
-    env -u NO_COLOR -u STY -u TMUX TERM=xterm-256color MYR_KITTY=1 \
-      cargo test --workspace --locked --all-features --no-fail-fast
+    for manifest in "${workspaces[@]}"; do
+      cargo fmt --manifest-path "$manifest" --all --check
+      cargo clippy --manifest-path "$manifest" --workspace --locked --all-targets --all-features -- -D warnings
+      # Exercise graphical sessions even when the runner has no terminal.
+      env -u NO_COLOR -u STY -u TMUX TERM=xterm-256color MYR_KITTY=1 \
+        cargo test --manifest-path "$manifest" --workspace --locked --all-features --no-fail-fast
+    done
     ;;
   terminal)
-    cargo build --locked --workspace --bins
-    cargo build --locked --workspace --bins --all-features
+    for manifest in "${apps[@]}"; do
+      cargo build --manifest-path "$manifest" --locked --bins
+      cargo build --manifest-path "$manifest" --locked --bins --all-features
+    done
     if [[ "$(uname -s)" == Darwin ]]; then
-      cargo test --locked -p myr-app-picture sandbox::process_tests::
+      cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture sandbox::process_tests::
     fi
     ;;
   stable)
-    cargo test --locked --workspace --all-features --no-fail-fast
+    for manifest in "${workspaces[@]}"; do
+      cargo test --manifest-path "$manifest" --locked --workspace --all-features --no-fail-fast
+    done
     ;;
   advisories)
-    cargo deny --locked --all-features check advisories
+    for manifest in "${workspaces[@]}"; do
+      cargo deny --manifest-path "$manifest" --config deny.toml --locked --all-features check advisories
+    done
     ;;
   *)
     echo "Usage: bash tools/ci.sh {rust|terminal|stable|advisories}" >&2

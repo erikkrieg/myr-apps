@@ -26,22 +26,23 @@ If an app needs a framework change, describe the limitation with a small
 fictional example. Review the reusable behavior in Myr first. Link related
 public changes in the body of the app proposal. Use the public API through
 the Git dependency. Avoid path overrides and imports from a sibling checkout.
-Test the [two lockfiles together](docs/release-policy.md#update-the-myr-dependency)
+Test the [Cargo and Nix locks together](docs/release-policy.md#update-the-myr-dependency)
 when adopting a new revision.
 
 ## Check a change
 
 1. From the checkout root, enter `nix develop` once. The shell uses local
    Cargo caches and targets. Run commands serially with at most two Cargo jobs.
-2. Test the affected package, for example `cargo test --locked -p myr-todo`.
+2. Test the affected workspace, for example `(cd apps/todo && cargo test --locked)`.
    If the change is visual, try the demo from the [app guide](README.md#choose-an-app).
-   See [project checks](docs/ci.md) for the full workspace.
+   See [project checks](docs/ci.md) for the full repository.
 3. Use synthetic files and demo readings. For a save change, check failure
    and reopen as well as success. Leave live sampling, personal paths,
    documents, logs and recordings out of the submission.
-4. Keep the guide, example layouts and any demo screenshots under the
-   app's own directory in `apps/`. Link new guides from the workspace
-   [index](README.md#choose-an-app). Keep shared advice at the root.
+4. Keep the manifest, lockfile, source, guide, sample layouts and screenshots
+   together under `apps/<directory>/`. For a new app, add a `[workspace]`
+   section, register its package name and directory in [the app list](tools/apps.json)
+   for Nix and Just, and link the guide from the [index](README.md#choose-an-app).
 5. Update the [changelog](CHANGELOG.md). Use a
    [squash title](docs/commits.md) such as `fix(todo): keep the draft after a failed save`.
    Describe impact, checks and gaps, compatibility, migration and rollback.

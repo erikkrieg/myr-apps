@@ -1,14 +1,17 @@
+[workspace]
+resolver = "2"
+
 [package]
 name = "myr-todo"
-license.workspace = true
-repository.workspace = true
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/erikkrieg/myr-apps"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 publish = false
 
 [dependencies]
-myr.workspace = true
+myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3"

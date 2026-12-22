@@ -21,7 +21,7 @@ alone, Todo still opens your task file.
 
 Fill in the relevant lines and remove the rest.
 
-- [ ] Apps revision and Myr revision from `Cargo.lock`
+- [ ] Apps revision and Myr revision from the app's `Cargo.lock`
 - [ ] OS and architecture, Rust version, build method
 - [ ] Terminal, columns × rows and multiplexer if relevant
 - [ ] Navigation profile and whether it happens with default UI settings

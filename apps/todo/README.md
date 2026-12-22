@@ -27,14 +27,15 @@ From the repository root, use [Rust or the Nix shell](../../README.md#run)
 to launch the disposable demo.
 
 ```sh
-cargo run --locked -p myr-todo -- --demo --no-config
+cd apps/todo
+cargo run --locked -- --demo --no-config
 ```
 
 The demo contains six synthetic tasks. Edits stay in memory. To keep your own tasks,
 omit `--demo`:
 
 ```sh
-cargo run --locked -p myr-todo
+cargo run --locked
 ```
 
 With `--no-config` alone, Todo still opens your task file.
@@ -212,7 +213,7 @@ Untouched batch fields are omitted, while explicit empty strings clear a value.
 ## Checks
 
 ```sh
-cargo test --locked -p myr-todo
+cargo test --locked
 ```
 
 Use the [batch edit demo](#try-a-batch-edit) to try the form without

@@ -9,7 +9,7 @@ Most integration effort went into connecting interactive components. These notes
 | Capability | Evidence from the monitor |
 | --- | --- |
 | App-owned data | One worker samples metrics into a single latest-value slot. Widgets borrow the model. Hiding or moving a pane does not affect collection or history. |
-| Custom widgets | [The monitor widgets](../../../src/views.rs) draw CPU meters with `myr::render` and plot network history with `myr::chart`. |
+| Custom widgets | [The monitor widgets](../src/views.rs) draw CPU meters with `myr::render` and plot network history with `myr::chart`. |
 | Responsive layouts | Flat cell grids and size conditions cover the dashboard. `PaneHost` opens omitted panes without introducing screen history. |
 | Retained table state | Replacing live projections preserves the selected device, query, and sort. Tests cover cursor identity even when numeric sorting moves rows. |
 | Configuration | Typed app and widget settings validate before application. Reload changes presentation while preserving the model and table state. Invalid files keep the previous configuration. |
@@ -19,9 +19,9 @@ Most integration effort went into connecting interactive components. These notes
 
 ### Input and focus
 
-Monitor implements [`ConfiguredApplication`](../../../src/main.rs).
+Monitor implements [`ConfiguredApplication`](../src/main.rs).
 `PaneControls::refresh` combines the active widget and host bindings,
-including those for Myr's pickers. [Monitor's actions](../../../src/actions.rs)
+including those for Myr's pickers. [Monitor's actions](../src/actions.rs)
 use `ActionCatalog::hint_key` to find the effective shortcut. Monitor caches
 the hint until the input context or theme changes.
 

@@ -1,0 +1,10 @@
+[workspace]
+members = ["picture", "syntax"]
+resolver = "2"
+
+[workspace.package]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/erikkrieg/myr-apps"
+
+[workspace.dependencies]
+myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }

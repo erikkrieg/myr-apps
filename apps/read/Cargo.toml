@@ -1,7 +1,10 @@
+[workspace]
+resolver = "2"
+
 [package]
 name = "myread"
-license.workspace = true
-repository.workspace = true
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/erikkrieg/myr-apps"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
@@ -12,9 +15,9 @@ default = ["kitty"]
 kitty = ["dep:myr-app-picture"]
 
 [dependencies]
-myr-app-picture = { workspace = true, optional = true }
-myr.workspace = true
-myr-app-syntax.workspace = true
+myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
+myr-app-picture = { path = "../../crates/picture", optional = true }
+myr-app-syntax = { path = "../../crates/syntax" }
 pulldown-cmark = { version = "0.13", default-features = false }
 unicode-segmentation = "1"
 unicode-width = "0.2"

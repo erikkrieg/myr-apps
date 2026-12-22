@@ -21,10 +21,12 @@ Draw pixel art with a mouse or keyboard. Myr Paint is a small canvas app that us
 
 ## Draw
 
-From the repository root, use [Rust or the Nix shell](../../README.md#run).
+With [Rust or the Nix shell](../../README.md#run), enter the Paint workspace
+from the repository root.
 
 ```sh
-cargo run --locked -p myr-paint
+cd apps/paint
+cargo run --locked
 ```
 
 This opens an empty 48 × 24 canvas. Choose a color, then click and drag to draw.
@@ -36,7 +38,7 @@ run the following command.
 
 ```sh
 art=$(mktemp -d) &&
-  cargo run --locked -p myr-paint -- --demo --no-config \
+  cargo run --locked -- --demo --no-config \
     --documents-dir "$art"
 ```
 
@@ -101,7 +103,7 @@ If the destination changes again before you confirm, Paint asks again.
 Reopen a document directly:
 
 ```sh
-cargo run --locked -p myr-paint -- painting.myrpaint
+cargo run --locked -- painting.myrpaint
 ```
 
 A `*` beside the filename means unsaved changes. Starting a new file or opening
@@ -296,7 +298,7 @@ in [editors.rs](src/editors.rs) translates the host pane's dispatched actions to
 ## Checks
 
 ```sh
-cargo test --locked -p myr-paint
+cargo test --locked
 ```
 
 When changing the document format, save a copy of the sample landscape,

@@ -1,7 +1,10 @@
+[workspace]
+resolver = "2"
+
 [package]
 name = "myrsweeper"
-license.workspace = true
-repository.workspace = true
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/erikkrieg/myr-apps"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
@@ -13,5 +16,5 @@ kitty = ["myr/kitty"]
 voxel = ["kitty", "myr/draw-3d", "myr/kitty-zlib"]
 
 [dependencies]
-myr.workspace = true
+myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
 fastrand = "2"
