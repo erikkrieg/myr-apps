@@ -3,11 +3,10 @@ use std::{array, f32::consts::TAU};
 
 type Vector = [f32; 3];
 const MASS: [f32; 2] = [1., 0.8];
+const TOTAL_MASS: f32 = MASS[0] + MASS[1];
 const DT: f32 = 0.032;
 const SOFTENING: f32 = 0.16;
-pub const REPLAY_AT: u64 = 560;
 
-#[derive(Clone, Copy)]
 struct Body {
     position: Vector,
     velocity: Vector,
@@ -15,6 +14,11 @@ struct Body {
 
 fn add(a: Vector, b: Vector, scale: f32) -> Vector {
     array::from_fn(|i| a[i] + scale * b[i])
+}
+
+// Use one relative orbit so rounding errors cannot move the center of mass.
+fn barycentric(relative: Vector) -> [Vector; 2] {
+    [-MASS[1] / TOTAL_MASS, MASS[0] / TOTAL_MASS].map(|scale| relative.map(|v| v * scale))
 }
 
 fn frequency_squared(r2: f32, mass: f32) -> f32 {
@@ -39,7 +43,7 @@ impl Body {
 }
 
 pub struct Encounter {
-    cores: [Body; 2],
+    relative: Body,
     stars: Vec<Body>,
 }
 
@@ -47,24 +51,17 @@ impl Encounter {
     pub fn new(count: usize, seed: u64, head_on: bool) -> Self {
         let mut rng = Rng::with_seed(seed);
         let distance = 3.9;
-        let mass = MASS[0] + MASS[1];
         let closest = if head_on { 0.05 } else { 0.92 };
-        let speed = (2. * mass * closest / (distance * (distance + closest))).sqrt();
-        let cores = array::from_fn(|i| {
-            let offset = if i == 0 {
-                -MASS[1] / mass
-            } else {
-                MASS[0] / mass
-            };
-            Body {
-                position: [distance * offset, 0., 0.],
-                velocity: [0., speed * offset, 0.],
-            }
-        });
+        let speed = (2. * TOTAL_MASS * closest / (distance * (distance + closest))).sqrt();
+        let relative = Body {
+            position: [distance, 0., 0.],
+            velocity: [0., speed, 0.],
+        };
+        let centers = barycentric(relative.position);
+        let velocities = barycentric(relative.velocity);
         let stars = (0..count)
             .map(|i| {
                 let disc = i % 2;
-                let core = cores[disc];
                 let tilt = if disc == 0 { 0.41_f32 } else { -0.66 };
                 let (s, c) = tilt.sin_cos();
                 let r = 0.035 + 1.42 * rng.f32().powf(1.25);
@@ -78,22 +75,22 @@ impl Encounter {
                 let orbit = frequency_squared(r * r, MASS[disc]).sqrt() * r;
                 Body {
                     position: add(
-                        core.position,
+                        centers[disc],
                         [x * r, c * y * r - s * h, s * y * r + c * h],
                         1.,
                     ),
-                    velocity: add(core.velocity, [-y, c * x, s * x], orbit),
+                    velocity: add(velocities[disc], [-y, c * x, s * x], orbit),
                 }
             })
             .collect();
-        let mut encounter = Self { cores, stars };
+        let mut encounter = Self { relative, stars };
         // Leapfrog integration keeps velocity half a step ahead of position.
         encounter.kick(DT * 0.5);
         encounter
     }
 
     pub fn centers(&self) -> [Vector; 2] {
-        self.cores.map(|c| c.position)
+        barycentric(self.relative.position)
     }
 
     pub fn positions(&self) -> impl ExactSizeIterator<Item = Vector> + '_ {
@@ -102,8 +99,7 @@ impl Encounter {
 
     fn kick(&mut self, dt: f32) {
         let [a, b] = self.centers();
-        self.cores[0].pull(b, MASS[1], dt);
-        self.cores[1].pull(a, MASS[0], dt);
+        self.relative.pull([0.; 3], TOTAL_MASS, dt);
         // Stars are tracers. Only the two massive cores source gravity.
         for star in &mut self.stars {
             star.pull(a, MASS[0], dt);
@@ -112,8 +108,9 @@ impl Encounter {
     }
 
     pub fn step(&mut self) {
-        for body in self.cores.iter_mut().chain(&mut self.stars) {
-            body.drift();
+        self.relative.drift();
+        for star in &mut self.stars {
+            star.drift();
         }
         self.kick(DT);
     }
@@ -124,13 +121,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn flyby_stays_centered_over_many_passes() {
+        let mut sim = Encounter::new(0, 42, false);
+        for _ in 0..100_000 {
+            sim.step();
+            let [a, b] = sim.centers();
+            let [x, y, _] = add(a, b, -1.);
+            assert!((0.9..4.).contains(&x.hypot(y)));
+            for i in 0..3 {
+                assert!((a[i] * MASS[0] + b[i] * MASS[1]).abs() < 0.0001);
+            }
+        }
+    }
+
+    #[test]
     fn cores_pass_then_separate_and_strip_stars_from_the_discs() {
         for head_on in [false, true] {
             let mut sim = Encounter::new(2000, 42, head_on);
             let mut close = false;
             let mut receded = false;
             let mut tails = false;
-            for _ in 0..REPLAY_AT {
+            for _ in 0..560 {
                 sim.step();
                 let [a, b] = sim.centers();
                 let [x, y, _] = add(a, b, -1.);

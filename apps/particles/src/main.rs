@@ -43,6 +43,8 @@ impl World {
     }
 }
 
+const HEAD_ON_REPLAY_AT: u64 = 560;
+
 struct Lab {
     settings: Settings,
     world: World,
@@ -58,9 +60,10 @@ impl Lab {
 
     fn advance(&mut self) {
         self.step += 1;
+        let head_on = matches!(self.settings.scene, Scene::Galaxies { head_on: true });
         match &mut self.world {
             World::Colony(colony) => colony.step(),
-            World::Encounter(_) if self.step >= galaxies::REPLAY_AT => self.restart(),
+            World::Encounter(_) if head_on && self.step >= HEAD_ON_REPLAY_AT => self.restart(),
             World::Encounter(sim) => sim.step(),
         }
     }

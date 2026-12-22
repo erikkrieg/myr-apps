@@ -180,8 +180,9 @@ output resolution.
 
 [Colliding galaxies](src/galaxies.rs) uses two massive cores and tilted
 disks of tracer stars. Each star feels both cores' gravity. Stars exert
-no gravity on one another, keeping each step linear in star count. The
-encounter repeats after 560 steps.
+no gravity on one another, keeping each step linear in star count.
+In **Flyby**, the stars keep evolving through successive passes. Press
+`r` to restart from the same seed. **Head-on** repeats after 560 steps.
 
 The [renderer](src/raster.rs) projects the stars with Myr's 3D camera
 and draws both scenes into a `Canvas`. The [pane](src/view.rs) places

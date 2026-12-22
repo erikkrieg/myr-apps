@@ -180,6 +180,37 @@ fn replay_reproduces_the_same_frame_in_each_scene() {
 }
 
 #[test]
+fn flyby_keeps_evolving_until_restart_but_head_on_replays() {
+    let mut app = app();
+    draw(&mut app, 80, 24);
+    press(&mut app, 'v');
+    let settings = app.lab.settings;
+    let mut uninterrupted = Encounter::new(settings.count, settings.seed, false);
+    let steps = 2 * HEAD_ON_REPLAY_AT + 1;
+    for _ in 0..steps {
+        app.lab.advance();
+        uninterrupted.step();
+    }
+    let World::Encounter(flyby) = &app.lab.world else {
+        panic!("expected Flyby");
+    };
+    assert_eq!(app.lab.step, steps);
+    assert_eq!(flyby.centers(), uninterrupted.centers());
+    assert!(flyby.positions().eq(uninterrupted.positions()));
+
+    press(&mut app, 'r');
+    assert_eq!(app.lab.step, 0);
+
+    press(&mut app, 'm');
+    for _ in 1..HEAD_ON_REPLAY_AT {
+        app.lab.advance();
+    }
+    assert_eq!(app.lab.step, HEAD_ON_REPLAY_AT - 1);
+    app.lab.advance();
+    assert_eq!(app.lab.step, 0);
+}
+
+#[test]
 fn dragging_paints_trails_or_orbits_the_camera() {
     let mut app = app();
     draw(&mut app, 90, 30);
