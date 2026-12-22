@@ -86,11 +86,16 @@ alone during a run so the summary covers one workload.
   ratio. Images scale down to fit 1080 pixels in height.
 - Change `--particles` to `100000` to increase simulation work. In the
   galaxy scene this also increases the number of stars to project.
-- Repeat with `--scene galaxies` to see how much traffic tiles save when
-  large parts of the background stay the same. Small tiles can cost more
-  to encode and place. The default build enables Myr's zlib compression.
-  To compare uncompressed Kitty output, add `--no-default-features --features kitty`
-  before the standalone `--` in both commands.
+- Repeat with `--scene galaxies` to see whether skipping unchanged tiles
+  saves traffic. Keep the terminal size fixed. The same 16 × 8 cells
+  cover fewer pixels in a wider terminal.
+
+The default build tries zlib compression on images with at least 32 KiB
+of RGB data. A 64 × 62 pixel tile is about 12 KiB, so Myr sends it
+uncompressed. For a mostly dark sky, one compressed image can be much
+smaller than the changed tiles together. To isolate compression cost,
+add `--no-default-features --features kitty` before the standalone `--`
+in both commands.
 
 Run `cargo run --release --locked -- --help` for defaults and limits.
 
