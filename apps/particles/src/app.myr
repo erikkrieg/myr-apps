@@ -1,0 +1,6 @@
+app { startScreen: 'lab', theme: 'catppuccin-mocha', graphics: 'kitty' }
+pane simulation { title: '', border: false }
+pane help { title: 'help', floating: { width: 88, height: 27 } }
+pane commands { title: 'commands', input: 'reserved', floating: { width: 84, height: 24 } }
+
+screen lab { floating: ['help', 'commands'] } [simulation]

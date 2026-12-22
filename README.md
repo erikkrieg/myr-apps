@@ -1,6 +1,6 @@
 # Myr apps
 
-Six Rust examples built with [Myr](https://github.com/erikkrieg/myr). Each app
+Rust examples built with [Myr](https://github.com/erikkrieg/myr). Each app
 has its own Cargo workspace, lockfile and guide. You can build and run one
 without compiling the others.
 
@@ -25,6 +25,7 @@ With Nix flakes, run an app from the repository root. Pass arguments after `--`.
 ```sh
 nix run .#myrsweeper
 nix run .#myr-files -- --demo --no-config
+nix run .#myr-particles -- --no-config
 ```
 
 With [direnv](https://direnv.net/) hooked into your shell and Nix flakes
@@ -48,6 +49,7 @@ just run myread README.md
 | [Todo](apps/todo/README.md) | Edit several tasks in one form | [main.rs](apps/todo/src/main.rs) |
 | [myread](apps/read/README.md) | Follow Markdown links and return to your reading position | [main.rs](apps/read/src/main.rs) |
 | [Paint](apps/paint/README.md) | Draw pixel art and export a picture | [main.rs](apps/paint/src/main.rs) |
+| [Particles](apps/particles/README.md) | Compare Kitty frame times for Physarum trails and colliding galaxies | [main.rs](apps/particles/src/main.rs) |
 | [myrsweeper](apps/sweeper/README.md) | Play the same board in text, with Kitty tiles or on a voxel island | [main.rs](apps/sweeper/src/main.rs) |
 
 `--no-config` skips saved UI settings. Use the guides' demo commands to

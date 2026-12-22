@@ -10,7 +10,7 @@ Run `nix build --no-link .#myrsweeper` to build the game and run its tests.
 Each named package uses its own manifest, lockfile, source and assets.
 Only Files and myread include the shared libraries for
 [syntax highlighting](../crates/syntax) and [image previews](../crates/picture).
-`nix build --no-link` collects all six packages.
+`nix build --no-link` collects all app packages.
 
 The image helper installs its own sandbox, which the macOS Nix builder
 disallows. The macOS `terminal` check runs the shared library's subprocess
@@ -20,7 +20,7 @@ tests on the host. Run them in the development shell with this command.
 cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture sandbox::process_tests::
 ```
 
-## Build all six apps
+## Build all apps
 
 With Rust and Git, run `bash tools/ci.sh terminal`. This builds the binaries
 with default features and again with all graphics features. CI runs this
@@ -57,7 +57,7 @@ rustup toolchain install stable --profile minimal --no-self-update
 CARGO_TARGET_DIR="$PWD/target/stable" rustup run stable bash tools/ci.sh stable
 ```
 
-This runs the locked tests for the six apps and shared libraries with all features. See the
+This runs the locked tests for all apps and shared libraries with all features. See the
 [release policy](release-policy.md) for the supported configurations.
 
 CI runs on pull requests to `main`, pushes to `main` and manual requests.

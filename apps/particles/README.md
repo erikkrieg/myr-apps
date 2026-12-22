@@ -1,0 +1,134 @@
+# myr-particles
+
+Run a 2D Physarum colony or a 3D galaxy encounter in a terminal. Vary
+particle count, image size and upload strategy independently, then check
+how quickly Myr can draw and flush each frame.
+
+<details>
+<summary>Contents</summary>
+
+- [Run](#run)
+- [Controls](#controls)
+- [Compare Kitty uploads](#compare-kitty-uploads)
+- [Read the overlay](#read-the-overlay)
+- [How the scenes work](#how-the-scenes-work)
+
+</details>
+
+| Physarum at step 90 | Colliding galaxies at step 290 |
+| --- | --- |
+| ![Branching trails loop around dark gaps.](docs/physarum.png) | ![Two star disks stretch into curved tails around their passing cores.](docs/galaxies.png) |
+
+Both Kitty frames use 20,000 particles, seed 42 and `--no-perf`.
+
+## Run
+
+From this folder, use a release build in Rex or Kitty.
+
+```sh
+cargo run --release --locked -- --no-config
+```
+
+The header should show **Physarum 2D**, **Kitty full** and the actual
+image size. Drag through the trails, then press `v` to see the galaxies.
+Press `?` for help and `q` to quit. From the repository root, you can also
+run `nix run .#myr-particles -- --no-config --scene galaxies`.
+
+If the header says **Text**, the app is shading terminal cells. Use
+`:graphics` to switch when Kitty graphics are available. For another
+compatible terminal, try `MYR_KITTY=1` before the command. Set
+`MYR_KITTY=0` to test the text fallback.
+
+The [built-in layout](src/app.myr) fills one pane with the simulation.
+Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
+`--config PATH`. If set, `$XDG_CONFIG_HOME` replaces `~/.config`.
+
+## Controls
+
+| Input | Effect |
+| --- | --- |
+| `v` | Switch between Physarum and galaxies. |
+| `m` | Cycle Veins, Bloom, Foam and Currents, or switch Flyby and Head-on. |
+| Space, `.` | Pause or resume, or advance one step and stay paused. |
+| `r` | Replay the current seed and reset the camera. |
+| `[`, `]` | Halve or double the number of agents or stars and restart. |
+| `-`, `=` | Halve or double the requested Kitty image width. |
+| `t` | Switch between a single image and tiles of 16 × 8 terminal cells. |
+| `f` | Cycle the frame cap through 15, 30, 60 and 120 Hz. |
+| `p` or `:perf` | Hide or show the performance overlay. |
+| Left drag | Seed a trail in Physarum or orbit the galaxies. |
+| Arrows or `h j k l` | Rotate the galaxy view. |
+| Wheel or `i`, `o` | Zoom the galaxy view in or out. |
+
+Animation sleeps while Help or Commands is open, the pane is too small,
+or the terminal reports a loss of focus. Each animated frame advances
+one simulation step, so a slow renderer also slows the action.
+
+## Compare Kitty uploads
+
+Keep the same terminal size and focus throughout both runs. From this
+folder, run these commands one at a time.
+
+```sh
+cargo run --release --locked -- --no-config --scene physarum --seed 42 \
+  --particles 20000 --width 640 --fps 60 --frames 300 --no-perf
+cargo run --release --locked -- --no-config --scene physarum --seed 42 \
+  --particles 20000 --width 640 --fps 60 --frames 300 --no-perf --tiles
+```
+
+Each run returns to the shell with its settings and a summary of 300
+animated frames. The first static draw is excluded. Hiding the overlay
+keeps Myr from clipping the image around the panel. Leave the controls
+alone during a run so the summary covers one workload.
+
+- Change `--width` to `1280` to increase raster and output work while
+  keeping the physics identical. The height follows the pane's aspect
+  ratio. Images scale down to fit 1080 pixels in height.
+- Change `--particles` to `100000` to increase simulation work. In the
+  galaxy scene this also increases the number of stars to project.
+- Repeat with `--scene galaxies` to see how much traffic tiles save when
+  large parts of the background stay the same. Small tiles can cost more
+  to encode and place. The default build enables Myr's zlib compression.
+  To compare uncompressed Kitty output, add `--no-default-features --features kitty`
+  before the standalone `--` in both commands.
+
+Run `cargo run --release --locked -- --help` for defaults and limits.
+
+## Read the overlay
+
+The panel refreshes about four times per second using up to one second
+of completed animation frames. On small screens it becomes a single line.
+The header shows the requested frame cap. Compare it with the measured fps.
+
+| Reading | Meaning |
+| --- | --- |
+| fps | Animated frames flushed per second. |
+| Kitty | Graphics bytes per second in MiB, including placements and deletions. Text and synchronization commands are excluded. |
+| per frame | Mean graphics traffic in KiB per animated frame. |
+| step | Mean time advancing the simulation. |
+| raster | Mean time drawing the scene and preparing its images or text. |
+| frame | Mean time from the start of Myr's draw through the output flush, including raster work. |
+| p95 frame | 95th percentile of draw-to-flush time. A `!` marks values over the frame budget, about 16.7 ms at 60 Hz. |
+| last input | Time from handling input to flushing the frame that reflects it. |
+
+Myr can write one frame while the next simulation step runs. These times
+overlap. The terminal may combine frames or display them later, so fps
+measures application output. Use KiB per frame alongside MiB/s to tell
+smaller uploads from a lower frame rate.
+
+## How the scenes work
+
+[Physarum](src/physarum.rs) agents sense three directions, steer toward
+trails and avoid overcrowded paths. Their deposits spread and fade on a
+wrapping 448 × 252 grid. The renderer samples that grid at the chosen
+output resolution.
+
+[Colliding galaxies](src/galaxies.rs) uses two massive cores and tilted
+disks of tracer stars. Each star feels both cores' gravity. Stars exert
+no gravity on one another, keeping each step linear in star count. The
+encounter repeats after 560 steps.
+
+The [renderer](src/raster.rs) projects the stars with Myr's 3D camera
+and draws both scenes into a `Canvas`. The [pane](src/view.rs) places
+the images, and the [meter](src/perf.rs) pairs simulation and raster
+timings with Myr's completed `FrameStats`.

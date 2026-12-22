@@ -1,6 +1,6 @@
 # Contributing to Myr apps
 
-Pick one workflow from the [six apps](README.md) and make it easy to
+Pick one workflow from the [apps](README.md#choose-an-app) and make it easy to
 reproduce. For questions, see [Support](SUPPORT.md). Follow the
 [code of conduct](CODE_OF_CONDUCT.md) and keep
 [security reports private](SECURITY.md).
