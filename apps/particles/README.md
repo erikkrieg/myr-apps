@@ -16,10 +16,11 @@ how quickly Myr can draw and flush each frame.
 
 </details>
 
-![The Inspector shows colliding galaxies, simulation and renderer settings, and performance readings.](docs/inspector.png)
+![The Inspector shows the first flyby at step 290 with seed 42 selected and performance readings below.](docs/inspector.png)
 
-[Physarum trails](docs/physarum.png) and [colliding galaxies](docs/galaxies.png)
-also run in fullscreen with `--no-perf`.
+Compare [the same step with seed 43](docs/galaxies.png) or try
+[Physarum trails](docs/physarum.png). Both scenes run in fullscreen
+with `--no-perf`.
 
 ## Run
 
@@ -51,8 +52,9 @@ Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 | Input | Effect |
 | --- | --- |
 | `j`, `k` or Down, Up | Select a field in Controls. |
-| `h`, `l` or Left, Right | Adjust the selected value. |
-| Enter in Controls | Choose a value from a list. Use `/` to filter and Enter to confirm. |
+| `h`, `l` or Left, Right | Adjust the selected value. On **Seed**, move by one. |
+| Enter in Controls | Edit **Seed** directly. Other fields open a list with `/` to filter. |
+| `i` on **Seed** | Type or paste a number. Enter accepts it and Esc cancels. |
 | `e` | Edit several fields together. Enter applies the draft and Esc discards it. |
 | `H`, `L` | Move focus between the canvas and Controls with the default navigation keys. |
 | Esc in Controls, `c` on the canvas | Return to the canvas or open the controls. |
@@ -70,13 +72,19 @@ Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 | Arrows or `h j k l` on the canvas | Rotate the galaxy view. |
 | Wheel or `i`, `o` on the canvas | Zoom the galaxy view in or out. |
 
+Select **Seed** and type or paste any integer from `0` to
+`18446744073709551615`, the same range as `--seed`. In **Edit Run**,
+Enter sets the seed in the draft. Press Enter again to apply the draft.
+
 Changing the scene, preset, particle count or seed restarts the simulation.
+Changing just the seed preserves the camera angle and zoom for comparison.
 Width, target rate and upload strategy leave the current scene and camera
 intact. Width and upload controls appear when Kitty graphics are active.
 
-Animation sleeps while a dialog is open, the pane is too small or
-the terminal reports a loss of focus. Each animated frame advances
-one simulation step, so a slow renderer also slows the action.
+Animation pauses during seed entry and while a dialog is open. It also
+pauses when the pane is too small or the terminal reports a loss of focus.
+Each animated frame advances one simulation step, so a slow renderer also
+slows the action.
 
 ## Compare Kitty uploads
 
@@ -179,8 +187,13 @@ wrapping 448 × 252 grid. The renderer samples that grid at the chosen
 output resolution.
 
 [Colliding galaxies](src/galaxies.rs) uses two massive cores and tilted
-disks of tracer stars. Each star feels both cores' gravity. Stars exert
-no gravity on one another, keeping each step linear in star count.
+disks of tracer stars. The seed sets each disk's spin axis independently.
+To compare starting angles, pause with Space, press `r` and select **Seed**.
+Switch between `42` and `43` with `l` and `h`. The blue disk goes from
+nearly face-on to nearly edge-on.
+
+Each star feels both cores' gravity. Stars exert no gravity on one
+another, keeping each step linear in star count.
 In **Flyby**, the stars keep evolving through successive passes. Press
 `r` to restart from the same seed. **Head-on** repeats after 560 steps.
 

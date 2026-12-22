@@ -169,14 +169,25 @@ impl App {
             return;
         }
         self.lab.settings = new;
-        if replay || (old.scene, old.seed, old.count) != (new.scene, new.seed, new.count) {
-            self.lab.restart();
+        let reset_camera = replay || old.scene != new.scene || old.count != new.count;
+        if reset_camera {
             self.stage.orbit = raster::Orbit::default();
+        }
+        if reset_camera || old.seed != new.seed {
+            self.lab.restart();
             self.stage.drag = None;
             self.pending = None;
         }
         self.next = None;
         self.stage.meter.reset_window();
+    }
+
+    fn controls_pane(&self) -> PaneId {
+        if self.stage.compact || !self.stage.perf {
+            view::EDIT
+        } else {
+            view::CONTROLS
+        }
     }
 
     fn control(&mut self, action: &str) {
@@ -198,11 +209,7 @@ impl App {
                     self.error = Some(e);
                 }
             }
-            "controls" => self.focus_pane(if self.stage.compact || !self.stage.perf {
-                view::EDIT
-            } else {
-                view::CONTROLS
-            }),
+            "controls" => self.focus_pane(self.controls_pane()),
             "editRun" => self.focus_pane(view::EDIT),
             "restart" => self.apply(s, true),
             _ => {
@@ -280,7 +287,15 @@ impl ConfiguredApplication for App {
         true
     }
 
-    fn focus_pane(&mut self, id: PaneId) {
+    fn focus_pane(&mut self, mut id: PaneId) {
+        if id == view::CHOICES && self.stage.controls.field == inspector::Field::Seed {
+            id = self.controls_pane();
+            if id == view::EDIT {
+                self.stage.editor.edit_seed();
+            } else {
+                self.stage.controls.edit_seed();
+            }
+        }
         if id == view::EDIT && self.ui.host.floating() != Some(id) {
             self.stage.draft = self.lab.settings;
             self.stage.editor.field = self.stage.controls.field;
@@ -308,6 +323,9 @@ impl ConfiguredApplication for App {
             Message::Choice(ChoiceResult::None) => {}
             Message::Choice(ChoiceResult::Close) | Message::Cancel => self.dismiss(),
             Message::Draft(s) => self.stage.draft = s,
+            Message::InvalidSeed => {
+                self.error = Some(format!("Seed must be from 0 to {}", u64::MAX));
+            }
             Message::Apply(s) => {
                 if self.ui.host.floating() == Some(view::EDIT) {
                     self.dismiss();
@@ -354,7 +372,8 @@ impl ConfiguredApplication for App {
         let theme = self.theme();
         let status = if !self.focused {
             "Inactive"
-        } else if matches!(context.pane, view::EDIT | view::CHOICES) {
+        } else if context.mode == Mode::Insert || matches!(context.pane, view::EDIT | view::CHOICES)
+        {
             "Editing"
         } else if self.lab.paused || !active {
             "Paused"
@@ -362,7 +381,7 @@ impl ConfiguredApplication for App {
             "Running"
         };
         view::heading(frame, screen.header, &self.lab, &self.stage, theme, status);
-        let local = view::hints_for(&mut actions, context.pane, self.lab.paused);
+        let local = view::hints_for(&mut actions, context, self.lab.paused);
         let footer = if let Some(error) = &self.error {
             theme.line(error, Role::Negative)
         } else {

@@ -95,7 +95,7 @@ fn add(pixel: &mut Rgb, color: Rgb, strength: f32) {
 
 fn galaxies(canvas: &mut Canvas, encounter: &Encounter, orbit: Orbit) {
     let [w, h] = canvas.size();
-    let scale = (w as f32 / 7.15).min(h as f32 / 4.45) * orbit.zoom;
+    let scale = (w as f32 / 7.5).min(h as f32 / 4.45) * orbit.zoom;
     let camera = Camera::new([w as f32 / 2., h as f32 / 2.], scale, orbit.tilt).with_yaw(orbit.yaw);
     let stars = [[70, 163, 255], [255, 133, 57]];
     let pixels = canvas.pixels_mut();

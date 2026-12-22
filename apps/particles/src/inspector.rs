@@ -7,8 +7,10 @@ use myr::{
     Widget,
     choice::ChoiceDialog,
     event::{KeyCode, MouseButton, MouseEventKind},
-    focus::PaneId,
+    focus::{Context, Kind, Mode, PaneId},
+    input::TextInput,
     keys::{Action, Binding, CommandScope, Key},
+    pane,
     picker::{Item, Picker},
     render::{Frame, Rect},
     table::{Column, Table, Width},
@@ -126,11 +128,7 @@ impl Field {
                 ],
                 |count| Settings { count, ..s },
             ),
-            Self::Seed => steps(
-                s.seed,
-                &[0, 1, 7, 21, 42, 99, 123, 256, 512, 2026],
-                |seed| Settings { seed, ..s },
-            ),
+            Self::Seed => Vec::new(),
             Self::Width => steps(
                 s.width,
                 &[MIN_WIDTH, 320, 480, 640, 800, 960, 1280, 1600, MAX_WIDTH],
@@ -142,6 +140,10 @@ impl Field {
     }
 
     pub fn adjust(self, s: Settings, forward: bool) -> Settings {
+        if self == Self::Seed {
+            let seed = s.seed.saturating_add_signed(if forward { 1 } else { -1 });
+            return Settings { seed, ..s };
+        }
         let values = self.values(s);
         let current = values
             .iter()
@@ -194,9 +196,21 @@ fn steps<T: Copy + Ord>(current: T, presets: &[T], apply: impl Fn(T) -> Settings
 #[derive(Default)]
 pub struct Cursor {
     pub field: Field,
+    seed: Option<TextInput>,
     rows: Vec<(Field, Rect)>,
     edit: Rect,
     cancel: Rect,
+}
+
+impl Cursor {
+    pub fn edit_seed(&mut self) -> &mut TextInput {
+        self.field = Field::Seed;
+        self.seed.get_or_insert_default()
+    }
+
+    pub fn seed_input(&self) -> Option<u64> {
+        self.seed.as_ref()?.value().parse().ok()
+    }
 }
 
 pub struct Fields<'a> {
@@ -207,6 +221,14 @@ pub struct Fields<'a> {
 }
 
 impl Fields<'_> {
+    fn change(&self, settings: Settings) -> Outcome<Message> {
+        Outcome::Message(if self.editing {
+            Message::Draft(settings)
+        } else {
+            Message::Apply(settings)
+        })
+    }
+
     fn fields(&self) -> &'static [Field] {
         use Field::*;
         if self.kitty {
@@ -217,6 +239,7 @@ impl Fields<'_> {
     }
 
     fn move_by(&mut self, delta: isize) -> Outcome<Message> {
+        self.cursor.seed = None;
         let fields = self.fields();
         let index = fields
             .iter()
@@ -226,12 +249,30 @@ impl Fields<'_> {
         Outcome::Handled
     }
 
-    fn accept(&self) -> Outcome<Message> {
+    fn accept(&mut self) -> Outcome<Message> {
+        if self.cursor.seed.is_some() {
+            let Some(seed) = self.cursor.seed_input() else {
+                return Outcome::Message(Message::InvalidSeed);
+            };
+            self.cursor.seed = None;
+            return self.change(Settings {
+                seed,
+                ..self.settings
+            });
+        }
         Outcome::Message(if self.editing {
             Message::Apply(self.settings)
         } else {
             Message::Choose
         })
+    }
+
+    fn cancel(&mut self) -> Outcome<Message> {
+        if self.cursor.seed.take().is_some() {
+            Outcome::Handled
+        } else {
+            Outcome::Message(Message::Cancel)
+        }
     }
 }
 
@@ -241,7 +282,18 @@ impl Widget for Fields<'_> {
 
     fn configure(&mut self, _: &()) {}
 
+    fn context(&self, pane: PaneId) -> Option<Context> {
+        self.cursor.seed.as_ref().map(|_| Context {
+            pane,
+            kind: Kind::Input,
+            mode: Mode::Insert,
+        })
+    }
+
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
+        if self.cursor.seed.is_some() {
+            return Vec::new();
+        }
         let mut keys = if self.editing {
             Vec::new()
         } else {
@@ -263,11 +315,16 @@ impl Widget for Fields<'_> {
             bind(Key::char(key), action, label);
             bind(Key::code(arrow), action, label);
         }
+        if self.cursor.field == Field::Seed {
+            bind(Key::char('i'), Action::Insert, "Type or paste a seed");
+        }
         bind(
             Key::code(KeyCode::Enter),
             Action::Accept,
             if self.editing {
                 "Apply settings"
+            } else if self.cursor.field == Field::Seed {
+                "Enter a seed"
             } else {
                 "Choose a value"
             },
@@ -285,7 +342,28 @@ impl Widget for Fields<'_> {
     }
 
     fn event(&mut self, event: Event, _: Instant) -> Outcome<Message> {
+        let seed = self.cursor.field == Field::Seed;
         match event {
+            Event::Action(Action::Insert, _) if seed => {
+                self.cursor.edit_seed();
+                Outcome::Handled
+            }
+            Event::Key(key)
+                if seed
+                    && (self.cursor.seed.is_some()
+                        || matches!(key.code, KeyCode::Char('0'..='9'))) =>
+            {
+                self.cursor.edit_seed().edit(key);
+                Outcome::Handled
+            }
+            Event::Paste(text) if seed => {
+                let text = text.trim();
+                if text.chars().any(char::is_control) {
+                    return Outcome::Message(Message::InvalidSeed);
+                }
+                self.cursor.edit_seed().insert(text);
+                Outcome::Handled
+            }
             Event::Action(Action::Down, _) => self.move_by(1),
             Event::Action(Action::Up, _) => self.move_by(-1),
             Event::Action(action @ (Action::Left | Action::Right), _) => {
@@ -293,14 +371,10 @@ impl Widget for Fields<'_> {
                     .cursor
                     .field
                     .adjust(self.settings, action == Action::Right);
-                Outcome::Message(if self.editing {
-                    Message::Draft(new)
-                } else {
-                    Message::Apply(new)
-                })
+                self.change(new)
             }
             Event::Action(Action::Accept, _) => self.accept(),
-            Event::Action(Action::Escape, _) => Outcome::Message(Message::Cancel),
+            Event::Action(Action::Escape, _) => self.cancel(),
             Event::Action(Action::Custom(action), _) if !self.editing => view::shortcut(action),
             Event::Mouse(m) => match m.kind {
                 MouseEventKind::ScrollUp => self.move_by(-1),
@@ -308,10 +382,10 @@ impl Widget for Fields<'_> {
                 MouseEventKind::Down(MouseButton::Left) => {
                     let p = (m.column, m.row).into();
                     if self.cursor.cancel.contains(p) {
-                        return Outcome::Message(Message::Cancel);
+                        return self.cancel();
                     }
                     if self.cursor.edit.contains(p) {
-                        return if self.editing {
+                        return if self.editing || self.cursor.seed.is_some() {
                             self.accept()
                         } else {
                             Outcome::Message(Message::Control("editRun"))
@@ -321,6 +395,11 @@ impl Widget for Fields<'_> {
                         self.cursor.rows.iter().find(|(_, area)| area.contains(p))
                     {
                         self.cursor.field = field;
+                        if field == Field::Seed {
+                            self.cursor.edit_seed();
+                            return Outcome::Handled;
+                        }
+                        self.cursor.seed = None;
                         if !self.editing {
                             return self.accept();
                         }
@@ -337,13 +416,17 @@ impl Widget for Fields<'_> {
         let t = view.theme;
         let a = inset(view.area);
         let fields = self.fields();
+        if !view.focused {
+            self.cursor.seed = None;
+        }
         if !fields.contains(&self.cursor.field) {
             self.cursor.field = Field::Rate;
         }
         self.cursor.rows.clear();
         self.cursor.edit = Rect::default();
         self.cursor.cancel = Rect::default();
-        let body = a.height.saturating_sub(u16::from(self.editing));
+        let entering = self.cursor.seed.is_some();
+        let body = a.height.saturating_sub(u16::from(self.editing || entering));
         let grouped = usize::from(body) >= fields.len() + 3;
         let index = fields
             .iter()
@@ -365,7 +448,28 @@ impl Widget for Fields<'_> {
             }
             let line = row(a, y);
             let active = view.focused && self.cursor.field == field;
+            self.cursor.rows.push((field, line));
+            y += 1;
+            if field == Field::Seed
+                && let Some(input) = &self.cursor.seed
+            {
+                let mut area = line;
+                let label = t.line("Seed › ", Role::Accent);
+                let offset = area.width.min(label.width() as u16);
+                frame.render_widget(label, line);
+                area.x += offset;
+                area.width -= offset;
+                if input.value().is_empty() {
+                    frame.render_widget(t.line("Type a number", Role::Muted), area);
+                }
+                pane::input(frame, area, input, active, t);
+                continue;
+            }
             let mut value = field.value(self.settings);
+            if field == Field::Seed && value.len() + 5 > usize::from(a.width) {
+                let digits = usize::from(a.width).saturating_sub(6);
+                value = format!("…{}", &value[value.len() - digits..]);
+            }
             if active && field.label().len() + value.len() + 5 <= usize::from(a.width) {
                 value = format!("‹ {value} ›");
             }
@@ -378,19 +482,19 @@ impl Widget for Fields<'_> {
                 if active { Role::Accent } else { Role::Accent2 },
                 active,
             );
-            self.cursor.rows.push((field, line));
-            y += 1;
         }
         if a.height > y && a.width >= 14 {
             let r = row(a, a.height - 1);
-            let button = if self.editing {
+            let button = if entering {
+                "[ Enter set ]"
+            } else if self.editing {
                 "[ Enter apply ]"
             } else {
                 "[ e edit run ]"
             };
             self.cursor.edit = Rect::new(r.x, r.y, button.len() as u16, 1).intersection(r);
             frame.render_widget(t.line(button, Role::Strong), self.cursor.edit);
-            if self.editing && a.width >= 31 {
+            if (self.editing || entering) && a.width >= 31 {
                 let button = "[ Esc cancel ]";
                 self.cursor.cancel =
                     Rect::new(r.right() - button.len() as u16, r.y, button.len() as u16, 1);

@@ -12,6 +12,30 @@ struct Body {
     velocity: Vector,
 }
 
+struct Disk {
+    x: Vector,
+    y: Vector,
+    normal: Vector,
+}
+
+impl Disk {
+    fn random(rng: &mut Rng) -> Self {
+        // A uniform height on the unit sphere gives every spin direction equal weight.
+        let z = 2. * rng.f32() - 1.;
+        let radius = (1. - z * z).sqrt();
+        let (sin, cos) = (TAU * rng.f32()).sin_cos();
+        Self {
+            x: [cos, sin, 0.],
+            y: [-sin * z, cos * z, radius],
+            normal: [sin * radius, -cos * radius, z],
+        }
+    }
+
+    fn rotate(&self, [x, y, z]: Vector) -> Vector {
+        array::from_fn(|i| x * self.x[i] + y * self.y[i] + z * self.normal[i])
+    }
+}
+
 fn add(a: Vector, b: Vector, scale: f32) -> Vector {
     array::from_fn(|i| a[i] + scale * b[i])
 }
@@ -59,11 +83,11 @@ impl Encounter {
         };
         let centers = barycentric(relative.position);
         let velocities = barycentric(relative.velocity);
+        let disks = [Disk::random(&mut rng), Disk::random(&mut rng)];
         let stars = (0..count)
             .map(|i| {
-                let disc = i % 2;
-                let tilt = if disc == 0 { 0.41_f32 } else { -0.66 };
-                let (s, c) = tilt.sin_cos();
+                let index = i % 2;
+                let disk = &disks[index];
                 let r = 0.035 + 1.42 * rng.f32().powf(1.25);
                 let phase = if rng.f32() < 0.62 {
                     (i % 4 / 2) as f32 * TAU / 2. + r * 3.6 + (rng.f32() + rng.f32() - 1.) * 1.45
@@ -72,14 +96,10 @@ impl Encounter {
                 };
                 let (y, x) = phase.sin_cos();
                 let h = 0.12 * (rng.f32() + rng.f32() - 1.);
-                let orbit = frequency_squared(r * r, MASS[disc]).sqrt() * r;
+                let orbit = frequency_squared(r * r, MASS[index]).sqrt() * r;
                 Body {
-                    position: add(
-                        centers[disc],
-                        [x * r, c * y * r - s * h, s * y * r + c * h],
-                        1.,
-                    ),
-                    velocity: add(velocities[disc], [-y, c * x, s * x], orbit),
+                    position: add(centers[index], disk.rotate([x * r, y * r, h]), 1.),
+                    velocity: add(velocities[index], disk.rotate([-y, x, 0.]), orbit),
                 }
             })
             .collect();
@@ -119,6 +139,37 @@ impl Encounter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_seed_changes_both_spin_axes_and_keeps_the_orbits_tangential() {
+        let spins = |seed| {
+            let mut sim = Encounter::new(512, seed, false);
+            sim.kick(-DT * 0.5);
+            let centers = sim.centers();
+            let velocities = barycentric(sim.relative.velocity);
+            let mut axes = [[0.; 3]; 2];
+            for (i, star) in sim.stars.iter().enumerate() {
+                let disk = i % 2;
+                let [x, y, z] = add(star.position, centers[disk], -1.);
+                let [u, v, w] = add(star.velocity, velocities[disk], -1.);
+                assert!((x * u + y * v + z * w).abs() < 1e-5);
+                let spin = [y * w - z * v, z * u - x * w, x * v - y * u];
+                axes[disk] = add(axes[disk], spin, 1.);
+            }
+            axes.map(|[x, y, z]| {
+                let length = x.hypot(y).hypot(z);
+                [x, y, z].map(|v| v / length)
+            })
+        };
+        let directions = (0..32).map(spins).collect::<Vec<_>>();
+        assert!(directions.iter().any(|[a, b]| a[2] * b[2] < 0.));
+        for disk in 0..2 {
+            for axis in 0..3 {
+                assert!(directions.iter().any(|pair| pair[disk][axis] < -0.5));
+                assert!(directions.iter().any(|pair| pair[disk][axis] > 0.5));
+            }
+        }
+    }
 
     #[test]
     fn flyby_stays_centered_over_many_passes() {

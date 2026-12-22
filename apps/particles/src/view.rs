@@ -11,7 +11,7 @@ use myr::{
     choice::{ChoiceDialog, ChoiceResult, ChoiceSettings},
     commands::Command,
     event::{KeyCode, MouseButton, MouseEventKind},
-    focus::{Kind, PaneId},
+    focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec, PaneWidgets},
     render::{Frame, Line, Rect, Size},
@@ -84,6 +84,7 @@ pub enum Message {
     Choice(ChoiceResult<usize>),
     Draft(Settings),
     Apply(Settings),
+    InvalidSeed,
     Cancel,
 }
 
@@ -505,19 +506,28 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
         left.spans.extend(progress.spans);
         progress = left;
     }
-    let mut output = t.line(renderer(lab, stage), Role::Muted);
-    if output.width() + progress.width() >= usize::from(area.width) {
-        output = t.line(format!("cap {} Hz", s.fps), Role::Muted);
-    }
     let noun = if matches!(s.scene, Scene::Physarum(_)) {
         "agents"
     } else {
         "stars"
     };
-    for label in [
-        format!("{} {noun}", s.count_label()),
-        format!("seed {}", s.seed),
-    ] {
+    let count = format!("{} {noun}", s.count_label());
+    let seed = match stage.controls.seed_input() {
+        Some(value) => format!("new seed {value}"),
+        _ => format!("seed {}", s.seed),
+    };
+    let mut output = t.line(renderer(lab, stage), Role::Muted);
+    let seed_first = stage.perf && !stage.compact && stage.controls.field == Field::Seed;
+    let reserved = if seed_first { seed.len() + 3 } else { 0 };
+    if output.width() + progress.width() + reserved >= usize::from(area.width) {
+        output = t.line(format!("cap {} Hz", s.fps), Role::Muted);
+    }
+    let labels = if seed_first {
+        [seed, count]
+    } else {
+        [count, seed]
+    };
+    for label in labels {
         if progress.width() + 3 + label.len() + output.width() < usize::from(area.width) {
             progress
                 .spans
@@ -530,7 +540,15 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
     );
 }
 
-pub fn hints_for(actions: &mut ActionCatalog, pane: PaneId, paused: bool) -> Vec<Hint<'static>> {
+pub fn hints_for(
+    actions: &mut ActionCatalog,
+    context: Context,
+    paused: bool,
+) -> Vec<Hint<'static>> {
+    let pane = context.pane;
+    if context.mode == Mode::Insert {
+        return vec![(Action::Accept, "set seed"), hints::CANCEL];
+    }
     for entry in &mut actions.entries {
         if matches!(
             entry.action,
@@ -543,13 +561,20 @@ pub fn hints_for(actions: &mut ActionCatalog, pane: PaneId, paused: bool) -> Vec
     }
     match pane {
         CONTROLS | EDIT => vec![
+            (Action::Insert, "type seed"),
             (Action::Down, "field"),
             (Action::Up, "field"),
             (Action::Left, "adjust"),
             (Action::Right, "adjust"),
             (
                 Action::Accept,
-                if pane == EDIT { "apply" } else { "choose" },
+                if pane == EDIT {
+                    "apply"
+                } else if actions.hint_key(Action::Insert).is_some() {
+                    "edit"
+                } else {
+                    "choose"
+                },
             ),
             (
                 if pane == CONTROLS && actions.hint_key(Action::FocusLeft).is_some() {

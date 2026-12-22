@@ -330,12 +330,18 @@ fn inspector_edits_the_selected_field_without_stealing_canvas_keys() {
     assert_eq!(app.controls().active(), view::SIM);
     press(&mut app, 'l');
     assert!(app.stage.orbit.yaw > camera);
+    press(&mut app, 'i');
+    let view = app.stage.orbit;
     press(&mut app, 'L');
     assert_eq!(app.controls().active(), view::CONTROLS);
     press(&mut app, 'j');
     assert_eq!(app.stage.controls.field, inspector::Field::Seed);
     key(&mut app, KeyCode::Right);
-    assert_eq!(app.lab.settings.seed, 99);
+    assert_eq!(app.lab.settings.seed, 43);
+    assert_eq!(app.stage.orbit.yaw, view.yaw);
+    assert_eq!(app.stage.orbit.zoom, view.zoom);
+    press(&mut app, 'h');
+    assert_eq!(app.lab.settings.seed, 42);
     assert!(app.lab.paused);
 }
 
@@ -392,7 +398,7 @@ fn edit_run_stages_changes_until_enter_and_cancels_cleanly() {
     assert_eq!(app.lab.step, 1);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.lab.settings.count, 1000);
-    assert_eq!(app.lab.settings.seed, 99);
+    assert_eq!(app.lab.settings.seed, 43);
     assert_eq!(app.lab.step, 0);
     assert!(app.lab.paused);
     assert_eq!(app.controls().active(), view::CONTROLS);
@@ -480,6 +486,13 @@ fn pointer_opens_settings_and_canvas_buttons_act_once() {
     click(&mut app, &dialog, "[ Esc cancel ]");
     assert_eq!(app.lab.settings.fps, 60);
     assert_eq!(app.controls().active(), view::CONTROLS);
+    let screen = draw(&mut app, 112, 32);
+    click(&mut app, &screen, "Seed");
+    terminal::dispatch(&mut app, Event::Paste("77777".into()));
+    let screen = draw(&mut app, 112, 32);
+    click(&mut app, &screen, "[ Enter set ]");
+    assert_eq!(app.lab.settings.seed, 77777);
+    assert!(app.lab.paused);
 }
 
 #[test]
@@ -527,7 +540,6 @@ fn custom_numeric_values_are_selected_and_bounded() {
     for field in [
         Field::Scene,
         Field::Preset,
-        Field::Seed,
         Field::Count,
         Field::Width,
         Field::Rate,
@@ -545,6 +557,115 @@ fn custom_numeric_values_are_selected_and_bounded() {
     };
     assert_eq!(Field::Count.adjust(bounds, false), bounds);
     assert_eq!(Field::Width.adjust(bounds, true), bounds);
+    assert_eq!(Field::Seed.adjust(s, true), s);
+    assert_eq!(Field::Seed.adjust(s, false).seed, u64::MAX - 1);
+    let zero = Settings { seed: 0, ..s };
+    assert_eq!(Field::Seed.adjust(zero, false), zero);
+    for seed in 0..=2027 {
+        let current = Settings { seed, ..s };
+        let next = Field::Seed.adjust(current, true);
+        assert_eq!(next.seed, seed + 1);
+        assert_eq!(Field::Seed.adjust(next, false), current);
+    }
+}
+
+#[test]
+fn seed_entry_supports_the_full_range_and_rejects_invalid_input_without_restarting() {
+    let mut app = app();
+    draw(&mut app, 112, 32);
+    press(&mut app, 'v');
+    press(&mut app, 'j');
+    assert!(draw(&mut app, 112, 32).contains("type seed"));
+    app.advance();
+    key(&mut app, KeyCode::Enter);
+    let text = draw(&mut app, 112, 32);
+    assert!(
+        text.contains("INSERT") && text.contains("Enter set seed"),
+        "{text}"
+    );
+    assert!(app.wake_at().is_none());
+    terminal::dispatch(&mut app, Event::Paste("18446744073709551616".into()));
+    key(&mut app, KeyCode::Enter);
+    let text = draw(&mut app, 112, 32);
+    assert!(text.contains("0 to 18446744073709551615"), "{text}");
+    assert_eq!(app.controls().context().mode, Mode::Insert);
+    assert_eq!(app.lab.settings.seed, 42);
+    assert_eq!(app.lab.step, 1);
+    key(&mut app, KeyCode::Backspace);
+    press(&mut app, '5');
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.lab.settings.seed, u64::MAX);
+    assert_eq!(app.lab.step, 0);
+    let text = draw(&mut app, 112, 32);
+    assert!(
+        text.contains("18446744073709551615") && !text.contains("INSERT"),
+        "{text}"
+    );
+    assert!(app.wake_at().is_some());
+    press(&mut app, 'i');
+    press(&mut app, '0');
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.lab.settings.seed, u64::MAX);
+    assert_eq!(app.controls().active(), view::CONTROLS);
+    terminal::dispatch(&mut app, Event::Paste("12\n34".into()));
+    assert!(app.error.is_some());
+    assert_eq!(app.controls().context().mode, Mode::Normal);
+    assert_eq!(app.lab.settings.seed, u64::MAX);
+    for ch in "2026".chars() {
+        press(&mut app, ch);
+    }
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.lab.settings.seed, 2026);
+    press(&mut app, 'l');
+    assert_eq!(app.lab.settings.seed, 2027);
+}
+
+#[test]
+fn narrow_controls_show_the_complete_seed_in_the_heading() {
+    let mut app = app();
+    draw(&mut app, 69, 22);
+    press(&mut app, 'j');
+    terminal::dispatch(&mut app, Event::Paste(u64::MAX.to_string()));
+    let text = draw(&mut app, 69, 22);
+    assert!(
+        text.lines()
+            .nth(1)
+            .unwrap()
+            .contains("new seed 18446744073709551615"),
+        "{text}"
+    );
+    key(&mut app, KeyCode::Enter);
+    let text = draw(&mut app, 69, 22);
+    assert!(
+        text.lines()
+            .nth(1)
+            .unwrap()
+            .contains("seed 18446744073709551615"),
+        "{text}"
+    );
+    assert!(!text.contains("new seed"));
+}
+
+#[test]
+fn compact_seed_entry_changes_only_the_draft_until_apply() {
+    let mut app = app();
+    draw(&mut app, 48, 16);
+    press(&mut app, 'e');
+    draw(&mut app, 48, 16);
+    press(&mut app, 'j');
+    assert!(draw(&mut app, 48, 16).contains("type seed"));
+    press(&mut app, 'i');
+    terminal::dispatch(&mut app, Event::Paste("9876543210\n".into()));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.stage.draft.seed, 9_876_543_210);
+    assert_eq!(app.lab.settings.seed, 42);
+    assert_eq!(app.controls().active(), view::EDIT);
+    press(&mut app, '0');
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.stage.draft.seed, 9_876_543_210);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.lab.settings.seed, 9_876_543_210);
+    assert_eq!(app.controls().active(), view::SIM);
 }
 
 #[test]

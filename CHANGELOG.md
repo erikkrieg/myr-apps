@@ -45,7 +45,9 @@ to reproduce a build or update the locked Myr revision.
 
 - [Particles](apps/particles/README.md) simulates Physarum trails in 2D
   and colliding galaxies in 3D. Flyby continues through successive passes
-  until you press `r` to restart. Compare full frames and tiled Kitty uploads
+  until you press `r` to restart. Each seed gives the two disks independent
+  spin axes. Step through seeds one at a time or type any unsigned 64-bit
+  seed in the Inspector. Compare full frames and tiled Kitty uploads
   in the Inspector or run a fixed number of frames. Use `j/k` to select a
   setting, `h/l` to change it, `e` to edit a batch and `p` for fullscreen.
   The performance pane shows sends per second and the longest gap between

@@ -46,7 +46,7 @@ pub struct Options {
 const HELP: &str = "myr-particles [--scene physarum|galaxies] [options]
 
   --particles N   Agents or stars, 100 to 500000 (default 20000)
-  --seed N        Repeatable starting state (default 42)
+  --seed N        Unsigned 64-bit seed for a repeatable run (default 42)
   --width N       Kitty source width, 160 to 1920 px (default 640)
   --fps N         Frame cap, 1 to 120 (default 30)
   --tiles         Split the scene into Kitty tiles
@@ -58,6 +58,7 @@ const HELP: &str = "myr-particles [--scene physarum|galaxies] [options]
   --no-config     Skip user configuration
 
 j/k select a field, h/l adjust, Enter chooses a value, e edits a run.
+On Seed, h/l change by one. Type or paste a number and press Enter to set it.
 v switches scenes, m changes preset, Space pauses, r replays, p toggles the inspector.
 Press ? for help or q to quit.
 Drag to paint Physarum or orbit the galaxies. Use :graphics to switch Kitty and text.";
@@ -147,6 +148,14 @@ mod tests {
         );
         assert_eq!(opts.frames, Some(10));
         assert!(opts.config.path.is_none());
+        assert_eq!(
+            args("--seed 18446744073709551615")
+                .unwrap()
+                .unwrap()
+                .settings
+                .seed,
+            u64::MAX
+        );
         for bad in [
             "--particles 500001",
             "--particles 0",
@@ -156,6 +165,8 @@ mod tests {
             "--fps 121",
             "--frames 0",
             "--scene invalid",
+            "--seed -1",
+            "--seed 18446744073709551616",
             "--seed",
             "--typo",
         ] {
