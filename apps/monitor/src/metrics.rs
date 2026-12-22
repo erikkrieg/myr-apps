@@ -6,6 +6,9 @@ use std::{
 };
 use sysinfo::{DiskRefreshKind, Disks, Networks, System};
 
+mod process;
+pub use process::Process;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Volume {
     pub mount: String,
@@ -37,22 +40,33 @@ pub struct Sample {
     pub load: [f64; 3],
     pub disks: Vec<Volume>,
     pub network: Vec<Interface>,
+    pub processes: process::Processes,
 }
 impl Sample {
     pub fn cpu_average(&self) -> f64 {
         self.cpu.iter().map(|v| *v as f64).sum::<f64>() / self.cpu.len().max(1) as f64
     }
 }
+pub type RateHistory = VecDeque<(f64, f64, f64)>;
+
+pub struct ProcessPoint {
+    pub elapsed: f64,
+    pub cpu: Option<f32>,
+    pub resident: u64,
+}
+
 #[derive(Default)]
 pub struct Model {
     pub sample: Sample,
     pub cpu_history: VecDeque<(f64, f64)>,
     pub memory_history: VecDeque<(f64, f64)>,
-    pub network_history: BTreeMap<String, VecDeque<(f64, f64, f64)>>,
+    pub network_history: BTreeMap<String, RateHistory>,
+    pub disk_history: BTreeMap<String, RateHistory>,
+    pub process_history: BTreeMap<String, VecDeque<ProcessPoint>>,
     pub samples: usize,
 }
 impl Model {
-    pub fn accept(&mut self, sample: Sample, history_seconds: f64) {
+    pub fn accept(&mut self, mut sample: Sample, history_seconds: f64) {
         let cutoff = sample.elapsed - history_seconds;
         if sample.cpu_ready {
             self.cpu_history
@@ -68,36 +82,71 @@ impl Model {
         while self.memory_history.front().is_some_and(|p| p.0 < cutoff) {
             self.memory_history.pop_front();
         }
-        if !self
-            .sample
-            .network
-            .iter()
-            .map(|n| &n.name)
-            .eq(sample.network.iter().map(|n| &n.name))
-        {
-            let connected: BTreeSet<_> = sample.network.iter().map(|n| &n.name).collect();
-            self.network_history
-                .retain(|name, _| connected.contains(name));
-        }
-        for interface in &sample.network {
-            let history = match self.network_history.get_mut(&interface.name) {
-                Some(history) => history,
-                None => self
-                    .network_history
-                    .entry(interface.name.clone())
-                    .or_default(),
-            };
-            if let (Some(down), Some(up)) = (interface.down, interface.up) {
-                history.push_back((sample.elapsed, down, up));
+        record_rates(
+            &mut self.network_history,
+            sample.network.iter().map(|n| (&n.name, n.down, n.up)),
+            sample.elapsed,
+            cutoff,
+        );
+        record_rates(
+            &mut self.disk_history,
+            sample.disks.iter().map(|d| (&d.mount, d.read, d.write)),
+            sample.elapsed,
+            cutoff,
+        );
+        for (id, process) in &mut sample.processes {
+            let history = history_for(&mut self.process_history, id);
+            // CPU usage is a delta. A newly observed PID has no baseline.
+            if history.is_empty() {
+                process.cpu = None;
             }
-            while history.front().is_some_and(|p| p.0 < cutoff) {
+            history.push_back(ProcessPoint {
+                elapsed: sample.elapsed,
+                cpu: process.cpu,
+                resident: process.resident,
+            });
+            while history.front().is_some_and(|p| p.elapsed < cutoff) {
                 history.pop_front();
             }
+        }
+        if self.process_history.len() != sample.processes.len() {
+            self.process_history
+                .retain(|id, _| sample.processes.contains_key(id));
         }
         self.sample = sample;
         self.samples += 1;
     }
 }
+
+fn history_for<'a, T>(all: &'a mut BTreeMap<String, VecDeque<T>>, id: &str) -> &'a mut VecDeque<T> {
+    if all.contains_key(id) {
+        all.get_mut(id).unwrap()
+    } else {
+        all.entry(id.to_owned()).or_default()
+    }
+}
+
+fn record_rates<'a>(
+    histories: &mut BTreeMap<String, RateHistory>,
+    devices: impl ExactSizeIterator<Item = (&'a String, Option<f64>, Option<f64>)> + Clone,
+    elapsed: f64,
+    cutoff: f64,
+) {
+    for (id, input, output) in devices.clone() {
+        let history = history_for(histories, id);
+        if let (Some(input), Some(output)) = (input, output) {
+            history.push_back((elapsed, input, output));
+        }
+        while history.front().is_some_and(|p| p.0 < cutoff) {
+            history.pop_front();
+        }
+    }
+    if histories.len() != devices.len() {
+        let present: BTreeSet<_> = devices.map(|(id, _, _)| id).collect();
+        histories.retain(|id, _| present.contains(id));
+    }
+}
+
 pub fn percent(used: u64, total: u64) -> f64 {
     if total == 0 {
         0.0
@@ -139,6 +188,7 @@ impl Collector {
         self.disks
             .refresh_specifics(true, DiskRefreshKind::everything());
         self.networks.refresh(true);
+        let processes = process::collect(&mut self.system);
         let now = Instant::now();
         let seconds = self
             .previous
@@ -198,6 +248,7 @@ impl Collector {
             load: [load.one, load.five, load.fifteen],
             disks,
             network,
+            processes,
         };
         self.counters = counters;
         self.previous = Some(now);
@@ -306,6 +357,7 @@ pub fn synthetic(step: usize, elapsed: f64) -> Sample {
         swap_used: gib / 4,
         uptime: 178_320 + step as u64,
         load: [3.25, 2.81, 2.44],
+        processes: process::synthetic(step),
         disks: vec![
             Volume {
                 mount: "/".into(),
@@ -376,9 +428,15 @@ mod tests {
         }
         assert_eq!(model.cpu_history.len(), 61);
         assert_eq!(model.cpu_history.front().unwrap().0, 139.0);
+        assert_eq!(model.process_history["243:1"].len(), 61);
+        assert_eq!(model.disk_history["/"].front().unwrap().0, 139.0);
         let mut last = synthetic(201, 201.0);
         last.network.clear();
+        last.disks.clear();
+        last.processes.clear();
         model.accept(last, 60.0);
         assert!(model.network_history.is_empty());
+        assert!(model.process_history.is_empty());
+        assert!(model.disk_history.is_empty());
     }
 }

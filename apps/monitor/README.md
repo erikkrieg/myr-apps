@@ -2,12 +2,15 @@
 
 [All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
 
-A small btop-style system monitor built with [Myr](https://github.com/erikkrieg/myr). Watch CPU cores, memory, disks, and network traffic in live, rearrangeable panes.
+A read-only system monitor built with [Myr](https://github.com/erikkrieg/myr).
+Watch CPU, memory, disks and network traffic, then inspect a process,
+mounted volume or network interface.
 
 <details>
 <summary>Table of contents</summary>
 
 - [Run](#run)
+- [Inspect a reading](#inspect-a-reading)
 - [Controls](#controls)
 - [Configure](#configure)
 - [Try a layout](#try-a-layout)
@@ -42,18 +45,36 @@ upload history. Other terminals get text graphs. To compare the same readings,
 type `:pause`, then `:graphics` and press Enter. Repeat `:graphics` to
 switch back and `:pause` to resume.
 
+## Inspect a reading
+
+1. Press `m` to focus memory, then Enter. Processes opens with the largest
+   resident memory users first. In the demo, `atlas-index` is at the top.
+2. Use `j` and `k` to move. At 120 columns and 24 rows or larger, the
+   selected process's CPU and memory graphs appear beside the list.
+3. Type `/243` and press Enter to keep the filter. In the demo this finds
+   `pixel-forge`. Press Enter again to inspect it full-screen.
+4. Press Esc to return to the filtered list. Press Esc again to return
+   to memory. `Shift+P` reopens the list with your filter and sort.
+
+From CPU, Enter ranks the matching processes by CPU usage. From disks
+or network, Enter shows the selected device's rates, recent peaks and
+history. Esc returns to the same pane, even when it was floating.
+
 ## Controls
 
 | Key | Action |
 | --- | --- |
 | `c` / `m` / `d` / `n` | Focus CPU / memory / disks / network |
+| `Shift+P` / `:processes` | Open the process list from the dashboard |
+| `Enter` | Rank processes from CPU or memory, or inspect the focused table row |
+| `Esc` | Cancel editing, clear marks, close a float or go back one screen |
 | Shift+H/J/K/L | Move focus left, down, up or right |
 | `Tab` / `Shift-Tab` | Next / previous visible pane, including while editing a device filter |
 | `j` / `k`, arrows, mouse wheel | Navigate a table; `j` / `k` and wheel scroll CPU cores |
 | `/` | Filter the focused table; `Enter` accepts, `Esc` cancels |
 | `Ctrl-p` | Choose another pane while editing a device filter |
 | `s` | Choose the table's sort column and direction |
-| `Space` | Mark a row in disks/network; pause or resume sampling in other panes |
+| `Space` | Mark a row in a table or pause and resume sampling in a display pane |
 | `V`, then `j` / `k` | Select a range in a table |
 | `y` / `:yank` | Copy selected table rows, or the focused row |
 | `:pause` | Pause / resume sampling from any pane |
@@ -150,9 +171,9 @@ and omits the command.
 
 | Pane defaults | Effect |
 | --- | --- |
-| `filtering: true` | Show filter controls and enable `/` in the disk and network panes. |
-| `sorting: true` | Show sort controls and enable `s` in the disk and network panes. Disabling sorting keeps the current order. |
-| `showHistory: true` | Show the history chart in the CPU, memory or network pane. |
+| `filtering: true` | Enable `/` in disks, network and processes. Process filters match names and PIDs. |
+| `sorting: true` | Enable `s` in disks, network and processes. |
+| `showHistory: true` | Show history in CPU, memory, network, processes and details. |
 
 Myr's `title`, `border` and `floating` settings control pane presentation.
 See the [built-in configuration](src/app.myr) for each pane's defaults.
@@ -190,10 +211,19 @@ on the next reload.
 
 - **CPU:** average usage across logical cores, individual core gauges, and 1/5/15-minute load averages. History uses elapsed seconds, not sample counts.
 - **Memory:** used and available RAM, total RAM, and swap usage, as reported by the operating system.
+- **Processes** show CPU relative to one logical core. A process using two
+  full cores reads 200%. The system graph above the table averages all cores.
+  Memory is resident RAM. Read and Written are cumulative disk I/O reported
+  by the OS for that process. Available processes and counters depend on OS
+  permissions. Monitor requests no command arguments or environment variables.
 - **Disks:** mounted volume capacity and read/write throughput where the OS exposes it. The bar represents used space. Volumes can share storage—particularly APFS volumes—so their capacities are not added together.
 - **Network:** receive/transmit rates for the selected non-loopback interface, plus cumulative interface counters when space permits. Down and Up histories use separate labeled plots with a shared time window and rate ceiling. Values are bytes per second, with binary units. Interfaces can overlap, such as a VPN and its physical interface, so there is no aggregate traffic total.
 
 An em dash means a rate is not yet available, including the first sample or a counter reset. Pause stops collection and freezes the display. Resume establishes fresh counter baselines before calculating rates again.
+
+The process list follows the selected PID and start time as rows reorder.
+When a process exits, its history is dropped. An open detail view reports
+the exit even if a new process receives the same PID.
 
 ## Development
 
@@ -208,6 +238,10 @@ Monitor implements `ConfiguredApplication`.
 Its [pane selector](src/content.rs) borrows the latest sample and
 retained widgets while Myr routes input. The [framework assessment](docs/framework-feedback.md)
 explains how the app uses Myr for focus, tables and configuration.
+
+Follow a [process sample](src/metrics/process.rs) through the
+[process table](src/views/processes.rs) and its [detail view](src/views/details.rs).
+The [screen routes](src/routes.rs) keep selections independent of row positions.
 
 ```sh
 cargo test --locked

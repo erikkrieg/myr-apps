@@ -3,6 +3,8 @@ pane cpu { title: 'cpu', showHistory: true, floating: { width: 100, height: 28 }
 pane memory { title: 'memory', showHistory: true, floating: { width: 70, height: 24 } }
 pane disks { title: 'disks', floating: { width: 100, height: 25 } }
 pane network { title: 'network', showHistory: true, floating: { width: 100, height: 28 } }
+pane processes { title: 'processes' }
+pane details { title: 'details' }
 pane help { title: 'help', floating: { width: 92, height: 28 } }
 
 pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
@@ -21,3 +23,13 @@ screen monitor { backToParent: false, floating: ['help', 'commands', 'logs'] } [
   cpu   memory
   disks network
 ]
+
+screen processes {
+  panes: { details: { title: 'process activity', focusable: false } },
+  floating: ['help', 'commands', 'logs']
+} [
+  processes processes details
+] cols < 120 || rows < 24 [
+  processes
+]
+screen details { floating: ['help', 'commands', 'logs'] } [ details ]

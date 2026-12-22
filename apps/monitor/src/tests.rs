@@ -1,5 +1,6 @@
 mod interaction;
 mod layouts;
+mod processes;
 
 use super::*;
 use myr::{
@@ -611,11 +612,16 @@ fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
     assert_eq!(app.controls().active(), MEMORY);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.context().mode, Mode::Normal);
+    assert!(
+        app.current_actions()
+            .entries
+            .iter()
+            .any(|entry| entry.action == Action::Accept && entry.label == "Processes by memory")
+    );
     for action in [
         Action::Down,
         Action::Filter,
         Action::Sort,
-        Action::Accept,
         Action::Insert,
         Action::Parent,
         Action::Back,

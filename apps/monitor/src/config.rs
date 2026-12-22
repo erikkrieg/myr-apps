@@ -52,6 +52,8 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
             PaneSpec::new(MEMORY, Kind::Display, Size::new(24, 9)).with_settings(panel_settings()),
             PaneSpec::new(DISKS, Kind::Rows, Size::new(30, 8)).with_settings(table_settings()),
             PaneSpec::new(NETWORK, Kind::Rows, Size::new(30, 9)).with_settings(table_settings()),
+            PaneSpec::new(PROCESSES, Kind::Rows, Size::new(30, 9)).with_settings(table_settings()),
+            PaneSpec::new(DETAILS, Kind::Display, Size::new(30, 9)).with_settings(panel_settings()),
             LogPane::spec("logs", LOGS),
         ],
     )?;
@@ -84,6 +86,7 @@ fn table_settings() -> WidgetSettings {
                 table: Some(TableOptions {
                     filtering: settings.filtering,
                     sorting: settings.sorting,
+                    activate: true,
                     ..Default::default()
                 }),
             })
@@ -144,11 +147,14 @@ pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>>
     ];
     for pane in &mut catalog.panes {
         let name = pane.definition.name.value.as_str();
-        if matches!(name, "cpu" | "memory" | "disks" | "network") {
+        if matches!(
+            name,
+            "cpu" | "memory" | "disks" | "network" | "processes" | "details"
+        ) {
             let history = setting("showHistory", Kind::Boolean, "Show the history chart");
             pane.settings.push(history);
         }
-        if matches!(name, "disks" | "network") {
+        if matches!(name, "disks" | "network" | "processes") {
             pane.settings.extend([
                 setting("filtering", Kind::Boolean, "Allow filtering rows"),
                 setting("sorting", Kind::Boolean, "Allow sorting rows"),

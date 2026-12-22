@@ -1,4 +1,4 @@
-use crate::{WidgetMessage, metrics::Model, views::*};
+use crate::{WidgetMessage, metrics::Model, routes::Page, views::*};
 use myr::{
     actions::ActionCatalog,
     focus::{Context, PaneId},
@@ -10,6 +10,7 @@ use myr::{
 };
 
 pub(super) struct Widgets<'a> {
+    pub page: &'a Page,
     pub logs: &'a mut LogPane,
     pub views: &'a mut Views,
     pub model: &'a Model,
@@ -26,11 +27,12 @@ impl PaneWidgets for Widgets<'_> {
         WidgetRef::new(
             MetricWidget {
                 id,
+                page: self.page,
                 model: self.model,
                 views: self.views,
                 history_seconds: self.history_seconds,
             },
-            |_| WidgetMessage::Selection,
+            move |row| WidgetMessage::Inspect(id, row),
         )
     }
 
@@ -42,7 +44,10 @@ impl PaneWidgets for Widgets<'_> {
     }
 
     fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
-        if matches!(context.pane, CPU | MEMORY | DISKS | NETWORK) {
+        if matches!(
+            context.pane,
+            CPU | MEMORY | DISKS | NETWORK | PROCESSES | DETAILS
+        ) {
             actions
                 .entries
                 .retain(|entry| !matches!(entry.action, Action::Left | Action::Right));

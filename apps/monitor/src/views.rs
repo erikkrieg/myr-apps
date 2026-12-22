@@ -1,4 +1,7 @@
-use crate::metrics::{Interface, Model, Sample, Volume, percent};
+use crate::{
+    metrics::{Interface, Model, Sample, Volume, percent},
+    routes::Page,
+};
 use myr::{
     Widget,
     focus::{Context, Kind, Mode, PaneId},
@@ -11,7 +14,9 @@ use myr::{
 };
 use std::collections::BTreeMap;
 
+mod details;
 mod history;
+mod processes;
 use history::{Histories, Series};
 
 #[cfg(all(test, not(debug_assertions)))]
@@ -21,6 +26,8 @@ pub const CPU: PaneId = PaneId("cpu");
 pub const MEMORY: PaneId = PaneId("memory");
 pub const DISKS: PaneId = PaneId("disks");
 pub const NETWORK: PaneId = PaneId("network");
+pub const PROCESSES: PaneId = PaneId("processes");
+pub const DETAILS: PaneId = PaneId("details");
 pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
 pub const LOGS: PaneId = PaneId("logs");
@@ -120,12 +127,15 @@ pub struct Views {
     pub core_offset: usize,
     pub disks: TableWidget<String>,
     pub network: TableWidget<String>,
+    pub processes: TableWidget<String>,
 }
 impl Views {
     pub fn new(sample: &Sample) -> Self {
         Self {
             charts: Histories::default(),
-            history_visible: [CPU, MEMORY, DISKS, NETWORK].into_iter().collect(),
+            history_visible: [CPU, MEMORY, DISKS, NETWORK, PROCESSES, DETAILS]
+                .into_iter()
+                .collect(),
             sampling_failed: false,
             range_anchors: BTreeMap::new(),
             core_offset: 0,
@@ -133,6 +143,7 @@ impl Views {
                 .with_empty_message("No mounted volumes reported"),
             network: session(network_table(sample), network_items(sample))
                 .with_empty_message("No non-loopback interfaces reported"),
+            processes: processes::list(),
         }
     }
     pub fn update(&mut self, previous: &Sample, sample: &Sample) {
@@ -181,6 +192,11 @@ impl Views {
         if let Some(table) = self.table(id) {
             let mut bindings = table.bindings(id);
             if !table.sort_is_open() {
+                for binding in &mut bindings {
+                    if binding.action == Action::Accept && binding.modes.contains(&Mode::Normal) {
+                        binding.label = "Inspect selected row".into();
+                    }
+                }
                 bindings.push(
                     Binding::new(vec![Key::ctrl('p')], Action::Custom("panes"), "Choose pane")
                         .modes(&[Mode::Filter])
@@ -189,26 +205,46 @@ impl Views {
             }
             return bindings;
         }
-        if id != CPU {
+        if !matches!(id, CPU | MEMORY) {
             return Vec::new();
         }
-        [
-            ('j', Action::Down, "Scroll cores down"),
-            ('k', Action::Up, "Scroll cores up"),
-        ]
-        .into_iter()
-        .map(|(key, action, label)| {
-            Binding::new(vec![Key::char(key)], action, label)
-                .pane(CPU)
-                .kind(Kind::Display)
-                .command_scope(CommandScope::Pane)
-        })
-        .collect()
+        let mut bindings = vec![
+            Binding::new(
+                vec![Key::code(myr::event::KeyCode::Enter)],
+                Action::Accept,
+                if id == CPU {
+                    "Processes by CPU"
+                } else {
+                    "Processes by memory"
+                },
+            )
+            .pane(id)
+            .kind(Kind::Display)
+            .command_scope(CommandScope::Pane),
+        ];
+        if id == MEMORY {
+            return bindings;
+        }
+        bindings.extend(
+            [
+                ('j', Action::Down, "Scroll cores down"),
+                ('k', Action::Up, "Scroll cores up"),
+            ]
+            .into_iter()
+            .map(|(key, action, label)| {
+                Binding::new(vec![Key::char(key)], action, label)
+                    .pane(CPU)
+                    .kind(Kind::Display)
+                    .command_scope(CommandScope::Pane)
+            }),
+        );
+        bindings
     }
     pub fn table(&self, id: PaneId) -> Option<&TableWidget<String>> {
         match id {
             DISKS => Some(&self.disks),
             NETWORK => Some(&self.network),
+            PROCESSES => Some(&self.processes),
             _ => None,
         }
     }
@@ -216,6 +252,7 @@ impl Views {
         match id {
             DISKS => Some(&mut self.disks),
             NETWORK => Some(&mut self.network),
+            PROCESSES => Some(&mut self.processes),
             _ => None,
         }
     }
@@ -223,7 +260,7 @@ impl Views {
 fn refresh_table(
     widget: &mut TableWidget<String>,
     anchor: Option<&String>,
-    same_devices: bool,
+    same_items: bool,
     table: Table<String>,
     items: impl FnOnce() -> Vec<Item<String>>,
 ) {
@@ -233,22 +270,22 @@ fn refresh_table(
         .filter(|_| rows.is_visual())
         .zip(rows.current())
         .map(|(a, c)| (a, c.clone()));
-    // Search terms are device metadata. A live numeric sort during filtering
+    // Search terms are stable metadata. A live metric sort during filtering
     // also needs Myr to re-sort the private Escape snapshot.
-    let numeric_sort = session.sort.is_some_and(|sort| sort.column != 0);
-    if same_devices && !(numeric_sort && session.filter.is_some()) {
-        if !numeric_sort {
+    let live_sort = session.sort.is_some_and(|sort| sort.column != 0);
+    if same_items && !(live_sort && session.filter.is_some()) {
+        if !live_sort {
             session.table = table;
             return;
         }
         table
             .sort(rows, session.sort)
-            .expect("Stable device columns");
+            .expect("Stable metric columns");
         session.table = table;
     } else {
         widget
             .replace_items(table, items())
-            .expect("Stable device columns");
+            .expect("Stable metric columns");
     }
     let rows = &mut widget.session.picker.rows;
     if let Some((anchor, cursor)) = endpoints
@@ -261,7 +298,7 @@ fn refresh_table(
 }
 fn session(table: Table<String>, items: Vec<Item<String>>) -> TableWidget<String> {
     TableWidget::new(
-        TableSession::new(table, Picker::new(items).expect("Unique device identities"))
+        TableSession::new(table, Picker::new(items).expect("Unique metric identities"))
             .expect("Matching table and picker"),
     )
 }
@@ -336,6 +373,7 @@ fn network_table(sample: &Sample) -> Table<String> {
 
 pub struct MetricWidget<'a> {
     pub id: PaneId,
+    pub page: &'a Page,
     pub model: &'a Model,
     pub views: &'a mut Views,
     pub history_seconds: f64,
@@ -422,6 +460,8 @@ impl Widget for MetricWidget<'_> {
             MEMORY => self.memory(frame, view),
             DISKS => self.disks(frame, view),
             NETWORK => self.network(frame, view),
+            PROCESSES => self.processes(frame, view),
+            DETAILS => self.details(frame, view),
             _ => (),
         }
     }
@@ -452,7 +492,7 @@ impl MetricWidget<'_> {
         if self.views.show_history(self.id) && area.height >= 7 {
             let h = (area.height / 2).clamp(4, 9);
             let data: Vec<_> = self.model.cpu_history.iter().copied().collect();
-            self.views.charts.percent(
+            self.views.charts.level(
                 frame,
                 top(&mut area, h),
                 Series::Cpu,
@@ -559,7 +599,7 @@ impl MetricWidget<'_> {
         if self.views.show_history(self.id) && area.height >= 8 {
             let data: Vec<_> = self.model.memory_history.iter().copied().collect();
             let h = area.height.saturating_sub(4);
-            self.views.charts.percent(
+            self.views.charts.level(
                 frame,
                 top(&mut area, h),
                 Series::Memory,
@@ -679,20 +719,13 @@ impl MetricWidget<'_> {
                 && let Some(points) = self.model.network_history.get(&v.name)
                 && !points.is_empty()
             {
-                let down: Vec<_> = points.iter().map(|p| (p.0, p.1)).collect();
-                let up: Vec<_> = points.iter().map(|p| (p.0, p.2)).collect();
-                let max = points
-                    .iter()
-                    .map(|p| p.1.max(p.2))
-                    .fold(1024.0_f64, f64::max)
-                    * 1.1;
                 let h = if view.area.height >= 12 { 7 } else { 5 };
-                self.views.charts.network(
+                self.views.charts.throughput(
                     frame,
                     top(&mut view.area, h),
-                    [&down, &up],
+                    ["Down", "Up"],
+                    points,
                     (self.model.sample.elapsed, self.history_seconds),
-                    max,
                     view.theme,
                 );
             }
@@ -756,7 +789,14 @@ mod gradient_tests {
             let mut terminal = Surface::new(32, 9);
             terminal.draw(|frame| {
                 theme.background(frame, frame.area());
-                Histories::default().network(frame, area, [&down, &up], (60.0, 60.0), 100.0, theme)
+                Histories::default().rates(
+                    frame,
+                    area,
+                    [("Down", &down), ("Up", &up)],
+                    (60.0, 60.0),
+                    100.0,
+                    theme,
+                )
             });
             let buffer = terminal.buffer();
             let row = |y| (2..30).map(|x| buffer[(x, y)].symbol()).collect::<String>();

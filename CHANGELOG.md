@@ -16,8 +16,8 @@ to reproduce a build or update the locked Myr revision.
 - [Load the Nix shell with direnv](README.md#run), discover apps with
   `just list` and launch one with `just run myrsweeper`.
 - [Todo](apps/todo/src/main.rs), Paint and Myrsweeper start their screens
-  with `AppSession::start`. [Monitor](apps/monitor/src/main.rs) uses `start_with_runtime`
-  to choose when to watch the config file. Files and myread choose their
+  with `AppSession::start`. [Monitor](apps/monitor/src/main.rs) uses Myr's
+  router for the dashboard, processes and details. Files and myread choose their
   first screen from the path or document they open.
 - All six apps use Myr's `ConfigArgs` for the default `ui.myr` location,
   `--config PATH` and `--no-config`. The watcher picks up a new override
@@ -89,6 +89,10 @@ to reproduce a build or update the locked Myr revision.
 
 ### Navigation and selection
 
+- In [Monitor](apps/monitor/README.md#inspect-a-reading), press Enter on
+  CPU or memory to rank processes, or use `Shift+P` for the process list.
+  Enter on a process, volume or network interface shows its live history.
+  Esc returns to your selection.
 - [Files](apps/files/README.md#copy-paths-and-contents) copies absolute paths
   from the list and original text or images from Preview. Local macOS builds
   use Myr's optional native clipboard.

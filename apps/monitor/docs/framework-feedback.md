@@ -1,6 +1,7 @@
 # Building a system monitor with Myr
 
-[Monitor](../README.md) combines CPU, memory, disk and network widgets on one screen. It uses Myr's public Git dependency without path patches. Cargo and Nix lock the same Myr revision.
+[Monitor](../README.md) combines a dashboard, a process list and a detail screen.
+It uses Myr's public Git dependency without path patches. Cargo and Nix lock the same Myr revision.
 
 Most integration effort went into connecting interactive components. These notes describe how Monitor uses the framework.
 
@@ -11,7 +12,8 @@ Most integration effort went into connecting interactive components. These notes
 | App-owned data | One worker samples metrics into a single latest-value slot. Widgets borrow the model. Hiding or moving a pane does not affect collection or history. |
 | Custom widgets | [Meters](../src/views.rs) use `myr::render`. [History graphs](../src/views/history.rs) pair a text chart with a lazy Kitty image using `myr::graphics::Graphic`. Myr handles the `:graphics` command and clips images around floating panes. |
 | Responsive layouts | Flat cell grids and size conditions cover the dashboard. `PaneHost` opens omitted panes without introducing screen history. |
-| Retained table state | Replacing live projections preserves the selected device, query, and sort. Tests cover cursor identity even when numeric sorting moves rows. |
+| Retained table state | Replacing live projections preserves the selected process or device, query and sort. Process keys combine the PID with its start time. |
+| Screen navigation | [Typed routes](../src/routes.rs) identify a process, mount or interface. Myr restores the fixed pane's focus on return. Monitor saves the originating float with its visit. |
 | Configuration | Typed app and widget settings validate before application. Reload changes presentation while preserving the model and table state. Invalid files keep the previous configuration. |
 | Terminal lifecycle | The terminal runner handles raw mode, mouse capture, shutdown, and editor integration. |
 
@@ -59,7 +61,7 @@ configure tables separately.
 | Hard-coded error overlay and special handling for quit | `LogPane` provides scrolling, filtering and standard fixed or floating placement. The app supplies a bounded session log. |
 | Startup loading, polling the watcher and editor, and tracking pending changes | `ConfigRuntime::watched` loads and watches the override. `Reloadable` publishes changes after Monitor validates its sampling interval and refreshes the screen. |
 
-The monitor retains `TableWidget<String>` for disks and network. Myr owns filter
+The monitor retains `TableWidget<String>` for processes, disks and network. Myr owns filter
 controls, input placement, sort choices, keyboard/mouse interaction and contextual
 bindings. The app supplies columns and searchable items. `replace_items` retains
 query, sort, cursor and scroll state as samples arrive.
@@ -98,8 +100,8 @@ changes placement and appearance without replacing the retained command widget.
 settings and calls `AppSession::reload_screen` before adjusting the sampler.
 
 Myr handles quit, pane focus and restoring the original pane after a command.
-Monitor's `on_action` handles pause and configuration reload. Its `message`
-method receives metric selections and log actions.
+Monitor's `on_action` handles navigation, pause and configuration reload.
+Its `message` method turns an activated row ID into a detail route.
 
 ## Smaller interface observations
 

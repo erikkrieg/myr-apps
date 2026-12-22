@@ -2,7 +2,7 @@ use crate::views::*;
 use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
-    focus::{Context, Kind, Mode},
+    focus::{Context, Kind, Mode, NavigationKeys, PaneId},
     keys::{Action, DefaultBindings, Key, Keymap},
     layout,
     render::Line,
@@ -24,6 +24,19 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     catalog.define(ActionDefinition::from(
         Command::quit().aliases(&["q", "q!"]),
     ));
+    if screen.name() == "monitor" {
+        catalog.define(
+            ActionDefinition::new(Action::Custom("processes"), "Show processes")
+                .command("processes")
+                .shortcut(Shortcut::new(vec![Key::char('P')])),
+        );
+    } else {
+        catalog.define(ActionDefinition::from(Command::new(
+            "back",
+            "Return to the previous view",
+            Action::Back,
+        )));
+    }
     let mut pause = Shortcut::new(vec![Key::char(' ')]);
     pause.modes.push(Mode::Visual);
     catalog.define(
@@ -53,23 +66,72 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     catalog
 }
 
-pub fn hint(context: Context, actions: &ActionCatalog, theme: Theme) -> Option<Line<'static>> {
-    let action = match context.mode {
-        Mode::Pane => Action::NormalMode,
-        Mode::Filter => Action::Accept,
-        Mode::Visual => Action::Yank,
-        Mode::Normal if context.kind == Kind::Rows => Action::Toggle,
-        Mode::Normal if context.kind == Kind::List => Action::Accept,
-        Mode::Normal if context.pane == CPU => Action::Down,
-        Mode::Normal if context.pane == MEMORY => Action::Custom("pause"),
-        _ => return None,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RowState {
+    selected: bool,
+    marked: bool,
+}
+impl RowState {
+    pub fn from_view(views: &Views, pane: PaneId) -> Self {
+        let rows = views.table(pane).map(|table| &table.session.picker.rows);
+        Self {
+            selected: rows.is_some_and(|rows| rows.current().is_some()),
+            marked: rows.is_some_and(|rows| !rows.marked().is_empty()),
+        }
+    }
+}
+
+pub fn hints(
+    context: Context,
+    actions: &ActionCatalog,
+    theme: Theme,
+    history: bool,
+    rows: RowState,
+    navigation: NavigationKeys,
+) -> Vec<Line<'static>> {
+    let mut hints = Vec::new();
+    let mut hint = |action, label: &str| {
+        if let Some(key) = actions.hint_key(action) {
+            hints.push(theme.hint_line(&[(&key, label)]));
+        }
     };
-    let entry = actions
-        .entries
-        .iter()
-        .find(|entry| entry.action == action)?;
-    let key = actions.hint_key(action)?;
-    Some(theme.hint_line(&[(&key, &entry.label)]))
+    match context.mode {
+        Mode::Pane => hint(Action::NormalMode, "Enter focused pane"),
+        Mode::Filter => hint(Action::Accept, "Accept filter"),
+        Mode::Visual => hint(Action::Yank, "copy rows"),
+        Mode::Normal if context.kind == Kind::List => hint(Action::Accept, "choose"),
+        Mode::Normal => {
+            match context.pane {
+                CPU => hint(Action::Accept, "rank by CPU"),
+                MEMORY => hint(Action::Accept, "rank by memory"),
+                DISKS | NETWORK | PROCESSES if rows.selected => hint(Action::Accept, "details"),
+                DISKS | NETWORK | PROCESSES | DETAILS => (),
+                _ => return hints,
+            }
+            if rows.marked {
+                hint(Action::Escape, "clear marks");
+            } else if matches!(context.pane, PROCESSES | DETAILS)
+                && navigation == NavigationKeys::EscapeEnter
+            {
+                hint(Action::Back, "back");
+            } else if matches!(context.pane, PROCESSES | DETAILS) {
+                hint(Action::Escape, "back");
+            } else {
+                hint(Action::Custom("processes"), "processes");
+            }
+            match context.pane {
+                CPU => hint(Action::Down, "Scroll cores down"),
+                DISKS | NETWORK | PROCESSES if rows.selected => hint(Action::Toggle, "Toggle mark"),
+                DISKS | NETWORK | PROCESSES => hint(Action::Filter, "filter"),
+                _ => hint(Action::Custom("pause"), "pause / resume"),
+            }
+            if history && context.pane != DISKS {
+                hint(Action::Custom("graphics"), "toggle graphs");
+            }
+        }
+        _ => (),
+    }
+    hints
 }
 
 pub fn keymap(actions: &ActionCatalog, screen: &layout::ResolvedScreen) -> Result<Keymap, String> {

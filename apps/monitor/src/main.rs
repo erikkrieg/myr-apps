@@ -3,19 +3,25 @@ mod config;
 mod content;
 mod diagnostics;
 mod metrics;
+mod routes;
 mod views;
 
 use config::Settings;
 use diagnostics::Diagnostics;
 use metrics::{Control, Model, Sampler};
 use myr::{
-    focus::Context,
+    focus::{Context, PaneId},
     keys::Action,
-    layout::{ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenSession},
+    layout::{
+        ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
+        ScreenSession,
+    },
     render::{Alignment, Constraint, Frame, Layout, Line},
+    screen::Router,
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::{Role, Theme},
 };
+use routes::{Catalog, Page};
 use std::{
     error::Error,
     path::PathBuf,
@@ -24,14 +30,15 @@ use std::{
 use views::*;
 
 enum WidgetMessage {
-    Selection,
+    Inspect(PaneId, String),
     Log(Action),
 }
 struct App {
     ui: AppSession,
     screens: ScreenSession,
+    router: Router<Page, Option<PaneId>>,
     settings: Settings,
-    utility_context: Option<(Context, Theme, &'static str)>,
+    utility_context: Option<(Context, Theme, &'static str, actions::RowState)>,
     hints: Vec<Line<'static>>,
     model: Model,
     views: Views,
@@ -53,8 +60,11 @@ impl App {
                 std::env::var_os("NO_COLOR").is_none(),
             )?
         };
-        let (ui, screens) =
-            AppSession::start_with_runtime(runtime, HELP, COMMANDS, actions::screen_setup)?;
+        let router = Router::new(Page::Monitor, &Catalog)?;
+        let screens = ScreenSession::new(&router, runtime.configuration(), |_, screen| {
+            actions::screen_setup(screen, runtime.path().is_some())
+        })?;
+        let ui = AppSession::new(runtime, HELP, COMMANDS, screens.focus.context().pane)?;
         let settings = Settings::from_config(ui.runtime.configuration())?;
         let mut model = Model::default();
         if demo {
@@ -77,6 +87,7 @@ impl App {
         let mut app = Self {
             ui,
             screens,
+            router,
             settings,
             utility_context: None,
             hints: Vec::new(),
@@ -88,6 +99,17 @@ impl App {
             diagnostics: Diagnostics::default(),
         };
         app.apply_initial_config()?;
+        if app
+            .ui
+            .runtime
+            .configuration()
+            .start_screen()
+            .is_some_and(|screen| screen.name() == "processes")
+        {
+            app.navigate(ScreenNavigation::Goto(Page::Processes));
+        } else {
+            app.refresh_processes();
+        }
         app.update_utilities();
         Ok(app)
     }
@@ -97,7 +119,8 @@ impl App {
     fn update_utilities(&mut self) -> Context {
         let context = self.context();
         let theme = self.theme();
-        let source = (context, theme, self.screens.input.mode_label(context));
+        let rows = actions::RowState::from_view(&self.views, context.pane);
+        let source = (context, theme, self.screens.input.mode_label(context), rows);
         if self.utility_context == Some(source)
             || (self.ui.utilities.owns(context.pane) && self.utility_context.is_some())
         {
@@ -107,16 +130,14 @@ impl App {
         match result {
             Ok(actions) => {
                 self.utility_context = Some(source);
-                self.hints = actions::hint(context, &actions, theme)
-                    .into_iter()
-                    .collect();
-                if context.mode == myr::focus::Mode::Normal
-                    && matches!(context.pane, CPU | MEMORY | NETWORK)
-                    && self.views.show_history(context.pane)
-                    && let Some(key) = actions.hint_key(Action::Custom("graphics"))
-                {
-                    self.hints.push(theme.hint_line(&[(&key, "toggle graphs")]));
-                }
+                self.hints = actions::hints(
+                    context,
+                    &actions,
+                    theme,
+                    self.views.show_history(context.pane),
+                    rows,
+                    self.ui.runtime.configuration().app().navigation_keys.value,
+                );
             }
             Err(error) => self.diagnostics.record("help", error),
         }
@@ -133,6 +154,7 @@ impl App {
                 self.views.update(&self.model.sample, &sample);
                 self.model
                     .accept(sample, self.settings.history_seconds as f64);
+                self.refresh_processes();
             }
             Err(error) => {
                 self.views.sampling_failed = true;
@@ -161,6 +183,7 @@ impl Reloadable for App {
             configuration,
             actions::screen_setup,
             content::Widgets {
+                page: self.router.current().route(),
                 logs: &mut self.diagnostics.pane,
                 views: &mut self.views,
                 model: &self.model,
@@ -168,6 +191,7 @@ impl Reloadable for App {
             },
         )?;
         self.utility_context = None;
+        self.refresh_processes();
         self.settings = settings;
         if let Some(sampler) = &self.sampler {
             sampler.send(Control::Interval(Duration::from_millis(
@@ -190,6 +214,7 @@ impl ConfiguredApplication for App {
             &mut self.screens,
             "Screen",
             content::Widgets {
+                page: self.router.current().route(),
                 logs: &mut self.diagnostics.pane,
                 views: &mut self.views,
                 model: &self.model,
@@ -204,6 +229,20 @@ impl ConfiguredApplication for App {
 
     fn on_action(&mut self, action: Action, _: usize) -> bool {
         match action {
+            Action::Custom("processes") => self.navigate(ScreenNavigation::Goto(Page::Processes)),
+            Action::Accept => {
+                let pane = self.controls().active();
+                if !matches!(pane, CPU | MEMORY) {
+                    return false;
+                }
+                self.navigate(ScreenNavigation::Goto(Page::Processes));
+                self.views.rank_processes(pane);
+            }
+            Action::Escape | Action::Parent | Action::Back
+                if self.ui.host.floating().is_none() && self.router.can_go_back() =>
+            {
+                self.navigate(ScreenNavigation::Back);
+            }
             Action::Custom("pause") => {
                 self.paused = !self.paused;
                 if let Some(sampler) = &self.sampler {
@@ -224,8 +263,11 @@ impl ConfiguredApplication for App {
     }
 
     fn message(&mut self, message: WidgetMessage) {
-        if let WidgetMessage::Log(action) = message {
-            self.action(action, 1);
+        match message {
+            WidgetMessage::Inspect(pane, row) => self.inspect(pane, row),
+            WidgetMessage::Log(action) => {
+                self.action(action, 1);
+            }
         }
     }
 
@@ -237,6 +279,13 @@ impl ConfiguredApplication for App {
         } else {
             "myr monitor"
         };
+        let mut title = theme.line(title, Role::Strong);
+        if self.router.current().route() != &Page::Monitor {
+            let path = theme.span(format!("  ›  {}", self.router.title(&Catalog)), Role::Text);
+            if title.width() + path.width() <= usize::from(screen.header.width) {
+                title.spans.push(path);
+            }
+        }
         let s = &self.model.sample;
         let uptime = format!(
             "up {}d {:02}:{:02}",
@@ -244,9 +293,14 @@ impl ConfiguredApplication for App {
             s.uptime / 3600 % 24,
             s.uptime / 60 % 60
         );
-        let header =
-            Layout::horizontal([Constraint::Min(0), Constraint::Length(20)]).split(screen.header);
-        frame.render_widget(theme.line(title, Role::Strong), header[0]);
+        let uptime_width = if title.width() + uptime.len() + 2 <= usize::from(screen.header.width) {
+            uptime.len() as u16
+        } else {
+            0
+        };
+        let header = Layout::horizontal([Constraint::Min(0), Constraint::Length(uptime_width)])
+            .split(screen.header);
+        frame.render_widget(title, header[0]);
         frame.render_widget(
             theme.line(uptime, Role::Muted).alignment(Alignment::Right),
             header[1],
@@ -274,14 +328,6 @@ impl ConfiguredApplication for App {
                     Role::Positive
                 },
             ),
-            theme.span(
-                format!(
-                    " · {:.1}s · {}s history",
-                    self.settings.interval_ms as f64 / 1000.0,
-                    self.settings.history_seconds
-                ),
-                Role::Muted,
-            ),
         ];
         if let Some(table) = self.views.table(context.pane) {
             let rows = &table.session.picker.rows;
@@ -304,6 +350,18 @@ impl ConfiguredApplication for App {
             status.insert(2, theme.span(format!(" · {error}"), Role::Negative));
         } else if !self.ui.utilities.owns(context.pane) {
             let mut used = status.iter().map(|span| span.width()).sum::<usize>();
+            let timing = theme.span(
+                format!(
+                    " · {:.1}s · {}s history",
+                    self.settings.interval_ms as f64 / 1000.0,
+                    self.settings.history_seconds
+                ),
+                Role::Muted,
+            );
+            if used + timing.width() + 26 <= usize::from(screen.footer.width) {
+                used += timing.width();
+                status.push(timing);
+            }
             for hint in &self.hints {
                 if used + hint.width() + 3 <= usize::from(screen.footer.width) {
                     status.push(theme.span(" · ", Role::Muted));
