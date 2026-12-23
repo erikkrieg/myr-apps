@@ -103,16 +103,11 @@ pub enum Gesture {
 
 pub struct Drag {
     button: MouseButton,
-    start: Vec3,
-    last: Vec3,
+    // Reproject both ends together, even if the camera moved mid-drag.
+    start: [f32; 2],
+    last: [f32; 2],
     cell: (u16, u16),
     orbit: bool,
-}
-
-impl Drag {
-    pub fn held(&self) -> Option<Gesture> {
-        (!self.orbit).then_some(Gesture::Hold(self.start, self.last))
-    }
 }
 
 pub struct Stage {
@@ -160,6 +155,18 @@ impl Stage {
 }
 
 impl Stage {
+    fn pick<'a>(&self, world: &'a World) -> impl Fn([f32; 2]) -> Vec3 + use<'a> {
+        let [w, h] = self.pixels;
+        let view = raster::Projection::new(world, self.pixels, self.orbit);
+        move |[x, y]| view.pick(world, x * w as f32, y * h as f32)
+    }
+
+    pub fn drag_points(&self, world: &World) -> Option<(Vec3, Vec3)> {
+        let drag = self.drag.as_ref().filter(|drag| !drag.orbit)?;
+        let pick = self.pick(world);
+        Some((pick(drag.start), pick(drag.last)))
+    }
+
     fn pointer(&mut self, lab: &Lab, mouse: MouseEvent) -> Outcome<Message> {
         use MouseEventKind::*;
         let area = self.area;
@@ -183,13 +190,8 @@ impl Stage {
                 Outcome::Handled
             };
         }
-        let [w, h] = self.pixels;
-        let projection = raster::Projection::new(&lab.world, self.pixels, self.orbit);
-        let point = projection.pick(
-            &lab.world,
-            fx.clamp(0., 1.) * w as f32,
-            fy.clamp(0., 1.) * h as f32,
-        );
+        let pos = [fx.clamp(0., 1.), fy.clamp(0., 1.)];
+        let pick = self.pick(&lab.world);
         let interact = |gesture| Outcome::Message(Message::Interact(gesture));
         match mouse.kind {
             Down(button)
@@ -200,13 +202,13 @@ impl Stage {
                 let orbit = button == MouseButton::Right || s.tool == Tool::Orbit;
                 self.drag = Some(self::Drag {
                     button,
-                    start: point,
-                    last: point,
+                    start: pos,
+                    last: pos,
                     cell: (x, y),
                     orbit,
                 });
                 if !orbit {
-                    return interact(Gesture::Press(point));
+                    return interact(Gesture::Press(pick(pos)));
                 }
             }
             Drag(button) => {
@@ -216,25 +218,25 @@ impl Stage {
                 if button != drag.button {
                     return Outcome::Ignored;
                 }
-                let previous = std::mem::replace(&mut drag.last, point);
+                let previous = std::mem::replace(&mut drag.last, pos);
                 if drag.orbit {
                     let (old_x, old_y) = std::mem::replace(&mut drag.cell, (x, y));
                     self.orbit.yaw += (x as f32 - old_x as f32) * 0.045;
                     self.orbit.tilt += (y as f32 - old_y as f32) * 0.08;
                 } else {
-                    return interact(Gesture::Move(previous, point));
+                    return interact(Gesture::Move(pick(previous), pick(pos)));
                 }
             }
             Up(button) if self.drag.as_ref().is_some_and(|drag| drag.button == button) => {
                 let drag = self.drag.take().unwrap();
                 if !drag.orbit {
-                    return interact(Gesture::Release(drag.start, point));
+                    return interact(Gesture::Release(pick(drag.start), pick(pos)));
                 }
             }
             ScrollUp | ScrollDown if s.scene.has_camera() => {
                 let grow = mouse.kind == ScrollUp;
                 if matches!(s.scene, Scene::Lensing { .. }) && s.tool != Tool::Orbit {
-                    return interact(Gesture::Scroll(point, grow));
+                    return interact(Gesture::Scroll(pick(pos), grow));
                 }
                 self.orbit.zoom =
                     (self.orbit.zoom * if grow { 1.2 } else { 1. / 1.2 }).clamp(0.2, 6.);
@@ -436,14 +438,13 @@ impl Widget for Panels<'_> {
         let start = Instant::now();
         let mut canvas = raster::render(&self.lab.world, stage.orbit, stage.pixels);
         if matches!(settings.tool, Tool::Launch | Tool::Beam | Tool::Emitter)
-            && let Some(drag) = &stage.drag
-            && !drag.orbit
+            && let Some((from, to)) = stage.drag_points(&self.lab.world)
         {
             raster::guide(
                 &mut canvas,
                 raster::Projection::new(&self.lab.world, stage.pixels, stage.orbit),
-                drag.start,
-                drag.last,
+                from,
+                to,
             );
         }
         if stage.kitty

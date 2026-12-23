@@ -1,9 +1,9 @@
 use crate::space::{Body, Vec3};
 use std::f64::consts::{PI, TAU};
 
-// Distances are in tidal radii and GM = 1. One dynamical time is about
-// 1,593 seconds for a solar star and a million-solar-mass black hole.
-pub(super) const DAY: f64 = 86_400. / 1_593.;
+// With GM = 1 the parabolic time scale sqrt(2 * pericenter^3) is 0.5.
+// Fitting the approach in the GALEX animation gives about 0.26 days.
+pub(super) const DAY: f64 = 0.5 / 0.26;
 
 #[derive(Clone, Copy)]
 pub(super) struct Orbit {

@@ -27,18 +27,39 @@ const PASS_MINUTES: [i64; APPROACH_STEPS + 1] = {
 
 // Mean total weight of the sampled spherical profile in Stream::release.
 pub const STAR_WEIGHT: f32 = std::f32::consts::PI / 6.;
-// Both radii use the tidal radius of a solar star at a million solar masses.
-const STAR_RADIUS: f32 = 0.01;
+// In units of the tidal radius. The near edge sets the most bound
+// orbit, tuned to return about eight days after the first pass.
+const HALF_LENGTH: f32 = 0.212;
+const HALF_WIDTH: f32 = 0.01;
 const CAPTURE: f64 = 0.042;
 const MAX_STREAMS: usize = 8;
-const BRUSH: f32 = 7.;
+const BRUSH: f32 = 3.5;
+
+#[derive(Clone, Copy)]
+struct Shock {
+    binding_ratio: f32,
+    scatter: f32,
+}
+
+impl Shock {
+    fn redirect(self, mut body: Body) -> Orbit {
+        // Model a single stream collision by redistributing binding
+        // energy among returning parcels while keeping them bound.
+        let escape2 = 2. / body.p.length();
+        let binding = escape2 - body.v.norm2();
+        let speed = (escape2 - binding * self.binding_ratio).max(0.).sqrt();
+        let (s, c) = self.scatter.sin_cos();
+        body.v = (body.v.unit() * c + body.p.unit() * s) * speed;
+        Orbit::new(body)
+    }
+}
 
 struct Parcel {
     orbit: Orbit,
     position: Vec3,
     weight: f32,
-    loss: f32,
-    scatter: f32,
+    shock: Option<Shock>,
+    width: f32,
 }
 
 impl Parcel {
@@ -49,34 +70,28 @@ impl Parcel {
             return false;
         }
         self.orbit.advance(dt);
-        if self.loss > 0.
-            && let Some(elapsed) = self.orbit.since_return()
-        {
-            // Approximate shocks once, on the first return. Deflect part of
-            // the remaining velocity radially without adding kinetic energy.
-            let mut body = self.orbit.closest();
-            let speed = body.v.length() * (1. - self.loss).sqrt();
-            let (s, c) = self.scatter.sin_cos();
-            body.v = (body.v.unit() * c + body.p.unit() * s) * speed;
-            self.orbit = Orbit::new(body);
-            self.orbit.advance(elapsed);
-            self.loss = 0.;
+        if let Some(shock) = self.shock {
+            if let Some(elapsed) = self.orbit.since_return() {
+                self.orbit = shock.redirect(self.orbit.closest());
+                self.orbit.advance(elapsed);
+                self.shock = None;
+                self.expand(elapsed);
+            }
+        } else {
+            self.expand(dt);
         }
         self.position = self.orbit.state().p;
         self.orbit.bound() || self.position.norm2() < 2_000. * 2_000.
     }
-}
 
-#[derive(PartialEq, Eq)]
-enum Phase {
-    Intact,
-    Debris,
-    Disturbed,
+    fn expand(&mut self, dt: f64) {
+        let days = (dt / DAY) as f32;
+        self.width = (self.width + 0.05 * days).min(2.5);
+    }
 }
 
 struct Stream {
-    path: Orbit,
-    phase: Phase,
+    incoming: Option<Orbit>,
     release_day: Option<f64>,
     pass_day: Option<f64>,
     gas: Vec<Parcel>,
@@ -86,11 +101,14 @@ struct Stream {
 
 impl Stream {
     fn release(&mut self) {
-        self.phase = Phase::Debris;
-        let body = self.path.state();
+        let Some(star) = self.incoming.take() else {
+            return;
+        };
+        let body = star.state();
         let radial = body.p.unit();
         let velocity = body.v.unit();
         let speed = body.v.length();
+        let orientation = (body.p.y * body.v.x - body.p.x * body.v.y).signum();
         let sample_mass = 1. / self.samples as f32;
         self.gas.reserve(self.samples);
         for i in 0..self.samples {
@@ -98,23 +116,32 @@ impl Stream {
             // when a new launch takes some of this stream's particle slots.
             let x = (2. * ((i as f64 + 0.5) * 0.618033988749895).fract() - 1.) as f32;
             let chord = (1. - x * x).sqrt();
-            let y = (2. * self.rng.f32() - 1.) * chord;
-            let position = body.p + (radial * x - radial.tangent() * y) * STAR_RADIUS;
+            let edge = 2. * self.rng.f32() - 1.;
+            let y = edge * chord;
+            let position = body.p + radial * (x * HALF_LENGTH)
+                - radial.tangent() * (y * HALF_WIDTH * orientation);
             let weight = chord * (1. - x * x - y * y).max(0.).sqrt();
 
-            // Give the dilute outer layers a wider range of directions
-            // than the dense center, keeping the original escape speed.
-            let spread = 0.4 + 0.9 * self.rng.f32();
-            let deflection = (0.041 * y.powi(3) * spread - 0.0065 * y) / 2_f32.sqrt();
-            let (sin, cos) = deflection.sin_cos();
-            let v = (velocity * cos + velocity.tangent() * sin) * speed;
+            // Near-side gas starts deeper in the potential. Shear bends
+            // the outer layers away from the narrow, nearly parabolic core.
+            let shear = 0.03 * x - 0.12 * x.powi(3);
+            let surface = 0.11 * y.powi(3) - 0.005 * y;
+            let fan = x.max(0.).powi(2);
+            let spread = self.rng.f32() + self.rng.f32() - 1.;
+            let angle = shear + surface + 0.08 * spread * fan;
+            let (sin, cos) = (angle * orientation).sin_cos();
+            let v =
+                (velocity * cos + velocity.tangent() * sin) * (speed * (1. + 0.02 * fan * edge));
             let scatter = self.rng.f32() + self.rng.f32() + self.rng.f32() - 1.5;
             self.gas.push(Parcel {
                 orbit: Orbit::new(Body { p: position, v }),
                 position,
                 weight: weight * sample_mass,
-                loss: 0.001 + 0.054 * self.rng.f32().powf(1.55),
-                scatter: scatter * 0.073,
+                shock: Some(Shock {
+                    binding_ratio: 1. + 0.92 * (2. * self.rng.f32() - 1.),
+                    scatter: 0.10 + scatter * 0.28,
+                }),
+                width: 0.,
             });
         }
     }
@@ -156,61 +183,29 @@ impl Stream {
 
     fn step(&mut self, from: f64, to: f64) {
         let mut dt = (to - from) * DAY;
-        if self.phase == Phase::Intact {
+        if let Some(star) = &mut self.incoming {
             let Some(crossing) = self.release_day.filter(|&day| day <= to) else {
-                self.path.advance(dt);
+                star.advance(dt);
                 return;
             };
-            self.path.advance((crossing - from) * DAY);
+            star.advance((crossing - from) * DAY);
             self.release();
             dt = (to - crossing) * DAY;
         }
-        self.path.advance(dt);
         self.gas.retain_mut(|parcel| parcel.advance(dt));
     }
 }
 
-pub struct Passage<'a> {
-    sim: &'a Fallback,
-    stream: &'a Stream,
+pub struct Star {
+    pub position: Vec3,
+    pub extent: Vec3,
+    pub stretch: f32,
 }
 
-impl Passage<'_> {
-    pub fn intact(&self) -> bool {
-        self.stream.phase == Phase::Intact
-    }
-
-    pub fn hours_since_pass(&self) -> Option<f32> {
-        // A kick invalidates the reference path for drawing, but the
-        // clock still needs its original time of closest approach.
-        if self.stream.phase == Phase::Disturbed {
-            return None;
-        }
-        self.stream
-            .pass_day
-            .map(|d| ((self.sim.day() - d) * 24.) as f32)
-    }
-
-    pub fn pericenter(&self) -> f32 {
-        self.stream.path.pericenter() as f32
-    }
-
-    pub fn radius(&self) -> f32 {
-        self.stream.path.state().p.length()
-    }
-
-    pub fn position(&self, hours_ahead: f32) -> Vec3 {
-        let mut path = self.stream.path;
-        path.advance(f64::from(hours_ahead) * DAY / 24.);
-        self.sim.project(path.state().p)
-    }
-
-    pub fn gas(&self) -> impl Iterator<Item = (Vec3, f32)> + Clone + '_ {
-        self.stream
-            .gas
-            .iter()
-            .map(|p| (self.sim.project(p.position), p.weight))
-    }
+pub struct Gas {
+    pub position: Vec3,
+    pub weight: f32,
+    pub width: f32,
 }
 
 pub struct Fallback {
@@ -234,8 +229,8 @@ impl Fallback {
             streams: Vec::new(),
             minutes: START_DAY * MINUTES_PER_DAY,
             budget,
-            axis: Vec3::radial(0.30 + 0.12 * rng.f32()),
-            inclination: 0.25 + 0.07 * rng.f32(),
+            axis: Vec3::radial(0.034 * (rng.f32() - 0.5)),
+            inclination: 0.98 + 0.02 * rng.f32(),
             rng,
         };
         sim.add(path);
@@ -261,11 +256,30 @@ impl Fallback {
         )
     }
 
-    pub fn passages(&self) -> impl Iterator<Item = Passage<'_>> {
-        self.streams
-            .iter()
-            .filter(|s| s.phase == Phase::Intact || !s.gas.is_empty())
-            .map(|stream| Passage { sim: self, stream })
+    pub fn stars(&self) -> impl Iterator<Item = Star> {
+        self.streams.iter().filter_map(|stream| {
+            let p = stream.incoming?.state().p;
+            let stretch = if stream.release_day.is_some() {
+                p.length().max(1.).powi(-3)
+            } else {
+                0.
+            };
+            Some(Star {
+                position: self.project(p),
+                extent: self.project(p.unit() * (HALF_LENGTH * stretch)),
+                stretch,
+            })
+        })
+    }
+
+    pub fn gas_streams(&self) -> impl Iterator<Item = impl Iterator<Item = Gas> + Clone> {
+        self.streams.iter().filter(|s| !s.gas.is_empty()).map(|s| {
+            s.gas.iter().map(|p| Gas {
+                position: self.project(p.position),
+                weight: p.weight,
+                width: p.width,
+            })
+        })
     }
 
     pub fn count(&self) -> usize {
@@ -291,8 +305,7 @@ impl Fallback {
             stream.resize(samples);
         }
         self.streams.push(Stream {
-            path,
-            phase: Phase::Intact,
+            incoming: Some(path),
             release_day,
             pass_day,
             gas: Vec::new(),
@@ -329,13 +342,15 @@ impl Fallback {
             Vec3::xy(rel.x * inclination, rel.y).length()
         };
         for stream in &mut self.streams {
-            if stream.phase == Phase::Intact && distance(stream.path.state().p) < BRUSH {
+            if stream
+                .incoming
+                .is_some_and(|star| distance(star.state().p) < BRUSH)
+            {
                 stream.release();
             }
             for parcel in &mut stream.gas {
                 let strength = 1. - distance(parcel.position) / BRUSH;
                 if strength > 0. {
-                    stream.phase = Phase::Disturbed;
                     let mut body = parcel.orbit.state();
                     let impulse = kick + (body.p - point).unit() * 0.016;
                     body.v += impulse * strength;
@@ -364,10 +379,6 @@ impl Fallback {
 mod tests {
     use super::*;
 
-    fn stars(sim: &Fallback) -> impl Iterator<Item = Passage<'_>> {
-        sim.passages().filter(Passage::intact)
-    }
-
     fn gas_mass(sim: &Fallback) -> f64 {
         sim.streams
             .iter()
@@ -381,75 +392,68 @@ mod tests {
         let mut sim = Fallback::new(2048, 42);
         let mut released_weight = 0.;
         for step in 0..=292 {
-            let day = sim.day();
             let gas = &sim.streams[0].gas;
             assert_eq!(sim.streams.len(), 1);
-            if step < 69 {
-                assert!(day < 0.);
-                assert_eq!(stars(&sim).count(), 1);
-                assert!(gas.is_empty());
-            } else if step == 69 {
-                assert_eq!(sim.minutes(), -16);
-                assert_eq!(stars(&sim).count(), 0);
-                assert_eq!(gas.len(), sim.budget);
-                assert!(
-                    gas.iter()
-                        .all(|p| (PERICENTER..1.).contains(&p.position.length()))
-                );
-                let bound = gas.iter().filter(|p| p.orbit.bound()).count();
-                assert!((990..1060).contains(&bound));
-                released_weight = gas_mass(&sim);
-            } else if step == 80 {
-                assert_eq!(day, 0.);
-                assert!(
-                    gas.iter()
-                        .all(|p| (p.position.length() - PERICENTER).abs() < 0.06)
-                );
-            } else if step == 174 {
-                assert_eq!(day, 17.);
-                assert!(gas.iter().all(|p| p.position.length() > 20.));
-            } else if step == 292 {
-                assert_eq!(day, 76.);
-                assert_eq!(gas_mass(&sim), released_weight);
-                assert!(gas.iter().any(|p| p.position.length() < 10.));
-                assert!(gas.iter().any(|p| p.position.length() > 400.));
+            match step {
+                0..=46 => {
+                    assert_eq!(sim.stars().count(), 1);
+                    assert!(gas.is_empty());
+                }
+                47 => {
+                    assert!(sim.day() < 0.);
+                    assert_eq!(sim.stars().count(), 0);
+                    assert_eq!(gas.len(), sim.budget);
+                    let bound = gas.iter().filter(|p| p.orbit.bound()).count();
+                    assert!((990..1060).contains(&bound));
+                    released_weight = gas_mass(&sim);
+                }
+                80 => {
+                    assert_eq!(sim.minutes(), 0);
+                    assert!(gas.iter().all(|p| p.position.length() < 1.));
+                }
+                147 => {
+                    assert!((4.8..5.).contains(&sim.day()));
+                    assert!(gas.iter().all(|p| p.position.length() > 2.));
+                }
+                157 => {
+                    assert!((8. ..9.).contains(&sim.day()));
+                    assert!(gas.iter().any(|p| p.width > 0.));
+                    assert!(gas.iter().any(|p| p.position.length() < 1.));
+                }
+                292 => {
+                    assert_eq!(sim.day(), 76.);
+                    assert_eq!(gas_mass(&sim), released_weight);
+                    assert!(gas.iter().any(|p| p.position.length() < 10.));
+                    assert!(gas.iter().any(|p| p.position.length() > 80.));
+                    assert!(gas.iter().all(|p| p.width == 0. || p.orbit.bound()));
+                }
+                _ => {}
             }
-            if (0.0..40.).contains(&day) {
-                assert!(gas.iter().all(|p| p.loss > 0.));
-            }
-            if day == 41. {
-                assert!(gas.iter().any(|p| p.loss == 0.));
+            if sim.day() < 8. {
+                assert!(gas.iter().all(|p| p.width == 0.));
             }
             sim.step();
         }
     }
 
     #[test]
-    fn incoming_gas_stretches_before_closest_approach() {
-        let mut sim = Fallback::new(2048, 13);
-        let stream = &sim.streams[0];
-        let lead =
-            (stream.pass_day.unwrap() - stream.release_day.unwrap()) * MINUTES_PER_DAY as f64;
-        assert!((17. ..18.).contains(&lead));
-        let variance = |stream: &Stream| {
-            let center = stream.path.state().p;
-            stream
-                .gas
-                .iter()
-                .map(|p| p.weight * (p.position - center).norm2())
-                .sum::<f32>()
-        };
-        for _ in 0..69 {
+    fn the_clock_resolves_pericenter_and_resumes_half_day_steps() {
+        let mut sim = Fallback::new(256, 13);
+        let mut previous = HALF_DAY;
+        for step in 1..=161 {
+            let before = sim.minutes();
             sim.step();
+            let interval = sim.minutes() - before;
+            assert!((1..=HALF_DAY).contains(&interval));
+            assert!(interval.abs_diff(previous) <= 30);
+            previous = interval;
+            match step {
+                79..=81 => assert_eq!(sim.minutes(), step - 80),
+                160 => assert_eq!(sim.day(), 10.),
+                161 => assert_eq!(interval, HALF_DAY),
+                _ => {}
+            }
         }
-        let released = variance(&sim.streams[0]);
-        assert!(released > 0.);
-        for _ in 69..79 {
-            sim.step();
-        }
-        assert_eq!(sim.minutes(), -1);
-        let incoming = variance(&sim.streams[0]);
-        assert!(incoming > released * 1.5, "{incoming} vs {released}");
     }
 
     #[test]
@@ -460,9 +464,7 @@ mod tests {
         }
         assert_eq!(sim.minutes(), -1);
         sim.disturb(Vec3::ZERO, Vec3::xy(0.5, -1.));
-        let passage = sim.passages().next().unwrap();
-        assert!(!passage.intact());
-        assert_eq!(passage.hours_since_pass(), None);
+        assert_eq!(sim.gas_streams().count(), 1);
         sim.step();
         assert_eq!(sim.minutes(), 0);
         sim.step();
@@ -490,11 +492,11 @@ mod tests {
             sim.step();
             if sim.day() >= pass {
                 assert_eq!(sim.minutes - before, 1);
-                assert_eq!(stars(&sim).count(), 0);
-                assert_eq!(sim.passages().count(), 2);
+                assert_eq!(sim.stars().count(), 0);
+                assert_eq!(sim.gas_streams().count(), 2);
                 return;
             }
-            assert_eq!(stars(&sim).count(), usize::from(sim.day() < crossing));
+            assert_eq!(sim.stars().count(), usize::from(sim.day() < crossing));
         }
         panic!("missed the second pass at day {pass}");
     }
@@ -505,15 +507,15 @@ mod tests {
         for i in 0..12 {
             let at = Vec3::radial(i as f32) * 12.;
             sim.launch(at, Vec3::ZERO);
-            let star = stars(&sim).last().unwrap().position(0.);
+            let star = sim.stars().last().unwrap().position;
             assert!((star - at).length() < 0.01);
             for _ in 0..200 {
                 sim.step();
-                if stars(&sim).next().is_none() {
+                if sim.stars().next().is_none() {
                     break;
                 }
             }
-            assert_eq!(stars(&sim).count(), 0);
+            assert_eq!(sim.stars().count(), 0);
             assert!(sim.count() <= sim.budget);
             assert!(!sim.streams.last().unwrap().gas.is_empty());
         }
@@ -527,10 +529,9 @@ mod tests {
             sim.step();
         }
         assert!(sim.count() > 0 && sim.count() <= sim.budget);
-        assert!(
-            sim.passages()
-                .all(|s| s.gas().all(|(p, w)| p.norm2().is_finite() && w.is_finite()))
-        );
+        assert!(sim.gas_streams().flatten().all(|p| {
+            p.position.norm2().is_finite() && p.weight.is_finite() && p.width.is_finite()
+        }));
     }
 
     #[test]
@@ -557,13 +558,13 @@ mod tests {
         let at = Vec3::xy(10., 0.);
         sim.launch(at, at * 2.);
         sim.step();
-        let star = stars(&sim).last().unwrap();
-        assert_eq!(star.hours_since_pass(), None);
-        let outgoing = star.position(0.);
+        let star = sim.stars().last().unwrap();
+        assert!(sim.streams.last().unwrap().pass_day.is_none());
+        let outgoing = star.position;
         assert!(outgoing.x > at.x);
         assert_eq!(sim.count(), 0);
         sim.disturb(outgoing, Vec3::ZERO);
         assert_eq!(sim.count(), 50);
-        assert_eq!(stars(&sim).count(), 1);
+        assert_eq!(sim.stars().count(), 1);
     }
 }

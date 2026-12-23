@@ -56,27 +56,29 @@ Enter to apply the filter and Enter again to select.
 
 ## Black hole scenes
 
-Use **Single pass** to follow one star's gas over a wide field. Press
+Use **Single pass** to follow one star from approach to return. Press
 `m` to switch to **Starfall** for a close-up with repeated launches.
 
 ```sh
 cargo run --release --locked -- --no-config --scene tidal --preset single-pass
 ```
 
-![Single pass at day 76. A thin, dense arc curves back to a fan of diffuse gas near the black hole.](docs/single-pass.png)
+![Single pass at day 64. A thin arc joins the escaping gas to a cloud around the blue black hole marker.](docs/single-pass.png)
 
-The blue dot marks the black hole. Watch the star stretch on its way
-in. Press Space to pause, `.` to step or `r` to restart. The clock slows
-to one simulated minute per step near closest approach, then speeds
-back up to half a day per step.
+The blue dot marks the black hole. Press Space to pause, `.` to step
+or `r` to restart. The clock slows to one simulated minute per step
+near closest approach, then speeds back up to half a day per step.
 
-With no extra launches, the gas counter first rises at `day 0 -16m`
-(step 69). Closest approach is at `day 0` (step 80). Around day 17 the
-stream looks detached. By day 76 (step 292) some of that same gas has
-returned.
+Watch the first pass without launching another star. The gas counter
+rises at step 47. The star passes just left of the dot at day 0
+(step 80), then opens into a crescent below it. Around day 5 (step 147)
+the crescent is clear of the hole. Between days 8 and 9 the faint
+upper tip curls back while the bright part keeps moving away. The
+view widens to keep both ends in sight.
 
-The colors follow the [GALEX simulation](https://www.galex.caltech.edu/media/glx2012-02r_vid01.html).
-White marks the densest gas in each stream and red marks thinner gas.
+To compare with the [NASA GALEX simulation](https://www.galex.caltech.edu/media/glx2012-02r_vid01.html),
+line up day 0 with about day 12.3 in the video. White marks the
+densest gas in each stream and red marks thinner gas.
 The [GALEX telescope images](https://www.galex.caltech.edu/media/glx2012-02r_img02.html)
 show the flare at the center of a galaxy. They don't resolve the stream.
 
@@ -280,18 +282,15 @@ to eight streams. A ninth launch replaces the oldest.
 - [Starfall](src/space/tidal.rs) launches a star every 96 steps. Gas
   strips away from both sides as the star approaches. Drag slows bound
   particles near the hole. Dense streams and nearby gas appear brighter.
-- [Single pass](src/space/fallback.rs) models a Sun-like star passing
-  a black hole of one million solar masses. The default path passes
-  within half the tidal radius. As the star crosses the tidal radius
-  on the way in, the model releases all its gas at once onto slightly
-  different [Newtonian orbits](src/space/fallback/orbit.rs). Some gas
-  escapes and some returns. A small loss of energy and a change of
-  direction on first return approximate the spreading of shocked gas.
-  The [density view](src/raster/density.rs) enlarges both markers
-  for visibility. The star marker stretches along the orbit and fades
-  into the projected gas as the stream resolves. Colors show density
-  on a logarithmic scale. The model does not solve fluid dynamics or
-  predict the light an observer would see.
+- [Single pass](src/space/fallback.rs) approximates the motion in
+  the GALEX video. The star stretches toward the hole. At the tidal
+  radius, its gas separates onto [Newtonian orbits](src/space/fallback/orbit.rs).
+  Gas on the near side ends up more tightly bound and returns first.
+  On that return the model changes the gas velocity and lets each
+  parcel spread to approximate the effect of collisions. The
+  [density view](src/raster/density.rs) uses a logarithmic color scale.
+  The timing and spread are tuned to the video. The model does not
+  solve fluid dynamics or predict how bright the flare would look.
 - [Lensing](src/space/lensing.rs) projects a 3D star field, then maps
   each output pixel back through up to six lenses to sample the sky.
 - [Photon lab](src/space/photons.rs) follows light rays in a plane

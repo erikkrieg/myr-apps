@@ -63,7 +63,7 @@ impl Projection {
         let [w, h] = size.map(|n| n as f32);
         let origin = Vec3::xy(w * 0.5, h * 0.5);
         let (width, height) = match world {
-            World::Fallback(_) => (196., 128.),
+            World::Fallback(_) => (112., 80.),
             World::Flow(flow) if flow.binary_scene() => (11.8, 8.2),
             World::Flow(_) => (9.8, 6.3),
             _ => (9.4, 5.8),
@@ -78,14 +78,17 @@ impl Projection {
             }
         };
         let fit = (w / width).min(h / height);
-        let scale = fit * orbit.zoom;
-        let origin = if matches!(world, World::Fallback(_)) {
-            // Keep the hole near the upper left so both the fan and
-            // the long returning stream fit in a square or wide pane.
-            origin - Vec3::xy((0.33 * w).min(73. * fit), (0.265 * h).min(53. * fit))
+        let (origin, fit) = if let World::Fallback(sim) = world {
+            // Hold the black hole still as the view widens from the
+            // encounter to the full returning stream.
+            let anchor = origin - Vec3::xy((0.36 * w).min(50. * fit), (0.265 * h).min(26. * fit));
+            let days = (sim.day() as f32 - 2.).max(0.);
+            let field = 1. - 0.67 * (-(days / 36.).powi(2)).exp();
+            (anchor, fit / field)
         } else {
-            origin
+            (origin, fit)
         };
+        let scale = fit * orbit.zoom;
         let camera = Camera::new([origin.x, origin.y], scale, orbit.tilt).with_yaw(orbit.yaw);
         Self {
             camera,

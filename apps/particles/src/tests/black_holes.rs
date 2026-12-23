@@ -56,7 +56,7 @@ fn single_pass_keeps_the_day_and_launch_controls_when_switching_views() {
     let World::Fallback(sim) = &app.lab.world else {
         unreachable!()
     };
-    assert_eq!(sim.passages().filter(|s| s.intact()).count(), 3);
+    assert_eq!(sim.stars().count(), 3);
     assert_eq!(app.lab.step, 0);
     press(&mut app, 'a');
     assert_eq!(app.lab.settings.tool, Tool::Disturb);
@@ -64,7 +64,7 @@ fn single_pass_keeps_the_day_and_launch_controls_when_switching_views() {
     let World::Fallback(sim) = &app.lab.world else {
         unreachable!()
     };
-    assert_eq!(sim.passages().filter(|s| s.intact()).count(), 2);
+    assert_eq!(sim.stars().count(), 2);
     assert_eq!(sim.count(), 500);
     press(&mut app, 'r');
     for step in 1..=292 {
@@ -97,6 +97,36 @@ fn single_pass_keeps_the_day_and_launch_controls_when_switching_views() {
         "{starfall}"
     );
     assert!(matches!(app.lab.world, World::Tidal(_)));
+}
+
+#[test]
+fn a_held_click_still_launches_from_the_pointer_as_the_view_widens() {
+    let mut app = paused("tidal");
+    press(&mut app, 'm');
+    for _ in 0..160 {
+        app.lab.advance();
+    }
+    draw(&mut app, 160, 60);
+    mouse(&mut app, Down(Left), 60, 16);
+    for _ in 0..40 {
+        app.lab.advance();
+    }
+    draw(&mut app, 160, 60);
+    let Some((start, end)) = app.stage.drag_points(&app.lab.world) else {
+        panic!("launch guide should follow a held click");
+    };
+    assert!((start - end).length() < 1e-5);
+    mouse(&mut app, Up(Left), 60, 16);
+    let World::Fallback(sim) = &app.lab.world else {
+        unreachable!()
+    };
+    let star = sim.stars().next().unwrap();
+    assert!((star.position - start).length() < 1e-3);
+    app.lab.advance();
+    let World::Fallback(sim) = &app.lab.world else {
+        unreachable!()
+    };
+    assert!(sim.stars().next().unwrap().position.length() < start.length());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use super::Projection;
 use crate::space::{
     Vec3,
-    fallback::{Fallback, Passage, STAR_WEIGHT},
+    fallback::{Fallback, Gas, STAR_WEIGHT, Star},
 };
 use myr::graphics::{Canvas, Rgb};
 
@@ -117,13 +117,14 @@ impl Density {
     ) {
         // A logarithmic scale keeps the diffuse fan visible. Raise the
         // white point while the star is still concentrated in a few pixels.
-        const EXPOSURE: f32 = 545_000.;
+        const EXPOSURE: f32 = 32_000.;
         let peak = self.cells.iter().copied().fold(0., f32::max);
-        let range = (0.93 * (peak * EXPOSURE).ln_1p()).max(6.25);
+        let stretch = EXPOSURE / (1. + peak * peak * 18.);
+        let range = (peak * stretch).ln_1p().max(1.0);
         for density in &mut self.cells {
             if *density > 0. {
-                let light = (*density * EXPOSURE).ln_1p() / range;
-                *density = light.min(1.).powf(1.23);
+                let light = (*density * stretch).ln_1p() / range;
+                *density = light.min(1.).powf(1.60);
             }
         }
         self.smooth();
@@ -171,9 +172,8 @@ fn color(value: f32) -> Rgb {
 fn draw_stream(
     canvas: &mut Canvas,
     view: Projection,
-    gas: impl Iterator<Item = (Vec3, f32)> + Clone,
+    gas: impl Iterator<Item = Gas> + Clone,
     scale: f32,
-    opacity: f32,
 ) {
     let size = canvas.size();
     let levels = (scale * 20.).log2().ceil() as usize;
@@ -185,14 +185,17 @@ fn draw_stream(
     let offset = Vec3::xy(pad, pad);
     let mut neighbors = Density::new(size.map(|s| s + 2 * pad as u32), scale * 4.5);
     let visible = || {
-        gas.clone().filter_map(|(point, mass)| {
-            let p = view.screen(point);
-            (p.x >= -pad && p.y >= -pad && p.x < w + pad && p.y < h + pad)
-                .then_some((p, mass * view.scale * view.scale))
+        gas.clone().filter_map(|gas| {
+            let p = view.screen(gas.position);
+            (p.x >= -pad && p.y >= -pad && p.x < w + pad && p.y < h + pad).then_some((
+                p,
+                gas.weight * view.scale * view.scale,
+                gas.width * view.scale,
+            ))
         })
     };
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0_f32, 0_f32);
-    for (p, _) in visible() {
+    for (p, _, _) in visible() {
         neighbors.deposit(p + offset, 1.);
         x0 = x0.min(p.x);
         y0 = y0.min(p.y);
@@ -216,21 +219,18 @@ fn draw_stream(
         .collect();
     neighbors.smooth();
     neighbors.smooth();
-    // Keep roughly the same number of neighbors inside each kernel.
-    // Blend levels continuously. Even unresolved points need a small
-    // contribution from the wider kernel to hide the square pixel grid.
-    for (p, mass) in visible() {
+    // Combine the area needed to sample a few neighbors with the
+    // expanding parcel after first return. Blend adjacent grid levels.
+    for (p, mass, width) in visible() {
         let local = neighbors.sample(p + offset);
-        let level = (0.5 * (2. / local).log2()).clamp(MIN_LEVEL, levels as f32);
+        let level = (0.5 * (5. / local + width * width).log2()).clamp(MIN_LEVEL, levels as f32);
         let p = p - origin;
         let i = (level as usize).min(levels - 1);
         let mix = level - i as f32;
         grids[i].deposit(p, mass * (1. - mix));
         grids[i + 1].deposit(p, mass * mix);
     }
-    resolve(grids).shade(canvas, x as usize, y as usize, |value| {
-        color(value).map(|c| (c as f32 * opacity) as u8)
-    });
+    resolve(grids).shade(canvas, x as usize, y as usize, color);
 }
 
 fn resolve(mut grids: Vec<Density>) -> Density {
@@ -241,124 +241,29 @@ fn resolve(mut grids: Vec<Density>) -> Density {
         finer.add_coarse(&field);
         field = finer;
     }
-    for _ in 0..3 {
-        field.smooth();
-    }
+    field.smooth();
+    field.smooth();
     field
 }
 
 pub(super) fn draw(canvas: &mut Canvas, view: Projection, sim: &Fallback) {
-    let scale = (view.scale / 4.).max(0.7);
+    let scale = (view.scale / 8.).clamp(0.7, 1.8);
     canvas.pixels_mut().fill([0; 3]);
     // A fresh disruption shouldn't lower the exposure of older debris.
-    for passage in sim.passages() {
-        let opacity = draw_unresolved(canvas, view, &passage);
-        if opacity < 1. {
-            draw_stream(canvas, view, passage.gas(), scale, 1. - opacity);
-        }
+    for gas in sim.gas_streams() {
+        draw_stream(canvas, view, gas, scale);
     }
-    mark_hole(canvas, view.origin, (scale * 2.25).max(1.5));
+    for star in sim.stars() {
+        draw_star(canvas, view, star);
+    }
+    let [w, h] = canvas.size();
+    let radius = (w.min(h) as f32 / 250.).clamp(1.25, 3.);
+    mark_hole(canvas, view.origin, radius);
 }
 
-struct Footprint {
-    center: Vec3,
-    axis: Vec3,
-    spread: f32,
-}
-
-impl Footprint {
-    fn measure(gas: impl Iterator<Item = (Vec3, f32)>) -> Option<Self> {
-        // The initial variance is tiny relative to the projected position.
-        let (mut mass, mut x, mut y, mut xx, mut xy, mut yy) = (0., 0., 0., 0., 0., 0.);
-        for (p, weight) in gas {
-            let (a, b, w) = (f64::from(p.x), f64::from(p.y), f64::from(weight));
-            mass += w;
-            x += a * w;
-            y += b * w;
-            xx += a * a * w;
-            xy += a * b * w;
-            yy += b * b * w;
-        }
-        if mass <= 0. {
-            return None;
-        }
-        let dx = xx - x * x / mass;
-        let dy = yy - y * y / mass;
-        let cov = xy - x * y / mass;
-        Some(Self {
-            center: Vec3::xy((x / mass) as f32, (y / mass) as f32),
-            axis: Vec3::radial((0.5 * (2. * cov).atan2(dx - dy)) as f32),
-            spread: (((dx + dy) / mass).max(0.) as f32).sqrt(),
-        })
-    }
-}
-
-// In the wide field the original star is a fraction of one pixel.
-// Stretch its marker along the orbit, then align it with the debris
-// and fade to the measured density without moving any gas parcels.
-fn draw_unresolved(canvas: &mut Canvas, view: Projection, passage: &Passage<'_>) -> f32 {
-    const MAX_HOURS: f32 = 10. * 24.;
-    let hours = passage.hours_since_pass();
-    if !passage.intact() && hours.is_none_or(|h| h >= MAX_HOURS) {
-        return 0.;
-    }
-    let limit = (5.2 * view.scale).clamp(15., 36.);
-    let star = passage.position(0.);
-    let age = hours.unwrap_or_default().max(0.);
-    let (center, mut axis, opacity) = if passage.intact() {
-        (star, Vec3::ZERO, 1.)
-    } else {
-        let Some(gas) = Footprint::measure(passage.gas()) else {
-            return 0.;
-        };
-        let spread = gas.spread * view.scale / limit;
-        // Even on a tiny canvas, finish the fade before the debris returns.
-        let opacity = ((0.45 - spread) / 0.26)
-            .min((MAX_HOURS - age) / 96.)
-            .clamp(0., 1.);
-        if opacity == 0. {
-            return 0.;
-        }
-        (gas.center, gas.axis, opacity)
-    };
-    let tide = match hours {
-        None => 0.,
-        Some(h) if h < 0. => {
-            let strength = |r: f32| 1. / (1. + r.powi(3));
-            (strength(passage.radius()) / strength(passage.pericenter()))
-                .sqrt()
-                .min(1.)
-        }
-        _ => 1.,
-    };
-    let span = 2. + age * 0.75;
-    let blend = ((age - 0.5) / 3.).clamp(0., 1.);
-    let forward = passage.position(span) - star;
-    if axis.x * forward.x + axis.y * forward.y < 0. {
-        axis = axis * -1.;
-    }
-    let offset = |u: f32| {
-        let arc = if blend < 1. && tide > 0. {
-            (passage.position(span * u) - star).unit() * u.abs()
-        } else {
-            Vec3::ZERO
-        };
-        (arc * (1. - blend) + axis * (u * blend)) * (limit * tide)
-    };
-    let mass = STAR_WEIGHT * view.scale * view.scale;
-    draw_marker(canvas, view.screen(center), mass, tide, opacity, offset);
-    opacity
-}
-
-fn draw_marker(
-    canvas: &mut Canvas,
-    center: Vec3,
-    mass: f32,
-    tide: f32,
-    opacity: f32,
-    offset: impl Fn(f32) -> Vec3,
-) {
-    const SIZE: u32 = 96;
+fn draw_star(canvas: &mut Canvas, view: Projection, star: Star) {
+    let center = view.screen(star.position);
+    const SIZE: u32 = 48;
     let left = (center.x as u32 & !1).saturating_sub(SIZE / 2);
     let top = (center.y as u32 & !1).saturating_sub(SIZE / 2);
     let [w, h] = canvas.size();
@@ -368,24 +273,25 @@ fn draw_marker(
     let point = center - Vec3::xy(left as f32, top as f32);
     let mut fine = Density::new([SIZE; 2], 1.);
     let mut coarse = Density::new([SIZE; 2], 2.);
-    let samples: [(Vec3, f32); 65] = std::array::from_fn(|i| {
-        let u = i as f32 / 32. - 1.;
-        let weight = (1. - u.abs()) * (-7. * u * u).exp();
-        (point + offset(u), weight)
-    });
-    let unit_mass = mass / samples.iter().map(|&(_, w)| w).sum::<f32>();
-    for (pos, weight) in samples {
-        fine.deposit(pos, unit_mass * weight * (1. - MIN_LEVEL));
-        coarse.deposit(pos, unit_mass * weight * MIN_LEVEL);
+    // Match the column density along the long axis just before release.
+    const SAMPLES: i32 = 16;
+    let mass = STAR_WEIGHT * view.scale * view.scale;
+    let extent = star.extent * view.scale;
+    for i in 0..SAMPLES {
+        let x = (2 * i + 1 - SAMPLES) as f32 / SAMPLES as f32;
+        let weight = mass * 1.5 * (1. - x * x) / SAMPLES as f32;
+        let p = point + extent * x;
+        fine.deposit(p, weight * (1. - MIN_LEVEL));
+        coarse.deposit(p, weight * MIN_LEVEL);
     }
-    let intact = 1. - (tide * 1.4).min(1.);
+    let intact = 1. - star.stretch;
     resolve(vec![fine, coarse]).shade(canvas, left as usize, top as usize, |value| {
         let gas = color(value);
         let core = ((value - 0.60) * 5.).clamp(0., 1.);
         let halo = 0.4 * value * value;
         std::array::from_fn(|c| {
             let starlight = [255., 253., 218.][c] * core + [255., 143., 47.][c] * halo;
-            ((starlight.min(255.) * intact + gas[c] as f32 * (1. - intact)) * opacity) as u8
+            (starlight.min(255.) * intact + gas[c] as f32 * (1. - intact)) as u8
         })
     });
 }
@@ -433,7 +339,7 @@ mod tests {
         let mut world = World::Fallback(Fallback::new(2048, 13));
         let mut previous = None;
         for step in 0..=113 {
-            let frame = render(&world, Orbit::default(), [480, 320]);
+            let frame = render(&world, Orbit::default(), [480, 270]);
             let mut sum = Vec3::ZERO;
             let mut count = 0;
             for (i, pixel) in frame.pixels().iter().enumerate() {
@@ -442,7 +348,7 @@ mod tests {
                     count += 1;
                 }
             }
-            assert!(count >= 16, "core disappeared at step {step}");
+            assert!(count >= 2, "core disappeared at step {step}");
             let center = sum * (1. / count as f32);
             if let Some(last) = previous {
                 assert!((center - last).length() < 4.5, "jump at step {step}");
@@ -456,27 +362,51 @@ mod tests {
     }
 
     #[test]
-    fn the_star_is_visibly_stretched_before_the_pass_and_stays_stretched() {
-        let mut world = World::Fallback(Fallback::new(2048, 13));
-        let mut initial = 0;
-        for step in 0..=126 {
-            if matches!(step, 0 | 69 | 79 | 80 | 95 | 110 | 126) {
-                let frame = render(&world, Orbit::default(), [480, 320]);
-                let mut bright = frame
-                    .pixels()
-                    .chunks_exact(480)
-                    .enumerate()
-                    .filter(|(_, row)| row.iter().any(|&[r, _, b]| r > 110 && r > b))
-                    .map(|(y, _)| y);
-                let first = bright.next().expect("visible star or stream");
-                let height = bright.next_back().unwrap() - first + 1;
-                if step == 0 {
-                    initial = height;
-                } else {
-                    assert!(
-                        height >= initial * 2,
-                        "height {height} vs {initial} at step {step}"
-                    );
+    fn the_star_rounds_the_hole_then_opens_into_a_crescent() {
+        let mut world = World::Fallback(Fallback::new(4096, 13));
+        let size = [640, 360];
+        let orbit = Orbit::default();
+        let origin = Projection::new(&world, size, orbit).origin;
+        for step in 0..=147 {
+            if matches!(step, 37 | 46 | 47 | 80 | 115 | 126 | 147) {
+                let frame = render(&world, orbit, size);
+                let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
+                let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+                for (i, &[r, _, b]) in frame.pixels().iter().enumerate() {
+                    if r < 100 || r <= b {
+                        continue;
+                    }
+                    let x = (i % 640) as f32 - origin.x;
+                    let y = (i / 640) as f32 - origin.y;
+                    left = x.min(left);
+                    right = x.max(right);
+                    top = y.min(top);
+                    bottom = y.max(bottom);
+                }
+                let w = right - left + 1.;
+                let h = bottom - top + 1.;
+                assert!(w > 0. && h > 0.);
+                match step {
+                    37 => assert!(left > 0. && bottom < 0. && w.max(h) < 8.),
+                    46 | 47 => assert!(bottom < 0. && (5. ..11.).contains(&h)),
+                    80 => assert!(right < 0. && top < 0. && bottom > 0.),
+                    115 => assert!(top > 0. && left < 0. && right > 0. && w > 1.5 * h),
+                    126 => assert!(left > 0. && top > 0. && w > 14. && h > 14.),
+                    147 => {
+                        assert!(left > 30. && top < 0. && bottom > 75. && h > 1.6 * w);
+                        let ridge = |fraction: f32| {
+                            let y = (origin.y + top + fraction * h) as usize;
+                            frame.pixels()[y * 640..(y + 1) * 640]
+                                .iter()
+                                .enumerate()
+                                .max_by_key(|(_, p)| p[1])
+                                .unwrap()
+                                .0
+                        };
+                        assert!(ridge(0.5) > ridge(0.1) + 5);
+                        assert!(ridge(0.5) > ridge(0.9) + 5);
+                    }
+                    _ => unreachable!(),
                 }
             }
             let World::Fallback(sim) = &mut world else {
@@ -500,7 +430,7 @@ mod tests {
             unreachable!()
         };
         sim.disturb(at, Vec3::ZERO);
-        assert_eq!(sim.passages().filter(|s| !s.intact()).count(), 2);
+        assert_eq!(sim.gas_streams().count(), 2);
         let after = render(&world, Orbit::default(), [480, 320]);
         let lower_half = &before.pixels()[480 * 160..];
         assert!(lower_half.iter().any(|p| p[1] >= 200));
@@ -512,7 +442,7 @@ mod tests {
         let mut world = World::Fallback(Fallback::new(4096, 42));
         let orbit = Orbit::default();
         for step in 0..=292 {
-            if matches!(step, 0 | 174 | 292) {
+            if matches!(step, 0 | 147 | 160 | 174 | 292) {
                 let size = [320, 180];
                 let view = Projection::new(&world, size, orbit);
                 let frame = render(&world, orbit, size);
@@ -529,11 +459,11 @@ mod tests {
                     if offset.length() < 18. {
                         near += 1;
                     }
-                    if offset.y > 70. {
+                    if offset.y > 32. {
                         far += 1;
                     }
                 }
-                assert_eq!(near > 25, step == 292, "near {near} at step {step}");
+                assert_eq!(near > 25, step >= 160, "near {near} at step {step}");
                 assert_eq!(far > 25, step != 0, "far {far} at step {step}");
                 assert_eq!(frame.pixels()[0], [0; 3]);
             }

@@ -230,9 +230,9 @@ impl App {
         let start = Instant::now();
         if self.lab.settings.tool == Tool::Beam
             && self.lab.step.is_multiple_of(4)
-            && let Some(held) = self.stage.drag.as_ref().and_then(view::Drag::held)
+            && let Some((from, to)) = self.stage.drag_points(&self.lab.world)
         {
-            self.lab.interact(held);
+            self.lab.interact(Gesture::Hold(from, to));
         }
         self.lab.advance();
         self.pending = Some(start.elapsed());
