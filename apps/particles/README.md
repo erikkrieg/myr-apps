@@ -65,15 +65,17 @@ cargo run --release --locked -- --no-config --scene tidal --preset single-pass
 
 ![Single pass at day 76. A thin, dense arc curves back to a fan of diffuse gas near the black hole.](docs/single-pass.png)
 
-In **Single pass**, the blue dot marks the black hole. The incoming
-star is the other point. Both markers exaggerate size so you can see
-them. Day 0 marks the first close pass. Each step advances half a day.
-Around day 17 the stream looks detached. By day 76 (step 172) some
-of that same gas has returned. Press Space to pause, `.` to step or
-`r` to restart.
+In **Single pass**, the blue dot marks the black hole. Watch the bright
+star pass it on day 0 (step 40). Both points are enlarged for visibility.
+Time slows to about 18 minutes per step during a close pass, then
+speeds back up to half a day per step.
+
+Around day 17 the stream looks detached. By day 76 some of that same
+gas has returned. With no extra launches, that's step 212. Press Space
+to pause, `.` to step or `r` to restart.
 
 The colors follow the [GALEX simulation](https://www.galex.caltech.edu/media/glx2012-02r_vid01.html).
-White marks the densest gas in the view and red marks thinner gas.
+White marks the densest gas in each stream and red marks thinner gas.
 The [GALEX telescope images](https://www.galex.caltech.edu/media/glx2012-02r_img02.html)
 show the flare at the center of a galaxy. They don't resolve the stream.
 

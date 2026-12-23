@@ -590,11 +590,10 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
         },
     );
     let single_pass = matches!(lab.world, World::Fallback(_));
-    if single_pass {
-        let day = crate::space::fallback::Fallback::days(lab.step);
+    if let World::Fallback(sim) = &lab.world {
         progress
             .spans
-            .push(t.span(format!(" · day {day:.1}"), Role::Accent2));
+            .push(t.span(format!(" · day {:.2}", sim.day()), Role::Accent2));
     }
     if stage.perf {
         let right = if stage.compact {

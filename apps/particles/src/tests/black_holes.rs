@@ -67,8 +67,11 @@ fn single_pass_keeps_the_day_and_launch_controls_when_switching_views() {
     assert_eq!(sim.stars().count(), 2);
     assert_eq!(sim.count(), 500);
     press(&mut app, 'r');
-    for _ in 0..172 {
+    for step in 1..=212 {
         app.lab.advance();
+        if step == 39 {
+            assert!(draw(&mut app, 160, 60).contains("day -0.01"));
+        }
     }
     for _ in 0..2 {
         for (w, h) in [(40, 12), (69, 22), (80, 24), (160, 60)] {

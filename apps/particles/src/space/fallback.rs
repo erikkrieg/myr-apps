@@ -4,8 +4,14 @@ use super::{Body, Vec3};
 use fastrand::Rng;
 use orbit::{DAY, Orbit};
 
-const DAYS_PER_STEP: f64 = 0.5;
-const APPROACH_DAYS: f64 = 10.;
+// 40 + 39 + ... + 1 = 820 ticks in the ten days before the pass.
+// Integer ticks keep the encounter and subsequent half-days exact.
+const TICKS_PER_DAY: i64 = 82;
+const HALF_DAY: i64 = TICKS_PER_DAY / 2;
+const START_DAY: i64 = -10;
+
+// Mean total weight of the sampled spherical profile in Stream::release.
+pub const STAR_WEIGHT: f32 = std::f32::consts::PI / 6.;
 // Both radii use the tidal radius of a solar star at a million solar masses.
 const STAR_RADIUS: f32 = 0.01;
 const CAPTURE: f64 = 0.042;
@@ -48,7 +54,7 @@ impl Parcel {
 
 struct Stream {
     incoming: Option<Orbit>,
-    days_until_release: Option<f64>,
+    release_day: Option<f64>,
     gas: Vec<Parcel>,
     samples: usize,
     rng: Rng,
@@ -112,20 +118,26 @@ impl Stream {
         }
     }
 
-    fn step(&mut self) {
-        let mut dt = DAYS_PER_STEP * DAY;
+    fn step_ticks(&self, day: f64) -> i64 {
+        let Some(pass) = self.release_day else {
+            return HALF_DAY;
+        };
+        // At n frames from closest approach the distance in ticks is
+        // 1 + ... + n. Shrink the interval on the way in, then grow it.
+        let distance = (day - pass).abs() * TICKS_PER_DAY as f64;
+        let n = (2. * distance).sqrt() as i64;
+        (n + i64::from(day >= pass)).clamp(1, HALF_DAY)
+    }
+
+    fn step(&mut self, from: f64, to: f64) {
+        let mut dt = (to - from) * DAY;
         if let Some(star) = &mut self.incoming {
-            let Some(days) = &mut self.days_until_release else {
+            let Some(pass) = self.release_day.filter(|&day| day <= to) else {
                 star.advance(dt);
                 return;
             };
-            if *days > DAYS_PER_STEP {
-                star.advance(dt);
-                *days -= DAYS_PER_STEP;
-                return;
-            }
-            star.advance(*days * DAY);
-            dt -= *days * DAY;
+            star.advance((pass - from) * DAY);
+            dt = (to - pass) * DAY;
             self.release();
         }
         self.gas.retain_mut(|parcel| parcel.advance(dt));
@@ -134,6 +146,7 @@ impl Stream {
 
 pub struct Fallback {
     streams: Vec<Stream>,
+    ticks: i64,
     budget: usize,
     rng: Rng,
     axis: Vec3,
@@ -147,20 +160,21 @@ impl Fallback {
             p: Vec3::xy(-1., 0.),
             v: Vec3::xy(0., 2_f32.sqrt()),
         });
-        path.advance(-APPROACH_DAYS * DAY);
+        path.advance(START_DAY as f64 * DAY);
         let mut sim = Self {
             streams: Vec::new(),
+            ticks: START_DAY * TICKS_PER_DAY,
             budget,
             axis: Vec3::radial(0.30 + 0.12 * rng.f32()),
             inclination: 0.25 + 0.07 * rng.f32(),
             rng,
         };
-        sim.add(path, Some(APPROACH_DAYS));
+        sim.add(path, Some(0.));
         sim
     }
 
-    pub fn days(step: u64) -> f64 {
-        step as f64 * DAYS_PER_STEP - APPROACH_DAYS
+    pub fn day(&self) -> f64 {
+        self.ticks as f64 / TICKS_PER_DAY as f64
     }
 
     fn project(&self, p: Vec3) -> Vec3 {
@@ -174,24 +188,26 @@ impl Fallback {
         )
     }
 
-    pub fn stars(&self) -> impl Iterator<Item = Vec3> {
-        self.streams
-            .iter()
-            .filter_map(|s| Some(self.project(s.incoming?.state().p)))
+    pub fn stars(&self) -> impl Iterator<Item = (Vec3, Option<f64>)> {
+        self.streams.iter().filter_map(|stream| {
+            let position = self.project(stream.incoming?.state().p);
+            let days_left = stream.release_day.map(|day| day - self.day());
+            Some((position, days_left))
+        })
     }
 
-    pub fn gas(&self) -> impl Iterator<Item = (Vec3, f32)> {
+    pub fn gas_streams(&self) -> impl Iterator<Item = impl Iterator<Item = (Vec3, f32)> + Clone> {
         self.streams
             .iter()
-            .flat_map(|s| &s.gas)
-            .map(|p| (self.project(p.position), p.weight))
+            .filter(|s| !s.gas.is_empty())
+            .map(|s| s.gas.iter().map(|p| (self.project(p.position), p.weight)))
     }
 
     pub fn count(&self) -> usize {
         self.streams.iter().map(|s| s.gas.len()).sum()
     }
 
-    fn add(&mut self, path: Orbit, days_until_release: Option<f64>) {
+    fn add(&mut self, path: Orbit, release_day: Option<f64>) {
         if self.streams.len() == MAX_STREAMS {
             self.streams.remove(0);
         }
@@ -201,7 +217,7 @@ impl Fallback {
         }
         self.streams.push(Stream {
             incoming: Some(path),
-            days_until_release,
+            release_day,
             gas: Vec::new(),
             samples,
             rng: self.rng.fork(),
@@ -229,7 +245,7 @@ impl Fallback {
         } else {
             path.until_tidal_radius().map(|time| time / DAY)
         };
-        self.add(path, days_until_release);
+        self.add(path, days_until_release.map(|dt| self.day() + dt));
     }
 
     pub fn disturb(&mut self, at: Vec3, sweep: Vec3) {
@@ -260,8 +276,16 @@ impl Fallback {
     }
 
     pub fn step(&mut self) {
+        let from = self.day();
+        self.ticks += self
+            .streams
+            .iter()
+            .map(|stream| stream.step_ticks(from))
+            .min()
+            .unwrap_or(HALF_DAY);
+        let to = self.day();
         for stream in &mut self.streams {
-            stream.step();
+            stream.step(from, to);
         }
     }
 }
@@ -274,15 +298,15 @@ mod tests {
     fn one_star_spreads_into_escaping_and_returning_debris() {
         let mut sim = Fallback::new(2048, 42);
         let mut released_weight = 0.;
-        for step in 0..=172 {
-            let day = Fallback::days(step);
+        for step in 0..=212 {
+            let day = sim.day();
             let gas = &sim.streams[0].gas;
             assert_eq!(sim.streams.len(), 1);
-            if step < 20 {
+            if step < 40 {
                 assert!(day < 0.);
                 assert_eq!(sim.stars().count(), 1);
                 assert!(gas.is_empty());
-            } else if step == 20 {
+            } else if step == 40 {
                 assert_eq!(day, 0.);
                 assert_eq!(sim.stars().count(), 0);
                 assert_eq!(gas.len(), sim.budget);
@@ -292,24 +316,54 @@ mod tests {
                 );
                 let bound = gas.iter().filter(|p| p.orbit.bound()).count();
                 assert!((990..1060).contains(&bound));
-                released_weight = sim.gas().map(|(_, w)| w).sum::<f32>();
-            } else if step == 54 {
+                released_weight = sim.gas_streams().flatten().map(|(_, w)| w).sum::<f32>();
+            } else if step == 94 {
                 assert_eq!(day, 17.);
                 assert!(gas.iter().all(|p| p.position.length() > 20.));
-            } else if step == 172 {
+            } else if step == 212 {
                 assert_eq!(day, 76.);
-                assert_eq!(sim.gas().map(|(_, w)| w).sum::<f32>(), released_weight);
+                assert_eq!(
+                    sim.gas_streams().flatten().map(|(_, w)| w).sum::<f32>(),
+                    released_weight
+                );
                 assert!(gas.iter().any(|p| p.position.length() < 10.));
                 assert!(gas.iter().any(|p| p.position.length() > 400.));
             }
-            if (20..100).contains(&step) {
+            if (0.0..40.).contains(&day) {
                 assert!(gas.iter().all(|p| p.loss > 0.));
             }
-            if step == 102 {
+            if day == 41. {
                 assert!(gas.iter().any(|p| p.loss == 0.));
             }
             sim.step();
         }
+    }
+
+    #[test]
+    fn later_launches_slow_the_shared_clock_at_their_own_close_pass() {
+        let mut sim = Fallback::new(256, 13);
+        for _ in 0..80 {
+            sim.step();
+        }
+        assert_eq!(sim.day(), 10.);
+        sim.step();
+        assert_eq!(sim.day(), 10.5);
+
+        sim.launch(Vec3::xy(20., -3.), Vec3::ZERO);
+        let pass = sim.streams.last().unwrap().release_day.unwrap();
+        assert!(pass > sim.day() + 1.);
+        for _ in 0..100 {
+            let before = sim.ticks;
+            sim.step();
+            if sim.day() >= pass {
+                assert_eq!(sim.ticks - before, 1);
+                assert_eq!(sim.stars().count(), 0);
+                assert_eq!(sim.gas_streams().count(), 2);
+                return;
+            }
+            assert_eq!(sim.stars().count(), 1);
+        }
+        panic!("missed the second pass at day {pass}");
     }
 
     #[test]
@@ -318,10 +372,13 @@ mod tests {
         for i in 0..12 {
             let at = Vec3::radial(i as f32) * 12.;
             sim.launch(at, Vec3::ZERO);
-            let star = sim.stars().last().unwrap();
+            let (star, _) = sim.stars().last().unwrap();
             assert!((star - at).length() < 0.01);
-            for _ in 0..20 {
+            for _ in 0..100 {
                 sim.step();
+                if sim.stars().next().is_none() {
+                    break;
+                }
             }
             assert_eq!(sim.stars().count(), 0);
             assert!(sim.count() <= sim.budget);
@@ -338,7 +395,8 @@ mod tests {
         }
         assert!(sim.count() > 0 && sim.count() <= sim.budget);
         assert!(
-            sim.gas()
+            sim.gas_streams()
+                .flatten()
                 .all(|(p, w)| p.norm2().is_finite() && w.is_finite())
         );
     }
@@ -346,10 +404,15 @@ mod tests {
     #[test]
     fn reallocating_slots_preserves_the_mass_that_has_not_escaped() {
         let mut sim = Fallback::new(2048, 42);
-        for _ in 0..20 {
+        for _ in 0..40 {
             sim.step();
         }
-        let mass = |sim: &Fallback| sim.gas().map(|(_, w)| f64::from(w)).sum::<f64>();
+        let mass = |sim: &Fallback| {
+            sim.gas_streams()
+                .flatten()
+                .map(|(_, w)| f64::from(w))
+                .sum::<f64>()
+        };
         let released = mass(&sim);
         sim.launch(Vec3::xy(25., 2.), Vec3::ZERO);
         assert_eq!(sim.count(), 1024);
@@ -368,7 +431,8 @@ mod tests {
         let at = Vec3::xy(10., 0.);
         sim.launch(at, at * 2.);
         sim.step();
-        let outgoing = sim.stars().last().unwrap();
+        let (outgoing, days_left) = sim.stars().last().unwrap();
+        assert_eq!(days_left, None);
         assert!(outgoing.x > at.x);
         assert_eq!(sim.count(), 0);
         sim.disturb(outgoing, Vec3::ZERO);
