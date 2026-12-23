@@ -44,6 +44,9 @@ fn preview_mode(byte: u8) -> Option<PreviewMode> {
 }
 
 fn serve() -> Result<(), i32> {
+    if cfg!(test) && std::env::var_os("PICTURE_PRIME").is_some() {
+        std::hint::black_box(vec![1u8; 65_536]);
+    }
     let mut socket = policy::enter().map_err(|_| UNAVAILABLE)?;
     socket.write_all(&[READY]).map_err(|_| UNAVAILABLE)?;
 
@@ -57,6 +60,10 @@ fn serve() -> Result<(), i32> {
         return Err(DAMAGED);
     };
     let bytes = read_payload(&mut socket, mode, u64::from_be_bytes(length)).map_err(|_| 22)?;
+    if cfg!(test) && bytes.len() == 40177 {
+        let sum: u64 = bytes.iter().map(|&v| u64::from(v)).sum();
+        eprintln!("preview input mode={kind} sum={sum}");
+    }
     let reply = decoder::decode(bytes, mode)?;
     socket
         .write_all(&reply)
@@ -88,6 +95,7 @@ fn command(decoder: Decoder) -> io::Result<Command> {
             "--exact",
             "image_preview_helper",
             "--ignored",
+            "--nocapture",
             "--test-threads=1",
         ]),
     };
@@ -146,12 +154,25 @@ impl Helper {
         let (socket, peer) = UnixStream::pair()?;
         socket.set_write_timeout(Some(CHECK_INTERVAL))?;
         socket.set_read_timeout(Some(CHECK_INTERVAL))?;
-        let child = command(decoder)?
-            .env_clear()
+        let mut command = command(decoder)?;
+        command.env_clear();
+        if cfg!(test) && cfg!(target_os = "macos") {
+            command.stderr(Stdio::inherit());
+            match std::env::var("PICTURE_TEST").as_deref() {
+                Ok("small") => command.env("MallocMediumZone", "0"),
+                Ok("one") => command.env("MallocMaxMagazines", "1"),
+                Ok("nano") => command.env("MallocNanoZone", "0"),
+                Ok("compact") => command.env("MallocSpaceEfficient", "1"),
+                Ok("prime") => command.env("PICTURE_PRIME", "1"),
+                _ => &mut command,
+            };
+        } else {
+            command.stderr(Stdio::null());
+        }
+        let child = command
             .current_dir("/")
             .stdin(OwnedFd::from(peer))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .spawn()?;
         Ok(Self {
             child,

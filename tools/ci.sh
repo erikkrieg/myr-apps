@@ -30,10 +30,15 @@ case "${1:-}" in
       cargo build --manifest-path "$manifest" --locked --bins --all-features
     done
     if [[ "$(uname -s)" == Darwin ]]; then
-      /usr/sbin/sysctl net.local.stream.sendspace net.local.stream.recvspace kern.ipc.maxsockbuf || true
-      /usr/sbin/netstat -m || true
-      trap '/usr/sbin/netstat -m || true' EXIT
-      cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture sandbox::process_tests:: -- --nocapture
+      /usr/sbin/sysctl hw.ncpu hw.memsize hw.pagesize || true
+      cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture --lib --no-run
+      for variant in baseline small one nano compact prime baseline; do
+        echo "PROFILE $variant"
+        result=0
+        PICTURE_TEST="$variant" cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture --lib sandbox::process_tests:: -- --nocapture || result=$?
+        echo "PROFILE status $result"
+      done
+      exit "$result"
     fi
     ;;
   stable)

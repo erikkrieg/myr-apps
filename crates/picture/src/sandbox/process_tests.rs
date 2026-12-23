@@ -41,6 +41,11 @@ fn trace_preview_transfers() {
         .encode_image(&RgbImage::new(16, 16))
         .unwrap();
     small.resize(data.len(), 0);
+    eprintln!(
+        "preview expected checksums: {:?} {:?}",
+        data.iter().map(|&v| u64::from(v)).sum::<u64>(),
+        small.iter().map(|&v| u64::from(v)).sum::<u64>()
+    );
     let mut failures = [0; 4];
     for round in 0..24 {
         for (i, (input, mode, expected)) in [

@@ -12,7 +12,7 @@ const PIXEL_LIMIT: u64 = 24_000_000;
 const JPEG_SOURCE_LIMIT: u64 = 64_000_000;
 
 pub(super) fn decode(bytes: Vec<u8>, mode: PreviewMode) -> Result<Vec<u8>, i32> {
-    let (format, _) = picture::format(&bytes).ok_or(DAMAGED)?;
+    let (format, _) = picture::format(&bytes).ok_or(23)?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(SIDE);
     limits.max_image_height = Some(SIDE);
@@ -22,8 +22,14 @@ pub(super) fn decode(bytes: Vec<u8>, mode: PreviewMode) -> Result<Vec<u8>, i32> 
     let mut decoder = match reader.into_decoder() {
         Ok(decoder) => decoder,
         // Metadata requests only carry a prefix. Some headers extend past it.
-        Err(_) if mode == PreviewMode::Metadata => return Ok(header(0, 0, 0, 0)),
-        Err(error) => return Err(decode_error(error)),
+        Err(error) if mode == PreviewMode::Metadata => {
+            eprintln!("preview metadata error: {error:?}");
+            return Ok(header(0, 0, 0, 0));
+        }
+        Err(error) => {
+            eprintln!("preview reader error: {error:?}");
+            return Err(decode_error(error));
+        }
     };
     let (mut width, mut height) = decoder.dimensions();
     if !(1..=SIDE).contains(&width) || !(1..=SIDE).contains(&height) {
@@ -51,7 +57,10 @@ pub(super) fn decode(bytes: Vec<u8>, mode: PreviewMode) -> Result<Vec<u8>, i32> 
         if decoder.total_bytes() > DECODE_LIMIT {
             return Err(BUFFER);
         }
-        DynamicImage::from_decoder(decoder).map_err(decode_error)?
+        DynamicImage::from_decoder(decoder).map_err(|error| {
+            eprintln!("preview pixels error: {error:?}");
+            decode_error(error)
+        })?
     };
     drop(bytes);
     if image.width().max(image.height()) > edge {
