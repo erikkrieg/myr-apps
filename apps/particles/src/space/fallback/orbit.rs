@@ -13,6 +13,7 @@ pub(super) struct Orbit {
     semimajor: f64,
     root: f64,
     mean: f64,
+    last_anomaly: Option<f64>,
 }
 
 impl Orbit {
@@ -46,6 +47,7 @@ impl Orbit {
             semimajor,
             root,
             mean,
+            last_anomaly: None,
         }
     }
 
@@ -104,7 +106,7 @@ impl Orbit {
 
     // Solving Kepler's equation lets one step cover the fast pericenter
     // passage without integrating a half-day drift across the black hole.
-    fn anomaly(&self) -> (f64, f64) {
+    fn anomaly(&mut self) -> (f64, f64) {
         let e = self.eccentricity;
         let bound = self.bound();
         let m = if bound && self.mean.abs() > PI {
@@ -113,9 +115,18 @@ impl Orbit {
             self.mean
         };
         if m == 0. {
+            self.last_anomaly = None;
             return (0., 1.);
         }
-        let mut z = if e < 0.8 {
+        // Most steps cover a short arc. Reuse the previous root as a
+        // starting point, except across the ±π wrap on bound orbits.
+        let previous = self
+            .last_anomaly
+            .take()
+            .filter(|z| !bound || (z - m).abs() < PI);
+        let mut z = if let Some(z) = previous {
+            z
+        } else if e < 0.8 {
             m
         } else if !bound && m.abs() > 1. {
             (m / e).asinh()
@@ -135,9 +146,15 @@ impl Orbit {
             };
             let delta = f * slope / (slope * slope - 0.5 * f * e * s);
             if delta.abs() < 1e-12 {
+                self.last_anomaly = Some(z);
                 return (s, c);
             }
             z -= delta;
+        }
+        // A half-day step can jump across pericenter. Retry from the
+        // original Kepler estimate if the previous root failed.
+        if previous.is_some() {
+            return self.anomaly();
         }
         if bound {
             z.sin_cos()
@@ -146,7 +163,11 @@ impl Orbit {
         }
     }
 
-    pub(super) fn state(&self) -> Body {
+    pub(super) fn state(mut self) -> Body {
+        self.sample()
+    }
+
+    pub(super) fn sample(&mut self) -> Body {
         let (s, c) = self.anomaly();
         let x = self.semimajor * (c - self.eccentricity);
         let y = self.momentum * self.root * s;
@@ -182,6 +203,33 @@ mod tests {
             let end = orbit.state();
             assert!((body.p - end.p).length() < 1e-4);
             assert!((body.v - end.v).length() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn reusing_the_anomaly_matches_independent_solves_across_close_passes() {
+        for speed in [0.5, 1., 1.41, 2_f32.sqrt(), 1.42, 2.] {
+            let mut orbit = Orbit::new(Body {
+                p: Vec3::xy(-0.5, 0.),
+                v: Vec3::xy(0., speed * 2_f32.sqrt()),
+            });
+            orbit.advance(-2. * DAY - 2. * DAY / 1440.);
+            for i in 0..180 {
+                let dt = if (4..=7).contains(&i) {
+                    DAY / 1440.
+                } else {
+                    DAY / 2.
+                };
+                orbit.advance(dt);
+                let independent = Orbit {
+                    last_anomaly: None,
+                    ..orbit
+                }
+                .state();
+                let cached = orbit.sample();
+                assert!((cached.p - independent.p).length() < 2e-5);
+                assert!((cached.v - independent.v).length() < 2e-5);
+            }
         }
     }
 

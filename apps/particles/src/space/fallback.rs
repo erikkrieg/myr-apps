@@ -80,7 +80,7 @@ impl Parcel {
         } else {
             self.expand(dt);
         }
-        self.position = self.orbit.state().p;
+        self.position = self.orbit.sample().p;
         self.orbit.bound() || self.position.norm2() < 2_000. * 2_000.
     }
 
