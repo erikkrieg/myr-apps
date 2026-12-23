@@ -48,7 +48,7 @@ fn serve() -> Result<(), i32> {
     socket.write_all(&[READY]).map_err(|_| UNAVAILABLE)?;
 
     let mut header = [0; 9];
-    socket.read_exact(&mut header).map_err(|_| DAMAGED)?;
+    socket.read_exact(&mut header).map_err(|_| 21)?;
     let [kind, length @ ..] = header;
     let Some(mode) = preview_mode(kind) else {
         #[cfg(test)]
@@ -56,9 +56,11 @@ fn serve() -> Result<(), i32> {
         #[cfg(not(test))]
         return Err(DAMAGED);
     };
-    let bytes = read_payload(&mut socket, mode, u64::from_be_bytes(length))?;
+    let bytes = read_payload(&mut socket, mode, u64::from_be_bytes(length)).map_err(|_| 22)?;
     let reply = decoder::decode(bytes, mode)?;
-    socket.write_all(&reply).map_err(|_| DAMAGED)
+    socket
+        .write_all(&reply)
+        .map_err(|error| 100 + error.raw_os_error().unwrap_or(0))
 }
 
 fn read_payload(input: &mut impl Read, mode: PreviewMode, length: u64) -> Result<Vec<u8>, i32> {
@@ -107,12 +109,17 @@ fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Resul
     // Waiting for EOF after a socket half-close can stall the decoder on macOS.
     helper.send(&[mode])?;
     helper.send(&(bytes.len() as u64).to_be_bytes())?;
-    helper.send(bytes)?;
+    helper.send(bytes).inspect_err(|error| {
+        eprintln!("preview sending {} bytes: {error:?}", bytes.len());
+    })?;
 
     let edge = preview_mode(mode).map_or(0, PreviewMode::edge) as usize;
     let limit = HEADER_LEN + 3 * edge.pow(2);
     let reply = helper.receive(limit)?;
     let status = helper.finish()?;
+    if !status.success() {
+        eprintln!("preview received {} bytes from {status}", reply.len());
+    }
     match status.code() {
         Some(0) => Ok(reply),
         Some(UNAVAILABLE) => Err(io::Error::other("Image preview sandbox unavailable.")),
@@ -182,7 +189,10 @@ impl Helper {
                 {
                     continue;
                 }
-                Err(_) => return Err(stopped()),
+                Err(error) => {
+                    eprintln!("preview transfer: {error:?}");
+                    return Err(stopped());
+                }
             }
         }
     }
@@ -202,7 +212,11 @@ impl Helper {
         let mut reply = Vec::new();
         let mut chunk = [0; 32 * 1024];
         loop {
-            let n = self.transfer(|socket| socket.read(&mut chunk))?;
+            let n = self
+                .transfer(|socket| socket.read(&mut chunk))
+                .inspect_err(|error| {
+                    eprintln!("preview receiving after {} bytes: {error:?}", reply.len());
+                })?;
             if n == 0 {
                 return Ok(reply);
             }

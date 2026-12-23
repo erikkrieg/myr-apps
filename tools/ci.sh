@@ -30,7 +30,10 @@ case "${1:-}" in
       cargo build --manifest-path "$manifest" --locked --bins --all-features
     done
     if [[ "$(uname -s)" == Darwin ]]; then
-      cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture sandbox::process_tests::
+      /usr/sbin/sysctl net.local.stream.sendspace net.local.stream.recvspace kern.ipc.maxsockbuf || true
+      /usr/sbin/netstat -m || true
+      trap '/usr/sbin/netstat -m || true' EXIT
+      cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture sandbox::process_tests:: -- --nocapture
     fi
     ;;
   stable)

@@ -29,6 +29,40 @@ fn photo_contents_are_the_encoded_file_even_when_preview_is_scaled() {
     assert!(contents().is_err());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn trace_preview_transfers() {
+    let mut data = Vec::new();
+    JpegEncoder::new(&mut data)
+        .encode_image(&RgbImage::new(1600, 900))
+        .unwrap();
+    let mut small = Vec::new();
+    JpegEncoder::new(&mut small)
+        .encode_image(&RgbImage::new(16, 16))
+        .unwrap();
+    small.resize(data.len(), 0);
+    let mut failures = [0; 4];
+    for round in 0..24 {
+        for (i, (input, mode, expected)) in [
+            (&data, crate::PreviewMode::Thumbnail, 8 + 3 * 1280 * 720),
+            (&small, crate::PreviewMode::Thumbnail, 8 + 3 * 16 * 16),
+            (&data, crate::PreviewMode::Metadata, 8),
+            (&data, crate::PreviewMode::FullPane, 8 + 3 * 1600 * 900),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let result = super::request(DECODER, input, mode).map(|bytes| bytes.len());
+            if !matches!(result, Ok(n) if n == expected) {
+                failures[i] += 1;
+                eprintln!("round {round} case {i}: {result:?}");
+            }
+        }
+    }
+    eprintln!("failures in 24 per case: {failures:?}");
+    assert_eq!(failures, [0; 4]);
+}
+
 #[test]
 fn preview_uses_the_signature_and_only_decodes_pixels_on_demand() {
     let dir = tempfile::tempdir().unwrap();
