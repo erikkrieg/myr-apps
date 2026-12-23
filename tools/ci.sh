@@ -32,7 +32,7 @@ case "${1:-}" in
     if [[ "$(uname -s)" == Darwin ]]; then
       /usr/sbin/sysctl hw.ncpu hw.memsize hw.pagesize || true
       cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture --lib --no-run
-      for variant in baseline small one nano compact prime baseline; do
+      for variant in baseline small single baseline small; do
         echo "PROFILE $variant"
         result=0
         PICTURE_TEST="$variant" cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture --lib sandbox::process_tests:: -- --nocapture || result=$?

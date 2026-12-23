@@ -148,6 +148,27 @@ fn oversized_and_broken_pictures_have_bounded_error_states() {
 // Only the test executable understands these extra requests.
 pub(super) fn probe(mode: u8, mut socket: fs::File) -> Result<(), i32> {
     match mode {
+        #[cfg(target_os = "macos")]
+        b'A' => allocation_probe(socket),
+        #[cfg(target_os = "macos")]
+        b'M' => {
+            let reserved = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    288 << 20,
+                    libc::PROT_NONE,
+                    libc::MAP_ANON | libc::MAP_PRIVATE,
+                    -1,
+                    0,
+                )
+            };
+            let mut buffer = Vec::<u8>::new();
+            let result = [
+                reserved != libc::MAP_FAILED,
+                buffer.try_reserve_exact(40 * 1024).is_ok(),
+            ];
+            socket.write_all(&result.map(u8::from)).map_err(|_| 1)
+        }
         b'P' => {
             let file_denied = fs::File::open("/dev/null")
                 .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
@@ -172,6 +193,110 @@ pub(super) fn probe(mode: u8, mut socket: fs::File) -> Result<(), i32> {
         },
         b'L' => socket.write_all(&[0; 9]).map_err(|_| 1),
         _ => Err(77),
+    }
+}
+
+#[cfg(target_os = "macos")]
+const SIZES: [usize; 10] = [
+    32_768, 32_769, 40_177, 40_177, 4_320_000, 2_764_800, 2_764_808, 65_537, 524_288, 4_194_304,
+];
+
+#[cfg(target_os = "macos")]
+fn allocation_probe(mut socket: fs::File) -> Result<(), i32> {
+    use std::io::Read;
+
+    let mut buffers: [Vec<u8>; SIZES.len()] = std::array::from_fn(|_| Vec::new());
+    let mut cap = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    if unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut cap) } != 0 {
+        cap.rlim_cur = 0;
+    }
+    socket
+        .write_all(&cap.rlim_cur.to_le_bytes())
+        .map_err(|_| 81)?;
+    for (buf, n) in buffers.iter_mut().zip(SIZES) {
+        let mut signal = [0u8];
+        socket.read_exact(&mut signal).map_err(|_| 82)?;
+        let len = if buf.try_reserve_exact(n).is_ok() {
+            unsafe { libc::malloc_size(buf.as_mut_ptr().cast()) }
+        } else {
+            0
+        };
+        socket.write_all(&len.to_le_bytes()).map_err(|_| 83)?;
+    }
+    socket.read_exact(&mut [0]).map_err(|_| 84)?;
+    std::hint::black_box(buffers);
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn measure_preview_allocations() {
+    use std::{io::Read, mem::MaybeUninit};
+
+    let virtual_kib = |helper: &super::Helper| {
+        let mut info = MaybeUninit::<libc::proc_taskinfo>::uninit();
+        let size = size_of::<libc::proc_taskinfo>() as i32;
+        unsafe {
+            assert_eq!(
+                libc::proc_pidinfo(
+                    helper.child.id() as i32,
+                    libc::PROC_PIDTASKINFO,
+                    0,
+                    info.as_mut_ptr().cast(),
+                    size
+                ),
+                size
+            );
+            (info.assume_init().pti_virtual_size / 1024) as i64
+        }
+    };
+    fn number(helper: &mut super::Helper) -> u64 {
+        let mut bytes = [0; 8];
+        let mut off = 0;
+        while off < bytes.len() {
+            let n = helper.transfer(|s| s.read(&mut bytes[off..])).unwrap();
+            assert_ne!(n, 0);
+            off += n;
+        }
+        u64::from_le_bytes(bytes)
+    }
+    let mut failures = [0; SIZES.len()];
+    for trial in 0..20 {
+        let mut helper = super::Helper::spawn(DECODER, DEADLINE).unwrap();
+        let mut ready = [0];
+        assert_eq!(helper.transfer(|s| s.read(&mut ready)).unwrap(), 1);
+        assert_eq!(ready, [super::READY]);
+        helper.send(&[b'A', 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        let cap = (number(&mut helper) / 1024) as i64;
+        let initial = virtual_kib(&helper);
+        let mut delta = vec![];
+        for failed in &mut failures {
+            helper.send(&[1]).unwrap();
+            let reserved = number(&mut helper) / 1024;
+            if reserved == 0 {
+                *failed += 1;
+            }
+            delta.push((reserved, virtual_kib(&helper) - initial));
+        }
+        helper.send(&[1]).unwrap();
+        assert!(helper.finish().unwrap().success());
+        eprintln!(
+            "ALLOC {trial} available_kib={} sizes_kib_and_growth={delta:?}",
+            cap - initial
+        );
+    }
+    eprintln!("ALLOC failures for {SIZES:?}: {failures:?}");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn bounded_jpeg_allocation() {
+    for _ in 0..8 {
+        let result = run(DECODER, &[], b'M', DEADLINE).unwrap();
+        eprintln!("BOUND result={result:?}");
     }
 }
 

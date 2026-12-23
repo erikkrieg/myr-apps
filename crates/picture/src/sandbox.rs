@@ -160,6 +160,7 @@ impl Helper {
             command.stderr(Stdio::inherit());
             match std::env::var("PICTURE_TEST").as_deref() {
                 Ok("small") => command.env("MallocMediumZone", "0"),
+                Ok("single") => command.env("MallocMaxMediumMagazines", "1"),
                 Ok("one") => command.env("MallocMaxMagazines", "1"),
                 Ok("nano") => command.env("MallocNanoZone", "0"),
                 Ok("compact") => command.env("MallocSpaceEfficient", "1"),
