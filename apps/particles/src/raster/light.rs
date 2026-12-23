@@ -80,6 +80,32 @@ impl Light {
         });
     }
 
+    pub fn star(&mut self, p: Vec3, radius: f32, color: Color, power: f32) {
+        self.glow(p, radius * 0.86, color, 3.2 * power);
+        self.glow(
+            p,
+            (radius * 0.28).max(1.),
+            [1., 0.98, 0.93],
+            26. * power * power,
+        );
+
+        // Diffraction spikes stay aligned with the viewer as the star moves.
+        let length = (radius * 3.5).max(6.);
+        let width = (radius * 0.04).max(0.65);
+        let glare = mix(color, [1.; 3], 0.48);
+        self.region(p, length, |pixel, x, y| {
+            let r2 = (x * x + y * y) / (length * length);
+            if r2 >= 1. {
+                return;
+            }
+            let axes = x.abs().min(y.abs()) / width;
+            let diagonals = (x.abs() - y.abs()) / width;
+            let main = 11. * (1. - r2).powi(3) / (1. + axes * axes);
+            let secondary = 3.6 * (1. - 3. * r2).max(0.).powi(3) / (1. + diagonals * diagonals);
+            add(pixel, glare, power * (main + secondary) / (1. + 14. * r2));
+        });
+    }
+
     pub fn hole(&mut self, center: Vec3, radius: f32, color: Color) {
         let radius = radius.max(1.);
         self.region(center, radius * 3.2, |pixel, x, y| {

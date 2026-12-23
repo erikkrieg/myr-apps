@@ -3,6 +3,7 @@ use fastrand::Rng;
 use std::f32::consts::TAU;
 
 pub const SHADOW: f32 = 0.31;
+pub const STAR_RADIUS: f32 = 0.3;
 const TIDAL_RADIUS: f32 = 1.72;
 const MASS: f32 = 3.6;
 const DT: f32 = 0.032;
@@ -38,7 +39,7 @@ impl Stream {
         for grain in &mut self.particles {
             let mut offset = cloud(rng);
             offset.z = 0.;
-            offset = offset * (0.3 * rng.f32().sqrt());
+            offset = offset * (STAR_RADIUS * rng.f32().sqrt());
             grain.p = center.p + offset;
             grain.v = center.v + offset.tangent() * 0.32;
         }

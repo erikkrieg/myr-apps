@@ -56,10 +56,10 @@ Enter to apply the filter and Enter again to select.
 
 ## Black hole scenes
 
-Start with tidal disruption. In **Starfall**, each bright ball coming
-in from the side is a star. As it passes the black hole, it stretches
-into a stream of debris in the same color. Press `m` for **Single pass**
-to watch one star without new ones arriving.
+Start with tidal disruption. In **Starfall**, follow a star by its
+bright white center and colored halo. As the black hole pulls the star
+apart, its rays fade and a stream of debris takes on the halo's color.
+Press `m` for **Single pass** to watch one star without new ones arriving.
 
 ```sh
 cargo run --release --locked -- --no-config --scene tidal

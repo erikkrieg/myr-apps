@@ -8,7 +8,7 @@ use crate::{
         Vec3,
         lensing::Sky,
         photons::{self, PhotonLab},
-        tidal::{self, Disruption},
+        tidal::{self, Disruption, Stream},
     },
 };
 use fastrand::Rng;
@@ -80,6 +80,31 @@ pub(super) fn exposure(scale: f32, count: usize) -> f32 {
     ((scale / 65.).powf(1.32) * (20000. / count as f32).powf(0.76)).clamp(0.015, 8.)
 }
 
+fn stellar_core(stream: &Stream) -> Option<(Vec3, f32)> {
+    if let Some(star) = stream.star {
+        return Some((star.p, 1.));
+    }
+    if stream.color == 0 {
+        return None;
+    }
+    // Use the same sample each frame so the light doesn't flicker as the cloud stretches.
+    let grains = &stream.particles[..stream.particles.len().min(256)];
+    let origin = grains.first()?.p;
+    let mut sum = Vec3::ZERO;
+    let mut squared = 0.;
+    for grain in grains {
+        let offset = grain.p - origin;
+        sum += offset;
+        squared += offset.norm2();
+    }
+    let weight = 1. / grains.len() as f32;
+    let mean = sum * weight;
+    let rms_radius = (squared * weight - mean.norm2()).max(0.).sqrt();
+    let spread = (2. * rms_radius / tidal::STAR_RADIUS - 1.).clamp(0., 1.);
+    let light = 1. - spread * spread * (3. - 2. * spread);
+    (light > 0.).then_some((origin + mean, light))
+}
+
 fn tidal(image: &mut Light, view: Projection, sim: &Disruption) {
     let colors = [
         [0.83, 0.41, 0.15],
@@ -96,22 +121,29 @@ fn tidal(image: &mut Light, view: Projection, sim: &Disruption) {
     );
     for stream in &sim.streams {
         let color = colors[stream.color];
+        let debris_fraction = if let Some((center, core)) = stellar_core(stream) {
+            image.star(
+                view.screen(center),
+                view.scale * tidal::STAR_RADIUS,
+                color,
+                core,
+            );
+            if core == 1. {
+                continue;
+            }
+            1. - core
+        } else {
+            1.
+        };
+        let light = if stream.color == 0 {
+            0.062
+        } else {
+            0.59 * debris_fraction
+        };
         for grain in &stream.particles {
-            let light = if stream.color == 0 {
-                0.062
-            } else if stream.star.is_some() {
-                0.17
-            } else {
-                0.59
-            };
             let from = view.screen(grain.p);
             let to = view.screen(grain.p - grain.v * 0.035);
             image.streak(from, to, color, light * strength * 0.76);
-        }
-        if let Some(star) = stream.star {
-            let center = view.screen(star.p);
-            image.glow(center, view.scale * 0.24, color, 2.2);
-            image.glow(center, view.scale * 0.1, [1.; 3], 6.);
         }
     }
     image.hole(view.origin, tidal::SHADOW * view.scale, GOLD);
@@ -224,5 +256,57 @@ fn lensing(image: &mut Light, view: Projection, sky: &Sky, orbit: Orbit) {
     }
     for &lens in &sky.lenses {
         image.hole(view.screen(lens.center), view.scale * lens.shadow(), ICE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::raster::render;
+
+    #[test]
+    fn tidal_star_has_a_white_center_and_colored_rays_at_different_loads() {
+        for count in [100, 20_000] {
+            let sim = Disruption::new(count, 10, false);
+            let p = sim.streams[0].star.unwrap().p;
+            let world = World::Tidal(sim);
+            let orbit = Orbit::default();
+            let size = [376, 232];
+            let center = Projection::new(&world, size, orbit).screen(p);
+            let frame = render(&world, orbit, size);
+            let pixel = |x: i32, y: i32| {
+                let a = (center.x.round() as i32 + x) as usize;
+                let b = (center.y.round() as i32 + y) as usize;
+                frame.pixels()[b * size[0] as usize + a]
+            };
+            assert!(pixel(0, 0).iter().all(|&c| c > 235));
+            for (x, y) in [(-20, 0), (20, 0), (0, -20), (0, 20)] {
+                let [red, _, blue] = pixel(x, y);
+                assert!(blue > red && blue > pixel(18, 9)[2] + 60);
+            }
+        }
+    }
+
+    #[test]
+    fn light_fades_as_the_star_stretches_and_stays_off_for_recycled_particles() {
+        let mut sim = Disruption::new(20_000, 10, false);
+        assert_eq!(stellar_core(&sim.streams[0]).unwrap().1, 1.);
+        sim.launch(Vec3::xy(7.9, 0.), Vec3::xy(5., 0.));
+        let mut fading = false;
+        for step in 1..=145 {
+            sim.step(step);
+            if let Some((_, power)) = stellar_core(&sim.streams[0]) {
+                fading |= power > 0. && power < 1.;
+            }
+            let escaping = &sim.streams[1];
+            if escaping.star.is_none() {
+                assert!(
+                    stellar_core(escaping).is_none(),
+                    "escaped star reappeared at step {step}"
+                );
+            }
+        }
+        assert!(fading);
+        assert!(sim.streams.iter().all(|s| stellar_core(s).is_none()));
     }
 }
