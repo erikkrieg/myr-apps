@@ -1,20 +1,23 @@
 use crate::{
     Lab, World,
-    cli::{Scene, Settings},
-    inspector::{Cursor, Field, Fields},
+    cli::Settings,
+    inspector::{Cursor, Field, Fields, SceneChoices, count_label},
     perf::Meter,
     raster::{self, Orbit, Snapshot},
+    scene::{Scene, Tool},
+    space::Vec3,
 };
 use myr::{
     Widget,
     actions::{ActionCatalog, Hint, hints},
     choice::{ChoiceDialog, ChoiceResult, ChoiceSettings},
     commands::Command,
-    event::{KeyCode, MouseButton, MouseEventKind},
+    event::{KeyCode, MouseButton, MouseEvent, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec, PaneWidgets},
     render::{Frame, Line, Rect, Size},
+    selection::Rows,
     theme::{Role, Theme},
     widget::{Draw, Event, Outcome, View, WidgetRef},
 };
@@ -80,12 +83,31 @@ pub fn setup(
 pub enum Message {
     Control(&'static str),
     Paint(f32, f32),
+    Interact(Gesture),
     Choose,
     Choice(ChoiceResult<usize>),
     Draft(Settings),
     Apply(Settings),
     InvalidSeed,
     Cancel,
+}
+
+#[derive(Clone, Copy)]
+pub enum Gesture {
+    Press(Vec3),
+    Move(Vec3, Vec3),
+    Hold(Vec3, Vec3),
+    Release(Vec3, Vec3),
+    Scroll(Vec3, bool),
+}
+
+pub struct Drag {
+    button: MouseButton,
+    // Reproject both ends together, even if the camera moved mid-drag.
+    start: [f32; 2],
+    last: [f32; 2],
+    cell: (u16, u16),
+    orbit: bool,
 }
 
 pub struct Stage {
@@ -100,11 +122,12 @@ pub struct Stage {
     pub orbit: Orbit,
     pub raster: Duration,
     pub ratio: Option<f32>,
-    pub drag: Option<(u16, u16)>,
+    pub drag: Option<Drag>,
     pub controls: Cursor,
     pub editor: Cursor,
     pub draft: Settings,
     pub picker: ChoiceDialog<usize>,
+    scene_outline: Rows<usize>,
 }
 
 impl Stage {
@@ -118,7 +141,7 @@ impl Stage {
             compact: false,
             meter: Meter::new(frames),
             frame_marker: None,
-            orbit: Orbit::default(),
+            orbit: Orbit::for_scene(s.scene),
             raster: Duration::ZERO,
             ratio: None,
             drag: None,
@@ -126,7 +149,101 @@ impl Stage {
             editor: Cursor::default(),
             draft: s,
             picker: Field::Count.picker(s),
+            scene_outline: Rows::default(),
         }
+    }
+}
+
+impl Stage {
+    fn pick<'a>(&self, world: &'a World) -> impl Fn([f32; 2]) -> Vec3 + use<'a> {
+        let [w, h] = self.pixels;
+        let view = raster::Projection::new(world, self.pixels, self.orbit);
+        move |[x, y]| view.pick(world, x * w as f32, y * h as f32)
+    }
+
+    pub fn drag_points(&self, world: &World) -> Option<(Vec3, Vec3)> {
+        let drag = self.drag.as_ref().filter(|drag| !drag.orbit)?;
+        let pick = self.pick(world);
+        Some((pick(drag.start), pick(drag.last)))
+    }
+
+    fn pointer(&mut self, lab: &Lab, mouse: MouseEvent) -> Outcome<Message> {
+        use MouseEventKind::*;
+        let area = self.area;
+        if area.is_empty() {
+            self.drag = None;
+            return Outcome::Ignored;
+        }
+        let s = lab.settings;
+        let (x, y) = (mouse.column, mouse.row);
+        let fx = (x as f32 + 0.5 - area.x as f32) / area.width as f32;
+        let fy = (y as f32 + 0.5 - area.y as f32) / area.height as f32;
+        let inside = (0.0..1.).contains(&fx) && (0.0..1.).contains(&fy);
+        if matches!(
+            mouse.kind,
+            Down(MouseButton::Left) | Drag(MouseButton::Left)
+        ) && s.tool == Tool::Paint
+        {
+            return if inside {
+                Outcome::Message(Message::Paint(fx, fy))
+            } else {
+                Outcome::Handled
+            };
+        }
+        let pos = [fx.clamp(0., 1.), fy.clamp(0., 1.)];
+        let pick = self.pick(&lab.world);
+        let interact = |gesture| Outcome::Message(Message::Interact(gesture));
+        match mouse.kind {
+            Down(button)
+                if inside
+                    && (button == MouseButton::Left
+                        || button == MouseButton::Right && s.scene.has_camera()) =>
+            {
+                let orbit = button == MouseButton::Right || s.tool == Tool::Orbit;
+                self.drag = Some(self::Drag {
+                    button,
+                    start: pos,
+                    last: pos,
+                    cell: (x, y),
+                    orbit,
+                });
+                if !orbit {
+                    return interact(Gesture::Press(pick(pos)));
+                }
+            }
+            Drag(button) => {
+                let Some(drag) = &mut self.drag else {
+                    return Outcome::Ignored;
+                };
+                if button != drag.button {
+                    return Outcome::Ignored;
+                }
+                let previous = std::mem::replace(&mut drag.last, pos);
+                if drag.orbit {
+                    let (old_x, old_y) = std::mem::replace(&mut drag.cell, (x, y));
+                    self.orbit.yaw += (x as f32 - old_x as f32) * 0.045;
+                    self.orbit.tilt += (y as f32 - old_y as f32) * 0.08;
+                } else {
+                    return interact(Gesture::Move(pick(previous), pick(pos)));
+                }
+            }
+            Up(button) if self.drag.as_ref().is_some_and(|drag| drag.button == button) => {
+                let drag = self.drag.take().unwrap();
+                if !drag.orbit {
+                    return interact(Gesture::Release(pick(drag.start), pick(pos)));
+                }
+            }
+            ScrollUp | ScrollDown if s.scene.has_camera() => {
+                let grow = mouse.kind == ScrollUp;
+                if matches!(s.scene, Scene::Lensing { .. }) && s.tool != Tool::Orbit {
+                    return interact(Gesture::Scroll(pick(pos), grow));
+                }
+                self.orbit.zoom =
+                    (self.orbit.zoom * if grow { 1.2 } else { 1. / 1.2 }).clamp(0.2, 6.);
+            }
+            _ => return Outcome::Ignored,
+        }
+        Outcome::Handled
     }
 }
 
@@ -164,10 +281,18 @@ impl PaneWidgets for Panels<'_> {
                         },
                         editing,
                         kitty: self.stage.kitty,
+                        can_merge: self.lab.can_merge(),
                     },
                     |m| m,
                 )
             }
+            CHOICES if self.stage.controls.field == Field::Scene => WidgetRef::new(
+                SceneChoices {
+                    dialog: &mut self.stage.picker,
+                    outline: &mut self.stage.scene_outline,
+                },
+                Message::Choice,
+            ),
             CHOICES => WidgetRef::new(&mut self.stage.picker, Message::Choice),
             PERFORMANCE => WidgetRef::new(
                 Draw(|frame: &mut Frame, view: View| {
@@ -187,8 +312,10 @@ impl PaneWidgets for Panels<'_> {
 }
 
 const SHORTCUTS: &[(char, &str, &str)] = &[
-    ('v', "scene", "Switch Physarum / colliding galaxies"),
-    ('m', "preset", "Change pattern or encounter"),
+    ('v', "scene", "Next simulation scene"),
+    ('m', "preset", "Change the simulation preset"),
+    ('a', "tool", "Cycle canvas tools"),
+    ('b', "merge", "Start the binary inspiral and merger"),
     (' ', "pause", "Pause / resume"),
     ('.', "step", "Pause and advance one step"),
     ('r', "restart", "Replay the same seed and reset the camera"),
@@ -212,9 +339,14 @@ fn binding(pane: PaneId, key: Key, action: &'static str, label: &'static str) ->
         .group(BindingGroup::Custom("Simulation"))
 }
 
-pub fn shortcuts(pane: PaneId, kitty: bool) -> Vec<Binding> {
+pub fn shortcuts(pane: PaneId, kitty: bool, scene: Scene, can_merge: bool) -> Vec<Binding> {
     SHORTCUTS
         .iter()
+        .filter(|(_, action, _)| match *action {
+            "tool" => scene.tools().len() > 1,
+            "merge" => can_merge,
+            _ => true,
+        })
         .chain(KITTY.iter().filter(|_| kitty))
         .map(|&(key, action, label)| binding(pane, Key::char(key), action, label))
         .collect()
@@ -237,11 +369,16 @@ impl Widget for Panels<'_> {
     type Settings = ();
     fn configure(&mut self, _: &()) {}
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        let mut keys = shortcuts(pane, self.stage.kitty);
+        let mut keys = shortcuts(
+            pane,
+            self.stage.kitty,
+            self.lab.settings.scene,
+            self.lab.can_merge(),
+        );
         let mut bind = |key, action, label| keys.push(binding(pane, key, action, label));
         bind(Key::char('c'), "controls", "Focus controls");
         bind(Key::code(KeyCode::Enter), "controls", "Focus controls");
-        if matches!(self.lab.world, World::Encounter(_)) {
+        if self.lab.settings.scene.has_camera() {
             for (key, arrow, action, label) in [
                 ('h', KeyCode::Left, "left", "Orbit left"),
                 ('l', KeyCode::Right, "right", "Orbit right"),
@@ -264,6 +401,7 @@ impl Widget for Panels<'_> {
 
     fn captures_pointer(&self, button: MouseButton) -> bool {
         button == MouseButton::Left
+            || (button == MouseButton::Right && self.lab.settings.scene.has_camera())
     }
 
     fn event(&mut self, event: Event, _: Instant) -> Outcome<Message> {
@@ -280,36 +418,8 @@ impl Widget for Panels<'_> {
                 "controls" => return Outcome::Message(Message::Control(action)),
                 _ => return shortcut(action),
             },
-            Event::PointerCancelled(MouseButton::Left) => stage.drag = None,
-            Event::Mouse(mouse) => {
-                let (x, y) = (mouse.column, mouse.row);
-                let area = stage.area;
-                match mouse.kind {
-                    MouseEventKind::Up(MouseButton::Left) => stage.drag = None,
-                    MouseEventKind::Down(MouseButton::Left)
-                    | MouseEventKind::Drag(MouseButton::Left)
-                        if !area.is_empty() =>
-                    {
-                        if matches!(self.lab.world, World::Colony(_)) {
-                            let fx = (x as f32 + 0.5 - area.x as f32) / area.width as f32;
-                            let fy = (y as f32 + 0.5 - area.y as f32) / area.height as f32;
-                            if (0.0..1.).contains(&fx) && (0.0..1.).contains(&fy) {
-                                return Outcome::Message(Message::Paint(fx, fy));
-                            }
-                        } else if let Some((old_x, old_y)) = stage.drag.replace((x, y)) {
-                            camera.yaw += (x as f32 - old_x as f32) * 0.045;
-                            camera.tilt += (y as f32 - old_y as f32) * 0.08;
-                        }
-                    }
-                    MouseEventKind::ScrollUp if matches!(self.lab.world, World::Encounter(_)) => {
-                        camera.zoom = (camera.zoom * 1.2).min(6.)
-                    }
-                    MouseEventKind::ScrollDown if matches!(self.lab.world, World::Encounter(_)) => {
-                        camera.zoom = (camera.zoom / 1.2).max(0.2)
-                    }
-                    _ => return Outcome::Ignored,
-                }
-            }
+            Event::PointerCancelled(_) => stage.drag = None,
+            Event::Mouse(mouse) => return stage.pointer(self.lab, mouse),
             _ => return Outcome::Ignored,
         }
         Outcome::Handled
@@ -327,6 +437,16 @@ impl Widget for Panels<'_> {
         stage.pixels = raster::size(area, settings.width, ratio, stage.kitty);
         let start = Instant::now();
         let mut canvas = raster::render(&self.lab.world, stage.orbit, stage.pixels);
+        if matches!(settings.tool, Tool::Launch | Tool::Beam | Tool::Emitter)
+            && let Some((from, to)) = stage.drag_points(&self.lab.world)
+        {
+            raster::guide(
+                &mut canvas,
+                raster::Projection::new(&self.lab.world, stage.pixels, stage.orbit),
+                from,
+                to,
+            );
+        }
         if stage.kitty
             && let Some(id) = stage.frame_marker
         {
@@ -421,11 +541,7 @@ pub fn run_label(lab: &Lab, stage: &Stage) -> String {
         "{} · {} {} · {} · {} · step {} · seed {}",
         s.scene.title(),
         s.count,
-        if matches!(s.scene, Scene::Physarum(_)) {
-            "agents"
-        } else {
-            "stars"
-        },
+        s.scene.noun(),
         renderer(lab, stage),
         s.scene.preset(),
         lab.step,
@@ -435,8 +551,32 @@ pub fn run_label(lab: &Lab, stage: &Stage) -> String {
 
 pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme, status: &str) {
     let s = lab.settings;
-    let label = format!("{} · {}", s.scene.title(), s.scene.preset());
-    let title = if area.width >= 54 && stage.perf {
+    let preset = match &lab.world {
+        World::Flow(flow) if flow.since_merger.is_some() => "Merged",
+        World::Flow(flow) if flow.merging() => "Inspiral",
+        _ => s.scene.preset(),
+    };
+    let tools = s.scene.tools().len() > 1;
+    let mut label = format!("{} · {preset}", s.scene.title());
+    if tools && (stage.compact || !stage.perf) {
+        let title = if area.width < 64 {
+            s.scene.compact_title()
+        } else {
+            s.scene.title()
+        };
+        label = format!("{title} · {preset} · {}", s.tool.label());
+        if label.chars().count() + 12 > usize::from(area.width) {
+            label = format!("{title} · {}", s.tool.label());
+        }
+    }
+    let instruction = match s.tool {
+        Tool::Cluster if lab.can_merge() => "Click for stars · b to merge",
+        Tool::Merge if !lab.can_merge() => "r to replay the binary",
+        _ => s.tool.hint(),
+    };
+    let room_for_name = !tools
+        || label.chars().count() + instruction.chars().count() + 17 <= usize::from(area.width);
+    let title = if area.width >= 54 && stage.perf && room_for_name {
         format!("myr particles · {label}")
     } else {
         label
@@ -450,9 +590,17 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
             Role::Warning
         },
     );
-    progress
-        .spans
-        .push(t.span(format!(" · step {}", lab.step), Role::Muted));
+    let single_pass = matches!(lab.world, World::Fallback(_));
+    if let World::Fallback(sim) = &lab.world {
+        let clock = match sim.minutes() {
+            0 => "day 0".to_owned(),
+            m @ -90..=90 => format!("day 0 {m:+}m"),
+            _ => format!("day {:.2}", sim.day()),
+        };
+        progress
+            .spans
+            .push(t.span(format!(" · {clock}"), Role::Accent2));
+    }
     if stage.perf {
         let right = if stage.compact {
             stage.meter.compact(
@@ -463,6 +611,8 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
             )
         } else if status == "Editing" {
             Line::default()
+        } else if tools {
+            t.line(instruction, Role::Accent2)
         } else {
             t.hint_line(&[("e", "edit run"), ("p", "fullscreen")])
         };
@@ -471,17 +621,36 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
             row(area, 0),
         );
     } else {
+        let room = usize::from(area.width).saturating_sub(progress.width() + 3);
+        let title = if single_pass && title.chars().count() > room {
+            let short = format!("{preset} · {}", s.tool.label());
+            if short.chars().count() <= room {
+                short
+            } else {
+                preset.to_owned()
+            }
+        } else {
+            title
+        };
         let mut left = t.line(title, Role::Strong);
         left.spans.push(t.span(" · ", Role::Muted));
         left.spans.extend(progress.spans);
         progress = left;
     }
-    let noun = if matches!(s.scene, Scene::Physarum(_)) {
-        "agents"
-    } else {
-        "stars"
+    let step = format!(" · step {}", lab.step);
+    if !single_pass || progress.width() + step.chars().count() <= usize::from(area.width) {
+        progress.spans.push(t.span(step, Role::Muted));
+    }
+    let count = match &lab.world {
+        World::Fallback(sim) => {
+            format!("gas {}/{}", count_label(sim.count()), count_label(s.count))
+        }
+        World::Tidal(sim) => {
+            let gas = sim.streams.iter().map(|s| s.debris.len()).sum();
+            format!("gas {}/{}", count_label(gas), count_label(sim.budget))
+        }
+        _ => format!("{} {}", count_label(s.count), s.scene.noun()),
     };
-    let count = format!("{} {noun}", s.count_label());
     let seed = match stage.controls.seed_input() {
         Some(value) => format!("new seed {value}"),
         _ => format!("seed {}", s.seed),
@@ -497,8 +666,10 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
     } else {
         [count, seed]
     };
-    for label in labels {
-        if progress.width() + 3 + label.len() + output.width() < usize::from(area.width) {
+    let legend = ["blue dot = black hole", "red → white = denser gas"];
+    let extra = legend.into_iter().filter(|_| single_pass);
+    for label in labels.iter().map(String::as_str).chain(extra) {
+        if progress.width() + 3 + label.chars().count() + output.width() < usize::from(area.width) {
             progress
                 .spans
                 .push(t.span(format!(" · {label}"), Role::Muted));
@@ -571,6 +742,8 @@ pub fn hints_for(
                 if paused { "play" } else { "pause" },
             ),
             (Action::Yank, if narrow { "PNG" } else { "copy PNG" }),
+            (Action::Custom("tool"), "tool"),
+            (Action::Custom("merge"), "merge"),
             (Action::Custom("step"), "step"),
             (Action::Custom("restart"), "restart"),
             (Action::Custom("scene"), "scene"),

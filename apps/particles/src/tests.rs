@@ -1,3 +1,6 @@
+mod black_holes;
+mod scenes;
+
 use super::*;
 use myr::{
     event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
@@ -168,7 +171,8 @@ fn replay_reproduces_the_same_frame_in_each_scene() {
     let mut app = app();
     draw(&mut app, 80, 24);
     press(&mut app, ' ');
-    for _ in 0..2 {
+    for scene in Scene::ALL {
+        assert_eq!(app.lab.settings.scene, scene);
         let pixels =
             |app: &App| raster::render(&app.lab.world, app.stage.orbit, [320, 180]).into_image();
         let initial = pixels(&app);
@@ -333,7 +337,7 @@ fn canvas_png_matches_the_last_completed_frame_even_with_a_new_upload_in_flight(
             "text" => command(&mut app, "graphics text"),
             _ => continue,
         }
-        for _ in 0..2 {
+        for _ in Scene::ALL {
             press(&mut app, 'v');
             press(&mut app, '.');
             draw(&mut app, 112, 32);
@@ -561,36 +565,37 @@ fn fullscreen_and_resizing_keep_world_and_renderer_settings() {
     assert!(app.lab.paused);
 }
 
+fn click_label(app: &mut App, text: &str, label: &str) {
+    let (row, line) = text
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains(label))
+        .unwrap();
+    let column = line[..line.find(label).unwrap()].chars().count();
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        terminal::dispatch(
+            app,
+            Event::Mouse(MouseEvent {
+                kind,
+                column: column as u16,
+                row: row as u16,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
+    }
+}
+
 #[test]
 fn pointer_opens_settings_and_edits_the_paused_run() {
-    fn click(app: &mut App, text: &str, label: &str) {
-        let (row, line) = text
-            .lines()
-            .enumerate()
-            .find(|(_, line)| line.contains(label))
-            .unwrap();
-        let column = line[..line.find(label).unwrap()].chars().count();
-        for kind in [
-            MouseEventKind::Down(MouseButton::Left),
-            MouseEventKind::Up(MouseButton::Left),
-        ] {
-            terminal::dispatch(
-                app,
-                Event::Mouse(MouseEvent {
-                    kind,
-                    column: column as u16,
-                    row: row as u16,
-                    modifiers: KeyModifiers::NONE,
-                }),
-            );
-        }
-    }
     let mut app = app();
     draw(&mut app, 112, 32);
     press(&mut app, '.');
     assert_eq!(app.lab.step, 1);
     let screen = draw(&mut app, 112, 32);
-    click(&mut app, &screen, "Target");
+    click_label(&mut app, &screen, "Target");
     assert_eq!(app.controls().active(), view::CHOICES);
     draw(&mut app, 112, 32);
     press(&mut app, 'j');
@@ -598,18 +603,18 @@ fn pointer_opens_settings_and_edits_the_paused_run() {
     assert_eq!(app.lab.settings.fps, 60);
     assert_eq!(app.lab.step, 1);
     let screen = draw(&mut app, 112, 32);
-    click(&mut app, &screen, "[ e edit run ]");
+    click_label(&mut app, &screen, "[ e edit run ]");
     let dialog = draw(&mut app, 112, 32);
     assert_eq!(app.controls().active(), view::EDIT);
     press(&mut app, 'l');
-    click(&mut app, &dialog, "[ Esc cancel ]");
+    click_label(&mut app, &dialog, "[ Esc cancel ]");
     assert_eq!(app.lab.settings.fps, 60);
     assert_eq!(app.controls().active(), view::CONTROLS);
     let screen = draw(&mut app, 112, 32);
-    click(&mut app, &screen, "Seed");
+    click_label(&mut app, &screen, "Seed");
     terminal::dispatch(&mut app, Event::Paste("77777".into()));
     let screen = draw(&mut app, 112, 32);
-    click(&mut app, &screen, "[ Enter set ]");
+    click_label(&mut app, &screen, "[ Enter set ]");
     assert_eq!(app.lab.settings.seed, 77777);
     assert!(app.lab.paused);
 }

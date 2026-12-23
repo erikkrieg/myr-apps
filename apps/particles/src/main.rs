@@ -4,11 +4,13 @@ mod inspector;
 mod perf;
 mod physarum;
 mod raster;
+mod scene;
+mod space;
 #[cfg(test)]
 mod tests;
 mod view;
 
-use cli::{Options, Scene, Settings};
+use cli::{Options, Settings};
 use galaxies::Encounter;
 use myr::{
     choice::ChoiceResult,
@@ -22,16 +24,23 @@ use myr::{
     theme::Role,
 };
 use physarum::Colony;
+use scene::{Scene, Tool};
+use space::{fallback::Fallback, flow::Flow, lensing::Sky, photons::PhotonLab, tidal::Disruption};
 use std::{
     error::Error,
     io,
     time::{Duration, Instant},
 };
-use view::{Message, Panels, Stage};
+use view::{Gesture, Message, Panels, Stage};
 
 enum World {
     Colony(Colony),
     Encounter(Encounter),
+    Tidal(Disruption),
+    Fallback(Fallback),
+    Lensing(Sky),
+    Photons(PhotonLab),
+    Flow(Flow),
 }
 
 impl World {
@@ -40,6 +49,24 @@ impl World {
             Scene::Physarum(pattern) => Self::Colony(Colony::new(s.count, s.seed, pattern)),
             Scene::Galaxies { head_on } => {
                 Self::Encounter(Encounter::new(s.count, s.seed, head_on))
+            }
+            Scene::Tidal { shower: true } => Self::Tidal(Disruption::new(s.count, s.seed)),
+            Scene::Tidal { shower: false } => Self::Fallback(Fallback::new(s.count, s.seed)),
+            Scene::Lensing { pair } => Self::Lensing(Sky::new(s.count, s.seed, pair)),
+            Scene::Photons(pattern) => Self::Photons(PhotonLab::new(s.count, s.seed, pattern)),
+            Scene::Disk { companion } => {
+                let mut flow = Flow::new(s.count, s.seed, None);
+                if companion {
+                    flow.companion(space::Vec3::xy(-3.6, 1.45));
+                }
+                Self::Flow(flow)
+            }
+            Scene::Binary { inspiral } => {
+                let mut flow = Flow::new(s.count, s.seed, Some(s.binary));
+                if inspiral {
+                    flow.merge();
+                }
+                Self::Flow(flow)
             }
         }
     }
@@ -67,6 +94,47 @@ impl Lab {
             World::Colony(colony) => colony.step(),
             World::Encounter(_) if head_on && self.step >= HEAD_ON_REPLAY_AT => self.restart(),
             World::Encounter(sim) => sim.step(),
+            World::Tidal(sim) => sim.step(self.step),
+            World::Fallback(sim) => sim.step(),
+            World::Lensing(sky) => sky.time += 1,
+            World::Photons(sim) => sim.step(),
+            World::Flow(sim) => sim.step(),
+        }
+    }
+    fn can_merge(&self) -> bool {
+        matches!(self.settings.scene, Scene::Binary { .. })
+            && matches!(&self.world, World::Flow(flow) if !flow.merging() && flow.since_merger.is_none())
+    }
+
+    fn interact(&mut self, event: Gesture) {
+        use Gesture::*;
+        use Tool::*;
+        use space::Vec3;
+        match (&mut self.world, self.settings.tool, event) {
+            (World::Tidal(sim), Launch, Release(from, to)) => sim.launch(from, to - from),
+            (World::Tidal(sim), Disturb, Press(at)) => sim.disturb(at, Vec3::ZERO),
+            (World::Tidal(sim), Disturb, Move(prev, at)) => sim.disturb(at, at - prev),
+            (World::Fallback(sim), Launch, Release(from, to)) => sim.launch(from, to - from),
+            (World::Fallback(sim), Disturb, Press(at)) => sim.disturb(at, Vec3::ZERO),
+            (World::Fallback(sim), Disturb, Move(prev, at)) => sim.disturb(at, at - prev),
+            (World::Lensing(sky), Lens, Press(at)) => sky.place(at),
+            (World::Lensing(sky), Lens, Move(_, at)) => sky.drag(at),
+            (World::Lensing(sky), Source, Press(at) | Move(_, at)) => sky.set_source(at),
+            (World::Lensing(sky), Remove, Press(at)) => sky.remove(at),
+            (World::Lensing(sky), _, Scroll(at, grow)) => sky.resize(at, grow),
+            (World::Photons(sim), Beam | Emitter, Press(_)) => sim.next_color(),
+            (World::Photons(sim), Beam, Hold(from, to) | Release(from, to)) => {
+                sim.fire(from, to - from, false)
+            }
+            (World::Photons(sim), Emitter, Release(from, to)) => sim.fire(from, to - from, true),
+            (World::Flow(sim), Gas | Cluster, Press(at)) => {
+                sim.inject(at, self.settings.tool == Cluster)
+            }
+            (World::Flow(sim), Disturb, Press(at)) => sim.disturb(at, Vec3::ZERO),
+            (World::Flow(sim), Gas | Disturb, Move(prev, at)) => sim.disturb(at, at - prev),
+            (World::Flow(sim), Companion, Press(at)) => sim.companion(at),
+            (World::Flow(sim), Merge, Press(_)) => sim.merge(),
+            _ => {}
         }
     }
 }
@@ -160,6 +228,12 @@ impl App {
 
     fn advance(&mut self) {
         let start = Instant::now();
+        if self.lab.settings.tool == Tool::Beam
+            && self.lab.step.is_multiple_of(4)
+            && let Some((from, to)) = self.stage.drag_points(&self.lab.world)
+        {
+            self.lab.interact(Gesture::Hold(from, to));
+        }
         self.lab.advance();
         self.pending = Some(start.elapsed());
         if let Some(id) = &mut self.stage.frame_marker {
@@ -203,12 +277,20 @@ impl App {
         self.lab.settings = new;
         let reset_camera = replay || old.scene != new.scene || old.count != new.count;
         if reset_camera {
-            self.stage.orbit = raster::Orbit::default();
+            self.stage.orbit = raster::Orbit::for_scene(new.scene);
         }
         if reset_camera || old.seed != new.seed {
             self.lab.restart();
             self.stage.drag = None;
             self.pending = None;
+        } else if old.binary != new.binary
+            && matches!(new.scene, Scene::Binary { .. })
+            && let World::Flow(sim) = &mut self.lab.world
+        {
+            sim.change_orbit(new.binary);
+        }
+        if old.tool != new.tool {
+            self.stage.drag = None;
         }
         self.next = None;
         self.stage.meter.reset_window();
@@ -244,6 +326,11 @@ impl App {
             "controls" => self.focus_pane(self.controls_pane()),
             "editRun" => self.focus_pane(view::EDIT),
             "restart" => self.apply(s, true),
+            "merge" => {
+                if let World::Flow(sim) = &mut self.lab.world {
+                    sim.merge();
+                }
+            }
             _ => {
                 match action {
                     "tiles" => s.tiles = !s.tiles,
@@ -251,6 +338,7 @@ impl App {
                     "larger" => s.width = (s.width * 2).min(cli::MAX_WIDTH),
                     "smaller" => s.width = (s.width / 2).max(cli::MIN_WIDTH),
                     "scene" => s = inspector::Field::Scene.adjust(s, true),
+                    "tool" => s = inspector::Field::Tool.adjust(s, true),
                     "preset" => s = inspector::Field::Preset.adjust(s, true),
                     "more" => s.count = (s.count * 2).min(cli::MAX_COUNT),
                     "fewer" => s.count = (s.count / 2).max(cli::MIN_COUNT),
@@ -375,6 +463,7 @@ impl ConfiguredApplication for App {
                 }
                 self.apply(s, false);
             }
+            Message::Interact(event) => self.lab.interact(event),
             Message::Paint(x, y) => {
                 if let World::Colony(colony) = &mut self.lab.world {
                     colony.paint(x, y)
@@ -404,6 +493,9 @@ impl ConfiguredApplication for App {
             && matches!(context.pane, view::SIM | view::CONTROLS)
             && context.mode == Mode::Normal
             && self.focused;
+        if !active {
+            self.stage.drag = None;
+        }
         if active && !self.lab.paused {
             let period = self.period();
             self.next.get_or_insert_with(|| Instant::now() + period);
@@ -487,12 +579,14 @@ impl ConfiguredApplication for App {
     }
 
     fn on_resize(&mut self, _: Size) {
+        self.stage.drag = None;
         self.stage.ratio = None;
         self.stage.meter.reset_window();
     }
 
     fn on_terminal_focus(&mut self, focused: bool) -> bool {
         self.focused = focused;
+        self.stage.drag = None;
         self.next = None;
         self.stage.meter.reset_window();
         true

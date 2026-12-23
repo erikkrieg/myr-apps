@@ -49,7 +49,7 @@ just run myread README.md
 | [Todo](apps/todo/README.md) | Edit several tasks in one form | [main.rs](apps/todo/src/main.rs) |
 | [myread](apps/read/README.md) | Follow Markdown links and return to your reading position | [main.rs](apps/read/src/main.rs) |
 | [Paint](apps/paint/README.md) | Draw pixel art and export a picture | [main.rs](apps/paint/src/main.rs) |
-| [Particles](apps/particles/README.md) | Compare Kitty frame times for Physarum trails and colliding galaxies | [main.rs](apps/particles/src/main.rs) |
+| [Particles](apps/particles/README.md) | Compare Kitty frame times for Physarum, colliding galaxies and [five black hole scenes](apps/particles/README.md#black-hole-scenes) | [main.rs](apps/particles/src/main.rs) |
 | [myrsweeper](apps/sweeper/README.md) | Play the same board in text, with Kitty tiles or on a voxel island | [main.rs](apps/sweeper/src/main.rs) |
 
 `--no-config` skips saved UI settings. Use the guides' demo commands to
