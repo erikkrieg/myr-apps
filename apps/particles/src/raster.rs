@@ -1,3 +1,4 @@
+mod density;
 mod disk;
 mod light;
 mod space;
@@ -62,6 +63,7 @@ impl Projection {
         let [w, h] = size.map(|n| n as f32);
         let origin = Vec3::xy(w * 0.5, h * 0.5);
         let (width, height) = match world {
+            World::Fallback(_) => (196., 128.),
             World::Flow(flow) if flow.binary_scene() => (11.8, 8.2),
             World::Flow(_) => (9.8, 6.3),
             _ => (9.4, 5.8),
@@ -75,7 +77,15 @@ impl Projection {
                 zoom: orbit.zoom,
             }
         };
-        let scale = (w / width).min(h / height) * orbit.zoom;
+        let fit = (w / width).min(h / height);
+        let scale = fit * orbit.zoom;
+        let origin = if matches!(world, World::Fallback(_)) {
+            // Keep the hole near the upper left so both the fan and
+            // the long returning stream fit in a square or wide pane.
+            origin - Vec3::xy((0.33 * w).min(73. * fit), (0.265 * h).min(53. * fit))
+        } else {
+            origin
+        };
         let camera = Camera::new([origin.x, origin.y], scale, orbit.tilt).with_yaw(orbit.yaw);
         Self {
             camera,
@@ -126,6 +136,9 @@ pub fn render(world: &World, orbit: Orbit, [w, h]: [u32; 2]) -> Canvas {
     match world {
         World::Colony(colony) => network(&mut canvas, colony),
         World::Encounter(encounter) => galaxies(&mut canvas, encounter, orbit),
+        World::Fallback(sim) => {
+            density::draw(&mut canvas, Projection::new(world, [w, h], orbit), sim)
+        }
         _ => space::draw(&mut canvas, world, orbit),
     }
     canvas

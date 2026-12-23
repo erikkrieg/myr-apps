@@ -137,11 +137,10 @@ pub struct Disruption {
     pub budget: usize,
     rng: Rng,
     next: usize,
-    shower: bool,
 }
 
 impl Disruption {
-    pub fn new(count: usize, seed: u64, shower: bool) -> Self {
+    pub fn new(count: usize, seed: u64) -> Self {
         let mut sim = Self {
             streams: (0..STREAMS)
                 .map(|i| Stream::new(count / STREAMS + usize::from(i < count % STREAMS)))
@@ -149,7 +148,6 @@ impl Disruption {
             budget: count,
             rng: Rng::with_seed(seed),
             next: 0,
-            shower,
         };
         sim.launch(Vec3::xy(-3.45, -1.45), Vec3::ZERO);
         sim
@@ -175,7 +173,7 @@ impl Disruption {
     }
 
     pub fn step(&mut self, step: u64) {
-        if self.shower && step.is_multiple_of(96) {
+        if step.is_multiple_of(96) {
             let side = if self.rng.bool() { 1. } else { -1. };
             let at = Vec3::xy(side * (2.8 + self.rng.f32()), 3.8 * (self.rng.f32() - 0.5));
             self.launch(at, Vec3::ZERO);
@@ -192,46 +190,41 @@ mod tests {
 
     #[test]
     fn a_quiet_start_strips_one_star_in_stages_then_returns_a_stream() {
-        for shower in [false, true] {
-            let mut sim = Disruption::new(4097, 42, shower);
-            assert_eq!(sim.streams.iter().filter(|s| s.star.is_some()).count(), 1);
-            assert!(sim.streams.iter().all(|s| s.debris.is_empty()));
-            let mut partial = false;
-            let mut held = sim.streams[0].core_fraction;
-            for step in 1..=145 {
-                sim.step(step);
-                let stream = &sim.streams[0];
-                assert!(stream.core_fraction <= held);
-                held = stream.core_fraction;
-                if stream.star.is_some() && !stream.debris.is_empty() {
-                    assert_eq!(
-                        stream.samples(stream.core_fraction) + stream.debris.len(),
-                        stream.budget
-                    );
-                    partial = true;
-                }
-            }
+        let mut sim = Disruption::new(4097, 42);
+        assert_eq!(sim.streams.iter().filter(|s| s.star.is_some()).count(), 1);
+        assert!(sim.streams.iter().all(|s| s.debris.is_empty()));
+        let mut partial = false;
+        let mut held = sim.streams[0].core_fraction;
+        for step in 1..=145 {
+            sim.step(step);
             let stream = &sim.streams[0];
-            assert!(partial && stream.star.is_none());
-            let radii = stream.debris.iter().map(|grain| grain.p.length());
-            assert!(radii.clone().fold(0., f32::max) - radii.fold(f32::INFINITY, f32::min) > 2.);
-            let escaping = stream
-                .debris
-                .iter()
-                .filter(|grain| grain.v.norm2() * grain.p.length() > 2. * MASS)
-                .count();
-            assert!((1..stream.debris.len()).contains(&escaping), "{escaping}");
-            assert!(stream.debris.iter().any(|grain| grain.p.length() < 1.3));
-            assert_eq!(
-                sim.streams[1].star.is_some() || !sim.streams[1].debris.is_empty(),
-                shower
-            );
+            assert!(stream.core_fraction <= held);
+            held = stream.core_fraction;
+            if stream.star.is_some() && !stream.debris.is_empty() {
+                assert_eq!(
+                    stream.samples(stream.core_fraction) + stream.debris.len(),
+                    stream.budget
+                );
+                partial = true;
+            }
         }
+        let stream = &sim.streams[0];
+        assert!(partial && stream.star.is_none());
+        let radii = stream.debris.iter().map(|grain| grain.p.length());
+        assert!(radii.clone().fold(0., f32::max) - radii.fold(f32::INFINITY, f32::min) > 2.);
+        let escaping = stream
+            .debris
+            .iter()
+            .filter(|grain| grain.v.norm2() * grain.p.length() > 2. * MASS)
+            .count();
+        assert!((1..stream.debris.len()).contains(&escaping), "{escaping}");
+        assert!(stream.debris.iter().any(|grain| grain.p.length() < 1.3));
+        assert!(sim.streams[1].star.is_some() || !sim.streams[1].debris.is_empty());
     }
 
     #[test]
     fn each_star_ages_from_launch_even_when_a_stream_is_reused() {
-        let mut sim = Disruption::new(100, 10, false);
+        let mut sim = Disruption::new(100, 10);
         for step in 1..=8 {
             sim.step(step);
         }
@@ -264,7 +257,7 @@ mod tests {
 
     #[test]
     fn an_outward_launch_leaves_no_gas_at_the_hole() {
-        let mut sim = Disruption::new(20_000, 10, false);
+        let mut sim = Disruption::new(20_000, 10);
         sim.launch(Vec3::xy(7.9, 0.), Vec3::xy(5., 0.));
         for step in 1..=250 {
             sim.step(step);
@@ -275,8 +268,8 @@ mod tests {
 
     #[test]
     fn increasing_particle_load_keeps_the_same_encounters() {
-        let mut low = Disruption::new(100, 10, true);
-        let mut high = Disruption::new(20_000, 10, true);
+        let mut low = Disruption::new(100, 10);
+        let mut high = Disruption::new(20_000, 10);
         for step in 1..=200 {
             for (a, b) in low.streams.iter().zip(&high.streams) {
                 assert_eq!(a.star.map(|star| star.p), b.star.map(|star| star.p));
@@ -289,7 +282,7 @@ mod tests {
 
     #[test]
     fn repeated_launches_and_stirring_stay_in_budget() {
-        let mut sim = Disruption::new(4097, 42, false);
+        let mut sim = Disruption::new(4097, 42);
         for _ in 0..20 {
             sim.launch(Vec3::ZERO, Vec3::xy(0., 10.));
             sim.disturb(Vec3::ZERO, Vec3::ZERO);

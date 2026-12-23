@@ -589,9 +589,13 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
             Role::Warning
         },
     );
-    progress
-        .spans
-        .push(t.span(format!(" · step {}", lab.step), Role::Muted));
+    let single_pass = matches!(lab.world, World::Fallback(_));
+    if single_pass {
+        let day = crate::space::fallback::Fallback::days(lab.step);
+        progress
+            .spans
+            .push(t.span(format!(" · day {day:.1}"), Role::Accent2));
+    }
     if stage.perf {
         let right = if stage.compact {
             stage.meter.compact(
@@ -612,12 +616,30 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
             row(area, 0),
         );
     } else {
+        let room = usize::from(area.width).saturating_sub(progress.width() + 3);
+        let title = if single_pass && title.chars().count() > room {
+            let short = format!("{preset} · {}", s.tool.label());
+            if short.chars().count() <= room {
+                short
+            } else {
+                preset.to_owned()
+            }
+        } else {
+            title
+        };
         let mut left = t.line(title, Role::Strong);
         left.spans.push(t.span(" · ", Role::Muted));
         left.spans.extend(progress.spans);
         progress = left;
     }
+    let step = format!(" · step {}", lab.step);
+    if !single_pass || progress.width() + step.chars().count() <= usize::from(area.width) {
+        progress.spans.push(t.span(step, Role::Muted));
+    }
     let count = match &lab.world {
+        World::Fallback(sim) => {
+            format!("gas {}/{}", count_label(sim.count()), count_label(s.count))
+        }
         World::Tidal(sim) => {
             let gas = sim.streams.iter().map(|s| s.debris.len()).sum();
             format!("gas {}/{}", count_label(gas), count_label(sim.budget))
@@ -639,8 +661,10 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
     } else {
         [count, seed]
     };
-    for label in labels {
-        if progress.width() + 3 + label.len() + output.width() < usize::from(area.width) {
+    let legend = ["blue dot = black hole", "red → white = denser gas"];
+    let extra = legend.into_iter().filter(|_| single_pass);
+    for label in labels.iter().map(String::as_str).chain(extra) {
+        if progress.width() + 3 + label.chars().count() + output.width() < usize::from(area.width) {
             progress
                 .spans
                 .push(t.span(format!(" · {label}"), Role::Muted));

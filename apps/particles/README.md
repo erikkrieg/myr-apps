@@ -56,25 +56,33 @@ Enter to apply the filter and Enter again to select.
 
 ## Black hole scenes
 
-Start with tidal disruption. Both presets open on a quiet black hole.
-Watch the star's outer layers stretch into a stream. Some gas escapes
-and some curls back around the hole. **Starfall** sends in more stars.
-Press `m` for **Single pass** to follow the debris from one encounter.
+Use **Single pass** to follow one star's gas over a wide field. Press
+`m` to switch to **Starfall** for a close-up with repeated launches.
 
 ```sh
-cargo run --release --locked -- --no-config --scene tidal
+cargo run --release --locked -- --no-config --scene tidal --preset single-pass
 ```
 
-Click near the left edge to launch another star, or drag toward the
-center and release to aim. A longer drag gives the star more speed.
-The header shows active gas particles against the limit. With the
-default settings, `gas 0/20,000` means the star is still intact at launch.
-Each of the eight streams can contribute up to 2,500 particles.
+![Single pass at day 76. A thin, dense arc curves back to a fan of diffuse gas near the black hole.](docs/single-pass.png)
 
-For comparison, the [GALEX telescope images](https://www.galex.caltech.edu/media/glx2012-02r_img02.html)
-show a flare at the center of a galaxy. The accompanying
-[computer simulation](https://www.galex.caltech.edu/media/glx2012-02r_vid01.html)
-uses white for the densest gas and red for more diffuse material.
+In **Single pass**, the blue dot marks the black hole. The incoming
+star is the other point. Both markers exaggerate size so you can see
+them. Day 0 marks the first close pass. Each step advances half a day.
+Around day 17 the stream looks detached. By day 76 (step 172) some
+of that same gas has returned. Press Space to pause, `.` to step or
+`r` to restart.
+
+The colors follow the [GALEX simulation](https://www.galex.caltech.edu/media/glx2012-02r_vid01.html).
+White marks the densest gas in the view and red marks thinner gas.
+The [GALEX telescope images](https://www.galex.caltech.edu/media/glx2012-02r_img02.html)
+show the flare at the center of a galaxy. They don't resolve the stream.
+
+Click to launch another star or drag and release to aim. A longer drag
+gives the star more speed. The header shows active gas particles against
+the limit. At launch, `gas 0/20,000` means the star is intact. In
+**Single pass** the first star can use all 20,000 particles. Additional
+launches share that budget. **Starfall** reserves 2,500 for each star
+at the default settings.
 
 Press `v` to visit the scenes in the order below. Each scene starts
 with its first preset. Press `m` to change presets and `a` to change
@@ -83,7 +91,7 @@ select **Scene**, **Preset** or **Tool** in Controls and press Enter.
 
 | Scene and example frame | Presets | Try it |
 | --- | --- | --- |
-| [Tidal disruption 2D](docs/tidal.png) · `tidal` | Starfall, Single pass | Choose **Single pass** to stop automatic launches. Drag with **Disturb** to break up a star or stir its debris. |
+| [Tidal disruption 2D](docs/tidal.png) · `tidal` | Starfall, Single pass | Switch to **Disturb** and drag through a star to break it up or through the stream to stir the gas. |
 | [Lensing 3D](docs/lensing.png) · `lensing` | Alignment, Twin lenses | Click empty sky to add a lens, drag it and scroll to change its mass. Drag **Light source** behind a lens to turn arcs into a ring. Use **Remove lens** to clear one. |
 | [Photon lab 2D](docs/photons.png) · `photons` | Sweep, Crossfire, Manual | Hold to fire and drag to aim. In **Manual**, drag with **Set emitter** twice to compare two steady beams. |
 | [Accretion disk 3D](docs/disk.png) · `disk` | Hot disk, Mass transfer | Click to inject gas and drag to stir it. Use **Companion** to place a star that feeds the disk or **Disturb** to stir without adding gas. |
@@ -263,15 +271,20 @@ In **Flyby**, the stars keep evolving through successive passes. Press
 `r` to restart from the same seed. **Head-on** repeats after 560 steps.
 
 The black hole scenes use simplified models for interactive experiments.
-Distances and times are in simulation units.
+Only **Single pass** gives a time in days. Both tidal presets keep up
+to eight streams. A ninth launch replaces the oldest.
 
-- [Tidal disruption](src/space/tidal.rs) releases gas from both sides
-  of a star as it approaches the hole. The particles follow Newtonian
-  orbits with drag on bound gas near the hole. Captured particles and
-  distant escapees leave the simulation. Brightness emphasizes dense
-  streams and gas near the hole. The model does not calculate a light
-  spectrum or simulate jets. Starfall launches a star every 96 steps.
-  After eight launches, each new star replaces the oldest stream.
+- [Starfall](src/space/tidal.rs) launches a star every 96 steps. Gas
+  strips away from both sides as the star approaches. Drag slows bound
+  particles near the hole. Dense streams and nearby gas appear brighter.
+- [Single pass](src/space/fallback.rs) models a Sun-like star passing
+  a black hole of one million solar masses. At the tidal radius, gas
+  parcels start on slightly different [Newtonian orbits](src/space/fallback/orbit.rs).
+  Some escape and others return. A small loss of energy and a change
+  of direction on first return approximate the spreading of shocked
+  gas. The [density view](src/raster/density.rs) smooths the projected
+  particles and colors them on a logarithmic scale. It does not solve
+  fluid dynamics or predict the light an observer would see.
 - [Lensing](src/space/lensing.rs) projects a 3D star field, then maps
   each output pixel back through up to six lenses to sample the sky.
 - [Photon lab](src/space/photons.rs) follows light rays in a plane

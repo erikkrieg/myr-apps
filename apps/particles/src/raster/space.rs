@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn tidal_star_has_a_textured_surface_and_a_fading_amber_halo_at_different_loads() {
         for count in [100, 20_000] {
-            let sim = Disruption::new(count, 10, false);
+            let sim = Disruption::new(count, 10);
             let p = sim.streams[0].star.unwrap().p;
             let world = World::Tidal(sim);
             let orbit = Orbit::default();
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn the_bright_tidal_ring_comes_from_debris() {
-        let mut sim = Disruption::new(20_000, 10, false);
+        let mut sim = Disruption::new(20_000, 10);
         let around_hole = |sim| {
             let frame = render(&World::Tidal(sim), Orbit::default(), [376, 232]);
             frame
@@ -265,7 +265,7 @@ mod tests {
                 })
                 .count()
         };
-        let quiet = around_hole(Disruption::new(20_000, 10, false));
+        let quiet = around_hole(Disruption::new(20_000, 10));
         for step in 1..=200 {
             sim.step(step);
         }

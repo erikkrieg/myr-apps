@@ -37,6 +37,63 @@ fn click(app: &mut App, x: u16, y: u16) {
 }
 
 #[test]
+fn single_pass_keeps_the_day_and_launch_controls_when_switching_views() {
+    let mut app = paused("tidal");
+    press(&mut app, 'm');
+    let first = draw(&mut app, 160, 60);
+    assert!(
+        first.contains("Single pass") && first.contains("day -10.0"),
+        "{first}"
+    );
+    assert!(
+        first.contains("blue dot = black hole") && first.contains("denser gas"),
+        "{first}"
+    );
+    mouse(&mut app, Down(Left), 60, 16);
+    mouse(&mut app, Drag(Left), 42, 15);
+    mouse(&mut app, Up(Left), 42, 15);
+    click(&mut app, 13, 18);
+    let World::Fallback(sim) = &app.lab.world else {
+        unreachable!()
+    };
+    assert_eq!(sim.stars().count(), 3);
+    assert_eq!(app.lab.step, 0);
+    press(&mut app, 'a');
+    assert_eq!(app.lab.settings.tool, Tool::Disturb);
+    click(&mut app, 13, 18);
+    let World::Fallback(sim) = &app.lab.world else {
+        unreachable!()
+    };
+    assert_eq!(sim.stars().count(), 2);
+    assert_eq!(sim.count(), 500);
+    press(&mut app, 'r');
+    for _ in 0..172 {
+        app.lab.advance();
+    }
+    for _ in 0..2 {
+        for (w, h) in [(40, 12), (69, 22), (80, 24), (160, 60)] {
+            let text = draw(&mut app, w, h);
+            assert!(
+                text.contains("day 76.0") && text.contains("Paused"),
+                "{text}"
+            );
+        }
+        press(&mut app, 'p');
+    }
+    let World::Fallback(sim) = &app.lab.world else {
+        unreachable!()
+    };
+    assert_eq!(sim.count(), 1_500);
+    press(&mut app, 'm');
+    let starfall = draw(&mut app, 108, 34);
+    assert!(
+        starfall.contains("Starfall") && !starfall.contains("day "),
+        "{starfall}"
+    );
+    assert!(matches!(app.lab.world, World::Tidal(_)));
+}
+
+#[test]
 fn tool_and_scene_choices_follow_the_current_preset_even_in_a_draft() {
     let mut app = paused("disk");
     assert_eq!(app.lab.settings.tool, Tool::Gas);

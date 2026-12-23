@@ -25,7 +25,7 @@ use myr::{
 };
 use physarum::Colony;
 use scene::{Scene, Tool};
-use space::{flow::Flow, lensing::Sky, photons::PhotonLab, tidal::Disruption};
+use space::{fallback::Fallback, flow::Flow, lensing::Sky, photons::PhotonLab, tidal::Disruption};
 use std::{
     error::Error,
     io,
@@ -37,6 +37,7 @@ enum World {
     Colony(Colony),
     Encounter(Encounter),
     Tidal(Disruption),
+    Fallback(Fallback),
     Lensing(Sky),
     Photons(PhotonLab),
     Flow(Flow),
@@ -49,7 +50,8 @@ impl World {
             Scene::Galaxies { head_on } => {
                 Self::Encounter(Encounter::new(s.count, s.seed, head_on))
             }
-            Scene::Tidal { shower } => Self::Tidal(Disruption::new(s.count, s.seed, shower)),
+            Scene::Tidal { shower: true } => Self::Tidal(Disruption::new(s.count, s.seed)),
+            Scene::Tidal { shower: false } => Self::Fallback(Fallback::new(s.count, s.seed)),
             Scene::Lensing { pair } => Self::Lensing(Sky::new(s.count, s.seed, pair)),
             Scene::Photons(pattern) => Self::Photons(PhotonLab::new(s.count, s.seed, pattern)),
             Scene::Disk { companion } => {
@@ -93,6 +95,7 @@ impl Lab {
             World::Encounter(_) if head_on && self.step >= HEAD_ON_REPLAY_AT => self.restart(),
             World::Encounter(sim) => sim.step(),
             World::Tidal(sim) => sim.step(self.step),
+            World::Fallback(sim) => sim.step(),
             World::Lensing(sky) => sky.time += 1,
             World::Photons(sim) => sim.step(),
             World::Flow(sim) => sim.step(),
@@ -111,6 +114,9 @@ impl Lab {
             (World::Tidal(sim), Launch, Release(from, to)) => sim.launch(from, to - from),
             (World::Tidal(sim), Disturb, Press(at)) => sim.disturb(at, Vec3::ZERO),
             (World::Tidal(sim), Disturb, Move(prev, at)) => sim.disturb(at, at - prev),
+            (World::Fallback(sim), Launch, Release(from, to)) => sim.launch(from, to - from),
+            (World::Fallback(sim), Disturb, Press(at)) => sim.disturb(at, Vec3::ZERO),
+            (World::Fallback(sim), Disturb, Move(prev, at)) => sim.disturb(at, at - prev),
             (World::Lensing(sky), Lens, Press(at)) => sky.place(at),
             (World::Lensing(sky), Lens, Move(_, at)) => sky.drag(at),
             (World::Lensing(sky), Source, Press(at) | Move(_, at)) => sky.set_source(at),
