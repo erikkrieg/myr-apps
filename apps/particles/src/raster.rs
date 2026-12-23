@@ -1,6 +1,7 @@
 mod disk;
 mod light;
 mod space;
+mod star;
 pub use space::guide;
 
 use crate::{

@@ -7,7 +7,7 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
 }
 
-fn add(pixel: &mut Color, color: Color, intensity: f32) {
+pub(super) fn add(pixel: &mut Color, color: Color, intensity: f32) {
     for c in 0..3 {
         pixel[c] += color[c] * intensity;
     }
@@ -88,24 +88,6 @@ impl Light {
             if d > 0. {
                 add(pixel, color, power * weight * d * d);
             }
-        });
-    }
-
-    pub fn star(&mut self, center: Vec3, radius: f32, toward: Vec3, fraction: f32) {
-        let radius = (radius * fraction.sqrt()).max(0.8);
-        let stretch = 1. - fraction;
-        let axis = toward.unit() * radius.recip();
-        self.glow(center, radius * 1.4, [1., 0.56, 0.28], 6.6);
-        self.region(center, radius * 3.5, |pixel, x, y| {
-            let along = x * axis.x + y * axis.y;
-            let cross = y * axis.x - x * axis.y;
-            let u = along / (1. + stretch * if along > 0. { 1.6 } else { 0.35 });
-            let v = cross * (1. + stretch * (0.7 + u.max(0.)));
-            let r2 = u * u + v * v;
-            let edge = (2.38 - r2).max(0.).powi(3);
-            let core = (1.4 - r2).max(0.).powi(3);
-            add(pixel, [1., 0.42, 0.012], 44. * edge);
-            add(pixel, [1., 0.94, 0.78], 290. * core);
         });
     }
 

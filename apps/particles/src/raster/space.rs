@@ -85,13 +85,7 @@ fn tidal(image: &mut Light, view: Projection, sim: &Disruption) {
     let radius = (view.scale * 0.081 * (20_000. / sim.budget as f32).sqrt()).clamp(1.5, 12.);
     for stream in &sim.streams {
         if let Some(star) = stream.star {
-            let center = view.screen(star.p);
-            image.star(
-                center,
-                view.scale * tidal::STAR_RADIUS,
-                (view.origin - center).unit() + star.v.unit() * (1.6 * (1. - stream.core_fraction)),
-                stream.core_fraction,
-            );
+            super::star::draw(image, view, star, stream.core_fraction, stream.age);
         }
         for grain in &stream.debris {
             let from = view.screen(grain.p);
@@ -222,7 +216,7 @@ mod tests {
     use crate::raster::render;
 
     #[test]
-    fn tidal_star_has_a_white_disk_and_a_soft_warm_halo_at_different_loads() {
+    fn tidal_star_has_a_textured_surface_and_a_fading_amber_halo_at_different_loads() {
         for count in [100, 20_000] {
             let sim = Disruption::new(count, 10, false);
             let p = sim.streams[0].star.unwrap().p;
@@ -236,12 +230,21 @@ mod tests {
                 let b = (center.y.round() as i32 + y) as usize;
                 frame.pixels()[b * size[0] as usize + a]
             };
-            for (x, y) in [(0, 0), (9, 0), (0, -9), (-7, 7)] {
-                assert!(pixel(x, y).iter().all(|&c| c > 240));
+            let mut darkest = u8::MAX;
+            let mut brightest = 0;
+            for y in -6..=6 {
+                for x in -6..=6 {
+                    let [red, green, blue] = pixel(x, y);
+                    assert!(red > 200 && green > 175);
+                    darkest = darkest.min(blue);
+                    brightest = brightest.max(blue);
+                }
             }
-            for (x, y) in [(-28, 0), (28, 0), (0, -28), (0, 28), (20, 20)] {
-                let [red, green, blue] = pixel(x, y);
-                assert!(red > green && green > blue && (100..195).contains(&red));
+            assert!(brightest - darkest > 40, "{darkest}..{brightest}");
+            for (x, y) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let [red, green, blue] = pixel(28 * x, 28 * y);
+                assert!(red > green && green > blue && (60..120).contains(&red));
+                assert!(pixel(44 * x, 44 * y)[0] < red / 2);
             }
         }
     }

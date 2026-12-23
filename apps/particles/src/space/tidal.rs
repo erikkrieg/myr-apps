@@ -12,6 +12,7 @@ const STREAMS: usize = 8;
 
 pub struct Stream {
     pub star: Option<Body>,
+    pub age: u64,
     pub debris: Vec<Body>,
     pub core_fraction: f32,
     budget: usize,
@@ -22,6 +23,7 @@ impl Stream {
     fn new(budget: usize) -> Self {
         Self {
             star: None,
+            age: 0,
             debris: Vec::with_capacity(budget),
             core_fraction: 0.,
             budget,
@@ -52,6 +54,7 @@ impl Stream {
             v: velocity,
         });
         self.rng = rng;
+        self.age = 0;
         self.core_fraction = 1.;
         self.debris.clear();
     }
@@ -94,6 +97,7 @@ impl Stream {
         }
         if let Some(center) = &mut self.star {
             orbit(center);
+            self.age += 1;
         }
         self.debris.retain_mut(advance_gas);
     }
@@ -223,6 +227,21 @@ mod tests {
                 shower
             );
         }
+    }
+
+    #[test]
+    fn each_star_ages_from_launch_even_when_a_stream_is_reused() {
+        let mut sim = Disruption::new(100, 10, false);
+        for step in 1..=8 {
+            sim.step(step);
+        }
+        assert_eq!(sim.streams[0].age, 8);
+        for _ in 0..STREAMS {
+            sim.launch(Vec3::xy(3., 0.), Vec3::ZERO);
+        }
+        assert_eq!(sim.streams[0].age, 0);
+        sim.step(9);
+        assert_eq!(sim.streams[0].age, 1);
     }
 
     #[test]
