@@ -591,9 +591,14 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
     );
     let single_pass = matches!(lab.world, World::Fallback(_));
     if let World::Fallback(sim) = &lab.world {
+        let clock = match sim.minutes() {
+            0 => "day 0".to_owned(),
+            m @ -90..=90 => format!("day 0 {m:+}m"),
+            _ => format!("day {:.2}", sim.day()),
+        };
         progress
             .spans
-            .push(t.span(format!(" · day {:.2}", sim.day()), Role::Accent2));
+            .push(t.span(format!(" · {clock}"), Role::Accent2));
     }
     if stage.perf {
         let right = if stage.compact {

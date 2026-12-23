@@ -56,7 +56,7 @@ fn single_pass_keeps_the_day_and_launch_controls_when_switching_views() {
     let World::Fallback(sim) = &app.lab.world else {
         unreachable!()
     };
-    assert_eq!(sim.stars().count(), 3);
+    assert_eq!(sim.passages().filter(|s| s.intact()).count(), 3);
     assert_eq!(app.lab.step, 0);
     press(&mut app, 'a');
     assert_eq!(app.lab.settings.tool, Tool::Disturb);
@@ -64,13 +64,16 @@ fn single_pass_keeps_the_day_and_launch_controls_when_switching_views() {
     let World::Fallback(sim) = &app.lab.world else {
         unreachable!()
     };
-    assert_eq!(sim.stars().count(), 2);
+    assert_eq!(sim.passages().filter(|s| s.intact()).count(), 2);
     assert_eq!(sim.count(), 500);
     press(&mut app, 'r');
-    for step in 1..=212 {
+    for step in 1..=292 {
         app.lab.advance();
-        if step == 39 {
-            assert!(draw(&mut app, 160, 60).contains("day -0.01"));
+        match step {
+            69 => assert!(draw(&mut app, 160, 60).contains("day 0 -16m")),
+            79 => assert!(draw(&mut app, 160, 60).contains("day 0 -1m")),
+            81 => assert!(draw(&mut app, 160, 60).contains("day 0 +1m")),
+            _ => {}
         }
     }
     for _ in 0..2 {

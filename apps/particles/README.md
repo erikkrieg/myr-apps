@@ -65,14 +65,15 @@ cargo run --release --locked -- --no-config --scene tidal --preset single-pass
 
 ![Single pass at day 76. A thin, dense arc curves back to a fan of diffuse gas near the black hole.](docs/single-pass.png)
 
-In **Single pass**, the blue dot marks the black hole. Watch the bright
-star pass it on day 0 (step 40). Both points are enlarged for visibility.
-Time slows to about 18 minutes per step during a close pass, then
-speeds back up to half a day per step.
+The blue dot marks the black hole. Watch the star stretch on its way
+in. Press Space to pause, `.` to step or `r` to restart. The clock slows
+to one simulated minute per step near closest approach, then speeds
+back up to half a day per step.
 
-Around day 17 the stream looks detached. By day 76 some of that same
-gas has returned. With no extra launches, that's step 212. Press Space
-to pause, `.` to step or `r` to restart.
+With no extra launches, the gas counter first rises at `day 0 -16m`
+(step 69). Closest approach is at `day 0` (step 80). Around day 17 the
+stream looks detached. By day 76 (step 292) some of that same gas has
+returned.
 
 The colors follow the [GALEX simulation](https://www.galex.caltech.edu/media/glx2012-02r_vid01.html).
 White marks the densest gas in each stream and red marks thinner gas.
@@ -280,13 +281,17 @@ to eight streams. A ninth launch replaces the oldest.
   strips away from both sides as the star approaches. Drag slows bound
   particles near the hole. Dense streams and nearby gas appear brighter.
 - [Single pass](src/space/fallback.rs) models a Sun-like star passing
-  a black hole of one million solar masses. At the tidal radius, gas
-  parcels start on slightly different [Newtonian orbits](src/space/fallback/orbit.rs).
-  Some escape and others return. A small loss of energy and a change
-  of direction on first return approximate the spreading of shocked
-  gas. The [density view](src/raster/density.rs) smooths the projected
-  particles and colors them on a logarithmic scale. It does not solve
-  fluid dynamics or predict the light an observer would see.
+  a black hole of one million solar masses. The default path passes
+  within half the tidal radius. As the star crosses the tidal radius
+  on the way in, the model releases all its gas at once onto slightly
+  different [Newtonian orbits](src/space/fallback/orbit.rs). Some gas
+  escapes and some returns. A small loss of energy and a change of
+  direction on first return approximate the spreading of shocked gas.
+  The [density view](src/raster/density.rs) enlarges both markers
+  for visibility. The star marker stretches along the orbit and fades
+  into the projected gas as the stream resolves. Colors show density
+  on a logarithmic scale. The model does not solve fluid dynamics or
+  predict the light an observer would see.
 - [Lensing](src/space/lensing.rs) projects a 3D star field, then maps
   each output pixel back through up to six lenses to sample the sky.
 - [Photon lab](src/space/photons.rs) follows light rays in a plane
