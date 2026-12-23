@@ -1,9 +1,11 @@
-use super::{BUFFER, DAMAGED, DIMENSIONS, JPEG_PIXELS, PIXELS, PreviewMode, picture};
+use super::{
+    BUFFER, DAMAGED, DIMENSIONS, JPEG_PIXELS, OUT_OF_MEMORY, PIXELS, PreviewMode, picture,
+};
 use image::{
     DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbImage, metadata::Orientation,
 };
 use picture::SIDE;
-use std::io::Cursor;
+use std::io::{Cursor, ErrorKind};
 use zune_jpeg::{JpegDecoder, JpegScale, zune_core::bytestream::ZCursor};
 
 const DECODE_LIMIT: u64 = 96 * 1024 * 1024;
@@ -19,11 +21,13 @@ pub(super) fn decode(bytes: Vec<u8>, mode: PreviewMode) -> Result<Vec<u8>, i32> 
     limits.max_alloc = Some(DECODE_LIMIT);
     let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
     reader.limits(limits);
-    let mut decoder = match reader.into_decoder() {
+    let mut decoder = match reader.into_decoder().map_err(decode_error) {
         Ok(decoder) => decoder,
         // Metadata requests only carry a prefix. Some headers extend past it.
-        Err(_) if mode == PreviewMode::Metadata => return Ok(header(0, 0, 0, 0)),
-        Err(error) => return Err(decode_error(error)),
+        Err(code) if mode == PreviewMode::Metadata && code != OUT_OF_MEMORY => {
+            return Ok(header(0, 0, 0, 0));
+        }
+        Err(code) => return Err(code),
     };
     let (mut width, mut height) = decoder.dimensions();
     if !(1..=SIDE).contains(&width) || !(1..=SIDE).contains(&height) {
@@ -71,8 +75,11 @@ fn header(width: u32, height: u32, w: u32, h: u32) -> Vec<u8> {
         .collect()
 }
 
-fn decode_error(error: image::ImageError) -> i32 {
+pub(super) fn decode_error(error: image::ImageError) -> i32 {
     match error {
+        image::ImageError::IoError(error) if error.kind() == ErrorKind::OutOfMemory => {
+            OUT_OF_MEMORY
+        }
         image::ImageError::Limits(error) => match error.kind() {
             image::error::LimitErrorKind::DimensionError => DIMENSIONS,
             _ => BUFFER,

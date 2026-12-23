@@ -72,6 +72,9 @@ to reproduce a build or update the locked Myr revision.
 - Files and myread isolate image headers and thumbnails in a memory- and time-limited
   subprocess on macOS and 64-bit x86 and ARM Linux. If the sandbox cannot
   start, only the image preview is unavailable.
+- Fixed intermittent failures when previewing or copying valid JPEGs on
+  macOS. Files and myread now report memory allocation failures separately
+  from damaged images.
 - All apps register panes, Help and Commands with `PaneCatalog::with_utilities`.
   [Todo](apps/todo/src/config.rs) shows how to add table, text and form
   settings to a `PaneSpec`. [Monitor](apps/monitor/src/config.rs) defines custom settings

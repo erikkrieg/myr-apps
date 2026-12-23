@@ -1,5 +1,5 @@
 use super::{DEADLINE, run};
-use crate::{DECODER, Preview};
+use crate::{DECODER, Preview, PreviewMode};
 use image::{ImageEncoder, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage, codecs::jpeg::JpegEncoder};
 use std::{
     fs,
@@ -26,7 +26,8 @@ fn photo_contents_are_the_encoded_file_even_when_preview_is_scaled() {
     };
     assert_eq!(bytes, fs::read(&file).unwrap());
     fs::write(&file, b"\xff\xd8\xffbroken").unwrap();
-    assert!(contents().is_err());
+    let error = contents().err().unwrap();
+    assert!(error.to_string().contains("Cannot decode"));
 }
 
 #[test]
@@ -106,31 +107,50 @@ fn oversized_and_broken_pictures_have_bounded_error_states() {
     assert!(error.to_string().contains("16 MiB file"));
 }
 
+fn reserve_address_space(bytes: usize) -> bool {
+    // SAFETY: Leave the anonymous mapping untouched until this single-use helper exits.
+    let mapping = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            bytes,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_ANON | libc::MAP_PRIVATE,
+            -1,
+            0,
+        )
+    };
+    mapping != libc::MAP_FAILED
+}
+
 // Only the test executable understands these extra requests.
-pub(super) fn probe(mode: u8, mut socket: fs::File) -> Result<(), i32> {
+pub(super) fn probe(mode: u8, length: u64, mut socket: fs::File) -> Result<(), i32> {
     match mode {
         b'P' => {
             let file_denied = fs::File::open("/dev/null")
                 .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
             let network_denied = TcpListener::bind(("127.0.0.1", 0))
                 .is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
-            // Reserve address space without touching pages, even if the limit is broken.
-            let mapping = unsafe {
-                libc::mmap(
-                    std::ptr::null_mut(),
-                    512 << 20,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_ANON | libc::MAP_PRIVATE,
-                    -1,
-                    0,
-                )
-            };
-            let denied = [file_denied, network_denied, mapping == libc::MAP_FAILED];
+            let denied = [
+                file_denied,
+                network_denied,
+                !reserve_address_space(512 << 20),
+            ];
             socket.write_all(&denied.map(u8::from)).map_err(|_| 1)
+        }
+        b'V' => {
+            // Leave enough room for the JPEG but less than one 128 MiB allocator region.
+            if !reserve_address_space(288 << 20) {
+                return Err(super::OUT_OF_MEMORY);
+            }
+            let input = super::read_payload(&mut socket, PreviewMode::Thumbnail, length)?;
+            super::decoder::decode(input, PreviewMode::Thumbnail).map(drop)
         }
         b'S' => loop {
             std::hint::spin_loop()
         },
+        b'M' => Err(super::decoder::decode_error(image::ImageError::IoError(
+            io::ErrorKind::OutOfMemory.into(),
+        ))),
         b'L' => socket.write_all(&[0; 9]).map_err(|_| 1),
         _ => Err(77),
     }
@@ -139,6 +159,26 @@ pub(super) fn probe(mode: u8, mut socket: fs::File) -> Result<(), i32> {
 #[test]
 fn sandbox_blocks_files_network_and_excess_memory() {
     assert_eq!(run(DECODER, &[], b'P', DEADLINE).unwrap(), [1, 1, 1]);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn macos_decodes_a_small_jpeg_without_reserving_a_medium_region() {
+    let mut bytes = Vec::new();
+    JpegEncoder::new(&mut bytes)
+        .encode_image(&RgbImage::new(16, 16))
+        .unwrap();
+    // Cross the allocator's 32 KiB cutoff while keeping the pixel buffer tiny.
+    bytes.resize(40 * 1024, 0);
+    run(DECODER, &bytes, b'V', DEADLINE).unwrap();
+}
+
+#[test]
+fn allocation_errors_survive_an_early_disconnect() {
+    for input in [&[][..], &vec![0; 2 << 20]] {
+        let error = run(DECODER, input, b'M', DEADLINE).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::OutOfMemory);
+    }
 }
 
 #[test]
@@ -159,7 +199,7 @@ fn stalled_failed_and_oversized_helpers_leave_the_next_preview_working() {
         .write_to(&mut image, ImageFormat::Png)
         .unwrap();
     assert!(
-        super::request(DECODER, image.get_ref(), crate::PreviewMode::Thumbnail)
+        super::request(DECODER, image.get_ref(), PreviewMode::Thumbnail)
             .unwrap()
             .len()
             > 8
