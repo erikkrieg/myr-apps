@@ -22,13 +22,11 @@ use myr::{
 };
 use std::time::Instant;
 
-impl Settings {
-    pub fn count_label(self) -> String {
-        if self.count < 1000 {
-            self.count.to_string()
-        } else {
-            format!("{},{:03}", self.count / 1000, self.count % 1000)
-        }
+pub fn count_label(count: usize) -> String {
+    if count < 1000 {
+        count.to_string()
+    } else {
+        format!("{},{:03}", count / 1000, count % 1000)
     }
 }
 
@@ -70,7 +68,7 @@ impl Field {
             Self::Tool => s.tool.label().into(),
             Self::MassRatio => format!("{}:1", s.binary.ratio),
             Self::Separation => format!("{:.1}", s.binary.distance()),
-            Self::Count => s.count_label(),
+            Self::Count => count_label(s.count),
             Self::Seed => s.seed.to_string(),
             Self::Width => format!("{} px", s.width),
             Self::Rate => format!("{} Hz", s.fps),

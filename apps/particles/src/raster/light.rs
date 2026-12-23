@@ -80,29 +80,32 @@ impl Light {
         });
     }
 
-    pub fn star(&mut self, p: Vec3, radius: f32, color: Color, power: f32) {
-        self.glow(p, radius * 0.86, color, 3.2 * power);
-        self.glow(
-            p,
-            (radius * 0.28).max(1.),
-            [1., 0.98, 0.93],
-            26. * power * power,
-        );
-
-        // Diffraction spikes stay aligned with the viewer as the star moves.
-        let length = (radius * 3.5).max(6.);
-        let width = (radius * 0.04).max(0.65);
-        let glare = mix(color, [1.; 3], 0.48);
-        self.region(p, length, |pixel, x, y| {
-            let r2 = (x * x + y * y) / (length * length);
-            if r2 >= 1. {
-                return;
+    pub fn gas(&mut self, center: Vec3, radius: f32, color: Color, power: f32) {
+        // Normalize the projected kernel so a wider sample carries the same light.
+        let weight = 1. / (radius * radius);
+        self.region(center, radius, |pixel, x, y| {
+            let d = 1. - (x * x + y * y) * weight;
+            if d > 0. {
+                add(pixel, color, power * weight * d * d);
             }
-            let axes = x.abs().min(y.abs()) / width;
-            let diagonals = (x.abs() - y.abs()) / width;
-            let main = 11. * (1. - r2).powi(3) / (1. + axes * axes);
-            let secondary = 3.6 * (1. - 3. * r2).max(0.).powi(3) / (1. + diagonals * diagonals);
-            add(pixel, glare, power * (main + secondary) / (1. + 14. * r2));
+        });
+    }
+
+    pub fn star(&mut self, center: Vec3, radius: f32, toward: Vec3, fraction: f32) {
+        let radius = (radius * fraction.sqrt()).max(0.8);
+        let stretch = 1. - fraction;
+        let axis = toward.unit() * radius.recip();
+        self.glow(center, radius * 1.4, [1., 0.56, 0.28], 6.6);
+        self.region(center, radius * 3.5, |pixel, x, y| {
+            let along = x * axis.x + y * axis.y;
+            let cross = y * axis.x - x * axis.y;
+            let u = along / (1. + stretch * if along > 0. { 1.6 } else { 0.35 });
+            let v = cross * (1. + stretch * (0.7 + u.max(0.)));
+            let r2 = u * u + v * v;
+            let edge = (2.38 - r2).max(0.).powi(3);
+            let core = (1.4 - r2).max(0.).powi(3);
+            add(pixel, [1., 0.42, 0.012], 44. * edge);
+            add(pixel, [1., 0.94, 0.78], 290. * core);
         });
     }
 

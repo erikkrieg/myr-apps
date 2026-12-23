@@ -56,10 +56,10 @@ Enter to apply the filter and Enter again to select.
 
 ## Black hole scenes
 
-Start with tidal disruption. In **Starfall**, follow a star by its
-bright white center and colored halo. As the black hole pulls the star
-apart, its rays fade and a stream of debris takes on the halo's color.
-Press `m` for **Single pass** to watch one star without new ones arriving.
+Start with tidal disruption. Both presets open on a quiet black hole.
+Watch the star's outer layers stretch into a stream. Some gas escapes
+and some curls back around the hole. **Starfall** sends in more stars.
+Press `m` for **Single pass** to follow the debris from one encounter.
 
 ```sh
 cargo run --release --locked -- --no-config --scene tidal
@@ -67,6 +67,14 @@ cargo run --release --locked -- --no-config --scene tidal
 
 Click near the left edge to launch another star, or drag toward the
 center and release to aim. A longer drag gives the star more speed.
+The header shows active gas particles against the limit. With the
+default settings, `gas 0/20,000` means the star is still intact at launch.
+Each of the eight streams can contribute up to 2,500 particles.
+
+For comparison, the [GALEX telescope images](https://www.galex.caltech.edu/media/glx2012-02r_img02.html)
+show a flare at the center of a galaxy. The accompanying
+[computer simulation](https://www.galex.caltech.edu/media/glx2012-02r_vid01.html)
+uses white for the densest gas and red for more diffuse material.
 
 Press `v` to visit the scenes in the order below. Each scene starts
 with its first preset. Press `m` to change presets and `a` to change
@@ -257,10 +265,13 @@ In **Flyby**, the stars keep evolving through successive passes. Press
 The black hole scenes use simplified models for interactive experiments.
 Distances and times are in simulation units.
 
-- [Tidal disruption](src/space/tidal.rs) holds each star together until
-  it crosses a tidal radius. Its particles then follow independent
-  trajectories. Starfall adds a star every 96 steps. Launches reuse
-  eight streams so the particle count stays fixed.
+- [Tidal disruption](src/space/tidal.rs) releases gas from both sides
+  of a star as it approaches the hole. The particles follow Newtonian
+  orbits with drag on bound gas near the hole. Captured particles and
+  distant escapees leave the simulation. Brightness emphasizes dense
+  streams and gas near the hole. The model does not calculate a light
+  spectrum or simulate jets. Starfall launches a star every 96 steps.
+  After eight launches, each new star replaces the oldest stream.
 - [Lensing](src/space/lensing.rs) projects a 3D star field, then maps
   each output pixel back through up to six lenses to sample the sky.
 - [Photon lab](src/space/photons.rs) follows light rays in a plane

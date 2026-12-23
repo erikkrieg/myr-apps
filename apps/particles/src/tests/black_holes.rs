@@ -76,6 +76,24 @@ fn tool_and_scene_choices_follow_the_current_preset_even_in_a_draft() {
 }
 
 #[test]
+fn tidal_header_separates_active_gas_from_the_particle_budget() {
+    let mut app = paused("tidal");
+    let budget = crate::inspector::count_label(app.lab.settings.count);
+    let quiet = format!("gas 0/{budget}");
+    assert!(draw(&mut app, 108, 34).contains(&quiet));
+    for _ in 0..75 {
+        app.lab.advance();
+    }
+    let text = draw(&mut app, 108, 34);
+    assert!(
+        text.contains(&format!("/{budget}")) && !text.contains(&quiet),
+        "{text}"
+    );
+    press(&mut app, 'r');
+    assert!(draw(&mut app, 108, 34).contains(&quiet));
+}
+
+#[test]
 fn tidal_drag_launches_once_on_release_and_canceled_aim_does_not_spawn() {
     let mut app = paused("tidal");
     let stars = |app: &App| {

@@ -1,7 +1,7 @@
 use crate::{
     Lab, World,
     cli::Settings,
-    inspector::{Cursor, Field, Fields, SceneChoices},
+    inspector::{Cursor, Field, Fields, SceneChoices, count_label},
     perf::Meter,
     raster::{self, Orbit, Snapshot},
     scene::{Scene, Tool},
@@ -617,8 +617,13 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
         left.spans.extend(progress.spans);
         progress = left;
     }
-    let noun = s.scene.noun();
-    let count = format!("{} {noun}", s.count_label());
+    let count = match &lab.world {
+        World::Tidal(sim) => {
+            let gas = sim.streams.iter().map(|s| s.debris.len()).sum();
+            format!("gas {}/{}", count_label(gas), count_label(sim.budget))
+        }
+        _ => format!("{} {}", count_label(s.count), s.scene.noun()),
+    };
     let seed = match stage.controls.seed_input() {
         Some(value) => format!("new seed {value}"),
         _ => format!("seed {}", s.seed),

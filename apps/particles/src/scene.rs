@@ -120,6 +120,7 @@ impl Scene {
             Self::Physarum(_) => "agents",
             Self::Galaxies { .. } | Self::Lensing { .. } => "stars",
             Self::Photons(_) => "samples",
+            Self::Tidal { .. } => "particle slots",
             _ => "particles",
         }
     }
