@@ -7,6 +7,12 @@ use myr::graphics::{Canvas, Rgb};
 
 const MARGIN: usize = 4;
 const MIN_LEVEL: f32 = 0.02;
+const CONTRAST: f32 = 1.60;
+
+// Keep the diffuse fan visible while raising the white point for compact stars.
+fn exposure(peak: f32) -> f32 {
+    32_000. / (1. + peak * peak * 18.)
+}
 
 struct Density {
     width: usize,
@@ -108,6 +114,30 @@ impl Density {
         }
     }
 
+    fn expose(&mut self) {
+        let peak = self.cells.iter().copied().fold(0., f32::max);
+        if peak == 0. {
+            return;
+        }
+        let stretch = exposure(peak);
+        let range = (peak * stretch).ln_1p().max(1.0);
+        // Quadratic spacing resolves the faintest gas and keeps log
+        // and power evaluations independent of the canvas size.
+        const BINS: usize = 1024;
+        let curve: [f32; BINS + 1] = std::array::from_fn(|i| {
+            let density = peak * (i as f32 / BINS as f32).powi(2);
+            ((density * stretch).ln_1p() / range).min(1.).powf(CONTRAST)
+        });
+        let scale = BINS as f32 / peak.sqrt();
+        for value in &mut self.cells {
+            if *value > 0. {
+                let x = value.sqrt() * scale;
+                let i = (x as usize).min(BINS - 1);
+                *value = curve[i] + (curve[i + 1] - curve[i]) * (x - i as f32);
+            }
+        }
+    }
+
     fn shade(
         &mut self,
         canvas: &mut Canvas,
@@ -115,18 +145,7 @@ impl Density {
         top: usize,
         palette: impl Fn(f32) -> Rgb,
     ) {
-        // A logarithmic scale keeps the diffuse fan visible. Raise the
-        // white point while the star is still concentrated in a few pixels.
-        const EXPOSURE: f32 = 32_000.;
-        let peak = self.cells.iter().copied().fold(0., f32::max);
-        let stretch = EXPOSURE / (1. + peak * peak * 18.);
-        let range = (peak * stretch).ln_1p().max(1.0);
-        for density in &mut self.cells {
-            if *density > 0. {
-                let light = (*density * stretch).ln_1p() / range;
-                *density = light.min(1.).powf(1.60);
-            }
-        }
+        self.expose();
         self.smooth();
         let width = canvas.size()[0] as usize;
         for (row, values) in canvas
@@ -320,6 +339,25 @@ mod tests {
         World,
         raster::{Orbit, render},
     };
+
+    #[test]
+    fn interpolated_exposure_tracks_the_logarithmic_curve() {
+        let mut grid = Density::new([64, 64], 1.);
+        for peak in [0., 1e-5, 0.003, 0.12, 0.24, 1., 10., 100.] {
+            let last = (grid.cells.len() - 1) as f32;
+            let density = |i: usize| peak * (i as f32 / last).powi(4);
+            for (i, value) in grid.cells.iter_mut().enumerate() {
+                *value = density(i);
+            }
+            grid.expose();
+            let stretch = exposure(peak);
+            let range = (peak * stretch).ln_1p().max(1.);
+            for (i, &actual) in grid.cells.iter().enumerate() {
+                let expected = ((density(i) * stretch).ln_1p() / range).powf(CONTRAST);
+                assert!((actual - expected).abs() < 0.0001);
+            }
+        }
+    }
 
     #[test]
     fn subpixel_deposits_conserve_mass_at_every_resolution_and_never_clamp_to_the_edge() {
