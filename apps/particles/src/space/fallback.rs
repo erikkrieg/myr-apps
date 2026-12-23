@@ -304,7 +304,7 @@ impl Fallback {
         })
     }
 
-    pub fn gas_streams(&self) -> impl Iterator<Item = impl Iterator<Item = Gas> + Clone> {
+    pub fn gas_streams(&self) -> impl Iterator<Item = impl Iterator<Item = Gas>> {
         self.streams
             .iter()
             .filter(|s| !s.gas.is_empty())

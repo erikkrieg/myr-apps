@@ -8,6 +8,9 @@ use myr::graphics::{Canvas, Rgb};
 const MARGIN: usize = 4;
 const MIN_LEVEL: f32 = 0.02;
 const CONTRAST: f32 = 1.685;
+// At this intensity both the first ramp interval (46 × 7) and the star's
+// quadratic halo still truncate to zero in all three 8-bit channels.
+const BLACK_CUTOFF: f32 = 0.003;
 
 // Keep the diffuse fan visible while raising the white point for compact stars.
 fn exposure(peak: f32) -> f32 {
@@ -115,7 +118,9 @@ impl Density {
     }
 
     fn expose(&mut self) {
-        let peak = self.cells.iter().copied().fold(0., f32::max);
+        // Finite, nonnegative densities have the same ordering as their
+        // unsigned bits. This lets the maximum scan run in parallel lanes.
+        let peak = f32::from_bits(self.cells.iter().map(|v| v.to_bits()).max().unwrap_or(0));
         if peak == 0. {
             return;
         }
@@ -159,7 +164,7 @@ impl Density {
                 .iter_mut()
                 .zip(&values[MARGIN..self.width - MARGIN])
             {
-                if value > 0. {
+                if value > BLACK_CUTOFF {
                     for (c, light) in pixel.iter_mut().zip(palette(value)) {
                         *c = c.saturating_add(light);
                     }
@@ -188,12 +193,7 @@ fn color(value: f32) -> Rgb {
     })
 }
 
-fn draw_stream(
-    canvas: &mut Canvas,
-    view: Projection,
-    gas: impl Iterator<Item = Gas> + Clone,
-    scale: f32,
-) {
+fn draw_stream(canvas: &mut Canvas, view: Projection, gas: impl Iterator<Item = Gas>, scale: f32) {
     let size = canvas.size();
     let levels = (scale * 20.).log2().ceil() as usize;
     let spacing = 1 << levels;
@@ -203,25 +203,25 @@ fn draw_stream(
     let pad = 3. * spacing as f32;
     let offset = Vec3::xy(pad, pad);
     let mut neighbors = Density::new(size.map(|s| s + 2 * pad as u32), scale * 4.5);
-    let visible = || {
-        gas.clone().filter_map(|gas| {
-            let p = view.screen(gas.position);
-            (p.x >= -pad && p.y >= -pad && p.x < w + pad && p.y < h + pad).then_some((
-                p,
-                gas.density_weight * view.scale * view.scale,
-                gas.width * view.scale,
-            ))
-        })
-    };
+    let mut visible = Vec::with_capacity(gas.size_hint().0);
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0_f32, 0_f32);
-    for (p, _, _) in visible() {
+    for parcel in gas {
+        let p = view.screen(parcel.position);
+        if !(-pad..w + pad).contains(&p.x) || !(-pad..h + pad).contains(&p.y) {
+            continue;
+        }
+        visible.push((
+            p,
+            parcel.density_weight * view.scale * view.scale,
+            parcel.width * view.scale,
+        ));
         neighbors.deposit(p + offset, 1.);
         x0 = x0.min(p.x);
         y0 = y0.min(p.y);
         x1 = x1.max(p.x);
         y1 = y1.max(p.y);
     }
-    if x0 > x1 || y0 > y1 {
+    if visible.is_empty() {
         return;
     }
     // Bound each stream's work to its footprint. Align with the coarsest
@@ -240,7 +240,7 @@ fn draw_stream(
     neighbors.smooth();
     // Combine the area needed to sample a few neighbors with the
     // physical width of the gas. Blend adjacent grid levels.
-    for (p, mass, width) in visible() {
+    for (p, mass, width) in visible {
         let local = neighbors.sample(p + offset);
         let level = (0.5 * (4. / local + width * width).log2()).clamp(MIN_LEVEL, levels as f32);
         let p = p - origin;
@@ -339,6 +339,11 @@ mod tests {
         World,
         raster::{Orbit, render},
     };
+
+    #[test]
+    fn discarded_light_is_below_the_first_visible_color() {
+        assert_eq!(color(BLACK_CUTOFF), [0; 3]);
+    }
 
     #[test]
     fn interpolated_exposure_tracks_the_logarithmic_curve() {
