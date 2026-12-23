@@ -100,6 +100,24 @@ impl Orbit {
         self.mean += time / self.time_scale();
     }
 
+    pub(super) fn return_progress(&self) -> f32 {
+        if self.bound() {
+            ((2. * self.mean / PI - 1.) as f32).clamp(0., 1.)
+        } else {
+            0.
+        }
+    }
+
+    pub(super) fn redirect(&mut self, body: Body) {
+        let mut next = Self::new(body);
+        // A newly fitted orbit puts the inbound leg at a negative
+        // anomaly. Keep its winding so we still detect the next return.
+        if next.bound() && next.mean < 0. && self.mean - next.mean > PI {
+            next.mean += TAU;
+        }
+        *self = next;
+    }
+
     pub(super) fn since_return(&self) -> Option<f64> {
         (self.bound() && self.mean >= TAU).then(|| (self.mean - TAU) * self.time_scale())
     }
@@ -250,5 +268,29 @@ mod tests {
             orbit.advance(crossing);
             assert!((orbit.state().p.length() - 1.).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn fitting_a_velocity_change_keeps_the_inbound_leg_of_a_return() {
+        let mut orbit = Orbit::new(Body {
+            p: Vec3::xy(1., 0.),
+            v: Vec3::xy(0., 1.2),
+        });
+        orbit.advance(TAU * orbit.time_scale() - 0.25);
+        let mut body = orbit.state();
+        body.v.x += 0.001;
+        orbit.redirect(body);
+        assert_eq!(orbit.return_progress(), 1.);
+        assert!(orbit.since_return().is_none());
+        let remaining = orbit.until_pericenter().unwrap();
+        assert!((0.2..0.3).contains(&remaining));
+        orbit.advance(remaining + 0.1);
+        assert!((orbit.since_return().unwrap() - 0.1).abs() < 1e-6);
+
+        let mut approaching = Orbit::new(body);
+        approaching.redirect(body);
+        approaching.advance(remaining + 0.1);
+        assert_eq!(approaching.return_progress(), 0.);
+        assert!(approaching.since_return().is_none());
     }
 }

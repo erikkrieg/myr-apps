@@ -1,3 +1,4 @@
+mod gas;
 mod orbit;
 
 use super::{Body, Vec3};
@@ -35,30 +36,15 @@ const CAPTURE: f64 = 0.042;
 const MAX_STREAMS: usize = 8;
 const BRUSH: f32 = 3.5;
 
-#[derive(Clone, Copy)]
-struct Shock {
-    binding_ratio: f32,
-    scatter: f32,
-}
-
-impl Shock {
-    fn redirect(self, mut body: Body) -> Orbit {
-        // Model a single stream collision by redistributing binding
-        // energy among returning parcels while keeping them bound.
-        let escape2 = 2. / body.p.length();
-        let binding = escape2 - body.v.norm2();
-        let speed = (escape2 - binding * self.binding_ratio).max(0.).sqrt();
-        let (s, c) = self.scatter.sin_cos();
-        body.v = (body.v.unit() * c + body.p.unit() * s) * speed;
-        Orbit::new(body)
-    }
-}
-
 struct Parcel {
     orbit: Orbit,
-    position: Vec3,
+    body: Body,
     weight: f32,
-    shock: Option<Shock>,
+    layer: f32,
+    depth: f32,
+    returns: u8,
+    active_fraction: f32,
+    dispersion: f32,
     width: f32,
 }
 
@@ -70,23 +56,62 @@ impl Parcel {
             return false;
         }
         self.orbit.advance(dt);
-        if let Some(shock) = self.shock {
-            if let Some(elapsed) = self.orbit.since_return() {
-                self.orbit = shock.redirect(self.orbit.closest());
-                self.orbit.advance(elapsed);
-                self.shock = None;
-                self.expand(elapsed);
+        self.active_fraction = 1.;
+        if let Some(elapsed) = self.orbit.since_return() {
+            // Only the part of this step after first return participates
+            // in the gas exchange.
+            if self.returns == 0 && dt > 0. {
+                self.active_fraction = (elapsed / dt).clamp(0., 1.) as f32;
             }
-        } else {
-            self.expand(dt);
+            self.rebound();
+            self.orbit.advance(elapsed);
         }
-        self.position = self.orbit.sample().p;
-        self.orbit.bound() || self.position.norm2() < 2_000. * 2_000.
+        self.body = self.orbit.sample();
+        self.orbit.bound() || self.body.p.norm2() < 2_000. * 2_000.
     }
 
-    fn expand(&mut self, dt: f64) {
-        let days = (dt / DAY) as f32;
-        self.width = (self.width + 0.05 * days).min(2.5);
+    fn rebound(&mut self) {
+        let mut body = self.orbit.closest();
+        // Approximate the unresolved compression at closest approach.
+        // Neighboring layers fan out together. Subsequent passes only
+        // deflect gas that picked up heat from other returning parcels.
+        let (angle, speed) = if self.returns == 0 {
+            let escape2 = 2. / body.p.length();
+            let binding = escape2 - body.v.norm2();
+            let speed = (escape2 - binding * (1. + 0.45 * self.depth))
+                .max(0.)
+                .sqrt();
+            (0.045 + 0.16 * self.layer, speed)
+        } else {
+            let strength = (6. * self.dispersion).min(1.) / (self.width + f32::from(self.returns));
+            (strength * (0.47 + 0.31 * self.layer), body.v.length())
+        };
+        let (s, c) = angle.sin_cos();
+        body.v = (body.v.unit() * c + body.p.unit() * s) * speed;
+        self.orbit = Orbit::new(body);
+        self.returns = self.returns.saturating_add(1);
+        self.dispersion = 0.;
+    }
+
+    fn project(&self, sim: &Fallback) -> Gas {
+        let r2 = self.body.p.norm2();
+        let returning = if self.returns > 0 {
+            1.
+        } else {
+            self.orbit.return_progress()
+        };
+        let layer = self.layer.abs();
+        let width =
+            (0.065 + 0.26 * layer) * returning + (0.06 + 0.30 * layer * layer) * r2 / (r2 + 100.);
+        // Approximate the density in the orbital plane as the returning
+        // stream thickens vertically. The parcel's actual mass is unchanged.
+        let height =
+            1. + 0.50 * returning + 0.71 * self.width / (0.025 + self.width) + 0.22 * self.width;
+        Gas {
+            position: sim.project(self.body.p),
+            density_weight: self.weight / height,
+            width: width + self.width,
+        }
     }
 }
 
@@ -111,36 +136,41 @@ impl Stream {
         let orientation = (body.p.y * body.v.x - body.p.x * body.v.y).signum();
         let sample_mass = 1. / self.samples as f32;
         self.gas.reserve(self.samples);
+        // A low-discrepancy sequence samples the whole star even when
+        // launching another one leaves only a prefix of this stream.
+        let phase = f64::from(self.rng.f32());
         for i in 0..self.samples {
-            // A low-discrepancy sequence keeps the full star sampled even
-            // when a new launch takes some of this stream's particle slots.
-            let x = (2. * ((i as f64 + 0.5) * 0.618033988749895).fract() - 1.) as f32;
+            let x = (2. * ((i as f64 + 0.5) * 0.5698402909980532).fract() - 1.) as f32;
+            let layer = (2. * (i as f64 * 0.7548776662466927 + phase).fract() - 1.) as f32;
             let chord = (1. - x * x).sqrt();
-            let edge = 2. * self.rng.f32() - 1.;
-            let y = edge * chord;
-            let position = body.p + radial * (x * HALF_LENGTH)
+            let half_depth = chord * (1. - layer * layer).sqrt();
+            let depth = (2. * self.rng.f32() - 1.) * half_depth;
+            let y = layer * chord;
+            let p = body.p + radial * (x * HALF_LENGTH)
                 - radial.tangent() * (y * HALF_WIDTH * orientation);
-            let weight = chord * (1. - x * x - y * y).max(0.).sqrt();
+            let weight = chord * half_depth;
 
-            // Near-side gas starts deeper in the potential. Shear bends
-            // the outer layers away from the narrow, nearly parabolic core.
-            let shear = 0.03 * x - 0.12 * x.powi(3);
-            let surface = 0.11 * y.powi(3) - 0.005 * y;
+            // Fit the shear across the star to the GALEX crescent.
+            // The narrow core and the outer layers leave on different
+            // headings, with the same speed at release.
             let fan = x.max(0.).powi(2);
-            let spread = self.rng.f32() + self.rng.f32() - 1.;
-            let angle = shear + surface + 0.08 * spread * fan;
-            let (sin, cos) = (angle * orientation).sin_cos();
-            let v =
-                (velocity * cos + velocity.tangent() * sin) * (speed * (1. + 0.02 * fan * edge));
-            let scatter = self.rng.f32() + self.rng.f32() + self.rng.f32() - 1.5;
+            let shear = 0.035 * x
+                - 0.12 * x.min(0.).powi(3)
+                - 0.16 * x * (1. - 2. * layer * layer) / (1. + 10. * x * x);
+            let surface = 0.075 * y.powi(3) - 0.025 * y * y;
+            let angle = shear + surface + (0.05 * depth - 0.07) * fan;
+            let (s, c) = (angle * orientation).sin_cos();
+            let v = (velocity * c + velocity.tangent() * s) * speed;
+            let body = Body { p, v };
             self.gas.push(Parcel {
-                orbit: Orbit::new(Body { p: position, v }),
-                position,
+                orbit: Orbit::new(body),
+                body,
                 weight: weight * sample_mass,
-                shock: Some(Shock {
-                    binding_ratio: 1. + 0.92 * (2. * self.rng.f32() - 1.),
-                    scatter: 0.10 + scatter * 0.28,
-                }),
+                layer,
+                depth,
+                returns: 0,
+                active_fraction: 0.,
+                dispersion: 0.,
                 width: 0.,
             });
         }
@@ -204,12 +234,13 @@ pub struct Star {
 
 pub struct Gas {
     pub position: Vec3,
-    pub weight: f32,
+    pub density_weight: f32,
     pub width: f32,
 }
 
 pub struct Fallback {
     streams: Vec<Stream>,
+    grid: gas::Grid,
     minutes: i64,
     budget: usize,
     rng: Rng,
@@ -227,6 +258,7 @@ impl Fallback {
         path.advance(START_DAY as f64 * DAY);
         let mut sim = Self {
             streams: Vec::new(),
+            grid: gas::Grid::default(),
             minutes: START_DAY * MINUTES_PER_DAY,
             budget,
             axis: Vec3::radial(0.034 * (rng.f32() - 0.5)),
@@ -273,13 +305,10 @@ impl Fallback {
     }
 
     pub fn gas_streams(&self) -> impl Iterator<Item = impl Iterator<Item = Gas> + Clone> {
-        self.streams.iter().filter(|s| !s.gas.is_empty()).map(|s| {
-            s.gas.iter().map(|p| Gas {
-                position: self.project(p.position),
-                weight: p.weight,
-                width: p.width,
-            })
-        })
+        self.streams
+            .iter()
+            .filter(|s| !s.gas.is_empty())
+            .map(|s| s.gas.iter().map(|p| p.project(self)))
     }
 
     pub fn count(&self) -> usize {
@@ -349,12 +378,11 @@ impl Fallback {
                 stream.release();
             }
             for parcel in &mut stream.gas {
-                let strength = 1. - distance(parcel.position) / BRUSH;
+                let strength = 1. - distance(parcel.body.p) / BRUSH;
                 if strength > 0. {
-                    let mut body = parcel.orbit.state();
-                    let impulse = kick + (body.p - point).unit() * 0.016;
-                    body.v += impulse * strength;
-                    parcel.orbit = Orbit::new(body);
+                    let impulse = kick + (parcel.body.p - point).unit() * 0.016;
+                    parcel.body.v += impulse * strength;
+                    parcel.orbit.redirect(parcel.body);
                 }
             }
         }
@@ -372,6 +400,7 @@ impl Fallback {
         for stream in &mut self.streams {
             stream.step(from, to);
         }
+        self.grid.mix(&mut self.streams, ((to - from) * DAY) as f32);
     }
 }
 
@@ -409,22 +438,22 @@ mod tests {
                 }
                 80 => {
                     assert_eq!(sim.minutes(), 0);
-                    assert!(gas.iter().all(|p| p.position.length() < 1.));
+                    assert!(gas.iter().all(|p| p.body.p.length() < 1.));
                 }
                 147 => {
                     assert!((4.8..5.).contains(&sim.day()));
-                    assert!(gas.iter().all(|p| p.position.length() > 2.));
+                    assert!(gas.iter().all(|p| p.body.p.length() > 2.));
                 }
                 157 => {
                     assert!((8. ..9.).contains(&sim.day()));
                     assert!(gas.iter().any(|p| p.width > 0.));
-                    assert!(gas.iter().any(|p| p.position.length() < 1.));
+                    assert!(gas.iter().any(|p| p.body.p.length() < 1.));
                 }
                 292 => {
                     assert_eq!(sim.day(), 76.);
                     assert_eq!(gas_mass(&sim), released_weight);
-                    assert!(gas.iter().any(|p| p.position.length() < 10.));
-                    assert!(gas.iter().any(|p| p.position.length() > 80.));
+                    assert!(gas.iter().any(|p| p.body.p.length() < 10.));
+                    assert!(gas.iter().any(|p| p.body.p.length() > 80.));
                     assert!(gas.iter().all(|p| p.width == 0. || p.orbit.bound()));
                 }
                 _ => {}
@@ -433,6 +462,42 @@ mod tests {
                 assert!(gas.iter().all(|p| p.width == 0.));
             }
             sim.step();
+        }
+    }
+
+    #[test]
+    fn the_returning_fan_builds_up_and_the_escaping_tail_stays_cold() {
+        for (count, seed) in [(2048, 42), (8192, 13)] {
+            let mut sim = Fallback::new(count, seed);
+            for step in 1..=267 {
+                sim.step();
+                if !matches!(step, 167 | 267) {
+                    continue;
+                }
+                let parcels = &sim.streams[0].gas;
+                let returned = parcels.iter().filter(|p| p.returns > 0);
+                let mass: f32 = returned.clone().map(|p| p.weight).sum();
+                let width = returned.clone().map(|p| p.weight * p.width).sum::<f32>() / mass;
+                let fraction = mass / STAR_WEIGHT;
+                if step == 167 {
+                    assert!((0.03..0.05).contains(&fraction));
+                    assert!(width < 0.2);
+                } else {
+                    assert!((0.26..0.30).contains(&fraction));
+                    assert!(width > 1.);
+                    let below: f32 = returned
+                        .filter(|p| sim.project(p.body.p).y > 0.)
+                        .map(|p| p.weight)
+                        .sum();
+                    assert!(below > mass * 0.5);
+                }
+                assert!(
+                    parcels
+                        .iter()
+                        .filter(|p| !p.orbit.bound())
+                        .all(|p| p.width == 0. && p.dispersion == 0.)
+                );
+            }
         }
     }
 
@@ -530,7 +595,7 @@ mod tests {
         }
         assert!(sim.count() > 0 && sim.count() <= sim.budget);
         assert!(sim.gas_streams().flatten().all(|p| {
-            p.position.norm2().is_finite() && p.weight.is_finite() && p.width.is_finite()
+            p.position.norm2().is_finite() && p.density_weight.is_finite() && p.width.is_finite()
         }));
     }
 

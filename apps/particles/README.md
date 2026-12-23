@@ -73,12 +73,14 @@ Watch the first pass without launching another star. The gas counter
 rises at step 47. The star passes just left of the dot at day 0
 (step 80), then opens into a crescent below it. Around day 5 (step 147)
 the crescent is clear of the hole. Between days 8 and 9 the faint
-upper tip curls back while the bright part keeps moving away. The
-view widens to keep both ends in sight.
+upper tip curls back while the bright part keeps moving away. Over
+the next few weeks a red fan grows below the returning arc. The view
+widens to keep both ends in sight.
 
 To compare with the [NASA GALEX simulation](https://www.galex.caltech.edu/media/glx2012-02r_vid01.html),
-line up day 0 with about day 12.3 in the video. White marks the
-densest gas in each stream and red marks thinner gas.
+line up day 0 with about day 12.3 in the video. Step 267 (day 63.5)
+corresponds to about day 76 in the video. White marks the densest
+gas in each stream and red marks thinner gas.
 The [GALEX telescope images](https://www.galex.caltech.edu/media/glx2012-02r_img02.html)
 show the flare at the center of a galaxy. They don't resolve the stream.
 
@@ -286,11 +288,13 @@ to eight streams. A ninth launch replaces the oldest.
   the GALEX video. The star stretches toward the hole. At the tidal
   radius, its gas separates onto [Newtonian orbits](src/space/fallback/orbit.rs).
   Gas on the near side ends up more tightly bound and returns first.
-  On that return the model changes the gas velocity and lets each
-  parcel spread to approximate the effect of collisions. The
-  [density view](src/raster/density.rs) uses a logarithmic color scale.
-  The timing and spread are tuned to the video. The model does not
-  solve fluid dynamics or predict how bright the flare would look.
+  At first return, neighboring layers fan out together. Returning gas
+  exchanges momentum on a [48 × 48 grid](src/space/fallback/gas.rs) near
+  the hole. Where streams cross at different velocities, the gas spreads
+  faster. The grid keeps the work per step linear in particle count.
+  The [density view](src/raster/density.rs) uses a logarithmic color scale.
+  The timing and spread are tuned to the video. The model omits the gas’s
+  own gravity and approximates collisions. It cannot predict flare brightness.
 - [Lensing](src/space/lensing.rs) projects a 3D star field, then maps
   each output pixel back through up to six lenses to sample the sky.
 - [Photon lab](src/space/photons.rs) follows light rays in a plane

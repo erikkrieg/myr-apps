@@ -7,11 +7,11 @@ use myr::graphics::{Canvas, Rgb};
 
 const MARGIN: usize = 4;
 const MIN_LEVEL: f32 = 0.02;
-const CONTRAST: f32 = 1.60;
+const CONTRAST: f32 = 1.685;
 
 // Keep the diffuse fan visible while raising the white point for compact stars.
 fn exposure(peak: f32) -> f32 {
-    32_000. / (1. + peak * peak * 18.)
+    46_000. / (1. + peak * peak * 18.)
 }
 
 struct Density {
@@ -208,7 +208,7 @@ fn draw_stream(
             let p = view.screen(gas.position);
             (p.x >= -pad && p.y >= -pad && p.x < w + pad && p.y < h + pad).then_some((
                 p,
-                gas.weight * view.scale * view.scale,
+                gas.density_weight * view.scale * view.scale,
                 gas.width * view.scale,
             ))
         })
@@ -239,10 +239,10 @@ fn draw_stream(
     neighbors.smooth();
     neighbors.smooth();
     // Combine the area needed to sample a few neighbors with the
-    // expanding parcel after first return. Blend adjacent grid levels.
+    // physical width of the gas. Blend adjacent grid levels.
     for (p, mass, width) in visible() {
         let local = neighbors.sample(p + offset);
-        let level = (0.5 * (5. / local + width * width).log2()).clamp(MIN_LEVEL, levels as f32);
+        let level = (0.5 * (4. / local + width * width).log2()).clamp(MIN_LEVEL, levels as f32);
         let p = p - origin;
         let i = (level as usize).min(levels - 1);
         let mix = level - i as f32;
