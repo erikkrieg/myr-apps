@@ -1,3 +1,5 @@
+mod black_holes;
+
 use super::*;
 use myr::{
     event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
@@ -168,7 +170,8 @@ fn replay_reproduces_the_same_frame_in_each_scene() {
     let mut app = app();
     draw(&mut app, 80, 24);
     press(&mut app, ' ');
-    for _ in 0..2 {
+    for scene in Scene::ALL {
+        assert_eq!(app.lab.settings.scene, scene);
         let pixels =
             |app: &App| raster::render(&app.lab.world, app.stage.orbit, [320, 180]).into_image();
         let initial = pixels(&app);
@@ -333,7 +336,7 @@ fn canvas_png_matches_the_last_completed_frame_even_with_a_new_upload_in_flight(
             "text" => command(&mut app, "graphics text"),
             _ => continue,
         }
-        for _ in 0..2 {
+        for _ in Scene::ALL {
             press(&mut app, 'v');
             press(&mut app, '.');
             draw(&mut app, 112, 32);

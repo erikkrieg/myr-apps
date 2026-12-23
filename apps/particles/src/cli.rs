@@ -1,15 +1,15 @@
+use crate::{
+    scene::{Scene, Tool},
+    space::flow::BinaryOrbit,
+};
 use myr::layout::ConfigArgs;
 use std::{error::Error, ffi::OsString};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scene {
-    Physarum(crate::physarum::Pattern),
-    Galaxies { head_on: bool },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub scene: Scene,
+    pub tool: Tool,
+    pub binary: BinaryOrbit,
     pub count: usize,
     pub seed: u64,
     pub width: u32,
@@ -22,10 +22,29 @@ pub const MAX_COUNT: usize = 500_000;
 pub const MIN_WIDTH: u32 = 160;
 pub const MAX_WIDTH: u32 = 1920;
 
+impl Settings {
+    pub fn with_scene(self, scene: Scene) -> Self {
+        if self.scene.same_kind(scene) {
+            Self { scene, ..self }
+        } else {
+            Self {
+                scene,
+                tool: scene.tools()[0],
+                ..self
+            }
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            scene: Scene::Physarum(crate::physarum::Pattern::Veins),
+            scene: Scene::ALL[0],
+            tool: Tool::Paint,
+            binary: BinaryOrbit {
+                ratio: 1,
+                separation: 24,
+            },
             count: 20_000,
             seed: 42,
             width: 640,
@@ -43,9 +62,11 @@ pub struct Options {
     pub config: ConfigArgs,
 }
 
-const HELP: &str = "myr-particles [--scene physarum|galaxies] [options]
+const HELP: &str = "myr-particles [options]
 
-  --particles N   Agents or stars, 100 to 500000 (default 20000)
+  --scene NAME    physarum (default), galaxies, tidal, lensing, photons, disk, binary
+  --preset NAME   Initial preset for this scene (see the Inspector for choices)
+  --particles N   Agents, tracers, stars or photon trail samples, 100 to 500000 (default 20000)
   --seed N        Unsigned 64-bit seed for a repeatable run (default 42)
   --width N       Kitty source width, 160 to 1920 px (default 640)
   --fps N         Frame cap, 1 to 120 (default 30)
@@ -59,10 +80,12 @@ const HELP: &str = "myr-particles [--scene physarum|galaxies] [options]
 
 j/k select a field, h/l adjust, Enter chooses a value, e edits a run.
 On Seed, h/l change by one. Type or paste a number and press Enter to set it.
-v switches scenes, m changes preset, Space pauses, r replays, p toggles the inspector.
+v switches scenes, m changes preset, a cycles tools, b starts a binary merger.
+Space pauses, r replays, p toggles the inspector.
 Focus the canvas with H and press y to copy a PNG on local macOS.
 Press ? for help or q to quit.
-Drag to paint Physarum or orbit the galaxies. Use :graphics to switch Kitty and text.";
+Click or drag to use the selected tool. Right-drag to orbit a 3D scene.
+Use :graphics to switch Kitty and text.";
 
 pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>, Box<dyn Error>> {
     let mut config = ConfigArgs::new("myr-particles");
@@ -70,6 +93,7 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>
     let mut perf = true;
     let mut frame_marker = false;
     let mut frames = None;
+    let mut preset = None;
     while let Some(arg) = args.next() {
         if config.consume(&arg, &mut args)? {
             continue;
@@ -93,12 +117,14 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>
                 return Ok(None);
             }
             "--scene" => {
-                settings.scene = match value()?.as_str() {
-                    "galaxies" => Scene::Galaxies { head_on: false },
-                    "physarum" => Scene::Physarum(crate::physarum::Pattern::Veins),
-                    _ => return Err("--scene expects physarum or galaxies".into()),
-                }
+                let name = value()?;
+                let scene = Scene::ALL
+                    .into_iter()
+                    .find(|s| s.name() == name)
+                    .ok_or_else(|| format!("Unknown scene {name}. Try --help."))?;
+                settings = settings.with_scene(scene);
             }
+            "--preset" => preset = Some(value()?),
             "--seed" => {
                 settings.seed = value()?
                     .parse()
@@ -115,6 +141,27 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>
             _ => return Err(format!("Unknown option {flag}. Try --help.").into()),
         }
     }
+    if let Some(value) = preset {
+        let choices = settings.scene.presets();
+        let (scene, _) = choices
+            .iter()
+            .find(|(_, label)| {
+                label.eq_ignore_ascii_case(&value.replace('-', " "))
+                    || label.eq_ignore_ascii_case(&value)
+            })
+            .ok_or_else(|| {
+                format!(
+                    "--preset for {} expects one of {}",
+                    settings.scene.name(),
+                    choices
+                        .iter()
+                        .map(|(_, label)| *label)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?;
+        settings = settings.with_scene(*scene);
+    }
     Ok(Some(Options {
         config,
         frame_marker,
@@ -129,6 +176,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_scene_and_preset_can_start_a_benchmark() {
+        for family in Scene::ALL {
+            for &(scene, label) in family.presets() {
+                let name = label.to_lowercase().replace(' ', "-");
+                let options = parse(
+                    ["--preset", &name, "--scene", family.name(), "--frames", "2"]
+                        .into_iter()
+                        .map(Into::into),
+                )
+                .unwrap()
+                .unwrap();
+                assert_eq!(options.settings.scene, scene);
+                assert_eq!(options.settings.tool, scene.tools()[0]);
+                assert_eq!(options.frames, Some(2));
+            }
+        }
+        assert!(
+            parse(
+                ["--scene", "disk", "--preset", "flyby"]
+                    .into_iter()
+                    .map(Into::into)
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn parse_workload_and_bound_allocations() {
         let args = |s: &str| parse(s.split_whitespace().map(OsString::from));
         let opts = args(
@@ -140,6 +214,8 @@ mod tests {
             opts.settings,
             Settings {
                 scene: Scene::Galaxies { head_on: false },
+                tool: Tool::Orbit,
+                binary: Settings::default().binary,
                 width: 320,
                 fps: 60,
                 count: 1000,

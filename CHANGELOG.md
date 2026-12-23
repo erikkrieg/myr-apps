@@ -55,6 +55,10 @@ to reproduce a build or update the locked Myr revision.
   The performance pane shows sends per second and the longest gap between
   sends. The run summary also reports simulation steps per second. Use
   `:marker` to [count visible updates in a recording](apps/particles/README.md#count-frames-in-a-recording).
+- Particles adds [five interactive black hole scenes](apps/particles/README.md#black-hole-scenes).
+  Launch stars, move gravitational lenses, aim light beams, feed an
+  accretion disk or merge a binary. Press `a` to switch tools without
+  restarting or use `--scene` and `--preset` to repeat a run.
 - [Files](apps/files/README.md#syntax-highlighting) highlights source code
   in the active theme. Add local `.sublime-syntax` definitions to support
   more file types or override the built-in rules.

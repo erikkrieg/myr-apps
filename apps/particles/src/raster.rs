@@ -1,7 +1,14 @@
+mod disk;
+mod light;
+mod space;
+pub use space::guide;
+
 use crate::{
     World,
     galaxies::Encounter,
     physarum::{self, Colony},
+    scene::Scene,
+    space::Vec3,
 };
 use myr::{
     graphics::{Camera, Canvas, Image, Rgb},
@@ -27,6 +34,80 @@ impl Default for Orbit {
     }
 }
 
+impl Orbit {
+    pub fn for_scene(scene: Scene) -> Self {
+        let tilt = match scene {
+            Scene::Disk { .. } => 1.36,
+            Scene::Binary { .. } => 0.84,
+            _ => return Self::default(),
+        };
+        Self {
+            tilt,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Projection {
+    camera: Camera,
+    origin: Vec3,
+    scale: f32,
+    orbit: Orbit,
+}
+
+impl Projection {
+    pub fn new(world: &World, size: [u32; 2], orbit: Orbit) -> Self {
+        let [w, h] = size.map(|n| n as f32);
+        let origin = Vec3::xy(w * 0.5, h * 0.5);
+        let (width, height) = match world {
+            World::Flow(flow) if flow.binary_scene() => (11.8, 8.2),
+            World::Flow(_) => (9.8, 6.3),
+            _ => (9.4, 5.8),
+        };
+        let orbit = if matches!(world, World::Flow(_)) {
+            orbit
+        } else {
+            Orbit {
+                tilt: 0.,
+                yaw: 0.,
+                zoom: orbit.zoom,
+            }
+        };
+        let scale = (w / width).min(h / height) * orbit.zoom;
+        let camera = Camera::new([origin.x, origin.y], scale, orbit.tilt).with_yaw(orbit.yaw);
+        Self {
+            camera,
+            origin,
+            scale,
+            orbit,
+        }
+    }
+
+    fn screen(self, p: Vec3) -> Vec3 {
+        let [x, y, z] = self.camera.project([p.x, p.y, p.z]);
+        Vec3 { x, y, z }
+    }
+
+    pub fn pick(self, world: &World, px: f32, py: f32) -> Vec3 {
+        let point = self.plane(px, py);
+        if let World::Flow(sim) = world {
+            disk::source_position(self, sim, point)
+        } else {
+            point
+        }
+    }
+
+    pub fn plane(self, px: f32, py: f32) -> Vec3 {
+        let x = (px - self.origin.x) / self.scale;
+        let tilt = self.orbit.tilt.cos();
+        // Edge-on clicks have no unique depth. Limit their distance along the disk.
+        let y = (py - self.origin.y) / (self.scale * tilt.abs().max(0.14).copysign(tilt));
+        let (s, c) = self.orbit.yaw.sin_cos();
+        Vec3::xy(x * c + y * s, y * c - x * s)
+    }
+}
+
 pub fn size(area: Rect, width: u32, cell_ratio: f32, kitty: bool) -> [u32; 2] {
     if !kitty {
         return [2 * u32::from(area.width), 4 * u32::from(area.height)];
@@ -44,6 +125,7 @@ pub fn render(world: &World, orbit: Orbit, [w, h]: [u32; 2]) -> Canvas {
     match world {
         World::Colony(colony) => network(&mut canvas, colony),
         World::Encounter(encounter) => galaxies(&mut canvas, encounter, orbit),
+        _ => space::draw(&mut canvas, world, orbit),
     }
     canvas
 }

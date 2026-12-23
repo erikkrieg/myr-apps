@@ -1,6 +1,6 @@
 use crate::{
-    cli::{MAX_COUNT, MAX_WIDTH, MIN_COUNT, MIN_WIDTH, Scene, Settings},
-    physarum::Pattern,
+    cli::{MAX_COUNT, MAX_WIDTH, MIN_COUNT, MIN_WIDTH, Settings},
+    scene::Scene,
     view::{self, Message, entry, inset, row},
 };
 use myr::{
@@ -19,23 +19,6 @@ use myr::{
 };
 use std::time::Instant;
 
-impl Scene {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Physarum(_) => "Physarum 2D",
-            Self::Galaxies { .. } => "Galaxies 3D",
-        }
-    }
-
-    pub fn preset(self) -> String {
-        match self {
-            Self::Physarum(p) => format!("{p:?}"),
-            Self::Galaxies { head_on: true } => "Head-on".into(),
-            Self::Galaxies { head_on: false } => "Flyby".into(),
-        }
-    }
-}
-
 impl Settings {
     pub fn count_label(self) -> String {
         if self.count < 1000 {
@@ -50,6 +33,9 @@ impl Settings {
 pub enum Field {
     Scene,
     Preset,
+    Tool,
+    MassRatio,
+    Separation,
     #[default]
     Count,
     Seed,
@@ -63,6 +49,9 @@ impl Field {
         match self {
             Self::Scene => "Scene",
             Self::Preset => "Preset",
+            Self::Tool => "Tool",
+            Self::MassRatio => "Mass ratio",
+            Self::Separation => "Separation",
             Self::Count => "Particles",
             Self::Seed => "Seed",
             Self::Width => "Width",
@@ -74,7 +63,10 @@ impl Field {
     fn value(self, s: Settings) -> String {
         match self {
             Self::Scene => s.scene.title().into(),
-            Self::Preset => s.scene.preset(),
+            Self::Preset => s.scene.preset().into(),
+            Self::Tool => s.tool.label().into(),
+            Self::MassRatio => format!("{}:1", s.binary.ratio),
+            Self::Separation => format!("{:.1}", s.binary.distance()),
             Self::Count => s.count_label(),
             Self::Seed => s.seed.to_string(),
             Self::Width => format!("{} px", s.width),
@@ -85,41 +77,42 @@ impl Field {
 
     pub fn values(self, s: Settings) -> Vec<Settings> {
         match self {
-            Self::Scene => match s.scene {
-                Scene::Physarum(_) => vec![
-                    s,
-                    Settings {
-                        scene: Scene::Galaxies { head_on: false },
-                        ..s
-                    },
-                ],
-                Scene::Galaxies { .. } => vec![
-                    Settings {
-                        scene: Scene::Physarum(Pattern::Veins),
-                        ..s
-                    },
-                    s,
-                ],
-            },
-            Self::Preset => match s.scene {
-                Scene::Physarum(_) => [
-                    Pattern::Veins,
-                    Pattern::Bloom,
-                    Pattern::Foam,
-                    Pattern::Currents,
-                ]
-                .map(|pattern| Settings {
-                    scene: Scene::Physarum(pattern),
-                    ..s
+            Self::Scene => Scene::ALL
+                .into_iter()
+                .map(|scene| {
+                    if scene.same_kind(s.scene) {
+                        s
+                    } else {
+                        s.with_scene(scene)
+                    }
                 })
-                .to_vec(),
-                Scene::Galaxies { .. } => [false, true]
-                    .map(|head_on| Settings {
-                        scene: Scene::Galaxies { head_on },
-                        ..s
-                    })
-                    .to_vec(),
-            },
+                .collect(),
+            Self::Preset => s
+                .scene
+                .presets()
+                .iter()
+                .map(|&(scene, _)| s.with_scene(scene))
+                .collect(),
+            Self::Tool => s
+                .scene
+                .tools()
+                .iter()
+                .map(|&tool| Settings { tool, ..s })
+                .collect(),
+            Self::MassRatio => steps(s.binary.ratio, &[1, 2, 3, 4, 6, 8], |ratio| {
+                let mut next = s;
+                next.binary.ratio = ratio;
+                next
+            }),
+            Self::Separation => steps(
+                s.binary.separation,
+                &[12, 16, 20, 24, 28, 32, 36],
+                |separation| {
+                    let mut next = s;
+                    next.binary.separation = separation;
+                    next
+                },
+            ),
             Self::Count => steps(
                 s.count,
                 &[
@@ -151,7 +144,10 @@ impl Field {
             .expect("current value included");
         let delta = if forward { 1 } else { -1 };
         let limit = values.len();
-        let index = if matches!(self, Self::Count | Self::Width) {
+        let index = if matches!(
+            self,
+            Self::Count | Self::Width | Self::MassRatio | Self::Separation
+        ) {
             current.saturating_add_signed(delta).min(limit - 1)
         } else {
             (current as isize + delta).rem_euclid(limit as isize) as usize
@@ -218,6 +214,7 @@ pub struct Fields<'a> {
     pub settings: Settings,
     pub editing: bool,
     pub kitty: bool,
+    pub can_merge: bool,
 }
 
 impl Fields<'_> {
@@ -229,13 +226,23 @@ impl Fields<'_> {
         })
     }
 
-    fn fields(&self) -> &'static [Field] {
-        use Field::*;
-        if self.kitty {
-            &[Scene, Preset, Count, Seed, Width, Rate, Upload]
-        } else {
-            &[Scene, Preset, Count, Seed, Rate]
+    fn fields(&self) -> Vec<Field> {
+        let mut fields = vec![Field::Scene, Field::Preset];
+        if self.settings.scene.tools().len() > 1 {
+            fields.push(Field::Tool);
         }
+        if matches!(self.settings.scene, Scene::Binary { .. }) {
+            fields.extend([Field::MassRatio, Field::Separation]);
+        }
+        fields.extend([Field::Count, Field::Seed]);
+        if self.kitty {
+            fields.push(Field::Width);
+        }
+        fields.push(Field::Rate);
+        if self.kitty {
+            fields.push(Field::Upload);
+        }
+        fields
     }
 
     fn move_by(&mut self, delta: isize) -> Outcome<Message> {
@@ -297,7 +304,7 @@ impl Widget for Fields<'_> {
         let mut keys = if self.editing {
             Vec::new()
         } else {
-            view::shortcuts(pane, self.kitty)
+            view::shortcuts(pane, self.kitty, self.settings.scene, self.can_merge)
         };
         let mut bind = |key, action, label| {
             keys.push(
@@ -414,7 +421,7 @@ impl Widget for Fields<'_> {
 
     fn render(&mut self, frame: &mut Frame, view: View) {
         let t = view.theme;
-        let a = inset(view.area);
+        let mut a = inset(view.area);
         let fields = self.fields();
         if !view.focused {
             self.cursor.seed = None;
@@ -433,10 +440,29 @@ impl Widget for Fields<'_> {
             .position(|f| *f == self.cursor.field)
             .unwrap_or_default();
         let start = (index + 1).saturating_sub(usize::from(body));
+        if usize::from(body) < fields.len() && body > 0 && a.width > 1 {
+            if a.right() == view.area.right() {
+                a.width -= 1;
+            }
+            if start > 0 {
+                frame.render_widget(t.line("↑", Role::Muted), Rect::new(a.right(), a.y, 1, 1));
+            }
+            if start + usize::from(body) < fields.len() {
+                frame.render_widget(
+                    t.line("↓", Role::Muted),
+                    Rect::new(a.right(), a.y + body - 1, 1, 1),
+                );
+            }
+        }
+        let renderer = if self.kitty {
+            Field::Width
+        } else {
+            Field::Rate
+        };
         let mut y = 0;
         for (i, &field) in fields.iter().enumerate().skip(start) {
-            if grouped && (i == 0 || i == 4) {
-                y += u16::from(i == 4);
+            if grouped && (i == 0 || field == renderer) {
+                y += u16::from(i != 0);
                 frame.render_widget(
                     t.line(if i == 0 { "Simulation" } else { "Renderer" }, Role::Accent),
                     row(a, y),
@@ -466,6 +492,10 @@ impl Widget for Fields<'_> {
                 continue;
             }
             let mut value = field.value(self.settings);
+            if field == Field::Scene && field.label().len() + value.len() + 1 > usize::from(a.width)
+            {
+                value = self.settings.scene.compact_title().into();
+            }
             if field == Field::Seed && value.len() + 5 > usize::from(a.width) {
                 let digits = usize::from(a.width).saturating_sub(6);
                 value = format!("…{}", &value[value.len() - digits..]);

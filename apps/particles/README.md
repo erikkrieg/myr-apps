@@ -1,13 +1,14 @@
 # myr-particles
 
-Run a 2D Physarum colony or a 3D galaxy encounter in a terminal. Vary
-particle count, image size and upload strategy independently, then check
-how quickly Myr can draw and flush each frame.
+Grow Physarum trails, collide galaxies or launch a star past a black hole
+in a terminal. Vary particle count, image size and upload strategy
+independently to see how quickly Myr draws and flushes each frame.
 
 <details>
 <summary>Contents</summary>
 
 - [Run](#run)
+- [Black hole scenes](#black-hole-scenes)
 - [Controls](#controls)
 - [Compare Kitty uploads](#compare-kitty-uploads)
 - [Read the performance pane](#read-the-performance-pane)
@@ -19,7 +20,7 @@ how quickly Myr can draw and flush each frame.
 ![The Inspector shows the first flyby at step 290 with seed 42 selected and performance readings below.](docs/inspector.png)
 
 Compare [the same step with seed 43](docs/galaxies.png) or try
-[Physarum trails](docs/physarum.png). Both scenes run in fullscreen
+[Physarum trails](docs/physarum.png). All seven scenes run in fullscreen
 with `--no-perf`.
 
 ## Run
@@ -47,6 +48,40 @@ the settings over the canvas. A compact meter fits in the header.
 Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 `--config PATH`. If set, `$XDG_CONFIG_HOME` replaces `~/.config`.
 
+## Black hole scenes
+
+Start with tidal disruption. Click near the left edge to send a star
+past the black hole, then drag from the same spot toward the center.
+Release to launch. A longer drag gives the star more speed. Follow the
+two colors to see which debris stays in orbit.
+
+```sh
+cargo run --release --locked -- --no-config --scene tidal
+```
+
+Press `v` to visit the scenes in the order below. Each scene starts
+with its first preset. Press `m` to change presets and `a` to change
+the left mouse button's **Tool** without restarting. You can also
+select **Scene**, **Preset** or **Tool** in Controls and press Enter.
+
+| Scene and example frame | Presets | Try it |
+| --- | --- | --- |
+| [Tidal disruption 2D](docs/tidal.png) · `tidal` | Starfall, Single pass | Choose **Single pass** to stop automatic launches. Drag with **Disturb** to break up a star or stir its debris. |
+| [Lensing 3D](docs/lensing.png) · `lensing` | Alignment, Twin lenses | Click empty sky to add a lens, drag it and scroll to change its mass. Drag **Light source** behind a lens to turn arcs into a ring. Use **Remove lens** to clear one. |
+| [Photon lab 2D](docs/photons.png) · `photons` | Sweep, Crossfire, Manual | Hold to fire and drag to aim. In **Manual**, drag with **Set emitter** twice to compare two steady beams. |
+| [Accretion disk 3D](docs/disk.png) · `disk` | Hot disk, Mass transfer | Click to inject gas and drag to stir it. Use **Companion** to place a star that feeds the disk or **Disturb** to stir without adding gas. |
+| [Binary holes 3D](docs/binary.png) · `binary` | Orbit, Inspiral | Click to add star clusters. Try **Disturb** between the holes, then press `b` or click with **Merge**. The particles keep orbiting the remnant. |
+
+In **Binary holes**, change **Mass ratio** or **Separation** while the
+pair orbits. After a merger, changing either field restores the pair
+among the remaining particles. Press `r` for a fresh run.
+
+![A companion star feeds a bright stream of gas into the tilted accretion disk.](docs/disk.png)
+
+To start with this view, use `--scene disk --preset mass-transfer`.
+The example frames come from fullscreen Kitty output at 480 × 270
+with seed 42 and 20,000 particles.
+
 ## Controls
 
 | Input | Effect |
@@ -59,19 +94,21 @@ Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 | `H`, `L` | Move focus between the canvas and Controls with the default navigation keys. |
 | Esc in Controls, `c` on the canvas | Return to the canvas or open the controls. |
 | `y` or `:yank` on the canvas | Copy the current frame as a PNG in a local macOS session. |
-| `v` | Switch between Physarum and galaxies. |
-| `m` | Cycle Veins, Bloom, Foam and Currents, or switch Flyby and Head-on. |
+| `v` | Cycle through Physarum, galaxies and the five black hole scenes. |
+| `m` | Cycle presets for the current scene. |
+| `a` | Cycle tools in scenes with more than one. |
+| `b` | Start a binary merger while the pair is in orbit. |
 | Space, `.` | Pause or resume, or advance one step and stay paused. |
 | `r` | Replay the current seed and reset the camera. |
-| `[`, `]` | Halve or double the number of agents or stars and restart. |
+| `[`, `]` | Halve or double the particle or sample count and restart. |
 | `-`, `=` | Halve or double the requested Kitty image width. |
 | `t` | Switch between a single image and tiles of 16 × 8 terminal cells. |
 | `f` | Cycle the frame cap through 15, 30, 60 and 120 Hz. |
 | `p` or `:perf` | Switch between the Inspector and fullscreen without restarting. |
 | `:marker` | Toggle a frame ID for [recording analysis](#count-frames-in-a-recording) in Kitty mode. |
-| Left drag | Seed a trail in Physarum or orbit the galaxies. |
-| Arrows or `h j k l` on the canvas | Rotate the galaxy view. |
-| Wheel or `i`, `o` on the canvas | Zoom the galaxy view in or out. |
+| Left click or drag | Use the active tool. In Physarum, paint trails. In galaxies, orbit the camera. |
+| Right drag, arrows or `h j k l` on the canvas | Rotate a 3D view. For left drag, select **Orbit camera**. |
+| `i`, `o` or wheel on the canvas | Zoom a 3D view. In Lensing, the wheel changes the nearest lens's mass unless **Orbit camera** is active. |
 
 Press `H` then `y` to copy while the simulation runs. For a particular
 step, pause with Space and use `.` to advance before copying. The PNG
@@ -116,6 +153,9 @@ alone during a run so the summary covers one workload.
   ratio. Images scale down to fit 1080 pixels in height.
 - Change `--particles` to `100000` to increase simulation work. In the
   galaxy scene this also increases the number of stars to project.
+- Try `--scene lensing --preset twin-lenses` to stress the renderer.
+  Bending the background image happens during **Raster**. Compare that
+  with **Step** in `--scene binary`, where each particle feels both holes.
 - Repeat with `--scene galaxies` to see whether skipping unchanged tiles
   saves traffic. Keep the terminal size fixed. The same 16 × 8 cells
   cover fewer pixels in a wider terminal.
@@ -205,7 +245,24 @@ another, keeping each step linear in star count.
 In **Flyby**, the stars keep evolving through successive passes. Press
 `r` to restart from the same seed. **Head-on** repeats after 560 steps.
 
-The [renderer](src/raster.rs) projects the stars with Myr's 3D camera
-and draws both scenes into a `Canvas`. The [pane](src/view.rs) places
+The black hole scenes use simplified models for interactive experiments.
+Distances and times are in simulation units.
+
+- [Tidal disruption](src/space/tidal.rs) holds each star together until
+  it crosses a tidal radius. Its particles then follow independent
+  trajectories. Starfall adds a star every 96 steps. Launches reuse
+  eight streams so the particle count stays fixed.
+- [Lensing](src/space/lensing.rs) projects a 3D star field, then maps
+  each output pixel back through up to six lenses to sample the sky.
+- [Photon lab](src/space/photons.rs) follows light rays in a plane
+  around a nonrotating black hole. **Particles** limits the number of
+  trail samples. Up to eight emitters can fire at once.
+- [Disk and binary](src/space/flow.rs) use gravity and drag to evolve
+  particles. The [disk renderer](src/raster/disk.rs) approximates light
+  bending and Doppler brightness. The binary follows a prescribed orbit
+  that shrinks over 215 steps when a merger starts.
+
+The [renderer](src/raster.rs) draws each scene into a `Canvas` using
+Myr's camera for 3D. The [pane](src/view.rs) places
 the images, and the [meter](src/perf.rs) pairs simulation and raster
 timings with Myr's completed `FrameStats`.
