@@ -27,6 +27,7 @@ const DIMENSIONS: i32 = 12;
 const PIXELS: i32 = 13;
 const JPEG_PIXELS: i32 = 14;
 const BUFFER: i32 = 15;
+const OUT_OF_MEMORY: i32 = 16;
 
 pub fn run_helper() -> ! {
     let code = serve().err().unwrap_or(0);
@@ -50,13 +51,14 @@ fn serve() -> Result<(), i32> {
     let mut header = [0; 9];
     socket.read_exact(&mut header).map_err(|_| DAMAGED)?;
     let [kind, length @ ..] = header;
+    let length = u64::from_be_bytes(length);
     let Some(mode) = preview_mode(kind) else {
         #[cfg(test)]
-        return process_tests::probe(kind, socket);
+        return process_tests::probe(kind, length, socket);
         #[cfg(not(test))]
         return Err(DAMAGED);
     };
-    let bytes = read_payload(&mut socket, mode, u64::from_be_bytes(length))?;
+    let bytes = read_payload(&mut socket, mode, length)?;
     let reply = decoder::decode(bytes, mode)?;
     socket.write_all(&reply).map_err(|_| DAMAGED)
 }
@@ -70,7 +72,10 @@ fn read_payload(input: &mut impl Read, mode: PreviewMode, length: u64) -> Result
     if length > limit {
         return Err(DAMAGED);
     }
-    let mut bytes = vec![0; length as usize];
+    let length = length as usize;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(length).map_err(|_| OUT_OF_MEMORY)?;
+    bytes.resize(length, 0);
     input.read_exact(&mut bytes).map_err(|_| DAMAGED)?;
     Ok(bytes)
 }
@@ -80,6 +85,11 @@ fn command(decoder: Decoder) -> io::Result<Command> {
     let mut command = Command::new("/proc/self/exe");
     #[cfg(not(target_os = "linux"))]
     let mut command = Command::new(std::env::current_exe()?);
+    command.env_clear();
+    // Darwin's medium allocator can reserve 128 MiB per CPU against the
+    // helper's 384 MiB address-space budget for a buffer just over 32 KiB.
+    #[cfg(target_os = "macos")]
+    command.env("MallocMediumZone", "0");
     match decoder {
         Decoder::Application => command.arg(HELPER),
         Decoder::TestHarness => command.args([
@@ -113,17 +123,27 @@ fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Resul
     let limit = HEADER_LEN + 3 * edge.pow(2);
     let reply = helper.receive(limit)?;
     let status = helper.finish()?;
+    if status.success() {
+        return Ok(reply);
+    }
+    Err(helper_error(status))
+}
+
+fn helper_error(status: ExitStatus) -> io::Error {
     match status.code() {
-        Some(0) => Ok(reply),
-        Some(UNAVAILABLE) => Err(io::Error::other("Image preview sandbox unavailable.")),
-        Some(DAMAGED) => Err(io::Error::other(
-            "Cannot decode this image. It may be incomplete or damaged.",
-        )),
-        Some(DIMENSIONS) => Err(picture::too_large("16,384 px per side")),
-        Some(PIXELS) => Err(picture::too_large("24 MP full-resolution image")),
-        Some(JPEG_PIXELS) => Err(picture::too_large("64 MP JPEG source")),
-        Some(BUFFER) => Err(picture::too_large("96 MiB decoded pixels")),
-        _ => Err(stopped()),
+        Some(UNAVAILABLE) => io::Error::other("Image preview sandbox unavailable."),
+        Some(DAMAGED) => {
+            io::Error::other("Cannot decode this image. It may be incomplete or damaged.")
+        }
+        Some(DIMENSIONS) => picture::too_large("16,384 px per side"),
+        Some(PIXELS) => picture::too_large("24 MP full-resolution image"),
+        Some(JPEG_PIXELS) => picture::too_large("64 MP JPEG source"),
+        Some(BUFFER) => picture::too_large("96 MiB decoded pixels"),
+        Some(OUT_OF_MEMORY) => io::Error::new(
+            io::ErrorKind::OutOfMemory,
+            "Image preview ran out of memory.",
+        ),
+        _ => stopped(),
     }
 }
 
@@ -140,7 +160,6 @@ impl Helper {
         socket.set_write_timeout(Some(CHECK_INTERVAL))?;
         socket.set_read_timeout(Some(CHECK_INTERVAL))?;
         let child = command(decoder)?
-            .env_clear()
             .current_dir("/")
             .stdin(OwnedFd::from(peer))
             .stdout(Stdio::null())
@@ -172,17 +191,16 @@ impl Helper {
             self.check()?;
             match operation(&mut self.socket) {
                 Ok(n) => return Ok(n),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock
-                            | io::ErrorKind::TimedOut
-                            | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    continue;
-                }
-                Err(_) => return Err(stopped()),
+                Err(error) => match error.kind() {
+                    io::ErrorKind::WouldBlock
+                    | io::ErrorKind::TimedOut
+                    | io::ErrorKind::Interrupted => continue,
+                    // A helper that cannot allocate its input exits while we are still sending.
+                    io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset => {
+                        return Err(helper_error(self.finish()?));
+                    }
+                    _ => return Err(stopped()),
+                },
             }
         }
     }
