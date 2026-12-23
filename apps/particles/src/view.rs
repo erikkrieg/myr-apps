@@ -1,7 +1,7 @@
 use crate::{
     Lab, World,
     cli::Settings,
-    inspector::{Cursor, Field, Fields},
+    inspector::{Cursor, Field, Fields, SceneChoices},
     perf::Meter,
     raster::{self, Orbit, Snapshot},
     scene::{Scene, Tool},
@@ -17,6 +17,7 @@ use myr::{
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec, PaneWidgets},
     render::{Frame, Line, Rect, Size},
+    selection::Rows,
     theme::{Role, Theme},
     widget::{Draw, Event, Outcome, View, WidgetRef},
 };
@@ -131,6 +132,7 @@ pub struct Stage {
     pub editor: Cursor,
     pub draft: Settings,
     pub picker: ChoiceDialog<usize>,
+    scene_outline: Rows<usize>,
 }
 
 impl Stage {
@@ -152,6 +154,7 @@ impl Stage {
             editor: Cursor::default(),
             draft: s,
             picker: Field::Count.picker(s),
+            scene_outline: Rows::default(),
         }
     }
 }
@@ -281,6 +284,13 @@ impl PaneWidgets for Panels<'_> {
                     |m| m,
                 )
             }
+            CHOICES if self.stage.controls.field == Field::Scene => WidgetRef::new(
+                SceneChoices {
+                    dialog: &mut self.stage.picker,
+                    outline: &mut self.stage.scene_outline,
+                },
+                Message::Choice,
+            ),
             CHOICES => WidgetRef::new(&mut self.stage.picker, Message::Choice),
             PERFORMANCE => WidgetRef::new(
                 Draw(|frame: &mut Frame, view: View| {

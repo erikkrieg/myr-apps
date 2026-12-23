@@ -48,16 +48,25 @@ the settings over the canvas. A compact meter fits in the header.
 Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 `--config PATH`. If set, `$XDG_CONFIG_HOME` replaces `~/.config`.
 
+In Controls, select **Scene** and press Enter. Under **Space**, choose
+**Galaxy → Collide** for the galaxy encounter or **Black Hole** for
+the five scenes below. **Biology** contains Physarum. Use `j` and `k`
+to move between scenes. Press `/` to search for a group or scene, then
+Enter to apply the filter and Enter again to select.
+
 ## Black hole scenes
 
-Start with tidal disruption. Click near the left edge to send a star
-past the black hole, then drag from the same spot toward the center.
-Release to launch. A longer drag gives the star more speed. Follow the
-two colors to see which debris stays in orbit.
+Start with tidal disruption. In **Starfall**, each bright ball coming
+in from the side is a star. As it passes the black hole, it stretches
+into a stream of debris in the same color. Press `m` for **Single pass**
+to watch one star without new ones arriving.
 
 ```sh
 cargo run --release --locked -- --no-config --scene tidal
 ```
+
+Click near the left edge to launch another star, or drag toward the
+center and release to aim. A longer drag gives the star more speed.
 
 Press `v` to visit the scenes in the order below. Each scene starts
 with its first preset. Press `m` to change presets and `a` to change

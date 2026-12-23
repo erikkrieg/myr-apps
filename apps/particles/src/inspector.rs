@@ -1,3 +1,6 @@
+mod scenes;
+pub use scenes::SceneChoices;
+
 use crate::{
     cli::{MAX_COUNT, MAX_WIDTH, MIN_COUNT, MIN_WIDTH, Settings},
     scene::Scene,
@@ -156,6 +159,9 @@ impl Field {
     }
 
     pub fn picker(self, s: Settings) -> ChoiceDialog<usize> {
+        if self == Self::Scene {
+            return scenes::dialog(s.scene);
+        }
         let values = self.values(s);
         let items: Vec<_> = values
             .iter()
