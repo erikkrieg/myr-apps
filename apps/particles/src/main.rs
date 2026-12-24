@@ -1,4 +1,5 @@
 mod cli;
+mod export;
 mod galaxies;
 mod inspector;
 mod perf;
@@ -82,6 +83,15 @@ struct Lab {
 }
 
 impl Lab {
+    fn new(settings: Settings) -> Self {
+        Self {
+            settings,
+            world: World::new(settings),
+            paused: false,
+            step: 0,
+        }
+    }
+
     fn restart(&mut self) {
         self.world = World::new(self.settings);
         self.step = 0;
@@ -171,12 +181,7 @@ impl App {
             ),
             ui,
             screens,
-            lab: Lab {
-                settings,
-                world: World::new(settings),
-                paused: false,
-                step: 0,
-            },
+            lab: Lab::new(settings),
             focused: true,
             last_canvas: None,
             copied_until: None,
@@ -605,6 +610,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let Some(options) = cli::parse(std::env::args_os().skip(1))? else {
         return Ok(());
     };
+    if let Some(clip) = options.clip {
+        return clip.save(options.settings);
+    }
     let mut app = App::new(options)?;
     terminal::run(&mut app)?;
     if let Some(report) = app.stage.meter.report() {
