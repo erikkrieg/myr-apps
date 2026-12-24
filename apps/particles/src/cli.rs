@@ -66,7 +66,8 @@ pub struct Options {
 
 const HELP: &str = "myr-particles [options]
 
-  --scene NAME    physarum (default), galaxies, tidal, lensing, photons, disk, binary
+  --scene NAME    physarum (default), galaxies, tidal, lensing, photons, disk, binary,
+                  supernova, planets
   --preset NAME   Initial preset for this scene (see the Inspector for choices)
   --particles N   Agents, tracers, stars or photon trail samples, 100 to 500000 (default 20000)
   --seed N        Unsigned 64-bit seed for a repeatable run (default 42)

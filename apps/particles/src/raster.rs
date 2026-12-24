@@ -1,8 +1,10 @@
 mod density;
 mod disk;
 mod light;
+mod planets;
 mod space;
 mod star;
+mod supernova;
 pub use space::guide;
 
 use crate::{
@@ -41,6 +43,8 @@ impl Orbit {
         let tilt = match scene {
             Scene::Disk { .. } => 1.36,
             Scene::Binary { .. } => 0.84,
+            Scene::Planets { .. } => 1.03,
+            Scene::Supernova { .. } => 0.2,
             _ => return Self::default(),
         };
         Self {
@@ -66,9 +70,17 @@ impl Projection {
             World::Fallback(_) => (112., 80.),
             World::Flow(flow) if flow.binary_scene() => (11.8, 8.2),
             World::Flow(_) => (9.8, 6.3),
+            World::Planets(_) => (10.4, 5.95),
+            World::Supernova(sim) => {
+                let span = (sim.radius() * 2.7).max(6.);
+                (span, span)
+            }
             _ => (9.4, 5.8),
         };
-        let orbit = if matches!(world, World::Flow(_)) {
+        let orbit = if matches!(
+            world,
+            World::Flow(_) | World::Planets(_) | World::Supernova(_)
+        ) {
             orbit
         } else {
             Orbit {

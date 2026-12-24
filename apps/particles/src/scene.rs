@@ -9,6 +9,8 @@ pub enum Scene {
     Photons(Beams),
     Disk { companion: bool },
     Binary { inspiral: bool },
+    Supernova { bipolar: bool },
+    Planets { single: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +28,7 @@ pub enum Tool {
     Companion,
     Cluster,
     Merge,
+    Nucleus,
 }
 
 impl Tool {
@@ -44,6 +47,7 @@ impl Tool {
             Self::Companion => "Companion",
             Self::Cluster => "Add cluster",
             Self::Merge => "Merge",
+            Self::Nucleus => "Seed planet",
         }
     }
 
@@ -62,12 +66,13 @@ impl Tool {
             Self::Companion => "Click to place a donor star",
             Self::Cluster => "Click to add a star cluster",
             Self::Merge => "Click to start the merger",
+            Self::Nucleus => "Click a dust lane to seed a planet",
         }
     }
 }
 
 impl Scene {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Physarum(Pattern::Veins),
         Self::Galaxies { head_on: false },
         Self::Tidal { shower: true },
@@ -75,6 +80,8 @@ impl Scene {
         Self::Photons(Beams::Sweep),
         Self::Disk { companion: false },
         Self::Binary { inspiral: false },
+        Self::Supernova { bipolar: false },
+        Self::Planets { single: false },
     ];
 
     pub fn same_kind(self, other: Scene) -> bool {
@@ -90,6 +97,8 @@ impl Scene {
             Self::Photons(_) => "photons",
             Self::Disk { .. } => "disk",
             Self::Binary { .. } => "binary",
+            Self::Supernova { .. } => "supernova",
+            Self::Planets { .. } => "planets",
         }
     }
 
@@ -102,6 +111,8 @@ impl Scene {
             Self::Photons(_) => "Photon lab 2D",
             Self::Disk { .. } => "Accretion disk 3D",
             Self::Binary { .. } => "Binary holes 3D",
+            Self::Supernova { .. } => "Supernova 3D",
+            Self::Planets { .. } => "Planet formation 3D",
         }
     }
 
@@ -111,6 +122,7 @@ impl Scene {
             Self::Disk { .. } => "Disk 3D",
             Self::Binary { .. } => "Binary 3D",
             Self::Photons(_) => "Photons 2D",
+            Self::Planets { .. } => "Planets 3D",
             _ => self.title(),
         }
     }
@@ -121,6 +133,7 @@ impl Scene {
             Self::Galaxies { .. } | Self::Lensing { .. } => "stars",
             Self::Photons(_) => "samples",
             Self::Tidal { .. } => "particle slots",
+            Self::Planets { .. } => "grains",
             _ => "particles",
         }
     }
@@ -158,6 +171,14 @@ impl Scene {
                 (Self::Binary { inspiral: false }, "Orbit"),
                 (Self::Binary { inspiral: true }, "Inspiral"),
             ],
+            Self::Supernova { .. } => &[
+                (Self::Supernova { bipolar: false }, "Shell"),
+                (Self::Supernova { bipolar: true }, "Bipolar"),
+            ],
+            Self::Planets { .. } => &[
+                (Self::Planets { single: false }, "Nursery"),
+                (Self::Planets { single: true }, "Single seed"),
+            ],
         }
     }
 
@@ -173,7 +194,8 @@ impl Scene {
         use Tool::*;
         match self {
             Self::Physarum(_) => &[Paint],
-            Self::Galaxies { .. } => &[Orbit],
+            Self::Galaxies { .. } | Self::Supernova { .. } => &[Orbit],
+            Self::Planets { .. } => &[Nucleus, Orbit],
             Self::Tidal { .. } => &[Launch, Disturb],
             Self::Lensing { .. } => &[Lens, Source, Remove, Orbit],
             Self::Photons(_) => &[Beam, Emitter],

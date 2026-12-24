@@ -20,6 +20,7 @@ enum Group {
     Space,
     Galaxy,
     BlackHole,
+    Stars,
     Biology,
 }
 
@@ -28,6 +29,7 @@ impl Group {
         match scene {
             Scene::Physarum(_) => &[Self::Biology],
             Scene::Galaxies { .. } => &[Self::Space, Self::Galaxy],
+            Scene::Supernova { .. } | Scene::Planets { .. } => &[Self::Space, Self::Stars],
             Scene::Tidal { .. }
             | Scene::Lensing { .. }
             | Scene::Photons(_)
@@ -41,6 +43,7 @@ impl Group {
             Self::Space => "Space",
             Self::Galaxy => "Galaxy",
             Self::BlackHole => "Black Hole",
+            Self::Stars => "Stars & planets",
             Self::Biology => "Biology",
         }
     }

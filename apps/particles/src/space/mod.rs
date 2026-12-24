@@ -2,6 +2,8 @@ pub mod fallback;
 pub mod flow;
 pub mod lensing;
 pub mod photons;
+pub mod planets;
+pub mod supernova;
 pub mod tidal;
 
 use std::ops::{Add, AddAssign, Mul, Sub};

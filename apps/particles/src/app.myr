@@ -4,7 +4,7 @@ pane simulation { title: 'canvas' }
 pane controls { title: 'controls', floating: { width: 44, height: 16 } }
 pane performance { title: 'performance', focusable: false }
 pane settings { title: 'edit run', floating: { width: 44, height: 16 } }
-pane choices { title: 'choose value', floating: { width: 34, height: 16 } }
+pane choices { title: 'choose value', floating: { width: 34, height: 19 } }
 pane help { title: 'help', floating: { width: 92, height: 28 } }
 pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
 

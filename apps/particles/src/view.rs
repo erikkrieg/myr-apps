@@ -649,6 +649,11 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
             let gas = sim.streams.iter().map(|s| s.debris.len()).sum();
             format!("gas {}/{}", count_label(gas), count_label(sim.budget))
         }
+        World::Planets(sim) => format!(
+            "{} grains · planets {}",
+            count_label(sim.dust.len()),
+            sim.planets.len()
+        ),
         _ => format!("{} {}", count_label(s.count), s.scene.noun()),
     };
     let seed = match stage.controls.seed_input() {

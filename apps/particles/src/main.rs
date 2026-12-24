@@ -26,7 +26,10 @@ use myr::{
 };
 use physarum::Colony;
 use scene::{Scene, Tool};
-use space::{fallback::Fallback, flow::Flow, lensing::Sky, photons::PhotonLab, tidal::Disruption};
+use space::{
+    fallback::Fallback, flow::Flow, lensing::Sky, photons::PhotonLab, planets::Nursery,
+    supernova::Supernova, tidal::Disruption,
+};
 use std::{
     error::Error,
     io,
@@ -42,6 +45,8 @@ enum World {
     Lensing(Sky),
     Photons(PhotonLab),
     Flow(Flow),
+    Supernova(Supernova),
+    Planets(Nursery),
 }
 
 impl World {
@@ -55,6 +60,10 @@ impl World {
             Scene::Tidal { shower: false } => Self::Fallback(Fallback::new(s.count, s.seed)),
             Scene::Lensing { pair } => Self::Lensing(Sky::new(s.count, s.seed, pair)),
             Scene::Photons(pattern) => Self::Photons(PhotonLab::new(s.count, s.seed, pattern)),
+            Scene::Supernova { bipolar } => {
+                Self::Supernova(Supernova::new(s.count, s.seed, bipolar))
+            }
+            Scene::Planets { single } => Self::Planets(Nursery::new(s.count, s.seed, single)),
             Scene::Disk { companion } => {
                 let mut flow = Flow::new(s.count, s.seed, None);
                 if companion {
@@ -109,6 +118,8 @@ impl Lab {
             World::Lensing(sky) => sky.time += 1,
             World::Photons(sim) => sim.step(),
             World::Flow(sim) => sim.step(),
+            World::Supernova(sim) => sim.step(),
+            World::Planets(sim) => sim.step(),
         }
     }
     fn can_merge(&self) -> bool {
@@ -144,6 +155,7 @@ impl Lab {
             (World::Flow(sim), Gas | Disturb, Move(prev, at)) => sim.disturb(at, at - prev),
             (World::Flow(sim), Companion, Press(at)) => sim.companion(at),
             (World::Flow(sim), Merge, Press(_)) => sim.merge(),
+            (World::Planets(sim), Nucleus, Press(at)) => sim.plant(at),
             _ => {}
         }
     }
