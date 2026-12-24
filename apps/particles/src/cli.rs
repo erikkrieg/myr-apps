@@ -71,14 +71,14 @@ const HELP: &str = "myr-particles [options]
   --preset NAME   Initial preset for this scene (see the Inspector for choices)
   --particles N   Agents, tracers, stars or photon trail samples, 100 to 500000 (default 20000)
   --seed N        Unsigned 64-bit seed for a repeatable run (default 42)
-  --width N       Kitty source width, 160 to 1920 px (default 640)
-  --fps N         Frame cap, 1 to 120 (default 30)
+  --width N       Kitty or GIF width, 160 to 1920 px (default 640)
+  --fps N         Terminal cap, 1 to 120 (default 30), or GIF rate, 1 to 100 (default 12)
   --tiles         Split the scene into Kitty tiles
   --frame-marker  Embed a frame ID in the Kitty image for recording analysis
   --perf          Show the controls and performance inspector (default)
   --no-perf       Start with the full canvas and no inspector
   --frames N      Export or benchmark 1 to 10000 frames and exit
-  --export-gif PATH  Write a single play of the canvas to a new GIF (60 frames at 12 fps)
+  --export-gif PATH  Write a single play of the canvas to a new GIF (default 60 frames)
   --height N      GIF height in pixels (default 16:9, maximum 1080)
   --start-step N  Advance before rendering the first GIF frame (default 0)
   --stride N      Simulation steps between GIF frames (default 1)

@@ -1,13 +1,16 @@
 # myr-particles
 
-Grow Physarum trails, collide galaxies or launch a star past a black hole
-in a terminal. Vary particle count, image size and upload strategy
-independently to see how quickly Myr draws and flushes each frame.
+Grow Physarum trails, collide galaxies or form planets in a terminal.
+Vary particle count, image size and upload strategy to measure how quickly
+Myr draws and flushes each frame. [Export a GIF](#export-a-gif) to share
+a short animation without the terminal controls.
 
 <details>
 <summary>Contents</summary>
 
 - [Run](#run)
+- [Stars and planets](#stars-and-planets)
+- [Export a GIF](#export-a-gif)
 - [Black hole scenes](#black-hole-scenes)
 - [Controls](#controls)
 - [Compare Kitty uploads](#compare-kitty-uploads)
@@ -20,7 +23,7 @@ independently to see how quickly Myr draws and flushes each frame.
 ![The Inspector shows the first flyby at step 290 with seed 42 selected and performance readings below.](docs/inspector.png)
 
 Compare [the same step with seed 43](docs/galaxies.png) or try
-[Physarum trails](docs/physarum.png). All seven scenes run in fullscreen
+[Physarum trails](docs/physarum.png). All nine scenes run in fullscreen
 with `--no-perf`.
 
 ## Run
@@ -49,10 +52,61 @@ Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
 `--config PATH`. If set, `$XDG_CONFIG_HOME` replaces `~/.config`.
 
 In Controls, select **Scene** and press Enter. Under **Space**, choose
-**Galaxy → Collide** for the galaxy encounter or **Black Hole** for
-the five scenes below. **Biology** contains Physarum. Use `j` and `k`
+**Galaxy → Collide**, **Stars & planets** or **Black Hole**.
+**Biology** contains Physarum. Use `j` and `k`
 to move between scenes. Press `/` to search for a group or scene, then
 Enter to apply the filter and Enter again to select.
+
+## Stars and planets
+
+```sh
+cargo run --release --locked -- --no-config --scene planets
+```
+
+In **Planet formation**, watch the dust thin out along three circular
+orbits. Click a clear stretch of dust between orbits to add a planet.
+Press `m` for **Single seed** to start with just one. Right-drag to
+tilt the disk or pause with Space and step with `.`.
+
+Press `v` from **Binary holes** or start with `--scene supernova` to
+watch a star shed a glowing shell. Drag to look through the filaments.
+Press `r` to restart the explosion or `m` for **Bipolar**, where
+material travels faster toward two opposite poles.
+
+Both scenes use [illustrative scales and colors](#how-the-scenes-work).
+
+## Export a GIF
+
+Run this command from the app folder with a new output path. It writes
+a five-second, 800 × 450 animation without opening a terminal UI.
+
+```sh
+cargo run --release --locked -- --scene supernova --preset shell --seed 42 \
+  --particles 80000 --width 800 --start-step 5 --stride 3 --frames 75 \
+  --fps 15 --export-gif supernova.gif
+```
+
+The first frame doubles as a still. Here it shows step 5, followed by
+steps 8, 11 and so on. The GIF contains only the canvas and plays once.
+A reader can hold the first frame until someone presses play.
+The exporter leaves existing files untouched.
+
+Use these settings to reproduce four short clips. The default aspect
+ratio is 16:9. Set `--height` for a different ratio.
+
+| `--scene` | `--seed` | `--particles` | `--width` | `--start-step` | `--stride` | `--frames` | `--fps` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `galaxies` | 42 | 60000 | 800 | 154 | 3 | 72 | 15 |
+| `lensing` | 13 | 12000 | 720 | 267 | 1 | 60 | 12 |
+| `supernova` | 42 | 80000 | 800 | 5 | 3 | 75 | 15 |
+| `planets` | 42 | 70000 | 800 | 32 | 3 | 75 | 15 |
+
+Each row uses its scene's default preset. The [exporter](src/export.rs)
+samples up to nine frames for a shared color table, then reruns the
+simulation to write one frame at a time. GIF delays use hundredths of
+a second, so individual delays can differ by one tick. The defaults are
+60 frames at 12 fps, starting at step 0 with one step between frames.
+Without `--export-gif`, `--frames` runs a terminal benchmark.
 
 ## Black hole scenes
 
@@ -126,7 +180,7 @@ with seed 42 and 20,000 particles.
 | `H`, `L` | Move focus between the canvas and Controls with the default navigation keys. |
 | Esc in Controls, `c` on the canvas | Return to the canvas or open the controls. |
 | `y` or `:yank` on the canvas | Copy the current frame as a PNG in a local macOS session. |
-| `v` | Cycle through Physarum, galaxies and the five black hole scenes. |
+| `v` | Cycle through Physarum, galaxies, the five black hole scenes, supernova and planet formation. |
 | `m` | Cycle presets for the current scene. |
 | `a` | Cycle tools in scenes with more than one. |
 | `b` | Start a binary merger while the pair is in orbit. |
@@ -276,6 +330,20 @@ Each star feels both cores' gravity. Stars exert no gravity on one
 another, keeping each step linear in star count.
 In **Flyby**, the stars keep evolving through successive passes. Press
 `r` to restart from the same seed. **Head-on** repeats after 560 steps.
+
+[Supernova](src/space/supernova.rs) illustrates filaments like those in
+[NASA's view of Cassiopeia A](https://science.nasa.gov/svs/supernova-remnant-cassiopeia-a-from-hubble/).
+Particles travel outward at different speeds around a compact remnant.
+The model prescribes the slowing expansion and skips the physics of
+core collapse, shock heating and radiation. Colors distinguish layers.
+
+[Planet formation](src/space/planets.rs) illustrates
+[how dust collects around young stars](https://science.nasa.gov/exoplanets/how-do-planets-form/).
+Inner grains orbit faster. A close pass or an estimated encounter over
+many orbits transfers a grain to one growing planet. Each transfer
+removes that grain from the disk. The planets are enlarged for visibility
+and stay on circular paths. The model omits gas dynamics and gravitational
+interactions between planets.
 
 The black hole scenes use simplified models for interactive experiments.
 Only **Single pass** gives a time in days. Both tidal presets keep up
