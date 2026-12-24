@@ -270,7 +270,6 @@ version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
 dependencies = [
- "color_quant",
  "weezl",
 ]
 
@@ -505,6 +504,7 @@ source = "git+https://github.com/erikkrieg/myr.git?branch=main#1cff100b8e5557eba
 name = "myr-particles"
 version = "0.1.0"
 dependencies = [
+ "color_quant",
  "fastrand",
  "gif",
  "myr",

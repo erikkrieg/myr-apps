@@ -19,5 +19,6 @@ native-clipboard = ["myr/native-clipboard"]
 [dependencies]
 myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config", "draw-3d"] }
 fastrand = "2"
-gif = "0.14"
+color_quant = "1.1"
+gif = { version = "0.14", default-features = false, features = ["std", "raii_no_panic"] }
 png = "0.18"
