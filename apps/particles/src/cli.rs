@@ -90,6 +90,7 @@ On Seed, h/l change by one. Type or paste a number and press Enter to set it.
 v switches scenes, m changes preset, a cycles tools, b starts a binary merger.
 Space pauses, r replays, p toggles the inspector.
 Focus the canvas with H and press y to copy a PNG on local macOS.
+Press g to preview a five-second GIF, then Enter to save or Esc to return.
 Press ? for help or q to quit.
 Click or drag to use the selected tool. Right-drag to orbit a 3D scene.
 Use :graphics to switch Kitty and text.";

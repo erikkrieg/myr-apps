@@ -245,14 +245,21 @@ fn galaxies(canvas: &mut Canvas, encounter: &Encounter, orbit: Orbit) {
 }
 
 pub fn text(frame: &mut Frame, area: Rect, canvas: &Canvas, color: bool) {
-    let pixels = canvas.pixels();
-    let w = canvas.size()[0] as usize;
+    text_pixels(frame, area, canvas.size(), canvas.pixels(), color);
+}
+
+pub fn text_pixels(frame: &mut Frame, area: Rect, size: [u32; 2], pixels: &[Rgb], color: bool) {
+    let [w, h] = size.map(|n| n as usize);
+    let range = |index: usize, extent: usize, cells: u16| {
+        let start = index * extent / usize::from(cells);
+        start..((index + 1) * extent / usize::from(cells)).max(start + 1)
+    };
     for (row, y) in (area.y..area.bottom()).enumerate() {
         for (col, x) in (area.x..area.right()).enumerate() {
             let mut light = [0; 3];
-            for offset in 0..4 {
-                let start = (row * 4 + offset) * w + col * 2;
-                for p in &pixels[start..start + 2] {
+            let cols = range(col, w, area.width);
+            for line in range(row, h, area.height) {
+                for p in &pixels[line * w + cols.start..line * w + cols.end] {
                     for c in 0..3 {
                         light[c] = light[c].max(p[c]);
                     }

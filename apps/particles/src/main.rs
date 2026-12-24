@@ -4,6 +4,7 @@ mod galaxies;
 mod inspector;
 mod perf;
 mod physarum;
+mod preview;
 mod raster;
 mod scene;
 mod space;
@@ -25,6 +26,7 @@ use myr::{
     theme::Role,
 };
 use physarum::Colony;
+use preview::{Preview, Response};
 use scene::{Scene, Tool};
 use space::{
     fallback::Fallback, flow::Flow, lensing::Sky, photons::PhotonLab, planets::Nursery,
@@ -37,6 +39,7 @@ use std::{
 };
 use view::{Gesture, Message, Panels, Stage};
 
+#[derive(Clone)]
 enum World {
     Colony(Colony),
     Encounter(Encounter),
@@ -84,6 +87,7 @@ impl World {
 
 const HEAD_ON_REPLAY_AT: u64 = 560;
 
+#[derive(Clone)]
 struct Lab {
     settings: Settings,
     world: World,
@@ -166,6 +170,7 @@ struct App {
     screens: ScreenSession,
     lab: Lab,
     stage: Stage,
+    preview: Option<Preview>,
     last_canvas: Option<raster::Snapshot>,
     copied_until: Option<Instant>,
     next: Option<Instant>,
@@ -194,6 +199,7 @@ impl App {
             ui,
             screens,
             lab: Lab::new(settings),
+            preview: None,
             focused: true,
             last_canvas: None,
             copied_until: None,
@@ -241,6 +247,32 @@ impl App {
             .write(view::SIM, Content::Png(png), Some(Vec::new()))?;
         self.copied_until = Some(Instant::now() + Duration::from_secs(2));
         Ok(())
+    }
+
+    fn preview_gif(&mut self) -> io::Result<()> {
+        if self.stage.area.is_empty() {
+            return Err(io::Error::other("No canvas to export yet"));
+        }
+        let size = if self.stage.kitty {
+            self.stage.pixels
+        } else {
+            raster::size(self.stage.area, self.lab.settings.width, 2., true)
+        };
+        self.preview = Some(Preview::start(&self.lab, self.stage.orbit, size)?);
+        self.stage.drag = None;
+        self.next = None;
+        self.pending = None;
+        self.stage.meter.reset_window();
+        // Myr otherwise handles an unclaimed 'y' as a pane copy, even inside the path editor.
+        self.screens
+            .input
+            .delegate_yank([view::SIM, view::CONTROLS]);
+        Ok(())
+    }
+
+    fn close_preview(&mut self) {
+        self.preview = None;
+        self.screens.input.delegate_yank([view::SIM]);
     }
 
     fn advance(&mut self) {
@@ -324,6 +356,11 @@ impl App {
     fn control(&mut self, action: &str) {
         let mut s = self.lab.settings;
         match action {
+            "gif" => {
+                if let Err(error) = self.preview_gif() {
+                    self.error = Some(error.to_string());
+                }
+            }
             "pause" => {
                 self.lab.paused = !self.lab.paused;
                 self.next = None;
@@ -495,8 +532,13 @@ impl ConfiguredApplication for App {
             self.stage.kitty = kitty;
             self.stage.meter.reset_window();
         }
-        self.stage.area = Rect::default();
         self.stage.drawn = None;
+        if let Some(preview) = &mut self.preview {
+            let theme = self.ui.runtime.session().theme();
+            preview.render(frame, &mut self.stage, theme, self.focused);
+            return;
+        }
+        self.stage.area = Rect::default();
         let screen = self.prepare_screen(frame, if self.stage.perf { 2 } else { 1 }, None);
         self.stage.compact = !screen
             .panes
@@ -540,10 +582,18 @@ impl ConfiguredApplication for App {
         } else if self.copied_until.is_some() {
             theme.line("Copied canvas as PNG", Role::Positive)
         } else {
+            let mode = if context.pane == view::SIM
+                && context.mode == Mode::Normal
+                && screen.footer.width < 57
+            {
+                context.mode.label()
+            } else {
+                self.screens.input.mode_label(context)
+            };
             actions.hint_line(
                 theme,
                 screen.footer.width,
-                self.screens.input.mode_label(context),
+                mode,
                 self.ui.standard_hints(context).unwrap_or(&local),
             )
         };
@@ -566,15 +616,32 @@ impl ConfiguredApplication for App {
     }
 
     fn on_input(&mut self, event: WidgetEvent) -> bool {
+        if let Some(preview) = &mut self.preview {
+            match preview.input(event) {
+                Ok(Response::Ignored) => return false,
+                Ok(Response::Redraw) => return true,
+                Ok(Response::Close) => {}
+                Err(error) => self.error = Some(error.to_string()),
+            }
+            self.close_preview();
+            return true;
+        }
         let now = Instant::now();
         let handled = self.widget_event(event);
-        if handled {
+        if handled && self.preview.is_none() {
             self.stage.meter.input(now);
         }
         handled
     }
 
     fn on_tick(&mut self, now: Instant) -> bool {
+        if let Some(preview) = &mut self.preview {
+            return preview.tick(now).unwrap_or_else(|error| {
+                self.error = Some(error.to_string());
+                self.close_preview();
+                true
+            });
+        }
         let mut changed = self.poll_config();
         if self.copied_until.is_some_and(|until| now >= until) {
             self.copied_until = None;
@@ -592,6 +659,9 @@ impl ConfiguredApplication for App {
     }
 
     fn wake_at(&self) -> Option<Instant> {
+        if let Some(preview) = &self.preview {
+            return preview.wake_at();
+        }
         self.next_step().into_iter().chain(self.copied_until).min()
     }
 

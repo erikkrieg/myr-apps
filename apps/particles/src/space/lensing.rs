@@ -4,6 +4,7 @@ use std::f32::consts::TAU;
 
 const MAX_LENSES: usize = 6;
 
+#[derive(Clone)]
 pub struct Star {
     pub position: Vec3,
     pub spectrum: f32,
@@ -23,6 +24,7 @@ impl Lens {
     }
 }
 
+#[derive(Clone)]
 pub struct Sky {
     pub stars: Vec<Star>,
     pub lenses: Vec<Lens>,

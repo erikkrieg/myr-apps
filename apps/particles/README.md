@@ -11,6 +11,8 @@ a short animation without the terminal controls.
 - [Run](#run)
 - [Stars and planets](#stars-and-planets)
 - [Export a GIF](#export-a-gif)
+  - [From the current simulation](#from-the-current-simulation)
+  - [From a seed](#from-a-seed)
 - [Black hole scenes](#black-hole-scenes)
 - [Controls](#controls)
 - [Compare Kitty uploads](#compare-kitty-uploads)
@@ -76,6 +78,27 @@ material travels faster toward two opposite poles.
 Both scenes use [illustrative scales and colors](#how-the-scenes-work).
 
 ## Export a GIF
+
+### From the current simulation
+
+Press `g` or run `:gif` from the canvas or Controls. For a precise
+starting frame, pause with Space and step with `.` first. The preview
+starts at the current step, including your camera angle and any objects
+you added. It plays the next five seconds once while the live simulation
+waits. Only Esc works during playback.
+
+When **GIF ready** appears, press Space to replay or Enter to choose a
+file. Edit the suggested path or use Ctrl+U to clear it and paste a new
+one. Press Enter to save. If the file exists, choose a different name.
+Esc backs out of the path editor or returns to the simulation in its
+previous play state.
+
+The GIF contains just the canvas. The app samples the configured
+simulation speed at up to 15 fps and scales down the image when needed
+to stay within 45 million total pixels and 16 MiB. The preview plays
+the same bytes that go to disk.
+
+### From a seed
 
 Run this command from the app folder with a new output path. It writes
 a five-second, 800 × 450 animation without opening a terminal UI.
@@ -180,6 +203,7 @@ with seed 42 and 20,000 particles.
 | `H`, `L` | Move focus between the canvas and Controls with the default navigation keys. |
 | Esc in Controls, `c` on the canvas | Return to the canvas or open the controls. |
 | `y` or `:yank` on the canvas | Copy the current frame as a PNG in a local macOS session. |
+| `g` or `:gif` | [Preview and save a five-second GIF](#from-the-current-simulation) starting at the current step. |
 | `v` | Cycle through Physarum, galaxies, the five black hole scenes, supernova and planet formation. |
 | `m` | Cycle presets for the current scene. |
 | `a` | Cycle tools in scenes with more than one. |

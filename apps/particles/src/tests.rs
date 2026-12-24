@@ -1,4 +1,5 @@
 mod black_holes;
+mod preview;
 mod scenes;
 
 use super::*;

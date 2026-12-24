@@ -14,6 +14,7 @@ pub enum Pattern {
     Manual,
 }
 
+#[derive(Clone)]
 struct Ray {
     p: Vec3,
     v: Vec3,
@@ -57,6 +58,7 @@ impl Ray {
     }
 }
 
+#[derive(Clone)]
 pub struct Trace {
     pub from: Vec3,
     pub to: Vec3,
@@ -71,6 +73,7 @@ pub struct Emitter {
     pub hue: f32,
 }
 
+#[derive(Clone)]
 pub struct PhotonLab {
     rays: VecDeque<Ray>,
     pub history: VecDeque<Trace>,

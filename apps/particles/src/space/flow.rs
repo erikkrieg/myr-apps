@@ -34,6 +34,7 @@ const SINGLE: Hole = Hole {
     shadow: 0.72,
 };
 
+#[derive(Clone)]
 struct Pair {
     initial: BinaryOrbit,
     angle: f32,
@@ -134,6 +135,7 @@ impl Particle {
     }
 }
 
+#[derive(Clone)]
 pub struct Flow {
     pub particles: Vec<Particle>,
     pub holes: Vec<Hole>,

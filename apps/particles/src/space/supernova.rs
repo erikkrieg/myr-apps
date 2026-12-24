@@ -4,6 +4,7 @@ use fastrand::Rng;
 const LAUNCH: u64 = 24;
 pub const STAR: f32 = 0.62;
 
+#[derive(Clone)]
 pub struct Ejecta {
     pub direction: Vec3,
     pub speed: f32,
@@ -11,6 +12,7 @@ pub struct Ejecta {
     pub outer: bool,
 }
 
+#[derive(Clone)]
 pub struct Supernova {
     pub debris: Vec<Ejecta>,
     pub age: u64,

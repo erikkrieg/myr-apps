@@ -247,7 +247,7 @@ impl Stage {
     }
 }
 
-fn cell_ratio() -> f32 {
+pub fn cell_ratio() -> f32 {
     myr::terminal::window_size()
         .ok()
         .filter(|s| s.width > 0 && s.height > 0 && s.columns > 0 && s.rows > 0)
@@ -318,6 +318,7 @@ const SHORTCUTS: &[(char, &str, &str)] = &[
     ('b', "merge", "Start the binary inspiral and merger"),
     (' ', "pause", "Pause / resume"),
     ('.', "step", "Pause and advance one step"),
+    ('g', "gif", "Preview and save a GIF from the current step"),
     ('r', "restart", "Replay the same seed and reset the camera"),
     ('p', "perf", "Toggle performance inspector / fullscreen"),
     ('e', "editRun", "Edit run settings together"),
@@ -486,7 +487,7 @@ pub fn inset(mut area: Rect) -> Rect {
     area
 }
 
-fn split(mut left: Line<'static>, right: Line<'static>, width: u16) -> Line<'static> {
+pub fn split(mut left: Line<'static>, right: Line<'static>, width: u16) -> Line<'static> {
     if let Some(n) = usize::from(width).checked_sub(left.width() + right.width())
         && n > 0
     {
@@ -732,6 +733,7 @@ pub fn hints_for(
                 },
                 if pane == EDIT { "discard" } else { "canvas" },
             ),
+            (Action::Custom("gif"), "GIF"),
             hints::HELP,
             hints::COMMANDS,
         ],
@@ -747,6 +749,7 @@ pub fn hints_for(
                 if paused { "play" } else { "pause" },
             ),
             (Action::Yank, if narrow { "PNG" } else { "copy PNG" }),
+            (Action::Custom("gif"), "GIF"),
             (Action::Custom("tool"), "tool"),
             (Action::Custom("merge"), "merge"),
             (Action::Custom("step"), "step"),

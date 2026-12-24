@@ -69,6 +69,7 @@ impl Pattern {
     }
 }
 
+#[derive(Clone)]
 pub struct Colony {
     agents: Vec<Agent>,
     directions: Vec<[f32; 2]>,

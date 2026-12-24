@@ -8,8 +8,8 @@ use myr::graphics::Canvas;
 use std::{
     error::Error,
     fs::File,
-    io::{BufWriter, Write},
-    path::PathBuf,
+    io::{self, BufWriter, Write},
+    path::{Path, PathBuf},
 };
 
 pub struct Clip {
@@ -22,11 +22,9 @@ pub struct Clip {
 
 impl Clip {
     pub fn save(&self, settings: Settings) -> Result<(), Box<dyn Error>> {
-        let file = File::create_new(&self.path)?;
-        if let Err(error) = self.encode(settings, BufWriter::new(file)) {
-            let _ = std::fs::remove_file(&self.path);
-            return Err(error);
-        }
+        create_new(&self.path, |file| {
+            self.encode(settings, BufWriter::new(file))
+        })?;
         println!(
             "{} · {}×{} · {} frames · {} fps · {:.2} s",
             self.path.display(),
@@ -39,26 +37,112 @@ impl Clip {
         Ok(())
     }
 
-    fn canvases(&self, settings: Settings, count: usize) -> impl Iterator<Item = Canvas> {
-        let mut lab = Lab::new(settings);
-        let orbit = Orbit::for_scene(settings.scene);
+    fn encode(&self, settings: Settings, output: impl Write) -> Result<(), Box<dyn Error>> {
+        let animation = Animation {
+            size: [settings.width, self.height],
+            fps: settings.fps as usize,
+            steps: (0..self.frames)
+                .map(|i| self.start + i * self.stride)
+                .collect(),
+        };
+        animation.encode(
+            &Lab::new(settings),
+            Orbit::for_scene(settings.scene),
+            output,
+            |_, _| Ok(()),
+        )
+    }
+}
+
+pub fn create_new<E: From<io::Error>>(
+    path: &Path,
+    write: impl FnOnce(File) -> Result<(), E>,
+) -> Result<(), E> {
+    let file = File::create_new(path)?;
+    if let Err(error) = write(file) {
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub struct Animation {
+    pub size: [u32; 2],
+    pub fps: usize,
+    steps: Vec<usize>,
+}
+
+impl Animation {
+    pub fn preview(size: [u32; 2], cap: u32) -> Self {
+        let fps = cap.min(15) as usize;
+        let frames = 5 * fps;
+        // Keep the scene's pace even for nonintegral ratios such as 24 Hz / 15 fps.
+        let steps = (0..frames)
+            .map(|i| (i * cap as usize + fps / 2) / fps)
+            .collect();
+        let pixels = size[0] as f64 * size[1] as f64 * frames as f64;
+        let scale = (45_000_000. / pixels).sqrt().min(1.);
+        let size = size.map(|n| ((n as f64 * scale) as u32).max(1));
+        Self { size, fps, steps }
+    }
+
+    pub fn frames(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub fn encode_preview(
+        mut self,
+        lab: &Lab,
+        orbit: Orbit,
+        limit: usize,
+        mut progress: impl FnMut([u32; 2], usize) -> io::Result<()>,
+    ) -> Result<Vec<u8>, Box<dyn Error>> {
+        loop {
+            let mut bytes = Vec::new();
+            self.encode(lab, orbit, &mut bytes, |done, total| {
+                progress(self.size, done * 100 / total)
+            })?;
+            if bytes.len() <= limit {
+                return Ok(bytes);
+            }
+            // GIF compression varies widely by scene. Keep the camera and timing
+            // intact and leave some headroom for the new palette and pixel grid.
+            let scale = 0.94 * (limit as f64 / bytes.len() as f64).sqrt();
+            let size = self.size.map(|n| ((n as f64 * scale) as u32).max(1));
+            if size == self.size {
+                return Err("GIF exceeds the preview size limit".into());
+            }
+            self.size = size;
+            progress(size, 0)?;
+        }
+    }
+
+    fn canvases(&self, mut lab: Lab, orbit: Orbit, count: usize) -> impl Iterator<Item = Canvas> {
         let mut step = 0;
         (0..count).map(move |i| {
-            let frame = i * (self.frames - 1) / (count - 1).max(1);
-            let target = self.start + frame * self.stride;
+            let frame = i * (self.frames() - 1) / (count - 1).max(1);
+            let target = self.steps[frame];
             while step < target {
                 lab.advance();
                 step += 1;
             }
-            raster::render(&lab.world, orbit, [settings.width, self.height])
+            raster::render(&lab.world, orbit, self.size)
         })
     }
 
-    fn palette(&self, settings: Settings) -> NeuQuant {
+    fn encode(
+        &self,
+        lab: &Lab,
+        orbit: Orbit,
+        output: impl Write,
+        mut progress: impl FnMut(usize, usize) -> io::Result<()>,
+    ) -> Result<(), Box<dyn Error>> {
         // A shared palette keeps stationary stars from flickering. Sample common
         // colors less often so small planets get shades of their own.
+        let sample_count = self.frames().min(9);
+        let total = sample_count + self.frames();
         let mut samples = Vec::new();
-        for canvas in self.canvases(settings, self.frames.min(9)) {
+        for (i, canvas) in self.canvases(lab.clone(), orbit, sample_count).enumerate() {
             let mut bins = vec![0_u32; 32 * 32 * 32];
             for &[r, g, b] in canvas.pixels() {
                 let bin = |x: u8| usize::from(x >> 3);
@@ -68,18 +152,18 @@ impl Clip {
                     samples.extend([r, g, b, 255]);
                 }
             }
+            progress(i + 1, total)?;
         }
-        NeuQuant::new(1, 256, &samples)
-    }
-
-    fn encode(&self, settings: Settings, output: impl Write) -> Result<(), Box<dyn Error>> {
-        let palette = self.palette(settings);
-        let (w, h) = (settings.width as u16, self.height as u16);
+        let palette = NeuQuant::new(1, 256, &samples);
+        let [w, h] = self.size.map(|n| n as u16);
         let mut encoder = Encoder::new(output, w, h, &palette.color_map_rgb())?;
         // Round cumulative times. At 12 fps each frame lasts 8 or 9 centiseconds.
-        let fps = settings.fps as usize;
+        let fps = self.fps;
         let time = |index: usize| (100 * index + fps / 2) / fps;
-        for (index, canvas) in self.canvases(settings, self.frames).enumerate() {
+        // Neighboring pixels often repeat the same few shades of sky. Cache exact
+        // matches by red and blue, checking green before reusing a palette entry.
+        let mut colors = vec![None; 256 * 256];
+        for (index, canvas) in self.canvases(lab.clone(), orbit, self.frames()).enumerate() {
             let pixels: Vec<_> = canvas
                 .pixels()
                 .iter()
@@ -91,12 +175,21 @@ impl Clip {
                     let width = usize::from(w);
                     let offset = (BAYER[i / width % 4][i % width % 4] - 8) / 2;
                     let [r, g, b] = rgb.map(|c| c.saturating_add_signed(offset));
-                    palette.index_of(&[r, g, b, 255]) as u8
+                    let slot = &mut colors[usize::from(u16::from_be_bytes([r, b]))];
+                    if let Some((green, index)) = *slot
+                        && green == g
+                    {
+                        return index;
+                    }
+                    let index = palette.index_of(&[r, g, b, 255]) as u8;
+                    *slot = Some((g, index));
+                    index
                 })
                 .collect();
             let mut frame = Frame::from_indexed_pixels(w, h, pixels, None);
             frame.delay = (time(index + 1) - time(index)) as u16;
             encoder.write_frame(&frame)?;
+            progress(sample_count + index + 1, total)?;
         }
         encoder.into_inner()?.flush()?;
         Ok(())
@@ -107,6 +200,64 @@ impl Clip {
 mod tests {
     use super::*;
     use crate::cli;
+
+    #[test]
+    fn preview_starts_here_and_samples_five_seconds_at_the_live_cap() {
+        for cap in [1, 12, 15, 24, 30, 60, 120] {
+            let clip = Animation::preview([800, 620], cap);
+            assert_eq!(clip.size, [800, 620]);
+            assert_eq!(clip.frames(), 5 * clip.fps);
+            assert_eq!(clip.steps[0], 0);
+            for (i, step) in clip.steps.iter().enumerate() {
+                let expected = i as f64 * cap as f64 / clip.fps as f64;
+                assert!((*step as f64 - expected).abs() <= 0.5);
+            }
+        }
+        let clip = Animation::preview([1920, 1080], 30);
+        let [w, h] = clip.size;
+        assert!(w * h * clip.frames() as u32 <= 45_000_000);
+        assert!((w as f32 / h as f32 - 16. / 9.).abs() < 0.005);
+    }
+
+    #[test]
+    fn fitting_a_dense_gif_keeps_its_aspect_frame_count_and_delays() {
+        let lab = Lab::new(Settings::default());
+        let mut sizes = Vec::new();
+        let bytes = Animation::preview([160, 90], 1)
+            .encode_preview(&lab, Orbit::default(), 12_000, |size, _| {
+                if sizes.last() != Some(&size) {
+                    sizes.push(size);
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(bytes.len() <= 12_000);
+        assert!(sizes.len() > 1, "{sizes:?}");
+        let mut reader = gif::Decoder::new(bytes.as_slice()).unwrap();
+        let [w, h] = sizes.pop().unwrap();
+        assert_eq!(
+            [u32::from(reader.width()), u32::from(reader.height())],
+            [w, h]
+        );
+        assert!((w as f32 / h as f32 - 16. / 9.).abs() < 0.1);
+        for _ in 0..5 {
+            assert_eq!(reader.read_next_frame().unwrap().unwrap().delay, 100);
+        }
+        assert!(reader.read_next_frame().unwrap().is_none());
+    }
+
+    #[test]
+    fn cancellation_stops_before_writing_a_partial_clip() {
+        let mut bytes = Vec::new();
+        let result = Animation::preview([160, 90], 30).encode(
+            &Lab::new(Settings::default()),
+            Orbit::default(),
+            &mut bytes,
+            |_, _| Err(io::ErrorKind::Interrupted.into()),
+        );
+        assert!(result.is_err());
+        assert!(bytes.is_empty());
+    }
 
     #[test]
     fn a_single_frame_can_use_the_smallest_canvas() {

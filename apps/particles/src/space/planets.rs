@@ -5,6 +5,7 @@ use std::f32::consts::TAU;
 const INNER: f32 = 0.76;
 const OUTER: f32 = 4.64;
 
+#[derive(Clone)]
 pub struct Grain {
     pub p: Vec3,
     pub orbit: f32,
@@ -13,6 +14,7 @@ pub struct Grain {
     encounter: f32,
 }
 
+#[derive(Clone)]
 pub struct Planet {
     pub p: Vec3,
     pub orbit: f32,
@@ -21,6 +23,7 @@ pub struct Planet {
     age: u64,
 }
 
+#[derive(Clone)]
 pub struct Nursery {
     pub dust: Vec<Grain>,
     pub planets: Vec<Planet>,
