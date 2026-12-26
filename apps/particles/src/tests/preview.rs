@@ -181,9 +181,23 @@ fn gif_settings_validate_edits_and_cancel_without_touching_the_live_simulation()
         large.contains("60 frames") && large.contains("over the 45 MP"),
         "{large}"
     );
+    for c in "auto".chars() {
+        press(&mut app, c);
+    }
+    key(&mut app, KeyCode::Enter);
+    let auto = render(&mut app);
+    assert!(
+        auto.contains("Auto · 2 fps") && auto.contains("1920×1080"),
+        "{auto}"
+    );
     press(&mut app, 'j');
-    press(&mut app, 'l');
-    assert!(render(&mut app).contains("Auto"));
+    terminal::dispatch(&mut app, Event::Paste("Auto".into()));
+    key(&mut app, KeyCode::Enter);
+    let auto = render(&mut app);
+    assert!(
+        auto.contains("Auto · 160×") && auto.contains("10 frames"),
+        "{auto}"
+    );
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.controls().active(), view::SIM);
     assert_eq!(app.gif_settings, export::GifSettings::default());
@@ -263,7 +277,7 @@ fn compact_text_preview_survives_a_resize_and_restores_fullscreen() {
     assert!(compact.contains("g GIF"), "{compact}");
     press(&mut app, 'G');
     let short = draw(&mut app, 24, 10);
-    for field in ["Duration", "Frame rate", "Size", "Enter preview"] {
+    for field in ["Duration", "Rate", "Size", "Enter preview"] {
         assert!(short.contains(field), "{short}");
     }
     let compact = draw(&mut app, 48, 16);

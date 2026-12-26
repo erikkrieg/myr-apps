@@ -48,7 +48,7 @@ impl Field {
     fn hint(self) -> &'static str {
         match self {
             Self::Duration => "1–60 seconds",
-            Self::Rate => "1–100 fps",
+            Self::Rate => "Auto or 1–100 fps",
             Self::Resolution => "Auto or WIDTHxHEIGHT",
         }
     }
@@ -111,10 +111,12 @@ impl GifDialog {
                 .filter(|n| (min..=max).contains(n))
         };
         let invalid = self.selected.hint();
+        let auto = text.eq_ignore_ascii_case("auto");
         match self.selected {
             Field::Duration => self.draft.seconds = number(text, 1, 60).ok_or(invalid)?,
+            Field::Rate if auto => self.draft.fps = None,
             Field::Rate => self.draft.fps = Some(number(text, 1, 100).ok_or(invalid)?),
-            Field::Resolution if text.eq_ignore_ascii_case("auto") => self.draft.resolution = None,
+            Field::Resolution if auto => self.draft.resolution = None,
             Field::Resolution => {
                 let (w, h) = text.split_once(['x', 'X', '×']).ok_or(invalid)?;
                 self.draft.resolution = Some([
@@ -130,6 +132,7 @@ impl GifDialog {
         let Some(input) = self.input.take() else {
             return Outcome::Message(Message::PreviewGif(self.draft));
         };
+        self.error = None;
         if let Err(error) = self.set_value(input.value().trim()) {
             self.error = Some(error);
             self.input = Some(input);
@@ -215,7 +218,10 @@ impl Widget for GifDialog {
             Event::Action(Action::Escape, _) => return self.back(),
             Event::Action(Action::Insert, _) => self.input = Some(TextInput::default()),
             Event::Key(key)
-                if self.input.is_some() || matches!(key.code, KeyCode::Char('0'..='9')) =>
+                if self.input.is_some()
+                    || matches!(key.code, KeyCode::Char('0'..='9'))
+                    || (self.selected != Field::Duration
+                        && matches!(key.code, KeyCode::Char('a' | 'A'))) =>
             {
                 self.error = None;
                 self.input.get_or_insert_default().edit(key);
@@ -255,7 +261,6 @@ impl Widget for GifDialog {
         let [width, height] = s.size(self.canvas, self.cap);
         let frames = s.frames(self.cap);
         let pixels = width as u64 * height as u64 * frames as u64;
-        let auto = s.resolution.is_none();
         let offset = u16::from(area.height >= 10);
         let editing = self.input.is_some();
         let only_selected = area.height < 3 || (editing && area.height < 5);
@@ -272,10 +277,10 @@ impl Widget for GifDialog {
                 continue;
             }
             self.rows[i] = line;
-            let label = if area.width < 27 && field == Field::Resolution {
-                "Size"
-            } else {
-                field.label()
+            let label = match field {
+                Field::Resolution if area.width < 27 => "Size",
+                Field::Rate if area.width < 27 => "Rate",
+                _ => field.label(),
             };
             let active = field == self.selected && view.focused;
             if field == self.selected
@@ -288,13 +293,19 @@ impl Widget for GifDialog {
                 pane::input(frame, area, input, active, t);
                 continue;
             }
+            let auto = match field {
+                Field::Duration => false,
+                Field::Rate => s.fps.is_none(),
+                Field::Resolution => s.resolution.is_none(),
+            };
             let mut value = match field {
                 Field::Duration => format!("{} s", s.seconds),
                 Field::Rate => format!("{fps} fps"),
-                Field::Resolution if auto && line.width < 27 => format!("Auto {width}×{height}"),
-                Field::Resolution if auto => format!("Auto · {width}×{height}"),
                 Field::Resolution => format!("{width}×{height}"),
             };
+            if auto {
+                value.insert_str(0, if line.width < 27 { "Auto " } else { "Auto · " });
+            }
             let w = value.chars().count() + 4;
             if active && label.len() + w < usize::from(area.width) {
                 value = format!("‹ {value} ›");
@@ -315,16 +326,21 @@ impl Widget for GifDialog {
         if area.height <= rows {
             return;
         }
-        let summary = format!(
-            "{frames} frames · {:.1} MP total",
-            pixels as f64 / 1_000_000.
-        );
-        let detail = if auto {
+        let unit = if frames == 1 { "frame" } else { "frames" };
+        let summary = if pixels < 100_000 {
+            format!("{frames} {unit} · {pixels} pixels")
+        } else {
+            format!(
+                "{frames} {unit} · {:.1} MP total",
+                pixels as f64 / 1_000_000.
+            )
+        };
+        let detail = if s.resolution.is_none() {
             t.line("Auto fits 16 MiB and 45 MP", Role::Muted)
         } else if pixels > FIT_PIXELS {
             t.line("Exact size · over the 45 MP reader limit", Role::Warning)
         } else {
-            t.line("Exact size · may exceed 16 MiB", Role::Muted)
+            t.line("Exact size · 16 MiB cap off", Role::Muted)
         };
         let info_y = rows + u16::from(area.height >= 8);
         if area.height > info_y + 2 {
@@ -335,7 +351,7 @@ impl Widget for GifDialog {
         }
         if area.height >= rows + 2 {
             let hint = match self.error {
-                Some(error) => t.line(error, Role::Negative),
+                Some(error) => t.line(format!("Invalid · {error}"), Role::Negative),
                 None if fps > self.cap && !editing => {
                     t.line("Above live rate · some frames repeat", Role::Warning)
                 }
