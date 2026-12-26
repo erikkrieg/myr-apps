@@ -81,22 +81,36 @@ Both scenes use [illustrative scales and colors](#how-the-scenes-work).
 
 ### From the current simulation
 
-Press `g` or run `:gif` from the canvas or Controls. For a precise
-starting frame, pause with Space and step with `.` first. The preview
-starts at the current step, including your camera angle and any objects
-you added. It plays the next five seconds once while the live simulation
-waits. Only Esc works during playback.
+Press `g` or run `:gif` from the canvas or Controls to preview a GIF.
+It starts at the current step with your camera angle and any objects you
+added. For a precise starting frame, pause with Space and step with `.`
+first.
+
+To configure the GIF, press `G` (Shift+G) or run `:gifSettings`.
+Select a field with `j` or `k` and adjust it with `h` or `l`. You can
+also type or paste a value and press Enter to set it.
+
+| Field | Default | Options |
+| --- | --- | --- |
+| Duration | 5 seconds | 1–60 whole seconds |
+| Frame rate | Live rate up to 15 fps | 1–100 fps. Rates above the simulation cap repeat frames. |
+| Resolution | Auto | Cycle presets or enter a size such as `800x600` (160–1920 px wide, 1–1080 px high). |
+
+Press Enter to preview with these settings. The app remembers them for
+`g` until you quit. Use `r` in GIF settings to restore the defaults or
+Esc to discard edits. The live simulation waits while you configure or
+preview the GIF. It keeps its own speed and resolution.
+
+**Auto** uses the canvas proportions and scales down as needed to fit
+45 million total pixels and 16 MiB. A specific resolution preserves the
+exact size even if the file exceeds those limits. The preview plays the
+saved frames once, without the interface. Only Esc works during playback.
 
 When **GIF ready** appears, press Space to replay or Enter to choose a
 file. Edit the suggested path or use Ctrl+U to clear it and paste a new
 one. Press Enter to save. If the file exists, choose a different name.
 Esc backs out of the path editor or returns to the simulation in its
 previous play state.
-
-The GIF contains just the canvas. The app samples the configured
-simulation speed at up to 15 fps and scales down the image when needed
-to stay within 45 million total pixels and 16 MiB. The preview plays
-the same bytes that go to disk.
 
 ### From a seed
 
@@ -203,7 +217,8 @@ with seed 42 and 20,000 particles.
 | `H`, `L` | Move focus between the canvas and Controls with the default navigation keys. |
 | Esc in Controls, `c` on the canvas | Return to the canvas or open the controls. |
 | `y` or `:yank` on the canvas | Copy the current frame as a PNG in a local macOS session. |
-| `g` or `:gif` | [Preview and save a five-second GIF](#from-the-current-simulation) starting at the current step. |
+| `g` or `:gif` | [Preview and save a GIF](#from-the-current-simulation) starting at the current step. |
+| `G` or `:gifSettings` | Set GIF duration, frame rate and resolution before previewing. |
 | `v` | Cycle through Physarum, galaxies, the five black hole scenes, supernova and planet formation. |
 | `m` | Cycle presets for the current scene. |
 | `a` | Cycle tools in scenes with more than one. |

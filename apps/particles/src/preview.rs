@@ -1,6 +1,6 @@
 use crate::{
     Lab,
-    export::{self, Animation},
+    export::{self, Animation, GifSettings},
     raster::{self, Orbit},
 };
 use myr::{
@@ -10,7 +10,8 @@ use myr::{
 };
 use std::{
     error::Error,
-    io::{self, Cursor, Write},
+    fs::File,
+    io::{self, Cursor, Read, Seek},
     path::PathBuf,
     sync::{
         Arc,
@@ -19,14 +20,51 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use tempfile::{SpooledData, SpooledTempFile};
 
+pub mod settings;
 mod view;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 enum Update {
     Progress([u32; 2], usize),
-    Finished(std::result::Result<Vec<u8>, String>),
+    Finished(std::result::Result<Recording, String>),
+}
+
+// Keep small clips in memory. Exact exports can exceed the reader's budget,
+// so large clips stream from an anonymous file that closes with the preview.
+enum Recording {
+    Memory(Arc<[u8]>),
+    Disk(File, u64),
+}
+
+impl Recording {
+    fn new(mut output: SpooledTempFile) -> io::Result<Self> {
+        let length = output.stream_position()?;
+        Ok(match output.into_inner() {
+            SpooledData::InMemory(bytes) => Self::Memory(bytes.into_inner().into()),
+            SpooledData::OnDisk(file) => Self::Disk(file, length),
+        })
+    }
+
+    fn len(&self) -> u64 {
+        match self {
+            Self::Memory(bytes) => bytes.len() as u64,
+            Self::Disk(_, length) => *length,
+        }
+    }
+
+    fn reader(&self) -> io::Result<Box<dyn Read>> {
+        match self {
+            Self::Memory(bytes) => Ok(Box::new(Cursor::new(bytes.clone()))),
+            Self::Disk(file, _) => {
+                let mut reader = file.try_clone()?;
+                reader.rewind()?;
+                Ok(Box::new(reader))
+            }
+        }
+    }
 }
 
 enum Phase {
@@ -55,18 +93,23 @@ pub struct Preview {
     image: Image,
     frames: usize,
     fps: usize,
-    bytes: Arc<[u8]>,
+    recording: Recording,
     filename: String,
     saved: Option<String>,
 }
 
 impl Preview {
-    pub fn start(lab: &Lab, orbit: Orbit, size: [u32; 2]) -> io::Result<Self> {
-        let animation = Animation::preview(size, lab.settings.fps);
+    pub fn start(
+        lab: &Lab,
+        orbit: Orbit,
+        canvas: [u32; 2],
+        settings: GifSettings,
+    ) -> io::Result<Self> {
+        let animation = Animation::preview(canvas, lab.settings.fps, settings);
         let frames = animation.frames();
         let fps = animation.fps;
         let size = animation.size;
-        let image = raster::render(&lab.world, orbit, animation.size).into_image();
+        let image = raster::render(&lab.world, orbit, size).into_image();
         let filename = format!(
             "{}-{}-{}.gif",
             lab.settings.scene.name(),
@@ -78,16 +121,17 @@ impl Preview {
         thread::Builder::new()
             .name("particles-gif".into())
             .spawn(move || {
-                let result = animation.encode_preview(
-                    &snapshot,
-                    orbit,
-                    16 * 1024 * 1024,
-                    |size, percent| {
-                        // Dropping the preview disconnects this job at the next frame.
-                        tx.send(Update::Progress(size, percent))
-                            .map_err(|_| io::ErrorKind::Interrupted.into())
-                    },
-                );
+                let result = animation
+                    .encode_preview(
+                        &snapshot,
+                        orbit,
+                        settings.resolution.is_none().then_some(export::FIT_BYTES),
+                        |size, percent| {
+                            tx.send(Update::Progress(size, percent))
+                                .map_err(|_| io::ErrorKind::Interrupted.into())
+                        },
+                    )
+                    .and_then(|file| Ok(Recording::new(file)?));
                 let _ = tx.send(Update::Finished(result.map_err(|e| e.to_string())));
             })?;
         Ok(Self {
@@ -100,7 +144,7 @@ impl Preview {
             image,
             frames,
             fps,
-            bytes: Arc::default(),
+            recording: Recording::Memory(Arc::default()),
             filename,
             saved: None,
         })
@@ -134,7 +178,7 @@ impl Preview {
                             *percent = n;
                         }
                         Ok(Update::Finished(result)) => {
-                            self.bytes = result?.into();
+                            self.recording = result?;
                             self.play()?;
                             break;
                         }
@@ -156,7 +200,7 @@ impl Preview {
     }
 
     fn play(&mut self) -> Result<()> {
-        let mut player = Player::new(self.bytes.clone())?;
+        let mut player = Player::new(self.recording.reader()?)?;
         if !player.advance(&mut self.image)? {
             return Err("GIF contains no frames".into());
         }
@@ -176,7 +220,7 @@ impl Preview {
                 }
                 WidgetEvent::Key(key) if key.code == KeyCode::Esc => self.phase = Phase::Ready,
                 WidgetEvent::Key(key) if key.code == KeyCode::Enter => {
-                    match save(path.value(), &self.bytes) {
+                    match save(path.value(), &self.recording) {
                         Ok(()) => {
                             self.saved = Some(path.value().to_owned());
                             self.phase = Phase::Ready;
@@ -223,7 +267,7 @@ impl Preview {
     }
 }
 
-fn save(name: &str, bytes: &[u8]) -> io::Result<()> {
+fn save(name: &str, recording: &Recording) -> io::Result<()> {
     if name.trim().is_empty() {
         return Err(io::Error::other("Enter a file path"));
     }
@@ -234,7 +278,10 @@ fn save(name: &str, bytes: &[u8]) -> io::Result<()> {
     } else {
         PathBuf::from(name)
     };
-    export::create_new(&path, |mut file| file.write_all(bytes)).map_err(|error| {
+    export::create_new(&path, |mut file| {
+        io::copy(&mut recording.reader()?, &mut file).map(|_| ())
+    })
+    .map_err(|error: io::Error| {
         if error.kind() == io::ErrorKind::AlreadyExists {
             io::Error::new(error.kind(), "File exists. Choose a different name")
         } else {
@@ -245,7 +292,7 @@ fn save(name: &str, bytes: &[u8]) -> io::Result<()> {
 
 // Decode only the current frame. Replay and save both use the original encoded bytes.
 struct Player {
-    reader: gif::Decoder<Cursor<Arc<[u8]>>>,
+    reader: gif::Decoder<Box<dyn Read>>,
     palette: Vec<[u8; 3]>,
     number: usize,
     delay: Duration,
@@ -254,8 +301,8 @@ struct Player {
 }
 
 impl Player {
-    fn new(bytes: Arc<[u8]>) -> Result<Self> {
-        let reader = gif::Decoder::new(Cursor::new(bytes))?;
+    fn new(source: Box<dyn Read>) -> Result<Self> {
+        let reader = gif::Decoder::new(source)?;
         let palette = reader
             .global_palette()
             .ok_or("Missing GIF palette")?
@@ -303,5 +350,30 @@ impl Player {
         self.due = self.due.map(|at| at + self.delay);
         self.drawn = false;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn large_recordings_can_be_read_again_for_replay_and_save() {
+        let mut file = tempfile::spooled_tempfile(4);
+        let bytes = b"longer than the memory threshold";
+        file.write_all(bytes).unwrap();
+        let recording = Recording::new(file).unwrap();
+        assert!(matches!(recording, Recording::Disk(_, _)));
+        assert_eq!(recording.len(), bytes.len() as u64);
+        for _ in 0..2 {
+            let mut copy = Vec::new();
+            recording.reader().unwrap().read_to_end(&mut copy).unwrap();
+            assert_eq!(copy, bytes);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.gif");
+        save(path.to_str().unwrap(), &recording).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 }

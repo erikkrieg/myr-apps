@@ -1,8 +1,10 @@
 use crate::{
     Lab, World,
     cli::Settings,
+    export::GifSettings,
     inspector::{Cursor, Field, Fields, SceneChoices, count_label},
     perf::Meter,
+    preview::settings::GifDialog,
     raster::{self, Orbit, Snapshot},
     scene::{Scene, Tool},
     space::Vec3,
@@ -27,14 +29,16 @@ pub const SIM: PaneId = PaneId("simulation");
 pub const CONTROLS: PaneId = PaneId("controls");
 pub const PERFORMANCE: PaneId = PaneId("performance");
 pub const EDIT: PaneId = PaneId("settings");
+pub const GIF: PaneId = PaneId("gifOptions");
 pub const CHOICES: PaneId = PaneId("choices");
 pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
-const PANES: myr::pane_hotkeys::PaneSet<7> = myr::pane_set![
+const PANES: myr::pane_hotkeys::PaneSet<8> = myr::pane_set![
     (SIM, "canvas"),
     (CONTROLS, "controls"),
     (PERFORMANCE, "performance"),
     (EDIT, "edit run"),
+    (GIF, "GIF settings"),
     (CHOICES, "choose value"),
     (HELP, "help"),
     (COMMANDS, "commands")
@@ -49,6 +53,7 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
             PaneSpec::new(CONTROLS, Kind::Rows, Size::new(20, 9)),
             PaneSpec::new(PERFORMANCE, Kind::Display, Size::new(20, 7)),
             PaneSpec::new(EDIT, Kind::Rows, Size::new(22, 10)),
+            PaneSpec::new(GIF, Kind::Rows, Size::new(24, 7)),
             PaneSpec::new(CHOICES, Kind::List, Size::new(18, 6))
                 .with_settings(ChoiceSettings::registration()),
         ],
@@ -88,6 +93,7 @@ pub enum Message {
     Choice(ChoiceResult<usize>),
     Draft(Settings),
     Apply(Settings),
+    PreviewGif(GifSettings),
     InvalidSeed,
     Cancel,
 }
@@ -126,6 +132,7 @@ pub struct Stage {
     pub controls: Cursor,
     pub editor: Cursor,
     pub draft: Settings,
+    pub gif_dialog: GifDialog,
     pub picker: ChoiceDialog<usize>,
     scene_outline: Rows<usize>,
 }
@@ -148,6 +155,7 @@ impl Stage {
             controls: Cursor::default(),
             editor: Cursor::default(),
             draft: s,
+            gif_dialog: GifDialog::default(),
             picker: Field::Count.picker(s),
             scene_outline: Rows::default(),
         }
@@ -155,6 +163,14 @@ impl Stage {
 }
 
 impl Stage {
+    pub fn gif_canvas(&self, width: u32) -> [u32; 2] {
+        if self.kitty || self.area.is_empty() {
+            self.pixels
+        } else {
+            raster::size(self.area, width, 2., true)
+        }
+    }
+
     fn pick<'a>(&self, world: &'a World) -> impl Fn([f32; 2]) -> Vec3 + use<'a> {
         let [w, h] = self.pixels;
         let view = raster::Projection::new(world, self.pixels, self.orbit);
@@ -265,6 +281,11 @@ impl PaneWidgets for Panels<'_> {
     type Message = Message;
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         match id {
+            GIF => {
+                self.stage.gif_dialog.canvas = self.stage.gif_canvas(self.lab.settings.width);
+                self.stage.gif_dialog.cap = self.lab.settings.fps;
+                WidgetRef::new(&mut self.stage.gif_dialog, |m| m)
+            }
             CONTROLS | EDIT => {
                 let editing = id == EDIT;
                 WidgetRef::new(
@@ -319,6 +340,11 @@ const SHORTCUTS: &[(char, &str, &str)] = &[
     (' ', "pause", "Pause / resume"),
     ('.', "step", "Pause and advance one step"),
     ('g', "gif", "Preview and save a GIF from the current step"),
+    (
+        'G',
+        "gifSettings",
+        "Set GIF duration, frame rate and resolution",
+    ),
     ('r', "restart", "Replay the same seed and reset the camera"),
     ('p', "perf", "Toggle performance inspector / fullscreen"),
     ('e', "editRun", "Edit run settings together"),
@@ -363,6 +389,36 @@ pub fn shortcut(action: &'static str) -> Outcome<Message> {
     } else {
         Outcome::Ignored
     }
+}
+
+pub fn field_keys(
+    pane: PaneId,
+    keys: &mut Vec<Binding>,
+    insert: Option<&'static str>,
+    accept: &'static str,
+    cancel: &'static str,
+) {
+    let mut bind = |key, action, label| {
+        keys.push(
+            Binding::new(vec![key], action, label)
+                .pane(pane)
+                .command_scope(CommandScope::Pane),
+        )
+    };
+    for (key, arrow, action, label) in [
+        ('j', KeyCode::Down, Action::Down, "Next setting"),
+        ('k', KeyCode::Up, Action::Up, "Previous setting"),
+        ('h', KeyCode::Left, Action::Left, "Previous value"),
+        ('l', KeyCode::Right, Action::Right, "Next value"),
+    ] {
+        bind(Key::char(key), action, label);
+        bind(Key::code(arrow), action, label);
+    }
+    if let Some(label) = insert {
+        bind(Key::char('i'), Action::Insert, label);
+    }
+    bind(Key::code(KeyCode::Enter), Action::Accept, accept);
+    bind(Key::code(KeyCode::Esc), Action::Escape, cancel);
 }
 
 impl Widget for Panels<'_> {
@@ -694,6 +750,9 @@ pub fn hints_for(
     width: u16,
 ) -> Vec<Hint<'static>> {
     let pane = context.pane;
+    if pane == GIF && context.mode == Mode::Insert {
+        return vec![(Action::Accept, "set value"), hints::CANCEL];
+    }
     if context.mode == Mode::Insert {
         return vec![(Action::Accept, "set seed"), hints::CANCEL];
     }
@@ -709,6 +768,16 @@ pub fn hints_for(
     }
     let narrow = width < 57;
     match pane {
+        GIF if width < 40 => vec![(Action::Accept, "preview"), hints::CANCEL],
+        GIF => vec![
+            (Action::Down, "field"),
+            (Action::Up, "field"),
+            (Action::Left, "adjust"),
+            (Action::Right, "adjust"),
+            (Action::Insert, "type"),
+            (Action::Custom("gifReset"), "defaults"),
+            hints::HELP,
+        ],
         CONTROLS | EDIT => vec![
             (Action::Insert, "type seed"),
             (Action::Down, "field"),
@@ -721,6 +790,8 @@ pub fn hints_for(
                     "apply"
                 } else if actions.hint_key(Action::Insert).is_some() {
                     "edit"
+                } else if width < 90 {
+                    "pick"
                 } else {
                     "choose"
                 },
@@ -734,6 +805,7 @@ pub fn hints_for(
                 if pane == EDIT { "discard" } else { "canvas" },
             ),
             (Action::Custom("gif"), "GIF"),
+            (Action::Custom("gifSettings"), "setup"),
             hints::HELP,
             hints::COMMANDS,
         ],
@@ -750,6 +822,7 @@ pub fn hints_for(
             ),
             (Action::Yank, if narrow { "PNG" } else { "copy PNG" }),
             (Action::Custom("gif"), "GIF"),
+            (Action::Custom("gifSettings"), "setup"),
             (Action::Custom("tool"), "tool"),
             (Action::Custom("merge"), "merge"),
             (Action::Custom("step"), "step"),

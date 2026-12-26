@@ -13,6 +13,7 @@ mod tests;
 mod view;
 
 use cli::{Options, Settings};
+use export::GifSettings;
 use galaxies::Encounter;
 use myr::{
     choice::ChoiceResult,
@@ -170,6 +171,7 @@ struct App {
     screens: ScreenSession,
     lab: Lab,
     stage: Stage,
+    gif_settings: GifSettings,
     preview: Option<Preview>,
     last_canvas: Option<raster::Snapshot>,
     copied_until: Option<Instant>,
@@ -199,6 +201,7 @@ impl App {
             ui,
             screens,
             lab: Lab::new(settings),
+            gif_settings: GifSettings::default(),
             preview: None,
             focused: true,
             last_canvas: None,
@@ -253,12 +256,13 @@ impl App {
         if self.stage.area.is_empty() {
             return Err(io::Error::other("No canvas to export yet"));
         }
-        let size = if self.stage.kitty {
-            self.stage.pixels
-        } else {
-            raster::size(self.stage.area, self.lab.settings.width, 2., true)
-        };
-        self.preview = Some(Preview::start(&self.lab, self.stage.orbit, size)?);
+        let canvas = self.stage.gif_canvas(self.lab.settings.width);
+        self.preview = Some(Preview::start(
+            &self.lab,
+            self.stage.orbit,
+            canvas,
+            self.gif_settings,
+        )?);
         self.stage.drag = None;
         self.next = None;
         self.pending = None;
@@ -361,6 +365,7 @@ impl App {
                     self.error = Some(error.to_string());
                 }
             }
+            "gifSettings" => self.focus_pane(view::GIF),
             "pause" => {
                 self.lab.paused = !self.lab.paused;
                 self.next = None;
@@ -473,6 +478,10 @@ impl ConfiguredApplication for App {
     }
 
     fn focus_pane(&mut self, mut id: PaneId) {
+        if id == view::GIF && self.ui.host.floating() != Some(id) {
+            self.stage.gif_dialog.open(self.gif_settings);
+            self.next = None;
+        }
         if id == view::CHOICES && self.stage.controls.field == inspector::Field::Seed {
             id = self.controls_pane();
             if id == view::EDIT {
@@ -508,6 +517,11 @@ impl ConfiguredApplication for App {
             Message::Choice(ChoiceResult::None) => {}
             Message::Choice(ChoiceResult::Close) | Message::Cancel => self.dismiss(),
             Message::Draft(s) => self.stage.draft = s,
+            Message::PreviewGif(settings) => {
+                self.dismiss();
+                self.gif_settings = settings;
+                self.control("gif");
+            }
             Message::InvalidSeed => {
                 self.error = Some(format!("Seed must be from 0 to {}", u64::MAX));
             }
@@ -567,7 +581,8 @@ impl ConfiguredApplication for App {
         let theme = self.theme();
         let status = if !self.focused {
             "Inactive"
-        } else if context.mode == Mode::Insert || matches!(context.pane, view::EDIT | view::CHOICES)
+        } else if context.mode == Mode::Insert
+            || matches!(context.pane, view::EDIT | view::CHOICES | view::GIF)
         {
             "Editing"
         } else if self.lab.paused || !active {
@@ -582,8 +597,8 @@ impl ConfiguredApplication for App {
         } else if self.copied_until.is_some() {
             theme.line("Copied canvas as PNG", Role::Positive)
         } else {
-            let mode = if context.pane == view::SIM
-                && context.mode == Mode::Normal
+            let mode = if (context.pane == view::GIF
+                || (context.pane == view::SIM && context.mode == Mode::Normal))
                 && screen.footer.width < 57
             {
                 context.mode.label()

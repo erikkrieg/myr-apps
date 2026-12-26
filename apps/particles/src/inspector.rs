@@ -12,7 +12,7 @@ use myr::{
     event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
     input::TextInput,
-    keys::{Action, Binding, CommandScope, Key},
+    keys::{Action, Binding},
     pane,
     picker::{Item, Picker},
     render::{Frame, Rect},
@@ -310,28 +310,10 @@ impl Widget for Fields<'_> {
         } else {
             view::shortcuts(pane, self.kitty, self.settings.scene, self.can_merge)
         };
-        let mut bind = |key, action, label| {
-            keys.push(
-                Binding::new(vec![key], action, label)
-                    .pane(pane)
-                    .command_scope(CommandScope::Pane),
-            )
-        };
-        for (key, arrow, action, label) in [
-            ('j', KeyCode::Down, Action::Down, "Next setting"),
-            ('k', KeyCode::Up, Action::Up, "Previous setting"),
-            ('h', KeyCode::Left, Action::Left, "Previous value"),
-            ('l', KeyCode::Right, Action::Right, "Next value"),
-        ] {
-            bind(Key::char(key), action, label);
-            bind(Key::code(arrow), action, label);
-        }
-        if self.cursor.field == Field::Seed {
-            bind(Key::char('i'), Action::Insert, "Type or paste a seed");
-        }
-        bind(
-            Key::code(KeyCode::Enter),
-            Action::Accept,
+        view::field_keys(
+            pane,
+            &mut keys,
+            (self.cursor.field == Field::Seed).then_some("Type or paste a seed"),
             if self.editing {
                 "Apply settings"
             } else if self.cursor.field == Field::Seed {
@@ -339,10 +321,6 @@ impl Widget for Fields<'_> {
             } else {
                 "Choose a value"
             },
-        );
-        bind(
-            Key::code(KeyCode::Esc),
-            Action::Escape,
             if self.editing {
                 "Discard changes"
             } else {

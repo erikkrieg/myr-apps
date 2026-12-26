@@ -74,10 +74,13 @@ impl Preview {
             Phase::Ready => {
                 let title = if let Some(name) = &self.saved {
                     format!("Saved {name}")
-                } else if self.bytes.len() < 1024 * 1024 {
-                    format!("GIF ready · {} KiB", self.bytes.len().div_ceil(1024))
+                } else if self.recording.len() < 1024 * 1024 {
+                    format!("GIF ready · {} KiB", self.recording.len().div_ceil(1024))
                 } else {
-                    format!("GIF ready · {:.1} MiB", self.bytes.len() as f64 / 1048576.)
+                    format!(
+                        "GIF ready · {:.1} MiB",
+                        self.recording.len() as f64 / 1048576.
+                    )
                 };
                 let hints = if area.width < 42 {
                     theme.hint_line(&[("Enter", "save"), ("Esc", "back"), ("Space", "replay")])

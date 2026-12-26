@@ -53,7 +53,7 @@ fn save_as(app: &mut App, path: &Path) -> String {
 }
 
 fn try_interactions(app: &mut App) {
-    for c in "g vrp.][_?liyq".chars() {
+    for c in "gG vrp.][_?liyq".chars() {
         press(app, c);
     }
     command(app, "restart");
@@ -80,10 +80,150 @@ fn try_interactions(app: &mut App) {
 }
 
 #[test]
+fn configuring_a_gif_exports_the_selected_timing_and_resolution_only() {
+    let mut app = planets();
+    let live = app.lab.settings;
+    render(&mut app);
+    press(&mut app, 'G');
+    let dialog = render(&mut app);
+    assert!(
+        dialog.contains("GIF settings") && dialog.contains("10 frames"),
+        "{dialog}"
+    );
+    assert!(app.wake_at().is_none());
+    press(&mut app, '2');
+    key(&mut app, KeyCode::Enter);
+    press(&mut app, 'j');
+    press(&mut app, 'l');
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Down);
+    terminal::dispatch(&mut app, Event::Paste("192×96".into()));
+    key(&mut app, KeyCode::Enter);
+    let dialog = render(&mut app);
+    for expected in ["2 s", "4 fps", "192×96", "8 frames", "some frames repeat"] {
+        assert!(dialog.contains(expected), "{expected} missing in {dialog}");
+    }
+    key(&mut app, KeyCode::Enter);
+    let preview = wait_for_playback(&mut app);
+    assert!(preview.contains("192×96 · 4 fps · 2 s"), "{preview}");
+    for _ in 0..8 {
+        let due = app.wake_at().unwrap();
+        assert!(app.on_tick(due));
+        render(&mut app);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("custom.gif");
+    assert!(save_as(&mut app, &path).contains("Saved "));
+    let mut reader = gif::Decoder::new(fs::File::open(&path).unwrap()).unwrap();
+    assert_eq!((reader.width(), reader.height()), (192, 96));
+    for _ in 0..8 {
+        assert_eq!(reader.read_next_frame().unwrap().unwrap().delay, 25);
+    }
+    assert!(reader.read_next_frame().unwrap().is_none());
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.controls().active(), view::CONTROLS);
+    assert_eq!(app.lab.settings, live);
+    assert_eq!(app.lab.step, 0);
+    assert!(render(&mut app).contains("Running"));
+    command(&mut app, "gifSettings");
+    let dialog = render(&mut app);
+    assert!(
+        dialog.contains("192×96") && dialog.contains("8 frames"),
+        "{dialog}"
+    );
+    press(&mut app, 'r');
+    let reset = render(&mut app);
+    assert!(
+        reset.contains("Auto") && reset.contains("10 frames"),
+        "{reset}"
+    );
+    key(&mut app, KeyCode::Esc);
+    press(&mut app, 'g');
+    let preview = render(&mut app);
+    assert!(preview.contains("192×96 · 4 fps · 2 s"), "{preview}");
+    key(&mut app, KeyCode::Esc);
+}
+
+#[test]
+fn gif_settings_validate_edits_and_cancel_without_touching_the_live_simulation() {
+    let mut app = planets();
+    app.show_inspector(false).unwrap();
+    render(&mut app);
+    press(&mut app, 'G');
+    for (input, expected) in [
+        ("61", "1–60 seconds"),
+        ("101", "1–100 fps"),
+        ("320x1081", "Height must be"),
+        ("0x360", "Width must be"),
+        ("640", "WIDTHxHEIGHT"),
+    ] {
+        for c in input.chars() {
+            press(&mut app, c);
+        }
+        key(&mut app, KeyCode::Enter);
+        let dialog = render(&mut app);
+        assert!(
+            dialog.contains(expected) && dialog.contains("Enter set"),
+            "{dialog}"
+        );
+        key(&mut app, KeyCode::Esc);
+        press(&mut app, 'j');
+    }
+    press(&mut app, 'h');
+    let large = render(&mut app);
+    assert!(large.contains("1920×1080"), "{large}");
+    press(&mut app, 'k');
+    press(&mut app, 'i');
+    terminal::dispatch(&mut app, Event::Paste("12".into()));
+    key(&mut app, KeyCode::Enter);
+    let large = render(&mut app);
+    assert!(
+        large.contains("60 frames") && large.contains("over the 45 MP"),
+        "{large}"
+    );
+    press(&mut app, 'j');
+    press(&mut app, 'l');
+    assert!(render(&mut app).contains("Auto"));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.controls().active(), view::SIM);
+    assert_eq!(app.gif_settings, export::GifSettings::default());
+    assert!(app.preview.is_none());
+    assert!(render(&mut app).contains("Running"));
+    assert!(app.wake_at().is_some());
+}
+
+#[test]
+fn gif_settings_accept_mouse_and_paste_without_launching_a_partial_edit() {
+    let mut app = planets();
+    render(&mut app);
+    press(&mut app, 'G');
+    let dialog = render(&mut app);
+    click_label(&mut app, &dialog, "‹ 5 s");
+    let dialog = render(&mut app);
+    assert!(dialog.contains("‹ 4 s ›"), "{dialog}");
+    click_label(&mut app, &dialog, "›");
+    let dialog = render(&mut app);
+    assert!(dialog.contains("‹ 5 s ›"), "{dialog}");
+    click_label(&mut app, &dialog, "Resolution");
+    terminal::dispatch(&mut app, Event::Paste("320x180\n640x480".into()));
+    let dialog = render(&mut app);
+    click_label(&mut app, &dialog, "[ Enter set ]");
+    assert!(app.preview.is_none());
+    terminal::dispatch(&mut app, Event::Paste("640x480".into()));
+    let dialog = render(&mut app);
+    click_label(&mut app, &dialog, "[ Enter set ]");
+    let dialog = render(&mut app);
+    assert!(dialog.contains("‹ 640×480 ›"), "{dialog}");
+    click_label(&mut app, &dialog, "[ Enter preview ]");
+    assert!(render(&mut app).contains("640×480 · 2 fps · 5 s"));
+    key(&mut app, KeyCode::Esc);
+}
+
+#[test]
 fn controls_can_cancel_a_gif_and_resume_a_running_simulation() {
     let mut app = planets();
     let before = render(&mut app);
-    assert!(before.contains("g GIF"), "{before}");
+    assert!(before.contains("g GIF · G setup"), "{before}");
     assert_eq!(app.controls().active(), view::CONTROLS);
     press(&mut app, 'g');
     let text = render(&mut app);
@@ -121,6 +261,17 @@ fn compact_text_preview_survives_a_resize_and_restores_fullscreen() {
     app.show_inspector(false).unwrap();
     let compact = draw(&mut app, 48, 16);
     assert!(compact.contains("g GIF"), "{compact}");
+    press(&mut app, 'G');
+    let short = draw(&mut app, 24, 10);
+    for field in ["Duration", "Frame rate", "Size", "Enter preview"] {
+        assert!(short.contains(field), "{short}");
+    }
+    let compact = draw(&mut app, 48, 16);
+    assert!(
+        compact.contains("Resolution") && compact.contains("Enter preview"),
+        "{compact}"
+    );
+    key(&mut app, KeyCode::Esc);
     press(&mut app, 'g');
     wait_for_playback(&mut app);
     for (w, h) in [(24, 10), (180, 70), (48, 16)] {

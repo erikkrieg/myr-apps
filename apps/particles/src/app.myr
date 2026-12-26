@@ -4,11 +4,12 @@ pane simulation { title: 'canvas' }
 pane controls { title: 'controls', floating: { width: 44, height: 16 } }
 pane performance { title: 'performance', focusable: false }
 pane settings { title: 'edit run', floating: { width: 44, height: 16 } }
+pane gifOptions { title: 'GIF settings', floating: { width: 46, height: 12 } }
 pane choices { title: 'choose value', floating: { width: 34, height: 19 } }
 pane help { title: 'help', floating: { width: 92, height: 28 } }
 pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
 
-screen lab { floating: ['settings', 'choices', 'help', 'commands'] } [
+screen lab { floating: ['settings', 'gifOptions', 'choices', 'help', 'commands'] } [
   simulation simulation controls
   simulation simulation performance
 ] cols < 69 || rows < 22 [
@@ -16,6 +17,6 @@ screen lab { floating: ['settings', 'choices', 'help', 'commands'] } [
 ]
 
 screen fullscreen {
-  floating: ['controls', 'settings', 'choices', 'help', 'commands'],
+  floating: ['controls', 'settings', 'gifOptions', 'choices', 'help', 'commands'],
   panes: { simulation: { title: '', border: false } }
 } [ simulation ]

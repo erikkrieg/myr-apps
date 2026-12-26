@@ -509,6 +509,7 @@ dependencies = [
  "gif",
  "myr",
  "png",
+ "tempfile",
 ]
 
 [[package]]
