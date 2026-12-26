@@ -36,6 +36,7 @@ const CAPTURE: f64 = 0.042;
 const MAX_STREAMS: usize = 8;
 const BRUSH: f32 = 3.5;
 
+#[derive(Clone)]
 struct Parcel {
     orbit: Orbit,
     body: Body,
@@ -115,6 +116,7 @@ impl Parcel {
     }
 }
 
+#[derive(Clone)]
 struct Stream {
     incoming: Option<Orbit>,
     release_day: Option<f64>,
@@ -238,6 +240,7 @@ pub struct Gas {
     pub width: f32,
 }
 
+#[derive(Clone)]
 pub struct Fallback {
     streams: Vec<Stream>,
     grid: gas::Grid,

@@ -7,6 +7,7 @@ const TOTAL_MASS: f32 = MASS[0] + MASS[1];
 const DT: f32 = 0.032;
 const SOFTENING: f32 = 0.16;
 
+#[derive(Clone)]
 struct Body {
     position: Vector,
     velocity: Vector,
@@ -66,6 +67,7 @@ impl Body {
     }
 }
 
+#[derive(Clone)]
 pub struct Encounter {
     relative: Body,
     stars: Vec<Body>,

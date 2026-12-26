@@ -1,8 +1,10 @@
 mod cli;
+mod export;
 mod galaxies;
 mod inspector;
 mod perf;
 mod physarum;
+mod preview;
 mod raster;
 mod scene;
 mod space;
@@ -11,6 +13,7 @@ mod tests;
 mod view;
 
 use cli::{Options, Settings};
+use export::GifSettings;
 use galaxies::Encounter;
 use myr::{
     choice::ChoiceResult,
@@ -24,8 +27,12 @@ use myr::{
     theme::Role,
 };
 use physarum::Colony;
+use preview::{Preview, Response};
 use scene::{Scene, Tool};
-use space::{fallback::Fallback, flow::Flow, lensing::Sky, photons::PhotonLab, tidal::Disruption};
+use space::{
+    fallback::Fallback, flow::Flow, lensing::Sky, photons::PhotonLab, planets::Nursery,
+    supernova::Supernova, tidal::Disruption,
+};
 use std::{
     error::Error,
     io,
@@ -33,6 +40,7 @@ use std::{
 };
 use view::{Gesture, Message, Panels, Stage};
 
+#[derive(Clone)]
 enum World {
     Colony(Colony),
     Encounter(Encounter),
@@ -41,6 +49,8 @@ enum World {
     Lensing(Sky),
     Photons(PhotonLab),
     Flow(Flow),
+    Supernova(Supernova),
+    Planets(Nursery),
 }
 
 impl World {
@@ -54,6 +64,10 @@ impl World {
             Scene::Tidal { shower: false } => Self::Fallback(Fallback::new(s.count, s.seed)),
             Scene::Lensing { pair } => Self::Lensing(Sky::new(s.count, s.seed, pair)),
             Scene::Photons(pattern) => Self::Photons(PhotonLab::new(s.count, s.seed, pattern)),
+            Scene::Supernova { bipolar } => {
+                Self::Supernova(Supernova::new(s.count, s.seed, bipolar))
+            }
+            Scene::Planets { single } => Self::Planets(Nursery::new(s.count, s.seed, single)),
             Scene::Disk { companion } => {
                 let mut flow = Flow::new(s.count, s.seed, None);
                 if companion {
@@ -74,6 +88,7 @@ impl World {
 
 const HEAD_ON_REPLAY_AT: u64 = 560;
 
+#[derive(Clone)]
 struct Lab {
     settings: Settings,
     world: World,
@@ -82,6 +97,15 @@ struct Lab {
 }
 
 impl Lab {
+    fn new(settings: Settings) -> Self {
+        Self {
+            settings,
+            world: World::new(settings),
+            paused: false,
+            step: 0,
+        }
+    }
+
     fn restart(&mut self) {
         self.world = World::new(self.settings);
         self.step = 0;
@@ -99,6 +123,8 @@ impl Lab {
             World::Lensing(sky) => sky.time += 1,
             World::Photons(sim) => sim.step(),
             World::Flow(sim) => sim.step(),
+            World::Supernova(sim) => sim.step(),
+            World::Planets(sim) => sim.step(),
         }
     }
     fn can_merge(&self) -> bool {
@@ -134,6 +160,7 @@ impl Lab {
             (World::Flow(sim), Gas | Disturb, Move(prev, at)) => sim.disturb(at, at - prev),
             (World::Flow(sim), Companion, Press(at)) => sim.companion(at),
             (World::Flow(sim), Merge, Press(_)) => sim.merge(),
+            (World::Planets(sim), Nucleus, Press(at)) => sim.plant(at),
             _ => {}
         }
     }
@@ -144,6 +171,8 @@ struct App {
     screens: ScreenSession,
     lab: Lab,
     stage: Stage,
+    gif_settings: GifSettings,
+    preview: Option<Preview>,
     last_canvas: Option<raster::Snapshot>,
     copied_until: Option<Instant>,
     next: Option<Instant>,
@@ -171,12 +200,9 @@ impl App {
             ),
             ui,
             screens,
-            lab: Lab {
-                settings,
-                world: World::new(settings),
-                paused: false,
-                step: 0,
-            },
+            lab: Lab::new(settings),
+            gif_settings: GifSettings::default(),
+            preview: None,
             focused: true,
             last_canvas: None,
             copied_until: None,
@@ -224,6 +250,33 @@ impl App {
             .write(view::SIM, Content::Png(png), Some(Vec::new()))?;
         self.copied_until = Some(Instant::now() + Duration::from_secs(2));
         Ok(())
+    }
+
+    fn preview_gif(&mut self) -> io::Result<()> {
+        if self.stage.area.is_empty() {
+            return Err(io::Error::other("No canvas to export yet"));
+        }
+        let canvas = self.stage.gif_canvas(self.lab.settings.width);
+        self.preview = Some(Preview::start(
+            &self.lab,
+            self.stage.orbit,
+            canvas,
+            self.gif_settings,
+        )?);
+        self.stage.drag = None;
+        self.next = None;
+        self.pending = None;
+        self.stage.meter.reset_window();
+        // Myr otherwise handles an unclaimed 'y' as a pane copy, even inside the path editor.
+        self.screens
+            .input
+            .delegate_yank([view::SIM, view::CONTROLS]);
+        Ok(())
+    }
+
+    fn close_preview(&mut self) {
+        self.preview = None;
+        self.screens.input.delegate_yank([view::SIM]);
     }
 
     fn advance(&mut self) {
@@ -307,6 +360,12 @@ impl App {
     fn control(&mut self, action: &str) {
         let mut s = self.lab.settings;
         match action {
+            "gif" => {
+                if let Err(error) = self.preview_gif() {
+                    self.error = Some(error.to_string());
+                }
+            }
+            "gifSettings" => self.focus_pane(view::GIF),
             "pause" => {
                 self.lab.paused = !self.lab.paused;
                 self.next = None;
@@ -419,6 +478,10 @@ impl ConfiguredApplication for App {
     }
 
     fn focus_pane(&mut self, mut id: PaneId) {
+        if id == view::GIF && self.ui.host.floating() != Some(id) {
+            self.stage.gif_dialog.open(self.gif_settings);
+            self.next = None;
+        }
         if id == view::CHOICES && self.stage.controls.field == inspector::Field::Seed {
             id = self.controls_pane();
             if id == view::EDIT {
@@ -454,6 +517,11 @@ impl ConfiguredApplication for App {
             Message::Choice(ChoiceResult::None) => {}
             Message::Choice(ChoiceResult::Close) | Message::Cancel => self.dismiss(),
             Message::Draft(s) => self.stage.draft = s,
+            Message::PreviewGif(settings) => {
+                self.dismiss();
+                self.gif_settings = settings;
+                self.control("gif");
+            }
             Message::InvalidSeed => {
                 self.error = Some(format!("Seed must be from 0 to {}", u64::MAX));
             }
@@ -478,8 +546,13 @@ impl ConfiguredApplication for App {
             self.stage.kitty = kitty;
             self.stage.meter.reset_window();
         }
-        self.stage.area = Rect::default();
         self.stage.drawn = None;
+        if let Some(preview) = &mut self.preview {
+            let theme = self.ui.runtime.session().theme();
+            preview.render(frame, &mut self.stage, theme, self.focused);
+            return;
+        }
+        self.stage.area = Rect::default();
         let screen = self.prepare_screen(frame, if self.stage.perf { 2 } else { 1 }, None);
         self.stage.compact = !screen
             .panes
@@ -508,7 +581,8 @@ impl ConfiguredApplication for App {
         let theme = self.theme();
         let status = if !self.focused {
             "Inactive"
-        } else if context.mode == Mode::Insert || matches!(context.pane, view::EDIT | view::CHOICES)
+        } else if context.mode == Mode::Insert
+            || matches!(context.pane, view::EDIT | view::CHOICES | view::GIF)
         {
             "Editing"
         } else if self.lab.paused || !active {
@@ -523,10 +597,18 @@ impl ConfiguredApplication for App {
         } else if self.copied_until.is_some() {
             theme.line("Copied canvas as PNG", Role::Positive)
         } else {
+            let mode = if (context.pane == view::GIF
+                || (context.pane == view::SIM && context.mode == Mode::Normal))
+                && screen.footer.width < 57
+            {
+                context.mode.label()
+            } else {
+                self.screens.input.mode_label(context)
+            };
             actions.hint_line(
                 theme,
                 screen.footer.width,
-                self.screens.input.mode_label(context),
+                mode,
                 self.ui.standard_hints(context).unwrap_or(&local),
             )
         };
@@ -549,15 +631,32 @@ impl ConfiguredApplication for App {
     }
 
     fn on_input(&mut self, event: WidgetEvent) -> bool {
+        if let Some(preview) = &mut self.preview {
+            match preview.input(event) {
+                Ok(Response::Ignored) => return false,
+                Ok(Response::Redraw) => return true,
+                Ok(Response::Close) => {}
+                Err(error) => self.error = Some(error.to_string()),
+            }
+            self.close_preview();
+            return true;
+        }
         let now = Instant::now();
         let handled = self.widget_event(event);
-        if handled {
+        if handled && self.preview.is_none() {
             self.stage.meter.input(now);
         }
         handled
     }
 
     fn on_tick(&mut self, now: Instant) -> bool {
+        if let Some(preview) = &mut self.preview {
+            return preview.tick(now).unwrap_or_else(|error| {
+                self.error = Some(error.to_string());
+                self.close_preview();
+                true
+            });
+        }
         let mut changed = self.poll_config();
         if self.copied_until.is_some_and(|until| now >= until) {
             self.copied_until = None;
@@ -575,6 +674,9 @@ impl ConfiguredApplication for App {
     }
 
     fn wake_at(&self) -> Option<Instant> {
+        if let Some(preview) = &self.preview {
+            return preview.wake_at();
+        }
         self.next_step().into_iter().chain(self.copied_until).min()
     }
 
@@ -605,6 +707,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let Some(options) = cli::parse(std::env::args_os().skip(1))? else {
         return Ok(());
     };
+    if let Some(clip) = options.clip {
+        return clip.save(options.settings);
+    }
     let mut app = App::new(options)?;
     terminal::run(&mut app)?;
     if let Some(report) = app.stage.meter.report() {

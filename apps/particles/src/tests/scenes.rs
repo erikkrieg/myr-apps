@@ -44,15 +44,27 @@ fn scene_picker_shows_nested_groups_and_skips_headings() {
     assert_eq!(at("Collide"), (row + 2, col + 4), "{screen}");
     assert_eq!(at("Black Hole"), (row + 3, col + 2), "{screen}");
     assert_eq!(at("Tidal disruption"), (row + 4, col + 4), "{screen}");
-    assert_eq!(at("Biology"), (row + 9, col), "{screen}");
-    assert_eq!(at("Physarum"), (row + 10, col + 2), "{screen}");
+    assert_eq!(at("Stars & planets"), (row + 9, col + 2), "{screen}");
+    assert_eq!(at("Supernova"), (row + 10, col + 4), "{screen}");
+    assert_eq!(at("Planet formation"), (row + 11, col + 4), "{screen}");
+    assert_eq!(at("Biology"), (row + 12, col), "{screen}");
+    assert_eq!(at("Physarum"), (row + 13, col + 2), "{screen}");
     assert_eq!(selected(&app), Some("galaxies"));
     key(&mut app, KeyCode::Down);
-    for name in ["tidal", "lensing", "photons", "disk", "binary", "physarum"] {
+    for name in [
+        "tidal",
+        "lensing",
+        "photons",
+        "disk",
+        "binary",
+        "supernova",
+        "planets",
+        "physarum",
+    ] {
         assert_eq!(selected(&app), Some(name));
         press(&mut app, 'j');
     }
-    for _ in 0..6 {
+    for _ in 1..Scene::ALL.len() {
         key(&mut app, KeyCode::Up);
     }
     key(&mut app, KeyCode::Enter);
@@ -120,7 +132,7 @@ fn scene_picker_keeps_the_active_scene_visible_in_short_panes() {
     let mut app = scene_picker(Scene::ALL[0]);
     let small = draw(&mut app, 66, 14);
     assert!(small.contains("Biology"), "{small}");
-    for _ in 0..6 {
+    for _ in 1..Scene::ALL.len() {
         press(&mut app, 'k');
         draw(&mut app, 66, 14);
     }
@@ -141,4 +153,45 @@ fn scene_picker_keeps_the_active_scene_visible_in_short_panes() {
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.lab.settings.scene, Scene::ALL[0]);
+}
+
+#[test]
+fn a_click_adds_one_planet_in_an_empty_lane_and_replay_clears_it() {
+    let mut app = app();
+    app.ui
+        .runtime
+        .session_mut()
+        .set_graphics(GraphicsPreference::Text);
+    app.apply(
+        app.lab.settings.with_scene(Scene::Planets { single: true }),
+        false,
+    );
+    press(&mut app, '.');
+    draw(&mut app, 120, 36);
+    let area = app.stage.area;
+    let bodies = |app: &App| match &app.lab.world {
+        World::Planets(sim) => sim.planets.len(),
+        _ => unreachable!(),
+    };
+    assert_eq!(bodies(&app), 1);
+    for _ in 0..2 {
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            terminal::dispatch(
+                &mut app,
+                Event::Mouse(MouseEvent {
+                    kind,
+                    column: area.x + area.width * 63 / 100,
+                    row: area.y + area.height / 2,
+                    modifiers: KeyModifiers::NONE,
+                }),
+            );
+        }
+        assert_eq!(bodies(&app), 2);
+    }
+    assert_eq!(app.lab.step, 1);
+    press(&mut app, 'r');
+    assert_eq!(bodies(&app), 1);
 }

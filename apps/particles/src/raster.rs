@@ -1,8 +1,10 @@
 mod density;
 mod disk;
 mod light;
+mod planets;
 mod space;
 mod star;
+mod supernova;
 pub use space::guide;
 
 use crate::{
@@ -41,6 +43,8 @@ impl Orbit {
         let tilt = match scene {
             Scene::Disk { .. } => 1.36,
             Scene::Binary { .. } => 0.84,
+            Scene::Planets { .. } => 1.03,
+            Scene::Supernova { .. } => 0.2,
             _ => return Self::default(),
         };
         Self {
@@ -66,9 +70,17 @@ impl Projection {
             World::Fallback(_) => (112., 80.),
             World::Flow(flow) if flow.binary_scene() => (11.8, 8.2),
             World::Flow(_) => (9.8, 6.3),
+            World::Planets(_) => (10.4, 5.95),
+            World::Supernova(sim) => {
+                let span = (sim.radius() * 2.7).max(6.);
+                (span, span)
+            }
             _ => (9.4, 5.8),
         };
-        let orbit = if matches!(world, World::Flow(_)) {
+        let orbit = if matches!(
+            world,
+            World::Flow(_) | World::Planets(_) | World::Supernova(_)
+        ) {
             orbit
         } else {
             Orbit {
@@ -233,14 +245,21 @@ fn galaxies(canvas: &mut Canvas, encounter: &Encounter, orbit: Orbit) {
 }
 
 pub fn text(frame: &mut Frame, area: Rect, canvas: &Canvas, color: bool) {
-    let pixels = canvas.pixels();
-    let w = canvas.size()[0] as usize;
+    text_pixels(frame, area, canvas.size(), canvas.pixels(), color);
+}
+
+pub fn text_pixels(frame: &mut Frame, area: Rect, size: [u32; 2], pixels: &[Rgb], color: bool) {
+    let [w, h] = size.map(|n| n as usize);
+    let range = |index: usize, extent: usize, cells: u16| {
+        let start = index * extent / usize::from(cells);
+        start..((index + 1) * extent / usize::from(cells)).max(start + 1)
+    };
     for (row, y) in (area.y..area.bottom()).enumerate() {
         for (col, x) in (area.x..area.right()).enumerate() {
             let mut light = [0; 3];
-            for offset in 0..4 {
-                let start = (row * 4 + offset) * w + col * 2;
-                for p in &pixels[start..start + 2] {
+            let cols = range(col, w, area.width);
+            for line in range(row, h, area.height) {
+                for p in &pixels[line * w + cols.start..line * w + cols.end] {
                     for c in 0..3 {
                         light[c] = light[c].max(p[c]);
                     }

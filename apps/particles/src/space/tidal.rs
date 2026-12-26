@@ -10,6 +10,7 @@ const MASS: f32 = 3.6;
 const DT: f32 = 0.032;
 const STREAMS: usize = 8;
 
+#[derive(Clone)]
 pub struct Stream {
     pub star: Option<Body>,
     pub age: u64,
@@ -132,6 +133,7 @@ fn orbit(body: &mut Body) {
     body.pull(Vec3::ZERO, MASS, 0.5 * DT);
 }
 
+#[derive(Clone)]
 pub struct Disruption {
     pub streams: Vec<Stream>,
     pub budget: usize,

@@ -48,6 +48,14 @@ pub fn draw(canvas: &mut Canvas, world: &World, orbit: Orbit) {
             super::disk::draw(&mut image, view, sim);
             0.85
         }
+        World::Supernova(sim) => {
+            super::supernova::draw(&mut image, view, sim);
+            0.72
+        }
+        World::Planets(sim) => {
+            super::planets::draw(&mut image, view, sim);
+            0.68
+        }
         _ => unreachable!(),
     };
     image.finish(canvas, bloom);

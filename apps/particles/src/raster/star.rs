@@ -36,6 +36,14 @@ pub(super) fn draw(image: &mut Light, view: Projection, star: Body, fraction: f3
     let radius = (view.scale * STAR_RADIUS * fraction.sqrt()).max(0.8);
     let stretch = 1. - fraction;
     let axis = ((view.origin - center).unit() + star.v.unit() * (1.6 * stretch)).unit();
+    surface(image, center, radius, age, axis, stretch);
+}
+
+pub(super) fn photosphere(image: &mut Light, center: Vec3, radius: f32, age: u64) {
+    surface(image, center, radius.max(0.8), age, Vec3::xy(1., 0.), 0.);
+}
+
+fn surface(image: &mut Light, center: Vec3, radius: f32, age: u64, axis: Vec3, stretch: f32) {
     let time = age as f32 * 0.0075;
     image.glow(center, radius * 1.36, [1., 0.46, 0.17], 2.8);
 

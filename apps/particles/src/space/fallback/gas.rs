@@ -57,7 +57,7 @@ fn footprint(p: Vec3) -> Option<[(usize, f32); 4]> {
     ])
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Grid {
     moments: Vec<Moments>,
     flow: Vec<Flow>,

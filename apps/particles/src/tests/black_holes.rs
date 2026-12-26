@@ -164,6 +164,12 @@ fn tool_and_scene_choices_follow_the_current_preset_even_in_a_draft() {
     press(&mut app, 'v');
     assert_eq!(app.lab.settings.tool, Tool::Cluster);
     press(&mut app, 'v');
+    assert_eq!(app.lab.settings.scene, Scene::Supernova { bipolar: false });
+    assert_eq!(app.lab.settings.tool, Tool::Orbit);
+    press(&mut app, 'v');
+    assert_eq!(app.lab.settings.scene, Scene::Planets { single: false });
+    assert_eq!(app.lab.settings.tool, Tool::Nucleus);
+    press(&mut app, 'v');
     assert_eq!(app.lab.settings.scene, Scene::ALL[0]);
     assert!(draw(&mut app, 108, 34).contains("Physarum"));
 }
