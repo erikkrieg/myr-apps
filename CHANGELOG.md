@@ -59,6 +59,11 @@ to reproduce a build or update the locked Myr revision.
   Launch stars, move gravitational lenses, aim light beams, feed an
   accretion disk or merge a binary. Press `a` to switch tools without
   restarting or use `--scene` and `--preset` to repeat a run.
+- Particles adds [Supernova and Planet formation](apps/particles/README.md#stars-and-planets).
+  Rotate an expanding stellar shell or click a dust lane to seed a planet.
+  Press `G` to set [GIF duration, frame rate and resolution](apps/particles/README.md#export-a-gif)
+  or `g` to preview from the current step. Press Enter after playback to
+  save the canvas. Use `--export-gif` to repeat an export from a seed.
 - [Files](apps/files/README.md#syntax-highlighting) highlights source code
   in the active theme. Add local `.sublime-syntax` definitions to support
   more file types or override the built-in rules.
