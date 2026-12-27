@@ -75,6 +75,13 @@ pub fn actions(reader: bool, has_config: bool) -> ActionCatalog {
         );
     }
     if reader {
+        #[cfg(feature = "kitty")]
+        if myr::graphics::Mode::detect().is_available() {
+            actions.define(
+                ActionDefinition::new(Action::Custom("arcane"), "Toggle the arcane theme (Kitty)")
+                    .command("arcane"),
+            );
+        }
         let page_key = |key| Shortcut {
             modes: vec![Mode::Normal, Mode::Pane],
             pane: Some(PAGE),

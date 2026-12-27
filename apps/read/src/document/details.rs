@@ -1,11 +1,16 @@
 use super::{Block, Document, Glyph, Line, Link, Pagination, Run, clean_text, glyphs};
 use pulldown_cmark::{Event, Options, Parser, Tag};
-use std::{borrow::Cow, collections::BTreeMap, ops::Range};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 #[derive(Debug)]
 pub(super) struct Section {
     pub end: usize,
     pub open: bool,
+    label: String,
 }
 
 pub(super) enum Boundary<'a> {
@@ -167,28 +172,52 @@ fn caption(label: &str) -> String {
 }
 
 impl Document {
+    pub fn restore_sections(&self, old: &Self, expanded: &BTreeSet<usize>) -> BTreeSet<usize> {
+        // Match repeated summaries in reading order. A changed open attribute takes precedence.
+        let mut choices = BTreeMap::<_, Vec<bool>>::new();
+        for (&index, section) in old.sections.iter().rev() {
+            choices
+                .entry((&section.label, section.open))
+                .or_default()
+                .push(expanded.contains(&index));
+        }
+        self.sections
+            .iter()
+            .filter_map(|(&index, section)| {
+                choices
+                    .get_mut(&(&section.label, section.open))
+                    .and_then(Vec::pop)
+                    .unwrap_or(section.open)
+                    .then_some(index)
+            })
+            .collect()
+    }
+
     pub(super) fn boundary(&mut self, edge: Boundary<'_>, stack: &mut Vec<usize>) {
         let block = self.blocks.len();
         match edge {
             Boundary::Start { label, open } => {
                 let id = self.links.len();
                 self.links.push(Link::Summary(block));
+                let label = caption(label);
+                let glyphs = glyphs(&label)
+                    .map(|g| Glyph {
+                        link: Some(id),
+                        bold: true,
+                        ..g
+                    })
+                    .collect();
                 self.sections.insert(
                     block,
                     Section {
                         end: block + 1,
                         open,
+                        label,
                     },
                 );
                 stack.push(block);
                 self.blocks.push(Block {
-                    glyphs: glyphs(&caption(label))
-                        .map(|g| Glyph {
-                            link: Some(id),
-                            bold: true,
-                            ..g
-                        })
-                        .collect(),
+                    glyphs,
                     ..Block::default()
                 });
             }
@@ -205,7 +234,11 @@ impl Pagination {
     pub(super) fn summary(&mut self, index: usize, block: &Block, open: bool) {
         let indent = if self.width > 2 { 2 } else { 0 };
         let width = usize::from(self.width - indent);
-        for range in block.wrap(0..block.glyphs.len(), width) {
+        for range in block.wrap_by(
+            0..block.glyphs.len(),
+            width,
+            self.book_measure.unwrap_or(super::cell_width),
+        ) {
             let mut line = Line::text(index, range.clone());
             if indent > 0 {
                 let prefix = if range.start != 0 {

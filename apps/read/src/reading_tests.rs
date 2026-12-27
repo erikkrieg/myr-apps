@@ -42,6 +42,266 @@ fn page(app: &App) -> &reader::Reader {
     app.router.current().state.page().unwrap()
 }
 
+fn wait_for_save(app: &mut App) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(4);
+    while !app.poll_document() {
+        assert!(Instant::now() < deadline, "No Markdown update");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn replacement_saves_refresh_headings_notes_and_history_in_place() {
+    let (dir, mut app) = chapter(
+        "# Dawn\n\n---\n\n## Noon\n\n[First](#dawn)\n\n\
+         <details><summary>Why?</summary>Old note</details>",
+    );
+    let start = app.router.current_id();
+    draw(&mut app, 100, 32);
+    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char(' '));
+    assert!(text(&draw(&mut app, 100, 32)).contains("Old note"));
+    let draft = dir.path().join("draft.tmp");
+    fs::write(
+        &draft,
+        "# Morning\n\nExtra paragraph.\n\n---\n\n## Afternoon\n\n[First](#morning)\n\n\
+         <details><summary>Why?</summary>New note</details>",
+    )
+    .unwrap();
+    fs::rename(draft, dir.path().join("index.md")).unwrap();
+    wait_for_save(&mut app);
+    let screen = text(&draw(&mut app, 100, 32));
+    assert!(
+        screen.contains("New note") && screen.contains("page 2 / 2"),
+        "{screen}"
+    );
+    assert_eq!(page(&app).toggle_hint(), Some("collapse"));
+    assert_eq!(app.router.current_id(), start);
+    assert_eq!(app.router.history().count(), 1);
+    key(&mut app, KeyCode::Char('c'));
+    assert!(text(&draw(&mut app, 100, 32)).contains("Afternoon"));
+    key(&mut app, KeyCode::Enter);
+    assert!(text(&draw(&mut app, 100, 32)).contains("Extra paragraph."));
+    fs::write(
+        dir.path().join("index.md"),
+        "# Sunrise\n\n---\n\nLast page.",
+    )
+    .unwrap();
+    wait_for_save(&mut app);
+    assert!(text(&draw(&mut app, 100, 32)).contains("Sunrise"));
+    key(&mut app, KeyCode::Esc);
+    assert!(text(&draw(&mut app, 100, 32)).contains("Last page."));
+    assert_eq!(app.router.current_id(), start);
+    assert_eq!(page(&app).page, 1);
+}
+
+#[test]
+fn bad_save_keeps_the_readable_page_until_a_shorter_version_arrives() {
+    let (dir, mut app) = chapter("One\n\n---\n\nTwo\n\n---\n\nThree");
+    draw(&mut app, 92, 32);
+    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::Char('l'));
+    let path = dir.path().join("index.md");
+    fs::write(&path, [0xff]).unwrap();
+    wait_for_save(&mut app);
+    let stale = text(&draw(&mut app, 92, 32));
+    assert!(
+        stale.contains("Three") && stale.contains("last good copy"),
+        "{stale}"
+    );
+    fs::write(&path, "First\n\n---\n\nSecond").unwrap();
+    wait_for_save(&mut app);
+    let saved = text(&draw(&mut app, 92, 32));
+    assert!(
+        saved.contains("Second") && saved.contains("page 2 / 2"),
+        "{saved}"
+    );
+    assert!(!saved.contains("last good copy"));
+    key(&mut app, KeyCode::Char('h'));
+    assert!(text(&draw(&mut app, 92, 32)).contains("First"));
+}
+
+#[test]
+fn authored_page_turns_stay_in_one_visit_and_follow_reflow() {
+    let (_dir, mut app) = chapter(
+        "---\n\n# Dawn\n\nFirst light\n\n---\n\n---\n\n## Noon\n\n[Go back](#dawn)\n\n---\n\nLast light\n\n---\n",
+    );
+    let opening = app.router.current_id();
+    for (key_press, expected, visible) in [
+        (None, 0, "First light"),
+        (Some('l'), 1, "Go back"),
+        (Some('l'), 2, "Last light"),
+        (Some('l'), 2, "Last light"),
+        (Some('h'), 1, "Go back"),
+    ] {
+        if let Some(ch) = key_press {
+            key(&mut app, KeyCode::Char(ch));
+        }
+        for (width, height) in [(110, 36), (52, 18)] {
+            let screen = text(&draw(&mut app, width, height));
+            assert!(screen.contains(visible), "{screen}");
+            assert_eq!(page(&app).page_count(), 3);
+            assert_eq!(page(&app).page, expected);
+            assert_eq!(app.router.current_id(), opening);
+        }
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(text(&draw(&mut app, 110, 36)).contains("First light"));
+    key(&mut app, KeyCode::Esc);
+    assert!(text(&draw(&mut app, 110, 36)).contains("Go back"));
+    assert_eq!(app.router.current_id(), opening);
+}
+
+#[cfg(feature = "kitty")]
+#[test]
+fn arcane_launch_survives_only_the_initial_settings_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("reader.myr");
+    let source = "app { theme: 'paper' }\npane page { maxWidth: 73 }";
+    fs::write(&file, source).unwrap();
+    let (library, first) = Library::arcane();
+    let mut app = App::new(library, first, Some(file.clone())).unwrap();
+    let saved = app.ui.runtime.configuration().clone();
+    let opening = if app.ui.runtime.session().graphics().is_available() {
+        "arcane"
+    } else {
+        "paper"
+    };
+    app.launch_arcane();
+    assert_eq!(
+        app.ui.runtime.configuration().app().theme_name.value,
+        opening
+    );
+    for expected in [opening, "paper"] {
+        app.apply_config(saved.clone()).unwrap();
+        app.after_config_reload();
+        assert_eq!(
+            app.ui.runtime.configuration().app().theme_name.value,
+            expected
+        );
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), source);
+}
+
+#[cfg(feature = "kitty")]
+#[test]
+fn theme_picker_leaves_and_reopens_arcane_at_the_same_link() {
+    let (library, source) = Library::arcane();
+    let mut app = App::new(library, source, None).unwrap();
+    terminal::dispatch(&mut app, Event::Resize(121, 38));
+    let graphics = app.ui.runtime.session().graphics().is_enabled();
+    app.toggle_arcane().unwrap();
+    draw(&mut app, 121, 38);
+    key(&mut app, KeyCode::Char('n'));
+    draw(&mut app, 121, 38);
+    assert_eq!(page(&app).target(), Some("letter.md"));
+    assert_eq!(page(&app).book.is_some(), graphics);
+    for (name, accept, expected) in [
+        ("paper", false, "arcane"),
+        ("paper", true, "paper"),
+        ("arcane", true, "arcane"),
+    ] {
+        for c in ":theme".chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        key(&mut app, KeyCode::Enter);
+        draw(&mut app, 121, 38);
+        assert!(app.ui.runtime.session().active());
+        key(&mut app, KeyCode::Char('/'));
+        terminal::dispatch(&mut app, Event::Paste(name.into()));
+        key(&mut app, KeyCode::Enter);
+        draw(&mut app, 121, 38);
+        assert!(app.ui.runtime.session().active());
+        assert_eq!(page(&app).book.is_some(), graphics && name == "arcane");
+        assert_eq!(page(&app).target(), Some("letter.md"));
+        key(&mut app, if accept { KeyCode::Enter } else { KeyCode::Esc });
+        draw(&mut app, 121, 38);
+        assert_eq!(
+            app.ui.runtime.configuration().app().theme_name.value,
+            expected
+        );
+        assert_eq!(page(&app).book.is_some(), graphics && expected == "arcane");
+        assert_eq!(page(&app).target(), Some("letter.md"));
+    }
+}
+
+#[cfg(feature = "kitty")]
+#[test]
+fn arcane_keeps_the_link_and_releases_the_old_print_across_visits() {
+    let (library, source) = Library::arcane();
+    let mut app = App::new(library, source, None).unwrap();
+    let change = myr::layout::parse("arcane.myr", "app { theme: 'arcane' }").unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&change.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    terminal::dispatch(&mut app, Event::Resize(120, 34));
+    let spread = text(&draw(&mut app, 120, 34));
+    assert_eq!(
+        app.ui.runtime.configuration().app().theme_name.value,
+        "arcane"
+    );
+    let enabled = app.ui.runtime.session().graphics().is_enabled();
+    assert_eq!(page(&app).book.is_some(), enabled);
+    assert_eq!(spread.contains("pages 1–2"), enabled);
+    assert_eq!(page(&app).target(), Some("#the-drowned-tower"));
+    assert_eq!(app.next_frame().is_some(), enabled);
+    assert_eq!(
+        app.mouse_tracking() == terminal::MouseTracking::Drag,
+        app.ui.runtime.session().graphics().is_available()
+    );
+    terminal::dispatch(&mut app, Event::FocusLost);
+    assert!(app.next_frame().is_none());
+    terminal::dispatch(&mut app, Event::FocusGained);
+    assert_eq!(app.next_frame().is_some(), enabled);
+    let first = app.router.current_id();
+    key(&mut app, KeyCode::Enter);
+    draw(&mut app, 120, 34);
+    assert!(page(&app).page > 1);
+    assert_eq!(app.next_frame().is_some(), enabled);
+    assert!(
+        app.router
+            .screen_mut(first)
+            .unwrap()
+            .state
+            .page()
+            .unwrap()
+            .book
+            .is_none()
+    );
+    key(&mut app, KeyCode::Esc);
+    draw(&mut app, 120, 34);
+    key(&mut app, KeyCode::Char('n'));
+    draw(&mut app, 120, 34);
+    assert_eq!(page(&app).target(), Some("letter.md"));
+    key(&mut app, KeyCode::Enter);
+    draw(&mut app, 120, 34);
+    assert_eq!(page(&app).document.title, "The Keeper’s Letter");
+    assert_eq!(app.next_frame().is_some(), enabled);
+    if enabled {
+        let due = app.next_frame().unwrap();
+        assert!(!app.on_tick(due - std::time::Duration::from_millis(1)));
+        assert!(app.on_tick(due));
+        for c in ":arcane".chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        key(&mut app, KeyCode::Enter);
+        draw(&mut app, 120, 34);
+        assert!(page(&app).book.is_none());
+        assert!(app.next_frame().is_none());
+    }
+    key(&mut app, KeyCode::Esc);
+    draw(&mut app, 120, 34);
+    assert_eq!(app.router.current_id(), first);
+    assert_eq!(page(&app).target(), Some("letter.md"));
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(page(&app).page, 1);
+}
+
 #[test]
 fn contents_toggles_in_place_and_back_restores_the_open_list() {
     let (_dir, mut app) = chapter(&format!(

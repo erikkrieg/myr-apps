@@ -43,11 +43,23 @@ pub const DEMO: &[(&str, &str)] = &[
     ("field-guide.md", include_str!("../demo/field-guide.md")),
     ("observatory.md", include_str!("../demo/observatory.md")),
 ];
+const ARCANE: &[(&str, &str)] = &[
+    ("hollow-stars.md", include_str!("../demo/hollow-stars.md")),
+    ("letter.md", include_str!("../demo/letter.md")),
+];
 impl Library {
+    pub fn arcane() -> (Self, Option<Source>) {
+        let library = Self::bundled(ARCANE);
+        let first = library.entries[0].source.clone();
+        (library, Some(first))
+    }
     pub fn demo() -> Self {
+        Self::bundled(DEMO)
+    }
+    fn bundled(documents: &[(&str, &str)]) -> Self {
         Self {
             root: BookRoot(None),
-            entries: DEMO
+            entries: documents
                 .iter()
                 .map(|(name, _)| Entry {
                     source: Source::Demo(name.to_string()),
@@ -120,19 +132,23 @@ impl Library {
         let doc = Arc::new(match source {
             Source::Demo(name) => DEMO
                 .iter()
+                .chain(ARCANE)
                 .find(|(n, _)| *n == name)
                 .map(|(_, s)| Document::parse(s, name))
                 .ok_or_else(|| format!("Document not found: {name}"))?,
             Source::File(path) if !markdown(path) => {
                 return Err("Only .md and .markdown documents can be opened".into());
             }
-            Source::File(path) => read_document(path, false)?,
-            Source::Preview(path) => read_document(path, true)?,
+            Source::File(path) => Document::from_file(path, read_markdown(path)?),
+            Source::Preview(path) => read_preview(path)?,
         });
+        self.remember(source, &doc);
+        Ok(doc)
+    }
+    pub fn remember(&self, source: &Source, doc: &Arc<Document>) {
         let mut cache = self.cache.borrow_mut();
         cache.retain(|_, v| v.strong_count() > 0);
-        cache.insert(source.clone(), Arc::downgrade(&doc));
-        Ok(doc)
+        cache.insert(source.clone(), Arc::downgrade(doc));
     }
     pub fn resolve(&self, from: &Source, link: &str) -> Result<(Source, String), String> {
         self.root.resolve(from, link)
@@ -230,13 +246,28 @@ pub fn open_file(path: &Path) -> Result<fs::File, String> {
     Ok(file)
 }
 
-fn read_document(path: &Path, preview: bool) -> Result<Document, String> {
+pub fn read_markdown(path: &Path) -> Result<String, String> {
+    let file = open_file(path)?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > MAX_BYTES {
+        return Err("Document exceeds 1 MiB".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("Document exceeds 1 MiB".into());
+    }
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
+fn read_preview(path: &Path) -> Result<Document, String> {
     let failed = |e| format!("{}: {e}", path.display());
     let mut file = open_file(path)?;
     let meta = file.metadata().map_err(failed)?;
     let mut bytes = Vec::new();
     #[cfg(feature = "kitty")]
-    if preview {
+    {
         file.by_ref()
             .take(12)
             .read_to_end(&mut bytes)
@@ -246,15 +277,11 @@ fn read_document(path: &Path, preview: bool) -> Result<Document, String> {
         }
     }
     let too_large = || {
-        if preview {
-            Ok(Document::details(
-                path,
-                meta.len(),
-                "This file exceeds the 1 MiB preview limit.",
-            ))
-        } else {
-            Err("Document exceeds 1 MiB".into())
-        }
+        Ok(Document::details(
+            path,
+            meta.len(),
+            "This file exceeds the 1 MiB preview limit.",
+        ))
     };
     if meta.len() > MAX_BYTES {
         return too_large();
@@ -266,14 +293,7 @@ fn read_document(path: &Path, preview: bool) -> Result<Document, String> {
     if bytes.len() as u64 > MAX_BYTES {
         return too_large();
     }
-    let text = std::str::from_utf8(&bytes);
-    if !preview {
-        return Ok(Document::parse(
-            text.map_err(|e| e.to_string())?,
-            &path.to_string_lossy(),
-        ));
-    }
-    match text {
+    match std::str::from_utf8(&bytes) {
         Ok("") => Ok(Document::details(path, 0, "This file is empty.")),
         Ok(text) if !text.contains('\0') => Ok(Document::source(path, text)),
         _ => Ok(Document::details(

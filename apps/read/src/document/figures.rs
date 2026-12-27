@@ -27,16 +27,26 @@ impl Block {
     pub(super) fn paginate_figures(
         &self,
         layout: &mut Pagination,
+        doc: &Document,
         block: usize,
         pictures: &Pictures,
     ) -> usize {
         let mut start = 0;
         for figure in &self.figures {
+            let full_page = layout.book_measure.is_some()
+                && figure.range == (0..self.glyphs.len())
+                && (doc.page_starts.contains(&(block + 1)) || block + 1 == doc.blocks.len())
+                && layout
+                    .pages
+                    .last()
+                    .unwrap()
+                    .iter()
+                    .all(|l| doc.blocks[l.block].heading);
             let preferred = match figure.target {
-                Target::Inline(_) => (layout.height - layout.height / 3)
+                Target::Inline(_) if !full_page => (layout.height - layout.height / 3)
                     .saturating_add(2 * figure.target.border())
                     .min(layout.height),
-                Target::Linked => layout.height,
+                _ => layout.height,
             };
             let Some(mut fit) = pictures.fit(&figure.target, layout.width, preferred) else {
                 continue;
@@ -45,14 +55,15 @@ impl Block {
             while end > start && self.glyphs[end - 1].text.trim().is_empty() {
                 end -= 1;
             }
-            layout.wrap(block, self, start..end);
+            layout.wrap(doc, block, start..end);
             if end == 0
+                && !full_page
                 && let Some(gap) = layout.pages.last_mut().and_then(|page| page.last_mut())
                 && gap.runs.is_empty()
                 && gap.band.is_none()
             {
                 // The top edge can use the previous paragraph's blank row.
-                layout.used -= usize::from(gap.rows);
+                layout.used -= gap.height();
                 gap.rows = 0;
             }
             let room = layout.remaining() as u16;
@@ -93,6 +104,14 @@ impl Block {
             .map(|figure| &figure.target)
     }
 
+    #[cfg(feature = "kitty")]
+    pub fn figure_for_link(&self, id: usize) -> Option<&Target> {
+        self.figures
+            .iter()
+            .find(|figure| self.glyphs[figure.range.start].link == Some(id))
+            .map(|figure| &figure.target)
+    }
+
     pub(super) fn cell_picture(
         &self,
         range: &Range<usize>,
@@ -117,6 +136,31 @@ pub struct Placement<'a> {
 }
 
 impl Line {
+    pub(super) fn shrink_picture(
+        &mut self,
+        doc: &Document,
+        pictures: &Pictures,
+        width: u16,
+        extra_rows: u16,
+    ) -> bool {
+        let [Run::Picture { range, area }] = self.runs.as_mut_slice() else {
+            return false;
+        };
+        let Some(target @ Target::Inline(_)) = doc.blocks[self.block].figure_at(range) else {
+            return false;
+        };
+        // Preserve at least half of the illustration when keeping a short passage together.
+        if extra_rows > self.rows / 2 {
+            return false;
+        }
+        let Some(fit) = pictures.fit(target, width, self.rows - extra_rows) else {
+            return false;
+        };
+        *area = Rect { y: 0, ..fit };
+        self.rows = fit.height;
+        true
+    }
+
     pub fn placements<'a>(&'a self, doc: &'a Document) -> impl Iterator<Item = Placement<'a>> {
         let block = &doc.blocks[self.block];
         self.runs.iter().filter_map(move |run| {

@@ -10,6 +10,7 @@ use std::{fs, sync::Arc};
 fn image() -> Picture {
     Picture {
         label: "PNG · 600 × 400".into(),
+        animated: false,
         pixels: Image::from_fn(600, 400, |_, _| [20, 60, 80]),
     }
 }
@@ -19,6 +20,125 @@ fn graphics() -> Pictures {
         cell: Some([10., 20.]),
         ..Pictures::default()
     }
+}
+
+impl Pictures {
+    pub(crate) fn with_sample_image() -> Self {
+        let mut pictures = graphics();
+        pictures.show(std::iter::once(&Target::Linked));
+        assert!(pictures.receive(Target::Linked, Ok(image())));
+        pictures
+    }
+}
+
+#[test]
+fn space_plays_only_the_focused_picture_and_enter_keeps_its_destination() {
+    use myr::{
+        keys::Action,
+        widget::{Event, Outcome},
+    };
+    use std::time::Instant;
+
+    let doc = Document::parse("![First](sky.gif)\n\n[![Second](sky.gif)](more.md)", "Sky");
+    let mut reader = Reader::new(Arc::new(doc), Position::default());
+    reader.pictures = graphics();
+    reader.reflow(60, 60);
+    let sky = Target::Inline("sky.gif".into());
+    assert!(reader.pictures.receive(
+        sky.clone(),
+        Ok(Picture {
+            animated: true,
+            ..image()
+        })
+    ));
+    reader.layout = None;
+    let toggles = reader
+        .bindings(crate::views::PAGE)
+        .into_iter()
+        .filter(|b| b.action == Action::Toggle)
+        .count();
+    assert_eq!(toggles, 1);
+    reader.reflow(60, 60);
+    assert_eq!(reader.play_hint(), Some("play"));
+    assert!(reader.pictures.take_request().is_none());
+    let now = Instant::now();
+    let press = |r: &mut Reader, action| r.event(Event::Action(action, 1), now);
+    let _ = press(&mut reader, Action::Toggle);
+    assert_eq!(reader.play_hint(), Some("pause"));
+    assert_eq!(reader.follow_hint(), "play larger");
+    assert!(matches!(press(&mut reader, Action::Accept), Outcome::Message(u) if u == "sky.gif"));
+    let _ = press(&mut reader, Action::Right);
+    assert_eq!(reader.play_hint(), Some("play"));
+    let _ = press(&mut reader, Action::Toggle);
+    assert_eq!(reader.pictures.take_request().unwrap().0, sky);
+    assert_eq!(reader.follow_hint(), "follow");
+    assert!(matches!(press(&mut reader, Action::Accept), Outcome::Message(u) if u == "more.md"));
+    reader.release_layout();
+    assert!(reader.pictures.wake_at().is_none());
+}
+
+#[test]
+fn opening_an_animation_plays_it_once_and_history_shows_the_still() {
+    let mut pictures = graphics();
+    let target = Target::Linked;
+    let animated = || {
+        Ok(Picture {
+            animated: true,
+            ..image()
+        })
+    };
+    pictures.play_on_open = true;
+    pictures.show(std::iter::once(&target));
+    assert!(pictures.receive(target.clone(), animated()));
+    assert_eq!(
+        pictures.fit(&target, 160, 60).unwrap(),
+        Rect::new(0, 3, 160, 53)
+    );
+    assert!(pictures.take_request().is_some());
+    pictures.show(std::iter::empty());
+    pictures.show(std::iter::once(&target));
+    assert!(pictures.receive(target.clone(), animated()));
+    assert_eq!(pictures.play_hint(&target, None), "play");
+    assert!(pictures.take_request().is_none());
+    pictures.play_on_open = true;
+    assert!(pictures.receive(target.clone(), Ok(image())));
+    assert!(pictures.take_request().is_none());
+    assert_eq!(
+        pictures.fit(&target, 160, 60).unwrap(),
+        Rect::new(0, 3, 160, 53)
+    );
+}
+
+#[test]
+fn hidden_tabs_finish_the_still_but_do_not_start_or_advance_motion() {
+    use myr::terminal::ConfiguredApplication;
+    use std::time::Instant;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().canonicalize().unwrap().join("book.md");
+    fs::write(&file, "![Spiral](sky.gif)").unwrap();
+    let mut app = App::new(Library::file(file.clone()), Some(Source::File(file)), None).unwrap();
+    app.on_terminal_focus(false);
+    let reader = app.router.current_mut().state.page_mut().unwrap();
+    reader.pictures = graphics();
+    reader.reflow(80, 30);
+    assert!(app.wake_at().is_some());
+
+    let sky = Target::Inline("sky.gif".into());
+    app.finish_picture(
+        sky.clone(),
+        Ok(Picture {
+            animated: true,
+            ..image()
+        }),
+    );
+    let reader = app.router.current_mut().state.page_mut().unwrap();
+    let now = Instant::now();
+    reader.pictures.toggle(sky, Some(0), now);
+    assert!(!app.on_tick(now));
+    assert!(app.loading.is_none() && app.wake_at().is_none());
+    app.on_terminal_focus(true);
+    assert_eq!(app.wake_at(), Some(now));
 }
 
 #[test]
@@ -53,6 +173,74 @@ fn inline_images_fit_one_page_and_keep_their_outer_link_and_copy_text() {
         reader.copy_text().unwrap().trim(),
         "Before\n[image: Sun rise]\nafter"
     );
+}
+
+#[test]
+fn printed_screenshots_fit_the_page_instead_of_the_terminal_grid() {
+    let mut reader = Reader::new(
+        Arc::new(Document::parse("![App](app.png)", "Screenshots")),
+        Position::default(),
+    );
+    reader.pictures = graphics();
+    assert!(reader.enable_book(true));
+    reader.pictures.page_cell = Some([10., 32.]);
+    reader.reflow(57, 22);
+    let app = Target::Inline("app.png".into());
+    assert!(reader.pictures.receive(app.clone(), Ok(image())));
+    assert_eq!(
+        reader.pictures.fit(&app, 57, 17),
+        Some(Rect::new(0, 2, 57, 13))
+    );
+    reader.enable_book(false);
+    assert_eq!(
+        reader.pictures.fit(&app, 57, 17),
+        Some(Rect::new(5, 0, 47, 17))
+    );
+}
+
+#[test]
+fn an_authored_leaf_can_give_its_picture_the_space_below_the_title() {
+    let doc = Document::parse("# Night\n\n![Sky](sky.png)\n\n---\n\nMorning.", "Sky");
+    let sky = Target::Inline("sky.png".into());
+    let mut pictures = graphics();
+    pictures.page_cell = pictures.cell;
+    pictures.show(std::iter::once(&sky));
+    assert!(pictures.receive(sky, Ok(image())));
+    let layout = Pagination::typeset(&doc, 60, 22, &pictures, &Default::default(), Some(|_| 1.));
+    assert_eq!(layout.pages.len(), 2);
+    let mut images = layout.pages[0]
+        .iter()
+        .flat_map(|line| line.placements(&doc));
+    assert_eq!(images.next().unwrap().area.height, 20);
+    assert!(images.next().is_none());
+    assert_eq!(layout.page_start(1).block, 2);
+}
+
+#[test]
+fn a_short_ending_and_its_link_fit_with_their_illustration() {
+    let source = "![Sky](sky.png)\n\nLook.\n\nWhere?\n\n[Here.](here.md)";
+    let sky = Target::Inline("sky.png".into());
+    let mut pictures = graphics();
+    pictures.page_cell = pictures.cell;
+    pictures.show(std::iter::once(&sky));
+    assert!(pictures.receive(sky, Ok(image())));
+    for (section, markdown) in [
+        (0, format!("{source}\n\n---\n\nMorning.")),
+        (1, format!("Morning.\n\n---\n\n{source}")),
+    ] {
+        let doc = Document::parse(&markdown, "Sky");
+        let layout =
+            Pagination::typeset(&doc, 36, 14, &pictures, &Default::default(), Some(|_| 1.));
+        assert_eq!(layout.pages.len(), 2);
+        let page = &layout.pages[section];
+        let area = page[0].placements(&doc).next().unwrap().area;
+        assert_eq!(area, Rect::new(4, 0, 27, 10));
+        assert_eq!(page.iter().map(|l| l.height()).sum::<f32>(), 14.);
+        let links = layout.links(&doc, section);
+        assert_eq!(links.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(layout.page_at(links[1].1), section);
+        assert!(layout.links(&doc, 1 - section).is_empty());
+    }
 }
 
 #[test]

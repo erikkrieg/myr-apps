@@ -14,6 +14,40 @@ fn read(path: &Path, graphics: bool) -> io::Result<Preview> {
 }
 
 #[test]
+fn gif_posters_distinguish_motion_and_playback_ignores_the_repeat_extension() {
+    use image::{
+        Delay, Frame,
+        codecs::gif::{GifEncoder, Repeat},
+    };
+    let file = tempfile::NamedTempFile::new().unwrap();
+    for count in [1, 3] {
+        let mut encoder = GifEncoder::new(fs::File::create(file.path()).unwrap());
+        encoder.set_repeat(Repeat::Infinite).unwrap();
+        for n in 1..=count {
+            let buffer = RgbaImage::from_pixel(3, 2, Rgba([n, 0, 0, 255]));
+            let delay = Delay::from_numer_denom_ms(40 * u32::from(n), 1);
+            encoder
+                .encode_frame(Frame::from_parts(buffer, 0, 0, delay))
+                .unwrap();
+        }
+        drop(encoder);
+        let Preview::Picture(poster) = read(file.path(), true).unwrap() else {
+            panic!()
+        };
+        assert_eq!(poster.animated, count > 1);
+        assert_eq!(poster.pixels.unwrap().pixels()[0], [1, 0, 0]);
+    }
+    let mut frames = Vec::new();
+    DECODER
+        .animation(file.reopen().unwrap(), |frame| {
+            frames.push((frame.image.pixels()[0][0], frame.duration.as_millis()));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(frames, [(1, 40), (2, 80), (3, 120)]);
+}
+
+#[test]
 fn photo_contents_are_the_encoded_file_even_when_preview_is_scaled() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("photo");
@@ -151,7 +185,9 @@ pub(super) fn probe(mode: u8, length: u64, mut socket: fs::File) -> Result<(), i
         b'M' => Err(super::decoder::decode_error(image::ImageError::IoError(
             io::ErrorKind::OutOfMemory.into(),
         ))),
-        b'L' => socket.write_all(&[0; 9]).map_err(|_| 1),
+        b'L' => socket
+            .write_all(&[0; crate::picture::HEADER_LEN + 1])
+            .map_err(|_| 1),
         _ => Err(77),
     }
 }

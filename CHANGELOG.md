@@ -64,6 +64,14 @@ to reproduce a build or update the locked Myr revision.
   Press `G` to set [GIF duration, frame rate and resolution](apps/particles/README.md#export-a-gif)
   or `g` to preview from the current step. Press Enter after playback to
   save the canvas. Use `--export-gif` to repeat an export from a seed.
+- Try [myread's Arcane edition](apps/read/README.md#read-the-arcane-edition)
+  with `--arcane` in a Kitty-compatible terminal. Turn parchment pages and
+  use `n` and `N` to move between glowing links. Press Space to play
+  a selected GIF once on the page. Use `---` to set page breaks.
+  Arcane can fit an illustration to its own page or leave room for
+  the last lines of a passage.
+- Save an open [Markdown document](apps/read/README.md#open-your-documents)
+  to reload it in myread without losing your page.
 - [Files](apps/files/README.md#syntax-highlighting) highlights source code
   in the active theme. Add local `.sublime-syntax` definitions to support
   more file types or override the built-in rules.
@@ -75,8 +83,8 @@ to reproduce a build or update the locked Myr revision.
   during decoding. The pane title keeps the original dimensions.
   Oversized files show which preview limit they exceeded.
 - [myread](apps/read/README.md#view-images) displays local Markdown images
-  inline and in table cells. Press Enter on a selected picture to see it
-  in the full pane. Esc returns to the same picture. Type `:graphics` to
+  inline and in table cells. Press Enter to fit a selected picture or
+  GIF to the full pane. Esc returns to the same picture. Type `:graphics` to
   switch between pictures and text.
 - Files and myread isolate image headers and thumbnails in a memory- and time-limited
   subprocess on macOS and 64-bit x86 and ARM Linux. If the sandbox cannot

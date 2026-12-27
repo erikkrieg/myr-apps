@@ -1,7 +1,7 @@
 use super::{DAMAGED, decoder::preview_scale, read_payload};
 use crate::{
     PreviewMode,
-    picture::{fit, from_reply},
+    picture::{fit, fit_to_pane, from_reply},
 };
 use image::ImageFormat;
 use myr::render::Rect;
@@ -74,13 +74,27 @@ fn thumbnails_fit_the_pane_in_physical_pixels() {
 }
 
 #[test]
+fn opened_pictures_grow_to_the_limiting_edge_in_physical_pixels() {
+    let pane = Rect::new(5, 3, 48, 12);
+    let cells = [10., 20.];
+    assert_eq!(fit_to_pane(pane, [20, 20], cells), Rect::new(17, 3, 24, 12));
+    assert_eq!(fit_to_pane(pane, [80, 20], cells), Rect::new(5, 6, 48, 6));
+    assert_eq!(
+        fit_to_pane(pane, [400, 800], cells),
+        fit(pane, [400, 800], cells)
+    );
+    let empty = Rect::new(1, 2, 0, 20);
+    assert_eq!(fit_to_pane(empty, [20, 20], cells), empty);
+}
+
+#[test]
 fn the_reply_limit_follows_the_requested_preview_size() {
     fn row(width: u16) -> Vec<u8> {
         let mut bytes: Vec<_> = [width, 1, width, 1]
             .into_iter()
             .flat_map(u16::to_le_bytes)
             .collect();
-        bytes.resize(8 + usize::from(width) * 3, 0);
+        bytes.resize(crate::picture::HEADER_LEN + usize::from(width) * 3, 0);
         bytes
     }
     assert!(from_reply("PNG", PreviewMode::Thumbnail, row(1281)).is_err());
@@ -94,8 +108,9 @@ fn invalid_or_unexpected_pixels_never_reach_the_renderer() {
         vec![0; 7],
         vec![0; 8],
         vec![255; 8],
-        vec![1, 0, 1, 0, 1, 0, 1, 0, 0, 0],
-        vec![1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0],
+        vec![1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0],
+        vec![1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0],
+        vec![1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0],
     ] {
         assert!(from_reply("PNG", PreviewMode::Thumbnail, bytes).is_err());
     }

@@ -12,9 +12,11 @@ publish = false
 
 [features]
 default = ["kitty"]
-kitty = ["dep:myr-app-picture"]
+kitty = ["dep:myr-app-picture", "dep:ab_glyph", "dep:image", "myr/draw-2d"]
 
 [dependencies]
+ab_glyph = { version = "0.2.32", optional = true }
+image = { version = "0.25.10", default-features = false, features = ["webp"], optional = true }
 myr = { git = "https://github.com/erikkrieg/myr.git", branch = "main", features = ["layout-config"] }
 myr-app-picture = { path = "../../crates/picture", optional = true }
 myr-app-syntax = { path = "../../crates/syntax" }

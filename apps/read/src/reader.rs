@@ -1,4 +1,6 @@
 use crate::document::{Band, Document, Format, Ink, Link, Pagination, Position};
+#[cfg(feature = "kitty")]
+use crate::pictures::Target;
 use myr::{
     Widget,
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
@@ -10,6 +12,9 @@ use myr::{
 };
 use serde::Deserialize;
 use std::{collections::BTreeSet, sync::Arc, time::Instant};
+
+#[cfg(feature = "kitty")]
+mod arcane;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -27,6 +32,12 @@ pub struct Reader {
     pub anchor: Position,
     pub layout: Option<Pagination>,
     pub page: usize,
+    restore_page: Option<SavedPage>,
+    spread: usize,
+    #[cfg(feature = "kitty")]
+    pub book: Option<arcane::Book>,
+    #[cfg(feature = "kitty")]
+    font_coverage: Option<bool>,
     pub selected: Option<usize>,
     links: Vec<(usize, Position)>,
     expanded: BTreeSet<usize>,
@@ -35,6 +46,10 @@ pub struct Reader {
     hits: Vec<(usize, Rect)>,
     link_cursor: Option<(u16, u16)>,
     area: Rect,
+}
+struct SavedPage {
+    number: usize,
+    link: Option<usize>,
 }
 impl Reader {
     pub fn new(document: Arc<Document>, anchor: Position) -> Self {
@@ -45,6 +60,12 @@ impl Reader {
             anchor,
             layout: None,
             page: 0,
+            restore_page: None,
+            spread: 1,
+            #[cfg(feature = "kitty")]
+            book: None,
+            #[cfg(feature = "kitty")]
+            font_coverage: None,
             selected: None,
             links: vec![],
             link_anchor: None,
@@ -54,6 +75,31 @@ impl Reader {
             area: Rect::default(),
         }
     }
+    pub fn reload(&mut self, document: Arc<Document>) {
+        // Block and link IDs belong to one parse. Restore the page after measuring the new one.
+        self.restore_page.get_or_insert(SavedPage {
+            number: self.page,
+            link: self
+                .links
+                .iter()
+                .position(|&(id, _)| Some(id) == self.selected),
+        });
+        self.expanded = document.restore_sections(&self.document, &self.expanded);
+        self.document = document;
+        self.anchor = Position::default();
+        self.link_anchor = None;
+        self.layout = None;
+        self.selected = None;
+        self.links.clear();
+        self.hits.clear();
+        self.link_cursor = None;
+        #[cfg(feature = "kitty")]
+        {
+            self.font_coverage = None;
+            self.pictures.stop();
+        }
+    }
+
     pub fn reflow(&mut self, width: u16, height: u16) {
         if self
             .layout
@@ -62,34 +108,97 @@ impl Reader {
         {
             return;
         }
-        let layout = Pagination::layout(
-            &self.document,
-            width,
-            height,
-            &self.pictures,
-            &self.expanded,
-        );
-        self.page = layout.page_at(self.link_anchor.unwrap_or(self.anchor));
+        let standard = || {
+            Pagination::layout(
+                &self.document,
+                width,
+                height,
+                &self.pictures,
+                &self.expanded,
+            )
+        };
+        #[cfg(feature = "kitty")]
+        let layout = if let Some(book) = &mut self.book {
+            book.invalidate();
+            Pagination::typeset(
+                &self.document,
+                width,
+                height,
+                &self.pictures,
+                &self.expanded,
+                Some(arcane::measure),
+            )
+        } else {
+            standard()
+        };
+        #[cfg(not(feature = "kitty"))]
+        let layout = standard();
+        let restore = self.restore_page.take();
+        if let Some(saved) = &restore {
+            self.page = self.first_page(saved.number.min(layout.pages.len() - 1));
+            self.anchor = layout.page_start(self.page);
+        } else {
+            self.page = self.first_page(layout.page_at(self.link_anchor.unwrap_or(self.anchor)));
+        }
         self.layout = Some(layout);
         self.refresh_page_links();
+        if let Some(index) = restore.and_then(|saved| saved.link)
+            && let Some(&(id, _)) = self.links.get(index)
+        {
+            self.selected = Some(id);
+        }
     }
     pub fn release_layout(&mut self) {
+        #[cfg(feature = "kitty")]
+        {
+            self.pictures.play_on_open = false;
+        }
         self.layout = None;
+        self.spread = 1;
         self.pictures.show(std::iter::empty());
         self.links.clear();
         self.hits.clear();
         self.link_cursor = None;
     }
+    fn first_page(&self, page: usize) -> usize {
+        page / self.spread * self.spread
+    }
+    fn visible_pages(&self) -> std::ops::Range<usize> {
+        self.page..(self.page + self.spread).min(self.page_count())
+    }
+    fn page_text(&self, page: usize) -> String {
+        let Some(layout) = &self.layout else {
+            return String::new();
+        };
+        layout.pages[page]
+            .iter()
+            .map(|line| {
+                line.glyphs(&self.document)
+                    .map(|g| g.text.as_str())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
     pub fn turn(&mut self, forward: bool, count: usize) {
         let Some(layout) = &self.layout else {
             return;
         };
-        let page = if forward {
+        let count = count.saturating_mul(self.spread);
+        let page = self.first_page(if forward {
             self.page.saturating_add(count).min(layout.pages.len() - 1)
         } else {
             self.page.saturating_sub(count)
-        };
+        });
         if page != self.page {
+            #[cfg(feature = "kitty")]
+            if let Some(book) = &mut self.book
+                && !book.try_turn(self.page, page)
+            {
+                return;
+            }
+            #[cfg(feature = "kitty")]
+            self.pictures.stop();
             self.page = page;
             self.anchor = layout.page_start(page);
             self.link_anchor = None;
@@ -101,7 +210,7 @@ impl Reader {
             && self
                 .layout
                 .as_ref()
-                .is_none_or(|p| p.page_at(anchor) == self.page)
+                .is_none_or(|p| self.first_page(p.page_at(anchor)) == self.page)
     }
     pub fn page_count(&self) -> usize {
         self.layout.as_ref().map_or(1, |p| p.pages.len())
@@ -117,10 +226,30 @@ impl Reader {
     }
     pub fn follow_hint(&self) -> &'static str {
         match self.selection() {
+            Some(Link::Image(_)) if self.play_hint().is_some() => "play larger",
             Some(Link::Image(_)) if self.pictures.enabled() => "view image",
             Some(Link::Image(_)) => "file details",
             _ => "follow",
         }
+    }
+    #[cfg(feature = "kitty")]
+    fn animation(&self) -> Option<&Target> {
+        let target = if let Some(selected) = self.selected {
+            // A thumbnail may itself link to a different picture or chapter.
+            let (_, position) = self.links.iter().find(|(id, _)| *id == selected)?;
+            self.document.blocks[position.block].figure_for_link(selected)?
+        } else {
+            &Target::Linked
+        };
+        self.pictures.animated(target).then_some(target)
+    }
+
+    pub fn play_hint(&self) -> Option<&'static str> {
+        #[cfg(feature = "kitty")]
+        if let Some(target) = self.animation() {
+            return Some(self.pictures.play_hint(target, self.selected));
+        }
+        None
     }
     pub fn toggle_hint(&self) -> Option<&'static str> {
         let Link::Summary(block) = self.selection()? else {
@@ -152,12 +281,18 @@ impl Reader {
         self.link_cursor = None;
         self.hits.clear();
         let layout = self.layout.as_ref().unwrap();
+        let pages = self.visible_pages();
         self.pictures.show(
-            layout.pages[self.page]
+            layout.pages[pages.clone()]
                 .iter()
+                .flatten()
                 .flat_map(|line| line.targets(&self.document)),
         );
-        self.links = layout.links(&self.document, self.page);
+        let mut seen = BTreeSet::new();
+        self.links = pages
+            .flat_map(|page| layout.links(&self.document, page))
+            .filter(|(id, _)| seen.insert(*id))
+            .collect();
         if self.link_anchor.is_some() {
             self.selected = self
                 .selected
@@ -198,7 +333,11 @@ impl Reader {
                             r.y < origin.1
                         }
                 })
-                .min_by_key(|(_, r)| (r.y.abs_diff(origin.1), r.x.abs_diff(origin.0)));
+                .min_by_key(|(_, r)| {
+                    let seam = self.area.x + self.area.width / 2;
+                    let opposite = self.spread == 2 && (r.x < seam) != (origin.0 < seam);
+                    (opposite, r.y.abs_diff(origin.1), r.x.abs_diff(origin.0))
+                });
             if let Some((id, rect)) = next {
                 self.selected = Some(*id);
                 self.link_cursor = Some((rect.x, rect.y));
@@ -258,14 +397,19 @@ impl Widget for Reader {
         })
     }
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        if self.layout.is_some() && self.selected.is_none() {
-            return vec![];
+        let toggle = if self.play_hint().is_some() {
+            Some("Play or pause animation")
+        } else {
+            (self.layout.is_none() || self.toggle_hint().is_some()).then_some("Toggle details")
         }
-        let toggle = (self.layout.is_none() || self.toggle_hint().is_some()).then_some((
-            Key::char(' '),
-            Action::Toggle,
-            "Toggle details",
-        ));
+        .map(|description| {
+            Binding::new(vec![Key::char(' ')], Action::Toggle, description)
+                .pane(pane)
+                .command_scope(CommandScope::Pane)
+        });
+        if self.layout.is_some() && self.selected.is_none() {
+            return toggle.into_iter().collect();
+        }
         [
             (Key::char('j'), Action::Down, "Link below"),
             (Key::char('k'), Action::Up, "Link above"),
@@ -289,6 +433,7 @@ impl Widget for Reader {
                 Action::Accept,
                 match self.selection() {
                     Some(Link::Summary(_)) => "Toggle details",
+                    Some(Link::Image(_)) if self.play_hint().is_some() => "Play in the full pane",
                     Some(Link::Image(_)) if self.pictures.enabled() => "View image",
                     Some(Link::Image(_)) => "Show file details",
                     _ => "Follow link",
@@ -296,34 +441,29 @@ impl Widget for Reader {
             ),
         ]
         .into_iter()
-        .chain(toggle)
         .map(|(key, action, label)| {
             Binding::new(vec![key], action, label)
                 .pane(pane)
                 .command_scope(CommandScope::Pane)
         })
+        .chain(toggle)
         .collect()
     }
     fn copy_text(&self) -> Option<String> {
         if let Format::Details(path) = &self.document.format {
             return Some(path.clone());
         }
-        Some(self.layout.as_ref().map_or_else(String::new, |p| {
-            p.pages[self.page]
-                .iter()
-                .map(|l| {
-                    l.glyphs(&self.document)
-                        .map(|g| g.text.as_str())
-                        .collect::<String>()
-                })
+        Some(
+            self.visible_pages()
+                .map(|page| self.page_text(page))
                 .collect::<Vec<_>>()
-                .join("\n")
-        }))
+                .join("\n"),
+        )
     }
     fn copy_regions(&self) -> Option<Vec<Rect>> {
         Some(vec![self.area])
     }
-    fn event(&mut self, event: Event, _: Instant) -> Outcome<String> {
+    fn event(&mut self, event: Event, _now: Instant) -> Outcome<String> {
         match event {
             Event::Action(
                 a @ (Action::Left | Action::Right | Action::Up | Action::Down),
@@ -337,6 +477,15 @@ impl Widget for Reader {
             }
             Event::Action(Action::Accept, _) => self.activate(),
             Event::Action(Action::Toggle, _) if self.toggle_hint().is_some() => self.activate(),
+            #[cfg(feature = "kitty")]
+            Event::Action(Action::Toggle, _) => {
+                if let Some(target) = self.animation().cloned() {
+                    self.pin_link();
+                    self.pictures.toggle(target, self.selected, _now);
+                    return Outcome::Handled;
+                }
+                Outcome::Ignored
+            }
             Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(&(id, _)) = self
                     .hits
@@ -347,24 +496,37 @@ impl Widget for Reader {
                     self.link_cursor = Some((m.column, m.row));
                     return self.activate();
                 }
+                #[cfg(feature = "kitty")]
+                if self.book.is_some() {
+                    self.click_margin(m.column, m.row);
+                }
                 Outcome::Handled
             }
             _ => Outcome::Ignored,
         }
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
-        let margin = 2.min(view.area.width.saturating_sub(1) / 2);
-        let limit = if self
+        #[cfg(feature = "kitty")]
+        if self.book.is_some() {
+            self.render_arcane(frame, view);
+            self.status(frame, view);
+            return;
+        }
+        let (width, reserved) = if self
             .pictures
             .size(&crate::pictures::Target::Linked)
             .is_some()
         {
-            view.area.width
+            (view.area.width, Self::status_rows(view.area))
         } else {
-            self.settings.max_width
+            let margin = 2.min(view.area.width.saturating_sub(1) / 2);
+            (
+                (view.area.width - margin * 2).min(self.settings.max_width),
+                2,
+            )
         };
-        let width = view.area.width.saturating_sub(margin * 2).min(limit).max(1);
-        let height = view.area.height.saturating_sub(2).max(1);
+        let width = width.max(1);
+        let height = view.area.height.saturating_sub(reserved).max(1);
         self.reflow(width, height);
         if view.focused && self.link_anchor.is_none() && self.pictures.pending().is_none() {
             self.pin_link();
@@ -472,11 +634,31 @@ impl Widget for Reader {
                 .centered()
                 .wrap(Wrap { trim: true });
             let image = myr::graphics::Graphic::new(label)
-                .image(|| self.pictures.pixels(picture.target).cloned());
+                .image(|| self.pictures.frame(picture.target, picture.link).cloned());
             frame.render_widget(image, area);
         }
-        if view.area.height >= 2 {
-            let progress = format!("page {} / {}", self.page + 1, self.page_count());
+        self.status(frame, view);
+    }
+}
+
+impl Reader {
+    fn status_rows(area: Rect) -> u16 {
+        match area.height {
+            0 | 1 => 0,
+            3.. if area.width < 40 => 2,
+            _ => 1,
+        }
+    }
+
+    fn status(&self, frame: &mut Frame, view: View) {
+        let rows = Self::status_rows(view.area);
+        if rows > 0 {
+            let end = self.visible_pages().end;
+            let progress = if end > self.page + 1 {
+                format!("pages {}–{end} / {}", self.page + 1, self.page_count())
+            } else {
+                format!("page {} / {}", self.page + 1, self.page_count())
+            };
             let count = self.links.len();
             let status = if view.focused
                 && let Some(id) = self.selected
@@ -498,8 +680,13 @@ impl Widget for Reader {
             } else {
                 format!("Links {count}")
             };
-            let compact = view.area.width < 40 && view.area.height >= 3;
-            let lines = if compact {
+            #[cfg(feature = "kitty")]
+            let status = if self.font_coverage == Some(false) {
+                format!("{status} · Using text for characters outside the book fonts")
+            } else {
+                status
+            };
+            let lines = if rows == 2 {
                 vec![
                     view.theme.line(progress, Role::Muted),
                     view.theme.line(status, Role::Muted),
@@ -510,7 +697,6 @@ impl Widget for Reader {
                         .line(format!("{progress} · {status}"), Role::Muted),
                 ]
             };
-            let rows = lines.len() as u16;
             frame.render_widget(
                 Paragraph::new(lines),
                 Rect::new(
@@ -530,7 +716,7 @@ mod tests {
     use myr::render::Surface;
     use myr::theme::{BuiltinTheme, Theme};
 
-    fn draw(reader: &mut Reader, width: u16, height: u16, color: bool) -> String {
+    pub(super) fn draw(reader: &mut Reader, width: u16, height: u16, color: bool) -> String {
         surface(reader, width, height, Theme::new(color)).text()
     }
 

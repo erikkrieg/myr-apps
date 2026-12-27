@@ -1,4 +1,18 @@
-app { startScreen: 'library', theme: 'catppuccin-mocha', graphics: 'kitty', floatingOverlay: true }
+app {
+  startScreen: 'library',
+  theme: 'catppuccin-mocha',
+  themes: {
+    arcane: {
+      base: 'catppuccin-mocha',
+      colors: {
+        background: '#17141e', text: '#f1ddba', muted: '#b6a28d', focus: '#423044',
+        accent: '#edba6f', accent2: '#80e2df', accent3: '#b1caff', accent4: '#f3a8ad',
+      },
+    },
+  },
+  graphics: 'kitty',
+  floatingOverlay: true,
+}
 pane documents { title: 'documents', filtering: true, sorting: true }
 pane guide { title: 'reading guide', focusable: false }
 pane page { title: 'page', maxWidth: 92 }

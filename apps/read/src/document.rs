@@ -1,7 +1,8 @@
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
+    path::Path,
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -42,7 +43,7 @@ pub struct Block {
     highlight: Highlight,
     table: Option<Box<Table>>,
 }
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Heading {
     pub title: String,
     pub slug: String,
@@ -63,11 +64,13 @@ pub enum Link {
 }
 #[derive(Default, Debug)]
 pub struct Document {
+    pub source_text: String,
     pub format: Format,
     pub title: String,
     pub blocks: Vec<Block>,
     pub links: Vec<Link>,
     sections: BTreeMap<usize, details::Section>,
+    page_starts: BTreeSet<usize>,
     pub headings: Vec<Heading>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,6 +79,12 @@ pub struct Position {
     pub glyph: usize,
 }
 impl Document {
+    pub fn from_file(path: &Path, text: String) -> Self {
+        let mut document = Self::parse(&text, &path.to_string_lossy());
+        document.source_text = text;
+        document
+    }
+
     pub fn parse(source: &str, fallback: &str) -> Self {
         let mut doc = Self {
             title: fallback.into(),
@@ -88,11 +97,13 @@ impl Document {
         let mut link = None;
         let mut image_link = None;
         let mut image_depth = 0usize;
+        let mut key_depth = 0usize;
         let mut quote = 0usize;
         let mut lists: Vec<Option<u64>> = vec![];
         let mut explicit_slug = None;
         let mut next_suffix = BTreeMap::new();
         let options = Options::ENABLE_TABLES
+            | Options::ENABLE_GFM
             | Options::ENABLE_STRIKETHROUGH
             | Options::ENABLE_TASKLISTS
             | Options::ENABLE_HEADING_ATTRIBUTES;
@@ -148,15 +159,24 @@ impl Document {
                         block.highlight = Highlight::fence(&block.glyphs, &info);
                     }
                     flush = true;
-                    ink = Ink::Text;
+                    ink = if quote > 0 { Ink::Muted } else { Ink::Text };
                 }
-                Event::Start(Tag::BlockQuote(_)) => {
+                Event::Start(Tag::BlockQuote(kind)) => {
                     quote += 1;
                     ink = Ink::Muted;
+                    if let Some(kind) = kind {
+                        text.push_str(match kind {
+                            BlockQuoteKind::Note => "Note — ",
+                            BlockQuoteKind::Tip => "Tip — ",
+                            BlockQuoteKind::Important => "Important — ",
+                            BlockQuoteKind::Warning => "Warning — ",
+                            BlockQuoteKind::Caution => "Caution — ",
+                        });
+                    }
                 }
                 Event::End(TagEnd::BlockQuote(_)) => {
                     quote = quote.saturating_sub(1);
-                    ink = Ink::Text;
+                    ink = if quote > 0 { Ink::Muted } else { Ink::Text };
                     flush = true;
                 }
                 Event::Start(Tag::List(start)) => lists.push(start),
@@ -177,7 +197,7 @@ impl Document {
                         _ => text.push_str("• "),
                     }
                 }
-                Event::End(TagEnd::Item | TagEnd::Paragraph) => flush = true,
+                Event::End(TagEnd::Item | TagEnd::Paragraph | TagEnd::HtmlBlock) => flush = true,
                 Event::Start(Tag::Strong | Tag::TableHead) => bold += 1,
                 Event::End(TagEnd::Strong | TagEnd::TableHead) => bold = bold.saturating_sub(1),
                 Event::Start(Tag::Emphasis) => italic += 1,
@@ -210,7 +230,18 @@ impl Document {
                     }
                     text.push(']');
                 }
-                Event::Text(value) => text.push_str(&value),
+                Event::InlineHtml(tag) if tag.eq_ignore_ascii_case("<kbd>") => {
+                    key_depth += 1;
+                }
+                Event::InlineHtml(tag) if key_depth > 0 && tag.eq_ignore_ascii_case("</kbd>") => {
+                    key_depth -= 1;
+                }
+                Event::Text(value) => {
+                    if key_depth > 0 {
+                        local_ink = Ink::Code;
+                    }
+                    text.push_str(&value);
+                }
                 Event::Code(value) => {
                     text.push_str(&value);
                     local_ink = Ink::Code;
@@ -220,9 +251,19 @@ impl Document {
                 Event::TaskListMarker(done) => text.push_str(if done { "[x] " } else { "[ ] " }),
                 Event::Rule => {
                     push_block(&mut doc.blocks, &mut block);
+                    if quote == 0
+                        && lists.is_empty()
+                        && sections.is_empty()
+                        && markdown[span].trim() == "---"
+                    {
+                        // Mark the next block so repeated or trailing breaks leave no blank pages.
+                        doc.page_starts.insert(doc.blocks.len());
+                        continue;
+                    }
                     text.push_str("────────");
                     flush = true;
                 }
+                Event::Html(tag) if is_div_wrapper(&tag) => continue,
                 Event::Html(value) | Event::InlineHtml(value) => {
                     if let Some(edge) = boundaries.remove(&span.start) {
                         push_block(&mut doc.blocks, &mut block);
@@ -248,6 +289,7 @@ impl Document {
                 image_link = None;
             }
             if flush {
+                key_depth = 0;
                 push_block(&mut doc.blocks, &mut block);
             }
         }
@@ -339,19 +381,40 @@ pub enum Band {
 pub struct Line {
     pub band: Option<Band>,
     pub rows: u16,
+    pub hanging_indent: u16,
     block: usize,
     runs: Vec<Run>,
     repeated: bool,
+    half_gap: bool,
 }
 
 impl Line {
+    #[cfg(feature = "kitty")]
+    pub fn heading_length_at_start(&self, doc: &Document) -> Option<usize> {
+        let block = &doc.blocks[self.block];
+        (block.heading && self.ranges().next()?.start == 0).then_some(block.glyphs.len())
+    }
+
+    pub fn height(&self) -> f32 {
+        f32::from(self.rows) * if self.half_gap { 0.5 } else { 1. }
+    }
+
     fn new(block: usize) -> Self {
         Self {
             block,
             rows: 1,
+            hanging_indent: 0,
             runs: Vec::new(),
             repeated: false,
+            half_gap: false,
             band: None,
+        }
+    }
+
+    fn gap(block: usize, half_gap: bool) -> Self {
+        Self {
+            half_gap,
+            ..Self::new(block)
         }
     }
 
@@ -371,7 +434,28 @@ impl Line {
         doc: &'a Document,
         include_alt: bool,
     ) -> impl Iterator<Item = &'a Glyph> {
-        self.runs.iter().flat_map(move |run| match run {
+        self.text_parts(doc, include_alt).flatten()
+    }
+
+    #[cfg(feature = "kitty")]
+    pub fn positioned_text<'a>(
+        &'a self,
+        doc: &'a Document,
+        advance: fn(&Glyph) -> f32,
+    ) -> impl Iterator<Item = (usize, &'a [Glyph])> {
+        self.text_parts(doc, false).scan(0, move |x, part| {
+            let start = *x;
+            *x += table::measure(part, advance);
+            Some((start, part))
+        })
+    }
+
+    fn text_parts<'a>(
+        &'a self,
+        doc: &'a Document,
+        include_alt: bool,
+    ) -> impl Iterator<Item = &'a [Glyph]> {
+        self.runs.iter().map(move |run| match run {
             Run::Source(range) => &doc.blocks[self.block].glyphs[range.clone()],
             Run::Decoration(glyph) => std::slice::from_ref(glyph),
             Run::Picture { range, .. } if include_alt => {
@@ -405,7 +489,8 @@ pub struct Pagination {
     pub pages: Vec<Vec<Line>>,
     pub width: u16,
     pub height: u16,
-    used: usize,
+    used: f32,
+    book_measure: Option<fn(&Glyph) -> f32>,
 }
 impl Pagination {
     #[cfg(test)]
@@ -426,18 +511,36 @@ impl Pagination {
         pictures: &crate::pictures::Pictures,
         expanded: &BTreeSet<usize>,
     ) -> Self {
+        Self::typeset(doc, width, height, pictures, expanded, None)
+    }
+
+    pub fn typeset(
+        doc: &Document,
+        width: u16,
+        height: u16,
+        pictures: &crate::pictures::Pictures,
+        expanded: &BTreeSet<usize>,
+        book_measure: Option<fn(&Glyph) -> f32>,
+    ) -> Self {
         let mut layout = Self {
             pages: vec![vec![]],
             width: width.max(1),
             height: height.max(1),
-            used: 0,
+            used: 0.,
+            book_measure,
         };
         let mut skip_until = 0;
+        let mut page_start = 0;
         for (b, block) in doc.blocks.iter().enumerate() {
             if b < skip_until {
                 continue;
             }
-            let mut gap = Line::new(b);
+            if layout.used > 0. && doc.page_starts.contains(&b) {
+                layout.finish_page(page_start, doc, pictures);
+                layout.new_page();
+                page_start = layout.pages.len() - 1;
+            }
+            let mut gap = Line::gap(b, book_measure.is_some() && !(b == 0 && block.heading));
             if let Some(section) = doc.sections.get(&b) {
                 let open = expanded.contains(&b);
                 if !open {
@@ -452,8 +555,8 @@ impl Pagination {
                 if block.heading {
                     layout.keep_together(3);
                 }
-                let start = block.paginate_figures(&mut layout, b, pictures);
-                layout.wrap(b, block, start..block.glyphs.len());
+                let start = block.paginate_figures(&mut layout, doc, b, pictures);
+                layout.wrap(doc, b, start..block.glyphs.len());
                 if start > 0 && start == block.glyphs.len() {
                     // The frame supplies the visual gap. Keep the paragraph break for copying.
                     gap.rows = 0;
@@ -465,29 +568,131 @@ impl Pagination {
                 layout.push(gap);
             }
         }
+        if !doc.page_starts.is_empty() {
+            layout.finish_page(page_start, doc, pictures);
+        }
         layout
     }
 
-    fn wrap(&mut self, index: usize, block: &Block, span: Range<usize>) {
-        for range in block.wrap(span, usize::from(self.width)) {
-            let mut line = Line::text(index, range);
-            line.band = block.literal.then_some(Band::CodeBlock);
+    fn finish_page(&mut self, start: usize, doc: &Document, pictures: &crate::pictures::Pictures) {
+        if self.book_measure.is_none() {
+            return;
+        }
+        let [.., page, tail] = &mut self.pages[start..] else {
+            return;
+        };
+        if page
+            .iter()
+            .chain(tail.iter())
+            .any(|l| l.band.is_some() || l.repeated)
+        {
+            return;
+        }
+        // A page boundary can stand in for a paragraph gap. Restore it if the break moves.
+        let gap = page
+            .last()
+            .zip(tail.first())
+            .filter(|(a, b)| !a.runs.is_empty() && a.block != b.block)
+            .map(|(a, _)| Line::gap(a.block, true));
+        let last_text = tail.iter().rposition(|l| !l.runs.is_empty());
+        let Some(end) = last_text else { return };
+        let tail_rows = tail[..=end].iter().map(Line::height).sum::<f32>();
+        let page_rows = page.iter().chain(&gap).map(Line::height).sum::<f32>();
+        let excess = (page_rows + tail_rows - f32::from(self.height)).ceil() as u16;
+        if page
+            .iter_mut()
+            .any(|line| line.shrink_picture(doc, pictures, self.width, excess))
+        {
+            page.extend(gap);
+            tail.truncate(end + 1);
+            page.append(tail);
+            self.pages.pop();
+        } else if tail_rows <= 3. && self.height >= 8 {
+            // When the text really needs another leaf, move whole paragraphs with it.
+            let mut moved = tail_rows + gap.as_ref().map_or(0., Line::height);
+            let mut cut = page.len();
+            while moved < f32::from(self.height) / 3. && cut > 0 {
+                let block = page[cut - 1].block;
+                let from = page[..cut].partition_point(|line| line.block < block);
+                let paragraph = &page[from..cut];
+                let rows = paragraph.iter().map(Line::height).sum::<f32>();
+                if from == 0
+                    || doc.blocks[page[from - 1].block].heading
+                    || !doc.blocks[block].figures.is_empty()
+                    || moved + rows > f32::from(self.height) / 2.
+                {
+                    break;
+                }
+                cut = from;
+                moved += rows;
+            }
+            if cut < page.len() {
+                tail.splice(..0, page.drain(cut..).chain(gap));
+            }
+        }
+        self.used = self.pages.last().unwrap().iter().map(Line::height).sum();
+    }
+
+    fn wrap(&mut self, doc: &Document, index: usize, span: Range<usize>) {
+        let block = &doc.blocks[index];
+        let start = span.start;
+        let mut lines = Vec::new();
+        let advance = if block.literal {
+            cell_width
+        } else {
+            self.book_measure.unwrap_or(cell_width)
+        };
+        block.wrap_lines(
+            span,
+            usize::from(self.width),
+            advance,
+            block.literal && self.book_measure.is_some(),
+            |range, indent| {
+                let mut line = Line::text(index, range);
+                line.band = block.literal.then_some(Band::CodeBlock);
+                line.hanging_indent = indent as u16;
+                lines.push(line);
+            },
+        );
+        let count = lines.len();
+        let book_text = self.book_measure.is_some() && !block.heading && self.height >= 4;
+        if book_text {
+            // Keep short examples intact. For longer blocks avoid orphaned first and last lines.
+            let first = if block.literal && count <= usize::from(self.height / 2) {
+                count
+            } else {
+                count.min(3)
+            };
+            if start == 0 {
+                self.begin_block(doc, index, first);
+            } else {
+                self.keep_together(first);
+            }
+        }
+        for (i, line) in lines.into_iter().enumerate() {
+            if book_text && i + 2 == count {
+                self.keep_together(2);
+            }
             self.push(line);
         }
     }
 
     fn remaining(&self) -> usize {
-        usize::from(self.height) - self.used
+        (f32::from(self.height) - self.used) as usize
+    }
+
+    fn new_page(&mut self) {
+        self.pages.push(vec![]);
+        self.used = 0.;
     }
 
     fn keep_together(&mut self, lines: usize) {
         if self.remaining() < lines.min(usize::from(self.height)) {
-            self.pages.push(vec![]);
-            self.used = 0;
+            self.new_page();
         }
     }
 
-    fn begin_table(&mut self, doc: &Document, index: usize, lines: usize) {
+    fn begin_block(&mut self, doc: &Document, index: usize, lines: usize) {
         if self.remaining() >= lines {
             return;
         }
@@ -499,7 +704,7 @@ impl Pagination {
             && page.len() - start + lines <= usize::from(self.height)
         {
             let heading = page.split_off(start);
-            self.used = heading.len();
+            self.used = heading.iter().map(Line::height).sum();
             self.pages.push(heading);
         } else {
             self.keep_together(lines);
@@ -509,7 +714,7 @@ impl Pagination {
     fn push(&mut self, line: Line) {
         let rows = usize::from(line.rows);
         self.keep_together(rows);
-        self.used += rows;
+        self.used += line.height();
         self.pages.last_mut().unwrap().push(line);
     }
 
@@ -563,6 +768,20 @@ impl Pagination {
     }
 }
 
+fn is_div_wrapper(tag: &str) -> bool {
+    let Some(inner) = tag
+        .trim()
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+    else {
+        return false;
+    };
+    !inner.contains(['<', '>'])
+        && inner.split_ascii_whitespace().next().is_some_and(|name| {
+            name.eq_ignore_ascii_case("div") || name.eq_ignore_ascii_case("/div")
+        })
+}
+
 fn clean_text(text: &str) -> String {
     let mut clean = String::with_capacity(text.len());
     for c in text.chars() {
@@ -584,12 +803,34 @@ fn glyphs(text: &str) -> impl Iterator<Item = Glyph> + '_ {
     })
 }
 
+fn cell_width(glyph: &Glyph) -> f32 {
+    f32::from(glyph.width)
+}
+
 impl Block {
-    fn wrap(&self, range: Range<usize>, width: usize) -> Vec<Range<usize>> {
+    fn wrap_by(
+        &self,
+        range: Range<usize>,
+        width: usize,
+        measure: fn(&Glyph) -> f32,
+    ) -> Vec<Range<usize>> {
         let mut lines = vec![];
+        self.wrap_lines(range, width, measure, false, |range, _| lines.push(range));
+        lines
+    }
+
+    fn wrap_lines(
+        &self,
+        range: Range<usize>,
+        width: usize,
+        measure: fn(&Glyph) -> f32,
+        book_code: bool,
+        mut push: impl FnMut(Range<usize>, usize),
+    ) {
         let mut start = range.start;
+        let mut indent = 0;
         while start < range.end {
-            let (mut end, mut used, mut space) = (start, 0usize, None);
+            let (mut end, mut used, mut space) = (start, indent as f32, None);
             while end < range.end {
                 let g = &self.glyphs[end];
                 if g.text == "\n" {
@@ -598,21 +839,42 @@ impl Block {
                 if g.text == " " {
                     space = Some(end);
                 }
-                if used + usize::from(g.width) > width && end > start {
+                let advance = measure(g);
+                if used + advance > width as f32 && end > start {
                     break;
                 }
-                used += usize::from(g.width);
+                used += advance;
                 end += 1;
             }
             let hard_break = end < range.end && self.glyphs[end].text == "\n";
-            if !self.literal
+            if book_code && !hard_break && end < range.end {
+                // Prefer a token boundary without leaving most of the line empty.
+                let middle = start + (end - start) / 2;
+                if let Some(split) = (middle..end)
+                    .rev()
+                    .find(|&i| matches!(self.glyphs[i].text.as_str(), " " | "," | "/" | "(" | "{"))
+                {
+                    end = split + 1;
+                }
+            } else if !self.literal
                 && !hard_break
                 && end < range.end
                 && let Some(last) = space.filter(|i| *i > start)
             {
                 end = last;
             }
-            lines.push(start..end);
+            push(start..end, indent);
+            if book_code {
+                if hard_break {
+                    indent = 0;
+                } else if indent == 0 && end < range.end {
+                    let spaces = self.glyphs[start..end]
+                        .iter()
+                        .take_while(|g| g.text == " ")
+                        .count();
+                    indent = (spaces + 2).min(width / 3);
+                }
+            }
             start = if hard_break {
                 end + 1
             } else {
@@ -624,13 +886,62 @@ impl Block {
                 }
             }
         }
-        lines
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quote_labels_and_key_names_read_as_text() {
+        let doc = Document::parse("> [!TIP]\n> Press <kbd>Esc</kbd>.\n\nContinue.", "Guide");
+        assert_eq!(doc.blocks.len(), 2);
+        let tip = &doc.blocks[0].glyphs;
+        assert_eq!(
+            tip.iter().map(|g| g.text.as_str()).collect::<String>(),
+            "Tip — Press Esc."
+        );
+        assert!(tip.iter().any(|g| g.ink == Ink::Muted));
+        assert!(doc.blocks[1].glyphs.iter().all(|g| g.ink == Ink::Text));
+    }
+
+    #[test]
+    fn layout_wrappers_leave_their_contents_and_html_examples_visible() {
+        let doc = Document::parse(
+            "<div align=\"center\">\n\n[Guide](guide.md)\n\n</div>\n\n<div>Example</div>\n\n`<div>`",
+            "Links",
+        );
+        let rendered = doc
+            .blocks
+            .iter()
+            .map(|b| b.glyphs.iter().map(|g| g.text.as_str()).collect::<String>())
+            .collect::<Vec<_>>();
+        assert_eq!(rendered, ["Guide", "<div>Example</div>\n", "<div>"]);
+        assert_eq!(doc.links, [Link::Url("guide.md".into())]);
+    }
+
+    #[test]
+    fn keyboard_markup_uses_inline_code_and_leaves_literal_examples_alone() {
+        let doc = Document::parse(
+            "Press <kbd>Ctrl-c</kbd> or <KBD>Esc</KBD>.\n\n`<kbd>j</kbd>`\n\n```html\n<kbd>k</kbd>\n```",
+            "Keys",
+        );
+        let text = |i: usize| {
+            doc.blocks[i]
+                .glyphs
+                .iter()
+                .map(|g| g.text.as_str())
+                .collect::<String>()
+        };
+        assert_eq!(text(0), "Press Ctrl-c or Esc.");
+        let glyphs = &doc.blocks[0].glyphs;
+        assert!(glyphs[6..12].iter().all(|g| g.ink == Ink::Code));
+        assert!(glyphs[12..16].iter().all(|g| g.ink == Ink::Text));
+        assert_eq!(text(1), "<kbd>j</kbd>");
+        assert_eq!(text(2).trim_end(), "<kbd>k</kbd>");
+    }
+
     #[test]
     fn markdown_links_styles_and_unique_anchors() {
         let d = Document::parse(
@@ -739,6 +1050,44 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_standalone_three_dash_rules_break_pages() {
+        let doc = Document::parse(
+            "Heading\n---\n\n```\n---\n```\n\n> ---\n\n***\n\n----\n\nA | B\n--- | ---\n1 | 2\n\n---\r\n\r\nEnd",
+            "test",
+        );
+        assert_eq!(doc.headings[0].title, "Heading");
+        let plain_rules = doc.blocks.iter().filter(|block| {
+            block
+                .glyphs
+                .iter()
+                .map(|g| g.text.as_str())
+                .collect::<String>()
+                == "────────"
+        });
+        assert_eq!(plain_rules.count(), 3);
+        for measure in [None, Some(cell_width as fn(&Glyph) -> f32)] {
+            let layout = Pagination::typeset(
+                &doc,
+                80,
+                40,
+                &Default::default(),
+                &Default::default(),
+                measure,
+            );
+            assert_eq!(layout.pages.len(), 2);
+            let text = |page: usize| {
+                layout.pages[page]
+                    .iter()
+                    .flat_map(|line| line.glyphs(&doc))
+                    .map(|glyph| glyph.text.as_str())
+                    .collect::<String>()
+            };
+            assert!(text(0).contains("---"));
+            assert_eq!(text(1), "End");
         }
     }
 

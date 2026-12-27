@@ -1,10 +1,13 @@
 mod config;
 mod document;
+#[cfg(feature = "kitty")]
+mod edition;
 mod library;
 mod pictures;
 mod reader;
 #[cfg(test)]
 mod reading_tests;
+mod reload;
 mod routes;
 #[cfg(test)]
 mod tests;
@@ -38,8 +41,13 @@ struct App {
     router: Router<Location, Visit>,
     screens: ScreenSession,
     error: Option<String>,
+    watch: Option<reload::Watch>,
+    #[cfg(feature = "kitty")]
+    edition: edition::Edition,
     #[cfg(feature = "kitty")]
     loading: Option<pictures::Loading>,
+    #[cfg(feature = "kitty")]
+    backgrounded: bool,
 }
 impl App {
     fn new(
@@ -69,13 +77,19 @@ impl App {
             library,
             screens,
             error,
+            watch: None,
+            #[cfg(feature = "kitty")]
+            edition: edition::Edition::default(),
             #[cfg(feature = "kitty")]
             loading: None,
+            #[cfg(feature = "kitty")]
+            backgrounded: false,
         };
         app.router
             .current_mut()
             .state
             .configure(&app.screens.screen)?;
+        app.watch_document();
         Ok(app)
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Location>) {
@@ -108,12 +122,28 @@ impl App {
         };
         match result {
             Ok(true) => {
+                #[cfg(feature = "kitty")]
+                let mut book = None;
                 if let Some(reader) = self
                     .router
                     .screen_mut(previous)
                     .and_then(|v| v.state.page_mut())
                 {
+                    #[cfg(feature = "kitty")]
+                    {
+                        book = reader
+                            .book
+                            .take()
+                            .map(|book| (book, reader.document.clone()));
+                    }
                     reader.release_layout();
+                }
+                #[cfg(feature = "kitty")]
+                if let Some((mut book, old)) = book
+                    && let Some(reader) = self.router.current_mut().state.page_mut()
+                {
+                    book.follow(std::sync::Arc::ptr_eq(&old, &reader.document));
+                    reader.book = Some(book);
                 }
                 self.error = self
                     .router
@@ -122,6 +152,7 @@ impl App {
                     .configure(&self.screens.screen)
                     .err()
                     .map(|e| e.to_string());
+                self.watch_document();
             }
             Ok(false) => (),
             Err(e) => self.error = Some(e),
@@ -153,14 +184,32 @@ impl App {
             return;
         };
         match self.library.resolve(source, &link) {
-            Ok((s, f)) => self.navigate(Location::Document(s, f)),
+            Ok((s, f)) => {
+                #[cfg(feature = "kitty")]
+                let play = matches!(s, Source::Preview(_))
+                    && self.ui.runtime.session().graphics().is_enabled();
+                #[cfg(feature = "kitty")]
+                let previous = self.router.current_id();
+                self.navigate(Location::Document(s, f));
+                #[cfg(feature = "kitty")]
+                if play
+                    && previous != self.router.current_id()
+                    && let Some(reader) = self.router.current_mut().state.page_mut()
+                {
+                    reader.pictures.play_on_open = true;
+                }
+            }
             Err(e) => self.error = Some(e),
         }
     }
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
         let mode = self.screens.input.mode_label(context);
         let theme = self.theme();
-        if let Some(error) = &self.error {
+        if let Some(error) = self
+            .error
+            .as_ref()
+            .or_else(|| self.watch.as_ref()?.error.as_ref())
+        {
             let message = if width < 60 {
                 format!("! {error}")
             } else {
@@ -175,10 +224,14 @@ impl App {
             .page()
             .filter(|_| context.pane == PAGE);
         let format = page.map(|reader| &reader.document.format);
+        let play = page.and_then(reader::Reader::play_hint);
         let row: &[Hint<'_>] = match (context.mode, context.pane) {
-            (Mode::Normal, PAGE) => match format {
-                Some(Format::Details(_)) => &[(Action::Yank, "copy path")],
-                Some(Format::Source) => &[
+            (Mode::Normal, PAGE) => match (format, play) {
+                (Some(Format::Details(_)), Some(hint)) => {
+                    &[(Action::Toggle, hint), (Action::Yank, "copy path")]
+                }
+                (Some(Format::Details(_)), _) => &[(Action::Yank, "copy path")],
+                (Some(Format::Source), _) => &[
                     (Action::Custom("previousPage"), "pages"),
                     (Action::Custom("nextPage"), "pages"),
                     (Action::Yank, "copy page"),
@@ -197,8 +250,13 @@ impl App {
             }
         };
         let contents = (Action::FocusPane(CONTENTS), "contents");
-        let links: &[Hint<'_>] = match (format, page) {
-            (Some(Format::Markdown), Some(reader)) => match reader.toggle_hint() {
+        let links: &[Hint<'_>] = match (format, page, play) {
+            (Some(Format::Markdown), Some(reader), Some(hint)) => &[
+                (Action::Toggle, hint),
+                (Action::Accept, reader.follow_hint()),
+                contents,
+            ],
+            (Some(Format::Markdown), Some(reader), None) => match reader.toggle_hint() {
                 Some(action) => &[(Action::Accept, action), (Action::Toggle, action), contents],
                 None => &[(Action::Accept, reader.follow_hint()), contents],
             },
@@ -262,6 +320,14 @@ impl ConfiguredApplication for App {
 
     fn on_action(&mut self, action: Action, count: usize) -> bool {
         match action {
+            #[cfg(feature = "kitty")]
+            Action::Custom("arcane") => {
+                if !self.ui.runtime.session().graphics().is_enabled() {
+                    self.error = Some("Arcane needs Kitty graphics. Check :graphics.".into());
+                } else if let Err(error) = self.toggle_arcane() {
+                    self.error = Some(error);
+                }
+            }
             Action::Parent | Action::Escape if self.ui.host.floating().is_none() => {
                 self.change_visit(ScreenNavigation::Back);
             }
@@ -304,12 +370,20 @@ impl ConfiguredApplication for App {
 
     fn render(&mut self, frame: &mut Frame) {
         #[cfg(feature = "kitty")]
-        if let Some(reader) = self.router.current_mut().state.page_mut()
-            && reader
-                .pictures
-                .configure(self.ui.runtime.session().graphics().is_enabled())
-        {
-            reader.layout = None;
+        if let Some(reader) = self.router.current_mut().state.page_mut() {
+            let session = self.ui.runtime.session();
+            let graphics = session.graphics().is_enabled();
+            let arcane = graphics
+                && self.edition.is_book(&self.ui.runtime)
+                && frame.area().width >= 40
+                && frame.area().height >= 16;
+            if reader.pictures.configure(graphics) {
+                reader.layout = None;
+            }
+            if reader.enable_book(arcane) {
+                self.draw_screen(frame, &[], Self::footer);
+                return;
+            }
         }
         let title = format!("myread / {}", self.router.title(&self.library));
         let subtitle = match self.router.current().route() {
@@ -325,21 +399,71 @@ impl ConfiguredApplication for App {
     }
     #[cfg(feature = "kitty")]
     fn wake_at(&self) -> Option<Instant> {
-        let pending = self.loading.is_some()
-            || self
-                .router
-                .current()
-                .state
-                .page()
-                .is_some_and(|reader| reader.pictures.pending().is_some());
-        pending.then(|| Instant::now() + std::time::Duration::from_millis(20))
+        let page = self.router.current().state.page();
+        let next = page
+            .filter(|_| self.motion_visible())
+            .and_then(|r| r.pictures.wake_at());
+        let pending =
+            self.loading.is_some() || page.is_some_and(|r| r.pictures.pending().is_some());
+        pending
+            .then(|| Instant::now() + std::time::Duration::from_millis(20))
+            .into_iter()
+            .chain(next)
+            .chain(self.next_frame())
+            .min()
     }
 
-    fn on_tick(&mut self, _: Instant) -> bool {
+    #[cfg(feature = "kitty")]
+    fn tracking(&self) -> terminal::MouseTracking {
+        // Drag is the lightest Myr mode that also requests terminal focus events.
+        if self.ui.runtime.session().graphics().is_available() {
+            terminal::MouseTracking::Drag
+        } else {
+            terminal::MouseTracking::Buttons
+        }
+    }
+
+    #[cfg(feature = "kitty")]
+    fn on_terminal_focus(&mut self, focused: bool) -> bool {
+        self.backgrounded = !focused;
+        focused
+    }
+
+    fn on_tick(&mut self, _now: Instant) -> bool {
         let changed = self.poll_config();
         #[cfg(feature = "kitty")]
-        let changed = self.poll_pictures() || changed;
+        if changed {
+            self.after_config_reload();
+        }
+        let changed = self.poll_document() || changed;
+        #[cfg(feature = "kitty")]
+        let changed =
+            self.poll_pictures() || self.next_frame().is_some_and(|at| _now >= at) || changed;
+        #[cfg(feature = "kitty")]
+        if self.motion_visible()
+            && let Some(reader) = self.router.current_mut().state.page_mut()
+        {
+            return reader.pictures.tick(_now).unwrap_or_else(|e| {
+                self.error = Some(e);
+                true
+            }) || changed;
+        }
         changed
+    }
+}
+
+#[cfg(feature = "kitty")]
+impl App {
+    fn next_frame(&self) -> Option<Instant> {
+        if !self.motion_visible() {
+            return None;
+        }
+        self.router
+            .current()
+            .state
+            .page()
+            .and_then(|r| r.book.as_ref())
+            .and_then(|b| b.next_frame())
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {
@@ -352,6 +476,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let mut path = None;
     let mut demo = false;
+    let mut arcane = false;
     let mut config = ConfigArgs::new("myread");
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -360,9 +485,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         match arg.to_str() {
             Some("--demo") => demo = true,
+            Some("--arcane") => arcane = true,
             Some("--help" | "-h") => {
                 println!(
-                    "myread [PATH | --demo] [--config PATH | --no-config]\n\n\
+                    "myread [PATH | --demo] [--arcane] [--config PATH | --no-config]\n\n\
+                     --arcane · Start with the arcane theme in a Kitty-compatible terminal\n\
                      Read a local Markdown file or browse a directory. Run without a path for the demo.\n\
                      h/l previous/next page · n/N next/previous link, image or summary · Enter open\n\
                      Esc or Ctrl-o back · Ctrl-f forward · b library · c contents\n\
@@ -386,9 +513,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             (Library::file(p.clone()), Some(Source::File(p)))
         }
+    } else if arcane {
+        Library::arcane()
     } else {
         (Library::demo(), None)
     };
-    terminal::run(&mut App::new(library, initial, config.path)?)?;
+    let mut app = App::new(library, initial, config.path)?;
+    #[cfg(feature = "kitty")]
+    if arcane {
+        app.launch_arcane();
+    }
+    terminal::run(&mut app)?;
     Ok(())
 }

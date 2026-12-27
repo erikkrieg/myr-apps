@@ -19,6 +19,9 @@ use {
 #[cfg(all(test, feature = "kitty"))]
 mod tests;
 
+#[cfg(feature = "kitty")]
+mod playback;
+
 // Bound the working set even for a page packed with tiny images.
 const MAX_VISIBLE: usize = 8;
 
@@ -34,7 +37,7 @@ impl Target {
     }
 
     #[cfg(feature = "kitty")]
-    fn load(&self, root: &BookRoot, source: &Source) -> Result<Picture, String> {
+    fn open(&self, root: &BookRoot, source: &Source) -> Result<std::fs::File, String> {
         let source = match self {
             Self::Inline(url) => root.resolve(source, url)?.0,
             Self::Linked => source.clone(),
@@ -42,7 +45,12 @@ impl Target {
         let Source::Preview(path) = source else {
             return Err("Expected a local picture".into());
         };
-        let file = open_file(&path)?;
+        open_file(&path)
+    }
+
+    #[cfg(feature = "kitty")]
+    fn load(&self, root: &BookRoot, source: &Source) -> Result<Picture, String> {
+        let file = self.open(root, source)?;
         let preview = match self {
             Self::Inline(_) => crate::DECODER.preview(file, true),
             Self::Linked => crate::DECODER.large_preview(file),
@@ -55,6 +63,8 @@ impl Target {
 }
 
 struct Cached {
+    #[cfg(feature = "kitty")]
+    animated: bool,
     size: [u32; 2],
     label: String,
     pixels: Option<Image>,
@@ -63,11 +73,22 @@ struct Cached {
 #[derive(Default)]
 pub struct Pictures {
     cell: Option<[f64; 2]>,
+    #[cfg(feature = "kitty")]
+    pub page_cell: Option<[f64; 2]>,
     visible: Vec<Target>,
     cache: HashMap<Target, Result<Cached, String>>,
+    #[cfg(feature = "kitty")]
+    playback: Option<playback::Playback>,
+    #[cfg(feature = "kitty")]
+    pub play_on_open: bool,
 }
 
 impl Pictures {
+    #[cfg(feature = "kitty")]
+    pub fn cell_size(&self) -> [f64; 2] {
+        self.cell.unwrap_or([10.0, 20.0])
+    }
+
     #[cfg(feature = "kitty")]
     pub fn configure(&mut self, enabled: bool) -> bool {
         let cell = enabled.then(myr_app_picture::cell_size);
@@ -75,6 +96,8 @@ impl Pictures {
             return false;
         }
         if !enabled {
+            self.stop();
+            self.play_on_open = false;
             self.cache.retain(|_, result| result.is_ok());
         }
         self.cell = cell;
@@ -92,18 +115,26 @@ impl Pictures {
 
     #[cfg(feature = "kitty")]
     pub fn fit(&self, target: &Target, width: u16, height: u16) -> Option<Rect> {
-        // Include the border in the layout so changing focus never moves the image.
-        let edges = 2 * target.border();
-        if width <= edges || height <= edges {
+        // Book borders are drawn in pixels. Only the terminal view needs a cell on each side.
+        let border = target.border();
+        let (cell, dx, dy) = match self.page_cell {
+            Some(page) => (page, 0, border),
+            None => (self.cell?, 2 * border, 2 * border),
+        };
+        if width <= dx || height <= dy {
             return None;
         }
-        let mut area = myr_app_picture::fit(
-            Rect::new(0, 0, width - edges, height - edges),
+        let fit = match target {
+            Target::Linked => myr_app_picture::fit_to_pane,
+            Target::Inline(_) => myr_app_picture::fit,
+        };
+        let mut area = fit(
+            Rect::new(0, 0, width - dx, height - dy),
             self.size(target)?,
-            self.cell?,
+            cell,
         );
-        area.width += edges;
-        area.height += edges;
+        area.width += dx;
+        area.height += dy;
         Some(area)
     }
 
@@ -114,6 +145,19 @@ impl Pictures {
 
     pub fn pixels(&self, target: &Target) -> Option<&Image> {
         self.cache.get(target)?.as_ref().ok()?.pixels.as_ref()
+    }
+
+    pub fn frame(&self, target: &Target, _link: Option<usize>) -> Option<&Image> {
+        #[cfg(feature = "kitty")]
+        if let Some(image) = self.current(target, _link) {
+            return Some(image);
+        }
+        self.pixels(target)
+    }
+
+    #[cfg(feature = "kitty")]
+    pub fn viewing_image(&self) -> bool {
+        self.visible.contains(&Target::Linked)
     }
 
     pub fn draw_border(&self, frame: &mut Frame, area: Rect, color: Color) {
@@ -158,6 +202,8 @@ impl Pictures {
                 }
             }
         }
+        #[cfg(feature = "kitty")]
+        self.stop_hidden();
         // Keep sizes for pagination and history, but release off-page pixels.
         for target in previous {
             if !self.visible.contains(&target)
@@ -186,11 +232,18 @@ impl Pictures {
         let image = result.and_then(|picture| {
             let pixels = picture.pixels.ok_or("Image unavailable")?;
             Ok(Cached {
+                animated: picture.animated,
                 size: pixels.size(),
                 label: picture.label,
                 pixels: Some(pixels),
             })
         });
+        if target == Target::Linked
+            && std::mem::take(&mut self.play_on_open)
+            && image.as_ref().is_ok_and(|picture| picture.animated)
+        {
+            self.toggle(Target::Linked, None, std::time::Instant::now());
+        }
         self.cache.insert(target, image);
         true
     }
@@ -225,30 +278,77 @@ fn draw_edge(
 }
 
 #[cfg(feature = "kitty")]
-pub struct Loading {
-    visit: HistoryEntryId,
-    target: Target,
-    task: JoinHandle<Result<Picture, String>>,
+pub enum Loading {
+    Poster {
+        visit: HistoryEntryId,
+        target: Target,
+        task: JoinHandle<Result<Picture, String>>,
+    },
+    Animation(JoinHandle<()>),
+}
+
+#[cfg(feature = "kitty")]
+impl Loading {
+    fn finished(&self) -> bool {
+        match self {
+            Self::Poster { task, .. } => task.is_finished(),
+            Self::Animation(task) => task.is_finished(),
+        }
+    }
 }
 
 #[cfg(feature = "kitty")]
 impl App {
+    pub fn motion_visible(&self) -> bool {
+        !self.backgrounded && self.ui.host.floating().is_none()
+    }
+
     pub fn poll_pictures(&mut self) -> bool {
         let visit = self.router.current_id();
         if let Some(job) = &self.loading {
-            if !job.task.is_finished() {
+            if !job.finished() {
                 return false;
             }
-            let job = self.loading.take().unwrap();
-            if job.visit == visit {
-                let result = job
-                    .task
+            if let Some(Loading::Poster {
+                visit: owner,
+                target,
+                task,
+            }) = self.loading.take()
+                && owner == visit
+            {
+                let result = task
                     .join()
                     .unwrap_or_else(|_| Err("Preview stopped".into()));
-                return self.finish_picture(job.target, result);
+                return self.finish_picture(target, result);
             }
         }
 
+        if self.motion_visible()
+            && let Some((target, request)) = self
+                .router
+                .current_mut()
+                .state
+                .page_mut()
+                .and_then(|reader| reader.pictures.take_request())
+            && let Location::Document(source, _) = self.router.current().route()
+        {
+            let source = source.clone();
+            let root = self.library.root.clone();
+            match thread::Builder::new()
+                .name("reader-animation".into())
+                .spawn(move || request.run(target.open(&root, &source)))
+            {
+                Ok(task) => self.loading = Some(Loading::Animation(task)),
+                Err(error) => {
+                    if let Some(page) = self.router.current_mut().state.page_mut() {
+                        page.pictures.stop();
+                    }
+                    self.error = Some(error.to_string());
+                    return true;
+                }
+            }
+            return false;
+        }
         let current = self.router.current();
         let Some(target) = current
             .state
@@ -268,7 +368,7 @@ impl App {
             .spawn(move || request.load(&root, &source));
         match task {
             Ok(task) => {
-                self.loading = Some(Loading {
+                self.loading = Some(Loading::Poster {
                     visit,
                     target: target.clone(),
                     task,

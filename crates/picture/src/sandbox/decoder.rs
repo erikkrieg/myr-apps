@@ -15,12 +15,8 @@ const JPEG_SOURCE_LIMIT: u64 = 64_000_000;
 
 pub(super) fn decode(bytes: Vec<u8>, mode: PreviewMode) -> Result<Vec<u8>, i32> {
     let (format, _) = picture::format(&bytes).ok_or(DAMAGED)?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(SIDE);
-    limits.max_image_height = Some(SIDE);
-    limits.max_alloc = Some(DECODE_LIMIT);
     let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
-    reader.limits(limits);
+    reader.limits(limits());
     let mut decoder = match reader.into_decoder().map_err(decode_error) {
         Ok(decoder) => decoder,
         // Metadata requests only carry a prefix. Some headers extend past it.
@@ -48,7 +44,13 @@ pub(super) fn decode(bytes: Vec<u8>, mode: PreviewMode) -> Result<Vec<u8>, i32> 
         return Ok(header(width, height, 0, 0));
     }
     let edge = mode.edge();
-    let mut image = if let Some(scale) = preview_scale(format, width, height, edge)? {
+    let mut animated = false;
+    let mut image = if format == ImageFormat::Gif && super::animation::fits(width, height) {
+        drop(decoder);
+        let (poster, more) = super::animation::poster(&bytes)?;
+        animated = more;
+        poster
+    } else if let Some(scale) = preview_scale(format, width, height, edge)? {
         drop(decoder);
         reduced_jpeg(&bytes, scale)?
     } else {
@@ -64,14 +66,24 @@ pub(super) fn decode(bytes: Vec<u8>, mode: PreviewMode) -> Result<Vec<u8>, i32> 
     image.apply_orientation(orientation);
     let rgb = opaque(image);
     let mut reply = header(width, height, rgb.width(), rgb.height());
+    reply[8] = u8::from(animated);
     reply.extend_from_slice(rgb.as_raw());
     Ok(reply)
+}
+
+pub(super) fn limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(SIDE);
+    limits.max_image_height = Some(SIDE);
+    limits.max_alloc = Some(DECODE_LIMIT);
+    limits
 }
 
 fn header(width: u32, height: u32, w: u32, h: u32) -> Vec<u8> {
     [width, height, w, h]
         .into_iter()
         .flat_map(|value| (value as u16).to_le_bytes())
+        .chain([0])
         .collect()
 }
 
@@ -128,7 +140,7 @@ fn reduced_jpeg(bytes: &[u8], scale: JpegScale) -> Result<DynamicImage, i32> {
         .ok_or(DAMAGED)
 }
 
-fn opaque(image: DynamicImage) -> RgbImage {
+pub(super) fn opaque(image: DynamicImage) -> RgbImage {
     if !image.color().has_alpha() {
         return image.into_rgb8();
     }

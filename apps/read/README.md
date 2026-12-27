@@ -9,6 +9,7 @@ press Esc to return to the same page and link.
 <summary>Table of contents</summary>
 
 - [Try it](#try-it)
+- [Read the Arcane edition](#read-the-arcane-edition)
 - [Read and follow links](#read-and-follow-links)
 - [Open your documents](#open-your-documents)
 - [View images](#view-images)
@@ -35,6 +36,36 @@ cargo run --locked -- --demo --no-config
 3. Press `n` to select the observatory link and Enter to follow it.
 4. Press Esc to return to the same link. Press Esc again to see the filtered library.
 
+## Read the Arcane edition
+
+In Rex or another terminal with Kitty graphics, open *The Hollow Stars*
+from `apps/read` with the following command.
+
+```sh
+cargo run --release --locked -- --arcane --no-config
+```
+
+Lunaris shows two facing pages in a wide window. Press `n` or `N` to move
+between links. The focused link pulses with a soft blue glow. Press Enter
+to follow it.
+
+- Turn a leaf with `l` or click the right margin. Use `h` or the left
+  margin to turn back. A narrow window shows one page at a time.
+- Click **the drowned tower** to skim to a later part of the same book.
+  Press Esc to return to the link.
+- Open **the keeper’s letter** to see the writing fade into the text
+  of another file. Press Esc to return.
+  The [local file rules](#open-your-documents)
+  apply to both editions.
+
+Use `--arcane path/to/book.md` to read your own book. In `:theme`,
+choose `arcane` for the book or any other theme for the standard reader.
+The picker saves your choice when you use a configuration file.
+The `:arcane` shortcut switches themes for this session only.
+The ordinary reader takes over in small
+windows, when Kitty graphics are unavailable, or when the book fonts
+cannot display the document’s characters.
+
 ## Read and follow links
 
 These are the default controls. Press `?` to check the current bindings after
@@ -48,6 +79,7 @@ switching [navigation profiles](#configuration).
 | Reader | `j/k` or up / down | Nearest link, image or summary below / above |
 | Link | Enter or click | Follow the link |
 | Image | Enter or click | Open the picture in the full pane |
+| Animated GIF | Space | Play, pause, resume or replay the selected picture |
 | Summary | Enter, Space or click | Expand or collapse the section |
 | Any screen | Esc | Cancel input, close a dialog or go back one visit |
 | Reader | `c` / `:contents` | Find a heading and jump to it |
@@ -55,7 +87,8 @@ switching [navigation profiles](#configuration).
 | Any screen | `b` / `:library` | Open the library |
 | Any screen | `?` / `:` | Contextual help / commands |
 | Any screen | `:theme` | Preview and choose a theme |
-| Document or text preview | `y` | Copy the current page |
+| Reader with Kitty graphics | `:arcane` | Toggle the arcane theme for this session |
+| Document or text preview | `y` | Copy the visible page or spread |
 | File details or full-pane image | `y` | Copy the absolute file path |
 | Compatible terminal | `:graphics` | Switch between images and text |
 | Any screen | `q` / `:q` | Quit |
@@ -87,6 +120,21 @@ cargo run --locked -- /path/to/library
 Opening a directory lists Markdown files recursively. Discovery skips dotfiles,
 dot directories, `target`, `node_modules` and symlinks. It stops with an error
 if it encounters more than 4,096 entries. Opening a file lists just that document.
+
+To start a new page in one Markdown file, put `---` on its own line with a
+blank line on either side. Use `l` to turn the page and `h` to turn back.
+Long passages still flow onto extra pages in small windows. Use `***` for
+a visible horizontal rule.
+
+For an illustrated spread in Arcane, put a picture on one page and
+the writing on the next. A picture on its own can use the whole page
+below an optional heading. On a page with both text and art, myread
+can shrink the picture to keep the last few lines with it.
+
+Save the open Markdown file in your editor to see the changes in myread.
+You stay on the same page number, or the new last page if the book is
+shorter. If a save leaves the file unreadable, myread keeps the last
+readable copy on screen and retries automatically.
 
 Links can reach neighboring chapters under the directory you opened, or under
 the resolved file's parent when you opened a single file. For example,
@@ -149,6 +197,12 @@ This works for embedded images such as `![Reading a book](docs/read.png)`
 and for pictures in their own table cells. If an image is wrapped in a
 link, Enter follows that link so a thumbnail can point to a larger file.
 
+An animated GIF starts as a still. Select it with `n` and press Space to
+play it on the page. Press Space again to pause or resume. Enter opens
+the GIF in the full pane and plays it once from the start. Playback stops
+on the last frame, even if the file normally loops. Space replays it.
+Esc returns to the still on the page.
+
 Type `:graphics` to switch to alt text and back. To start in text mode,
 set `app { graphics: 'text' }` in [your configuration](#configuration).
 Use `MYR_KITTY=1` for another compatible terminal or `MYR_KITTY=0` to
@@ -158,8 +212,14 @@ to omit the image helper.
 myread loads local PNG, JPEG, GIF and WebP images within the same library
 boundary as links. The [Files preview limits](../files/README.md#preview-behavior)
 apply to source files, including the 16 MiB size limit. The longest side of
-a preview is at most 1,280 pixels inline or 2,400 pixels in the full pane.
-Small images keep their original resolution.
+a decoded preview is at most 1,280 pixels inline or 2,400 pixels in the
+full pane. When you open a picture or GIF, myread fits it to the pane,
+preserving its proportions even when enlarging a small image.
+
+For playback, keep each GIF within 1,920 pixels per side, 2.1 megapixels
+per frame, 45 megapixels across all frames, 240 frames and 60 seconds.
+For example, 72 frames at 800 × 450 use about 26 megapixels. If playback
+exceeds a limit, the reader falls back to the still.
 
 The reader shows alt text for missing or unsupported images, when graphics
 are off, or when the sandbox is unavailable. In text mode, Enter on a local
@@ -173,9 +233,13 @@ User settings live at `~/.config/myread/ui.myr`, or
 `--no-config` for session-only preferences.
 
 ```myr
-app { theme: 'dracula', navigationKeys: 'shiftHjkl' }
+app { theme: 'arcane', navigationKeys: 'shiftHjkl' }
 pane page { maxWidth: 80 }
 ```
+
+The `arcane` theme needs Kitty graphics to draw the book.
+It defaults to `false`. The app includes the [book typefaces](../../THIRD_PARTY.md)
+in its Kitty build and reads them offline.
 
 `maxWidth` controls the reading measure in terminal columns (20–240; default 92).
 Smaller terminals still wrap to the available width. Layout and theme edits reload

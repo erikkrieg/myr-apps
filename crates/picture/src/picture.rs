@@ -13,12 +13,13 @@ use std::{
 };
 
 pub(super) const SIDE: u32 = 16_384;
-// Source and thumbnail dimensions, each a pair of little-endian u16s.
-pub(super) const HEADER_LEN: usize = 8;
+// Source and thumbnail dimensions (four little-endian u16s), then an animation flag.
+pub(super) const HEADER_LEN: usize = 9;
 
 pub struct Picture {
     pub label: String,
     pub pixels: Option<Image>,
+    pub animated: bool,
 }
 
 pub(super) fn format(prefix: &[u8]) -> Option<(ImageFormat, &'static str)> {
@@ -44,18 +45,23 @@ pub(super) fn read(
     mode: PreviewMode,
 ) -> io::Result<Picture> {
     if mode != PreviewMode::Metadata {
-        if file.metadata()?.len() > FILE_LIMIT {
-            return Err(too_large("16 MiB file"));
-        }
-        // The file can grow between the metadata check and this read.
-        file.take(FILE_LIMIT + 1 - bytes.len() as u64)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > FILE_LIMIT {
-            return Err(too_large("16 MiB file"));
-        }
+        read_remaining(file, &mut bytes)?;
     }
     let reply = sandbox::request(decoder, &bytes, mode)?;
     from_reply(name, mode, reply)
+}
+
+pub(super) fn read_remaining(file: File, bytes: &mut Vec<u8>) -> io::Result<()> {
+    if file.metadata()?.len() > FILE_LIMIT {
+        return Err(too_large("16 MiB file"));
+    }
+    // The file can grow between the metadata check and this read.
+    file.take(FILE_LIMIT + 1 - bytes.len() as u64)
+        .read_to_end(bytes)?;
+    if bytes.len() as u64 > FILE_LIMIT {
+        return Err(too_large("16 MiB file"));
+    }
+    Ok(())
 }
 
 pub(super) fn too_large(limit: &str) -> io::Error {
@@ -69,11 +75,17 @@ pub(super) fn from_reply(name: &str, mode: PreviewMode, mut reply: Vec<u8>) -> i
     };
     let [width, height, w, h] =
         [0, 2, 4, 6].map(|i| u32::from(u16::from_le_bytes([header[i], header[i + 1]])));
+    let animated = match header[8] {
+        0 => false,
+        1 if name == "GIF" && mode != PreviewMode::Metadata => true,
+        _ => return Err(invalid()),
+    };
     if mode == PreviewMode::Metadata && reply.len() == HEADER_LEN && [width, height, w, h] == [0; 4]
     {
         return Ok(Picture {
             label: format!("{name} image"),
             pixels: None,
+            animated: false,
         });
     }
     if !(1..=SIDE).contains(&width) || !(1..=SIDE).contains(&height) {
@@ -94,6 +106,7 @@ pub(super) fn from_reply(name: &str, mode: PreviewMode, mut reply: Vec<u8>) -> i
     Ok(Picture {
         label: format!("{name} · {width} × {height}"),
         pixels,
+        animated,
     })
 }
 
@@ -140,7 +153,22 @@ pub fn cell_size() -> [f64; 2] {
     [10., 20.]
 }
 
-pub fn fit(area: Rect, [width, height]: [u32; 2], [cw, ch]: [f64; 2]) -> Rect {
+/// Centre a preview at up to its native pixel size.
+pub fn fit(area: Rect, size: [u32; 2], cell: [f64; 2]) -> Rect {
+    fit_with_limit(area, size, cell, 1.)
+}
+
+/// Use the largest centred rectangle that preserves the image's aspect ratio.
+pub fn fit_to_pane(area: Rect, size: [u32; 2], cell: [f64; 2]) -> Rect {
+    fit_with_limit(area, size, cell, f64::INFINITY)
+}
+
+fn fit_with_limit(
+    area: Rect,
+    [width, height]: [u32; 2],
+    [cw, ch]: [f64; 2],
+    max_scale: f64,
+) -> Rect {
     if area.is_empty() {
         return area;
     }
@@ -148,7 +176,7 @@ pub fn fit(area: Rect, [width, height]: [u32; 2], [cw, ch]: [f64; 2]) -> Rect {
     let rows = f64::from(height) / ch;
     let scale = (f64::from(area.width) / cols)
         .min(f64::from(area.height) / rows)
-        .min(1.);
+        .min(max_scale);
     let w = ((cols * scale).round() as u16).clamp(1, area.width);
     let h = ((rows * scale).round() as u16).clamp(1, area.height);
     Rect::new(

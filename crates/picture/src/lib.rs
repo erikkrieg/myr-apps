@@ -20,7 +20,7 @@ mod picture;
 )]
 mod sandbox;
 
-pub use picture::{Picture, PictureView, cell_size, fit};
+pub use picture::{Picture, PictureView, cell_size, fit, fit_to_pane};
 pub use sandbox::{HELPER, run_helper};
 
 pub const PREVIEW_BYTES: usize = 64 * 1024;
@@ -46,6 +46,11 @@ impl PreviewMode {
 pub enum Preview {
     Picture(Picture),
     Other(Vec<u8>),
+}
+
+pub struct AnimationFrame {
+    pub image: myr::graphics::Image,
+    pub duration: std::time::Duration,
 }
 
 pub fn is_picture(prefix: &[u8]) -> bool {
@@ -98,6 +103,17 @@ impl Decoder {
     /// Request a higher resolution for a single picture occupying the whole pane.
     pub fn large_preview(self, file: File) -> io::Result<Preview> {
         self.read(file, PreviewMode::FullPane)
+    }
+
+    /// Decode a single pass in the isolated helper. Returning an error cancels playback.
+    pub fn animation(
+        self,
+        file: File,
+        emit: impl FnMut(AnimationFrame) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        picture::read_remaining(file, &mut bytes)?;
+        sandbox::animation(self, &bytes, emit)
     }
 
     fn read(self, mut file: File, mode: PreviewMode) -> io::Result<Preview> {

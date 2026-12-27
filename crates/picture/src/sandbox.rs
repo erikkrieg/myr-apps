@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod animation;
 mod decoder;
 mod policy;
 #[cfg(test)]
@@ -20,6 +21,7 @@ pub const HELPER: &str = "--internal-image-preview";
 const DEADLINE: Duration = Duration::from_secs(6);
 const CHECK_INTERVAL: Duration = Duration::from_millis(10);
 const READY: u8 = 1;
+const ANIMATION: u8 = 3;
 
 const UNAVAILABLE: i32 = 10;
 const DAMAGED: i32 = 11;
@@ -28,6 +30,7 @@ const PIXELS: i32 = 13;
 const JPEG_PIXELS: i32 = 14;
 const BUFFER: i32 = 15;
 const OUT_OF_MEMORY: i32 = 16;
+const MOTION_LIMIT: i32 = 17;
 
 pub fn run_helper() -> ! {
     let code = serve().err().unwrap_or(0);
@@ -52,6 +55,10 @@ fn serve() -> Result<(), i32> {
     socket.read_exact(&mut header).map_err(|_| DAMAGED)?;
     let [kind, length @ ..] = header;
     let length = u64::from_be_bytes(length);
+    if kind == ANIMATION {
+        let bytes = read_payload(&mut socket, PreviewMode::FullPane, length)?;
+        return animation::send(&bytes, socket);
+    }
     let Some(mode) = preview_mode(kind) else {
         #[cfg(test)]
         return process_tests::probe(kind, length, socket);
@@ -106,7 +113,7 @@ pub(super) fn request(decoder: Decoder, bytes: &[u8], mode: PreviewMode) -> io::
     run(decoder, bytes, mode as u8, DEADLINE)
 }
 
-fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Result<Vec<u8>> {
+fn start(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Result<Helper> {
     let mut helper = Helper::spawn(decoder, timeout)?;
 
     // Do not release any image data until the child has installed its policy.
@@ -118,6 +125,31 @@ fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Resul
     helper.send(&[mode])?;
     helper.send(&(bytes.len() as u64).to_be_bytes())?;
     helper.send(bytes)?;
+    Ok(helper)
+}
+
+pub(super) fn animation(
+    decoder: Decoder,
+    bytes: &[u8],
+    emit: impl FnMut(crate::AnimationFrame) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut helper = start(decoder, bytes, ANIMATION, DEADLINE)?;
+    let result = animation::receive(&mut helper, emit);
+    if let Err(e) = &result
+        && e.kind() != io::ErrorKind::UnexpectedEof
+    {
+        return result;
+    }
+    let status = helper.finish()?;
+    if status.success() {
+        result
+    } else {
+        Err(helper_error(status))
+    }
+}
+
+fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Result<Vec<u8>> {
+    let mut helper = start(decoder, bytes, mode, timeout)?;
 
     let edge = preview_mode(mode).map_or(0, PreviewMode::edge) as usize;
     let limit = HEADER_LEN + 3 * edge.pow(2);
@@ -139,6 +171,7 @@ fn helper_error(status: ExitStatus) -> io::Error {
         Some(PIXELS) => picture::too_large("24 MP full-resolution image"),
         Some(JPEG_PIXELS) => picture::too_large("64 MP JPEG source"),
         Some(BUFFER) => picture::too_large("96 MiB decoded pixels"),
+        Some(MOTION_LIMIT) => picture::too_large("GIF animation budget"),
         Some(OUT_OF_MEMORY) => io::Error::new(
             io::ErrorKind::OutOfMemory,
             "Image preview ran out of memory.",
@@ -239,6 +272,12 @@ impl Helper {
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+}
+
+impl Read for Helper {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.transfer(|socket| socket.read(buffer))
     }
 }
 

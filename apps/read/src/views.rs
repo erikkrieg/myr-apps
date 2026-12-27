@@ -1,4 +1,5 @@
 use crate::{
+    document::{Document, Heading},
     library::{Entry, Source},
     reader::Reader,
 };
@@ -12,6 +13,7 @@ use myr::{
     theme::Role,
     widget::{View, WidgetRef},
 };
+use std::sync::Arc;
 pub const DOCUMENTS: PaneId = PaneId("documents");
 pub const GUIDE: PaneId = PaneId("guide");
 pub const PAGE: PaneId = PaneId("page");
@@ -57,16 +59,25 @@ impl Visit {
         }
     }
     pub fn reader(reader: Reader) -> Self {
-        let headings: Vec<_> = reader
-            .document
-            .headings
-            .iter()
-            .map(|h| h.title.clone())
-            .collect();
         Self {
-            contents: contents(&headings),
+            contents: contents(&reader.document.headings),
             body: Body::Reader(Box::new(reader)),
         }
+    }
+    pub fn reload(&mut self, document: &Arc<Document>) {
+        let Body::Reader(reader) = &mut self.body else {
+            return;
+        };
+        if Arc::ptr_eq(&reader.document, document) {
+            return;
+        }
+        if reader.document.headings != document.headings {
+            let (table, items) = heading_rows(&document.headings);
+            self.contents
+                .replace_items(table, items)
+                .expect("Each heading has a unique index and a matching row");
+        }
+        reader.reload(document.clone());
     }
     pub fn prepare_settings(
         &self,
@@ -121,25 +132,27 @@ impl Visit {
         }
     }
 }
-fn contents(headings: &[String]) -> TableWidget<usize> {
+fn heading_rows(headings: &[Heading]) -> (Table<usize>, Vec<Item<usize>>) {
     let table = Table::new(
         vec![Column::text("Heading", |s: &String| s.clone().into()).unsortable()],
         headings
             .iter()
             .enumerate()
-            .map(|(i, s)| (i, s.clone()))
+            .map(|(i, h)| (i, h.title.clone()))
             .collect(),
         None,
     )
     .unwrap();
-    let picker = Picker::new(
-        headings
-            .iter()
-            .enumerate()
-            .map(|(i, s)| Item::new(i, s.clone(), "Jump to heading"))
-            .collect(),
-    )
-    .unwrap();
+    let items = headings
+        .iter()
+        .enumerate()
+        .map(|(i, h)| Item::new(i, h.title.clone(), "Jump to heading"))
+        .collect();
+    (table, items)
+}
+fn contents(headings: &[Heading]) -> TableWidget<usize> {
+    let (table, items) = heading_rows(headings);
+    let picker = Picker::new(items).unwrap();
     let mut widget = TableWidget::new(TableSession::new(table, picker).unwrap())
         .with_empty_message("This document has no headings.");
     widget.configure(&TableOptions {
@@ -177,7 +190,7 @@ impl Widget for Guide {
             view.theme.line("", Role::Text),
             view.theme.line("Esc · Back", Role::Accent3),
             view.theme.line("c · Contents", Role::Text),
-            view.theme.line(":theme · Change the palette", Role::Text),
+            view.theme.line(":theme · Choose a theme", Role::Text),
         ];
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), view.area);
     }
@@ -189,6 +202,19 @@ pub enum Message {
 }
 impl PaneWidgets for Visit {
     type Message = Message;
+    #[cfg(feature = "kitty")]
+    fn decorate<'a>(
+        &mut self,
+        render: myr::pane::PaneRender,
+        pane: myr::pane::Pane<'a>,
+    ) -> myr::pane::Pane<'a> {
+        if render.id == PAGE && self.page().is_some_and(|r| r.book.is_some()) {
+            pane.with_title("").borderless()
+        } else {
+            pane
+        }
+    }
+
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         if id == CONTENTS {
             return WidgetRef::new(&mut self.contents, Message::Heading);

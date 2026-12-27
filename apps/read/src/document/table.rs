@@ -15,6 +15,11 @@ struct Cell {
     picture: Option<Rect>,
 }
 
+struct Columns {
+    widths: Vec<usize>,
+    advance: fn(&Glyph) -> f32,
+}
+
 impl Cell {
     fn height(&self) -> usize {
         self.picture
@@ -54,15 +59,25 @@ impl Table {
         let height = usize::from(pages.height);
         let mut rows = self.cells.chunks(self.alignments.len());
         let Some(titles) = rows.next() else { return };
-        let Some(widths) = self.widths(block, width, pictures) else {
+        let advance = pages.book_measure.unwrap_or(super::cell_width);
+        let Some(widths) = self.widths(block, width, pictures, advance) else {
             self.stack(pages, doc, index, pictures);
             return;
         };
-        let mut header = self.row(index, block, titles, &widths, Some(Band::TableHeader), None);
+        let columns = Columns { widths, advance };
+        let mut header = self.row(
+            index,
+            block,
+            titles,
+            &columns,
+            Some(Band::TableHeader),
+            None,
+        );
         if header.len() + 1 < height {
             let mut rule = Line::new(index);
             rule.decoration(
-                widths
+                columns
+                    .widths
                     .iter()
                     .map(|&w| "─".repeat(w))
                     .collect::<Vec<_>>()
@@ -79,13 +94,13 @@ impl Table {
                     index,
                     block,
                     row,
-                    &widths,
+                    &columns,
                     row_band(number),
                     Some((pictures, room)),
                 )
             })
             .peekable();
-        pages.begin_table(doc, index, header.len() + body.peek().map_or(0, Vec::len));
+        pages.begin_block(doc, index, header.len() + body.peek().map_or(0, Vec::len));
         if header.len() > height / 2 || body.peek().is_none() {
             for line in header.drain(..) {
                 pages.push(line);
@@ -116,13 +131,14 @@ impl Table {
         let block = &doc.blocks[index];
         let width = usize::from(pages.width);
         let indent = 2.min(width.saturating_sub(2));
+        let advance = pages.book_measure.unwrap_or(super::cell_width);
         let columns = self.alignments.len();
         let (titles, rows) = self.cells.split_at(columns);
         let header_only = rows.is_empty();
         let records = if header_only { titles } else { rows };
         let labels: Vec<_> = titles
             .iter()
-            .map(|cell| block.wrap(cell.clone(), width))
+            .map(|cell| block.wrap_by(cell.clone(), width, advance))
             .collect();
         for (number, row) in records.chunks(columns).enumerate() {
             let mut lines = Vec::new();
@@ -153,7 +169,7 @@ impl Table {
                         lines.push(line);
                         continue;
                     }
-                    for text in block.wrap(cell.clone(), width - indent) {
+                    for text in block.wrap_by(cell.clone(), width - indent, advance) {
                         let mut line = Line::new(index);
                         line.decoration(" ".repeat(indent));
                         line.runs.push(Run::Source(text));
@@ -163,7 +179,7 @@ impl Table {
             }
             let rows = lines.iter().map(|l| usize::from(l.rows)).sum::<usize>();
             if number == 0 {
-                pages.begin_table(doc, index, rows);
+                pages.begin_block(doc, index, rows);
             } else {
                 pages.keep_together(rows + 1);
                 if pages.remaining() < usize::from(pages.height) {
@@ -177,7 +193,13 @@ impl Table {
         }
     }
 
-    fn widths(&self, block: &Block, width: usize, pictures: &Pictures) -> Option<Vec<usize>> {
+    fn widths(
+        &self,
+        block: &Block,
+        width: usize,
+        pictures: &Pictures,
+        advance: fn(&Glyph) -> f32,
+    ) -> Option<Vec<usize>> {
         let columns = self.alignments.len();
         let available = width.checked_sub((columns - 1) * GUTTER)?;
         if available < columns {
@@ -191,7 +213,7 @@ impl Table {
             {
                 available
             } else {
-                measure(&block.glyphs[cell.clone()]).min(available)
+                measure(&block.glyphs[cell.clone()], advance).min(available)
             };
             natural[column] = natural[column].max(width);
         }
@@ -208,7 +230,10 @@ impl Table {
             .iter()
             .zip(&self.cells)
             .map(|(&w, title)| {
-                w.min(measure(&block.glyphs[title.clone()]).clamp(MIN_TEXT_WIDTH, title_limit))
+                w.min(
+                    measure(&block.glyphs[title.clone()], advance)
+                        .clamp(MIN_TEXT_WIDTH, title_limit),
+                )
             })
             .collect();
         let minimum = widths.iter().sum::<usize>();
@@ -232,20 +257,20 @@ impl Table {
         index: usize,
         block: &Block,
         row: &[Range<usize>],
-        widths: &[usize],
+        columns: &Columns,
         band: Option<Band>,
         images: Option<(&Pictures, usize)>,
     ) -> Vec<Line> {
         let mut cells = Vec::with_capacity(row.len());
         let mut x = 0;
-        for (range, &width) in row.iter().zip(widths) {
+        for (range, &width) in row.iter().zip(&columns.widths) {
             let picture = images.and_then(|(pictures, room)| {
                 let mut area = block.cell_picture(range, pictures, width, room)?;
                 area.x += x as u16;
                 Some(area)
             });
             cells.push(Cell {
-                text: block.wrap(range.clone(), width),
+                text: block.wrap_by(range.clone(), width, columns.advance),
                 picture,
             });
             x += width + GUTTER;
@@ -276,11 +301,12 @@ impl Table {
                             area,
                         });
                     }
-                    gap.extend(std::iter::repeat_n(' ', widths[column]));
+                    gap.extend(std::iter::repeat_n(' ', columns.widths[column]));
                     continue;
                 }
                 let range = cell.text.get(y).cloned().unwrap_or_default();
-                let pad = widths[column].saturating_sub(measure(&block.glyphs[range.clone()]));
+                let pad = columns.widths[column]
+                    .saturating_sub(measure(&block.glyphs[range.clone()], columns.advance));
                 let left = match self.alignments[column] {
                     _ if range.is_empty() => 0,
                     Alignment::Right => pad,
@@ -304,8 +330,8 @@ impl Table {
     }
 }
 
-fn measure(glyphs: &[Glyph]) -> usize {
-    glyphs.iter().map(|g| usize::from(g.width)).sum()
+pub(super) fn measure(glyphs: &[Glyph], advance: fn(&Glyph) -> f32) -> usize {
+    glyphs.iter().map(advance).sum::<f32>().ceil() as usize
 }
 
 impl Line {
