@@ -394,15 +394,7 @@ impl ConfiguredApplication for App {
 }
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
-    if args.next_if(|arg| arg == "--export-catalog").is_some() {
-        use std::io::Write;
-
-        let path = args.next().ok_or("--export-catalog requires a path")?;
-        if path.as_encoded_bytes().starts_with(b"-") || args.next().is_some() {
-            return Err("Expected --export-catalog PATH alone".into());
-        }
-        let json = config::catalog()?.to_json()?;
-        std::fs::File::create_new(path)?.write_all(json.as_bytes())?;
+    if ConfigArgs::export_catalog(&mut args, config::catalog)? {
         return Ok(());
     }
     let mut demo = false;
