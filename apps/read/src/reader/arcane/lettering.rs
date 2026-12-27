@@ -1,7 +1,12 @@
 use super::{Canvas, Rgb, art::blend, plate};
 use crate::document::{Glyph, Ink};
-use ab_glyph::{Font, FontRef, ScaleFont, VariableFont, point};
-use std::sync::LazyLock;
+use std::{cell::RefCell, sync::LazyLock};
+use swash::{
+    Charmap, FontRef, GlyphId, NormalizedCoord,
+    proxy::MetricsProxy,
+    scale::{Render, ScaleContext, Source, image::Image},
+    zeno::Vector,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Face {
@@ -12,16 +17,56 @@ pub(super) enum Face {
     Fallback,
 }
 
-static FONTS: LazyLock<[FontRef<'static>; 5]> = LazyLock::new(|| {
-    let load = |bytes| FontRef::try_from_slice(bytes).expect("embedded typeface");
-    let mut mono = load(include_bytes!("fonts/Inconsolata.ttf"));
-    mono.set_variation(b"wght", 550.);
+struct Typeface {
+    font: FontRef<'static>,
+    chars: Charmap<'static>,
+    metrics: MetricsProxy,
+    coords: Vec<NormalizedCoord>,
+}
+
+impl Typeface {
+    fn new(bytes: &'static [u8], settings: &[(&str, f32)]) -> Self {
+        let font = FontRef::from_index(bytes, 0).expect("embedded typeface");
+        Self {
+            font,
+            chars: font.charmap(),
+            metrics: MetricsProxy::from_font(&font),
+            coords: font.variations().normalized_coords(settings).collect(),
+        }
+    }
+
+    fn advance(&self, glyph: GlyphId, em: f32) -> f32 {
+        self.metrics
+            .materialize_glyph_metrics(&self.font, &self.coords)
+            .scale(em)
+            .advance_width(glyph)
+    }
+
+    fn mask(&self, glyph: GlyphId, em: f32, x: f32, baseline: f32) -> Option<Image> {
+        thread_local! {
+            static SCALER: RefCell<ScaleContext> = RefCell::new(ScaleContext::new());
+        }
+        SCALER.with_borrow_mut(|context| {
+            let mut scaler = context
+                .builder(self.font)
+                .size(em)
+                .normalized_coords(&self.coords)
+                .build();
+            // Outlines use an upward Y axis, opposite the canvas.
+            Render::new(&[Source::Outline])
+                .offset(Vector::new(x.fract(), -baseline.fract()))
+                .render(&mut scaler, glyph)
+        })
+    }
+}
+
+static FONTS: LazyLock<[Typeface; 5]> = LazyLock::new(|| {
     [
-        load(include_bytes!("fonts/IMFeENrm28P.ttf")),
-        load(include_bytes!("fonts/Italianno-Regular.ttf")),
-        load(include_bytes!("fonts/IMFeENit28P.ttf")),
-        mono,
-        load(include_bytes!("fonts/Charm-Regular.ttf")),
+        Typeface::new(include_bytes!("fonts/IMFeENrm28P.ttf"), &[]),
+        Typeface::new(include_bytes!("fonts/Italianno-Regular.ttf"), &[]),
+        Typeface::new(include_bytes!("fonts/IMFeENit28P.ttf"), &[]),
+        Typeface::new(include_bytes!("fonts/Inconsolata.ttf"), &[("wght", 550.)]),
+        Typeface::new(include_bytes!("fonts/Charm-Regular.ttf"), &[]),
     ]
 });
 
@@ -44,33 +89,26 @@ impl Face {
         }
     }
 
-    fn font(self) -> &'static FontRef<'static> {
-        &FONTS[self as usize]
+    fn resolve(self, c: char) -> Option<(&'static Typeface, GlyphId)> {
+        [self, Self::Roman, Self::Fallback, Self::Mono]
+            .into_iter()
+            .find_map(|face| {
+                let font = &FONTS[face as usize];
+                let glyph = font.chars.map(c);
+                (glyph != 0).then_some((font, glyph))
+            })
     }
 
-    fn scale(self, em: f32) -> f32 {
-        let font = self.font();
-        em * font.height_unscaled() / font.units_per_em().unwrap()
-    }
-
-    fn resolve(self, c: char) -> (Self, char) {
-        if self.font().glyph_id(c).0 != 0 {
-            return (self, c);
-        }
-        for fallback in [Self::Roman, Self::Fallback, Self::Mono] {
-            if fallback.font().glyph_id(c).0 != 0 {
-                return (fallback, c);
-            }
-        }
-        (Self::Mono, '?')
+    fn glyph(self, c: char) -> (&'static Typeface, GlyphId) {
+        self.resolve(c)
+            .unwrap_or_else(|| Self::Mono.resolve('?').expect("missing fallback glyph"))
     }
 
     pub fn width(self, text: &str, em: f32) -> f32 {
         text.chars()
             .map(|c| {
-                let (face, c) = self.resolve(c);
-                let font = face.font();
-                font.h_advance_unscaled(font.glyph_id(c)) * em / font.units_per_em().unwrap()
+                let (font, glyph) = self.glyph(c);
+                font.advance(glyph, em)
             })
             .sum()
     }
@@ -89,28 +127,28 @@ impl Face {
         em: f32,
         mut paint: impl FnMut(i32, i32, f32),
     ) {
-        let mut pen = point(x, baseline);
+        let mut pen = x;
         for c in text.chars() {
-            let (face, c) = self.resolve(c);
-            let font = face.font().as_scaled(face.scale(em));
-            let glyph = font.glyph_id(c);
+            let (font, glyph) = self.glyph(c);
             if !c.is_whitespace()
-                && let Some(outline) =
-                    font.outline_glyph(glyph.with_scale_and_position(font.scale(), pen))
+                && let Some(mask) = font.mask(glyph, em, pen, baseline)
+                && mask.placement.width > 0
             {
-                let bounds = outline.px_bounds();
-                outline.draw(|px, py, amount| {
-                    if amount < 1. / 255. {
-                        return;
+                let left = pen as i32 + mask.placement.left;
+                let top = baseline as i32 - mask.placement.top;
+                for (y, row) in mask
+                    .data
+                    .chunks_exact(mask.placement.width as usize)
+                    .enumerate()
+                {
+                    for (x, &alpha) in row.iter().enumerate() {
+                        if alpha != 0 {
+                            paint(left + x as i32, top + y as i32, f32::from(alpha) / 255.);
+                        }
                     }
-                    paint(
-                        bounds.min.x as i32 + px as i32,
-                        bounds.min.y as i32 + py as i32,
-                        amount,
-                    )
-                });
+                }
             }
-            pen.x += font.h_advance(glyph);
+            pen += font.advance(glyph, em);
         }
     }
 
@@ -137,7 +175,7 @@ impl Face {
 pub(super) fn can_print(g: &Glyph) -> bool {
     g.text.is_ascii()
         || g.text.chars().all(|c| {
-            c.is_ascii() || matches!(c, '▸' | '▾' | '─') || Face::for_glyph(g).resolve(c).1 == c
+            c.is_ascii() || matches!(c, '▸' | '▾' | '─') || Face::for_glyph(g).resolve(c).is_some()
         })
 }
 
