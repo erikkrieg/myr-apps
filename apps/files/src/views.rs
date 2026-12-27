@@ -318,7 +318,7 @@ impl DirectoryView {
                         picture,
                         graphics: _graphics,
                     };
-                    return WidgetRef::new(image, |never| match never {});
+                    return WidgetRef::without_messages(image);
                 }
                 None => {
                     self.notice = if let Some(error) = self.preview.error() {
@@ -334,7 +334,7 @@ impl DirectoryView {
             };
             TextView::semantic(lines, &mut self.preview_scroll)
         };
-        WidgetRef::new(text, |never| match never {})
+        WidgetRef::without_messages(text)
     }
 }
 

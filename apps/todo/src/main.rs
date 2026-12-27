@@ -40,10 +40,10 @@ impl PaneWidgets for Widgets {
             TASKS => WidgetRef::new(&mut self.tasks, Message::List),
             EDITOR => WidgetRef::new(&mut self.editor, Message::Editor),
             UNSAVED => WidgetRef::new(&mut self.unsaved, Message::Decide),
-            _ => WidgetRef::new(
-                TextView::new(&self.details.lines, &mut self.details.scroll),
-                |never| match never {},
-            )
+            _ => WidgetRef::without_messages(TextView::new(
+                &self.details.lines,
+                &mut self.details.scroll,
+            ))
             .configure_on_draw(),
         }
     }

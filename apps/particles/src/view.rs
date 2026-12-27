@@ -284,28 +284,25 @@ impl PaneWidgets for Panels<'_> {
             GIF => {
                 self.stage.gif_dialog.canvas = self.stage.gif_canvas(self.lab.settings.width);
                 self.stage.gif_dialog.cap = self.lab.settings.fps;
-                WidgetRef::new(&mut self.stage.gif_dialog, |m| m)
+                WidgetRef::direct(&mut self.stage.gif_dialog)
             }
             CONTROLS | EDIT => {
                 let editing = id == EDIT;
-                WidgetRef::new(
-                    Fields {
-                        cursor: if editing {
-                            &mut self.stage.editor
-                        } else {
-                            &mut self.stage.controls
-                        },
-                        settings: if editing {
-                            self.stage.draft
-                        } else {
-                            self.lab.settings
-                        },
-                        editing,
-                        kitty: self.stage.kitty,
-                        can_merge: self.lab.can_merge(),
+                WidgetRef::direct(Fields {
+                    cursor: if editing {
+                        &mut self.stage.editor
+                    } else {
+                        &mut self.stage.controls
                     },
-                    |m| m,
-                )
+                    settings: if editing {
+                        self.stage.draft
+                    } else {
+                        self.lab.settings
+                    },
+                    editing,
+                    kitty: self.stage.kitty,
+                    can_merge: self.lab.can_merge(),
+                })
             }
             CHOICES if self.stage.controls.field == Field::Scene => WidgetRef::new(
                 SceneChoices {
@@ -315,19 +312,16 @@ impl PaneWidgets for Panels<'_> {
                 Message::Choice,
             ),
             CHOICES => WidgetRef::new(&mut self.stage.picker, Message::Choice),
-            PERFORMANCE => WidgetRef::new(
-                Draw(|frame: &mut Frame, view: View| {
-                    self.stage.meter.draw(
-                        frame,
-                        view,
-                        self.stage.kitty,
-                        self.lab.paused,
-                        self.lab.settings.fps,
-                    )
-                }),
-                |never| match never {},
-            ),
-            _ => WidgetRef::new(self, |m| m),
+            PERFORMANCE => WidgetRef::without_messages(Draw(|frame: &mut Frame, view: View| {
+                self.stage.meter.draw(
+                    frame,
+                    view,
+                    self.stage.kitty,
+                    self.lab.paused,
+                    self.lab.settings.fps,
+                )
+            })),
+            _ => WidgetRef::direct(self),
         }
     }
 }

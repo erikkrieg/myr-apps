@@ -140,14 +140,11 @@ impl Widgets {
             BRUSH => WidgetRef::new(&mut self.brush, |a| Message::Editor(BRUSH, a)),
             RESIZE => WidgetRef::new(&mut self.resize, |a| Message::Editor(RESIZE, a)),
             COLOR_PICKER => WidgetRef::new(&mut self.color, |a| Message::Editor(COLOR_PICKER, a)),
-            _ => WidgetRef::new(
-                CanvasWidget {
-                    canvas,
-                    state: &mut self.canvas,
-                    ink,
-                },
-                |m| m,
-            ),
+            _ => WidgetRef::direct(CanvasWidget {
+                canvas,
+                state: &mut self.canvas,
+                ink,
+            }),
         }
     }
 }
@@ -164,7 +161,7 @@ impl PaneWidgets for PaintWidgets<'_> {
 
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         if id == CANVAS && self.preview_canvas {
-            return WidgetRef::new(open::CanvasPreview(&self.widgets.open), |message| message);
+            return WidgetRef::direct(open::CanvasPreview(&self.widgets.open));
         }
         self.widgets.select(id, self.canvas, self.ink)
     }

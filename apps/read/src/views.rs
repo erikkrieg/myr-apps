@@ -222,7 +222,7 @@ impl PaneWidgets for Visit {
         match (&mut self.body, id) {
             (Body::Library(table), DOCUMENTS) => WidgetRef::new(table.as_mut(), Message::Open),
             (Body::Reader(reader), PAGE) => WidgetRef::new(reader.as_mut(), Message::Link),
-            _ => WidgetRef::new(Guide, |never| match never {}),
+            _ => WidgetRef::without_messages(Guide),
         }
     }
 }

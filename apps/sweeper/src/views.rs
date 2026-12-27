@@ -71,24 +71,18 @@ impl PaneWidgets for GameWidgets<'_> {
         let widgets = &mut *self.widgets;
         match id {
             NEW_GAME => WidgetRef::new(&mut widgets.choices, Message::Difficulty),
-            STATUS => WidgetRef::new(
-                Status {
-                    game: self.game,
-                    scroll: &mut widgets.status,
-                    now: self.view.now,
-                    island: self.view.display.current == Style::Voxel,
-                },
-                |m| m,
-            ),
-            _ => WidgetRef::new(
-                Board {
-                    game: self.game,
-                    state: &mut widgets.board,
-                    meter: widgets.perf.as_mut().filter(|_| widgets.show_perf),
-                    display: self.view.display,
-                },
-                |m| m,
-            ),
+            STATUS => WidgetRef::direct(Status {
+                game: self.game,
+                scroll: &mut widgets.status,
+                now: self.view.now,
+                island: self.view.display.current == Style::Voxel,
+            }),
+            _ => WidgetRef::direct(Board {
+                game: self.game,
+                state: &mut widgets.board,
+                meter: widgets.perf.as_mut().filter(|_| widgets.show_perf),
+                display: self.view.display,
+            }),
         }
     }
 }
