@@ -73,12 +73,15 @@ impl App {
             .map(|path| path.with_file_name("syntaxes"));
         let mut runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
         let mut error = runtime.take_error().map(|e| e.to_string());
-        let configuration = runtime.configuration();
         let router = Router::new(Directory(directory.clone()), &Catalog)?;
         let history = history::visits(&router, runtime.session().theme());
-        let mut screens = ScreenSession::new(&router, configuration, |_, screen| {
-            config::screen_setup(screen, runtime.path().is_some())
-        })?;
+        let (ui, mut screens) = AppSession::start_with_router(
+            runtime,
+            &router,
+            HELP,
+            COMMANDS,
+            |_, screen, has_path| config::screen_setup(screen, has_path),
+        )?;
         screens
             .input
             .delegate_yank([FILES, PREVIEW, DETAILS, BOOKMARKS]);
@@ -94,7 +97,7 @@ impl App {
             }
         };
         let mut app = Self {
-            ui: AppSession::new(runtime, HELP, COMMANDS, FILES)?,
+            ui,
             screens,
             router,
             history,

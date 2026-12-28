@@ -61,10 +61,13 @@ impl App {
             )?
         };
         let router = Router::new(Page::Monitor, &Catalog)?;
-        let screens = ScreenSession::new(&router, runtime.configuration(), |_, screen| {
-            actions::screen_setup(screen, runtime.path().is_some())
-        })?;
-        let ui = AppSession::new(runtime, HELP, COMMANDS, screens.focus.context().pane)?;
+        let (ui, screens) = AppSession::start_with_router(
+            runtime,
+            &router,
+            HELP,
+            COMMANDS,
+            |_, screen, has_path| actions::screen_setup(screen, has_path),
+        )?;
         let settings = Settings::from_config(ui.runtime.configuration())?;
         let mut model = Model::default();
         if demo {

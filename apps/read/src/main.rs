@@ -55,10 +55,10 @@ impl App {
         initial: Option<Source>,
         path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
-        let mut configuration = ConfigRuntime::watched(config::definition()?, path)?;
-        let error = configuration.take_error().map(|e| e.to_string());
+        let mut runtime = ConfigRuntime::watched(config::definition()?, path)?;
+        let error = runtime.take_error().map(|e| e.to_string());
         let initial = initial.or_else(|| {
-            (configuration
+            (runtime
                 .configuration()
                 .start_screen()
                 .is_some_and(|s| s.name() == "reader"))
@@ -67,12 +67,15 @@ impl App {
         });
         let route = initial.map_or(Location::Library, |s| Location::Document(s, String::new()));
         let router = Router::new(route, &library)?;
-        let screens = ScreenSession::new(&router, configuration.configuration(), |route, _| {
-            config::screen_setup(route, configuration.path().is_some())
-        })?;
-        let first = screens.focus.context().pane;
+        let (ui, screens) = AppSession::start_with_router(
+            runtime,
+            &router,
+            HELP,
+            COMMANDS,
+            |route, _, has_path| config::screen_setup(route, has_path),
+        )?;
         let mut app = Self {
-            ui: AppSession::new(configuration, HELP, COMMANDS, first)?,
+            ui,
             router,
             library,
             screens,
