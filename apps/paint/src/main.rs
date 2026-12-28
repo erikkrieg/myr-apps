@@ -13,10 +13,9 @@ use myr::{
     actions::{ActionCatalog, Hint, hints},
     confirmation::{Confirmation, UnsavedChanges, UnsavedDecision},
     event::WidgetEvent,
-    focus::{Context, Focus, Mode, PaneId},
+    focus::{Context, Mode, PaneId},
     keys::Action,
     layout::{ConfigArgs, ConfigSession, Configuration, PaneControls, PaneWidgets, ScreenSession},
-    pane::PaneHost,
     render::{Frame, Line, Size},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
@@ -221,7 +220,7 @@ impl App {
         let files = FileState::new(&canvas, demo, std::path::absolute(documents)?);
         let ink = Ink::new();
         let mut palette = Choices::palette(&ink.colors);
-        palette.table.content.session.picker.rows.select(&ink.color);
+        palette.table.content.rows_mut().select(&ink.color);
         let mut app = Self {
             screens,
             ui,
@@ -360,33 +359,12 @@ impl App {
         }
     }
     fn switch_screen(&mut self, name: &str, initial: PaneId) -> Result<(), String> {
-        let screen = self
-            .ui
-            .runtime
-            .configuration()
-            .screen(name)
-            .ok_or("Missing Paint screen")?
-            .clone();
-        let actions = config::actions(self.ui.runtime.path().is_some(), &screen);
-        let keymap = config::keymap(&actions)?;
-        let targets = screen.layout().panes();
-        let active = targets
-            .iter()
-            .find(|target| target.id == initial)
-            .or(targets.first())
-            .ok_or("No panes in Paint screen")?
-            .id;
-        let mut focus = Focus::new(targets, active)?;
-        let mut host = PaneHost::default();
-        host.open(initial, screen.layout(), self.ui.size(), &mut focus);
-        self.ui
-            .configure_widgets(&screen, self.widgets.panes(&self.canvas, &self.ink))
-            .map_err(|error| error.to_string())?;
-        self.ui.host = host;
-        self.screens.focus = focus;
-        self.screens.screen = screen;
-        self.screens.actions = actions;
-        self.screens.input.set_keymap(keymap);
+        self.ui.switch_screen(
+            &mut self.screens,
+            name,
+            |screen, has_config| Ok(config::screen_setup(screen, has_config)?.focus(initial)),
+            self.widgets.panes(&self.canvas, &self.ink),
+        )?;
         self.remember_focus();
         Ok(())
     }
@@ -448,9 +426,7 @@ impl App {
             .palette
             .table
             .content
-            .session
-            .picker
-            .rows
+            .rows_mut()
             .select(&self.ink.color);
     }
     fn editor_action(&mut self, id: PaneId, action: Action) {
@@ -683,25 +659,11 @@ impl ConfiguredApplication for App {
                 } else {
                     Tool::Eraser
                 };
-                self.widgets
-                    .tools
-                    .table
-                    .content
-                    .session
-                    .picker
-                    .rows
-                    .select(&index);
+                self.widgets.tools.table.content.rows_mut().select(&index);
             }
             Message::Color(index) => {
                 self.ink.color = index;
-                self.widgets
-                    .palette
-                    .table
-                    .content
-                    .session
-                    .picker
-                    .rows
-                    .select(&index);
+                self.widgets.palette.table.content.rows_mut().select(&index);
             }
             Message::Undo => {
                 self.canvas.undo();

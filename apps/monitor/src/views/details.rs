@@ -17,7 +17,7 @@ impl MetricWidget<'_> {
         };
         match self.page {
             Page::Processes => {
-                let selected = self.views.processes.session.picker.rows.current().cloned();
+                let selected = self.views.processes.rows().current().cloned();
                 if let Some(id) = selected {
                     self.process(frame, view, &id);
                 } else {

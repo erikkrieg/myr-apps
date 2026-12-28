@@ -5,11 +5,9 @@ use myr::{
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, PaneId},
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
-    picker::{Item, Picker},
+    picker::Item,
     render::{Color, Frame, Line, Paragraph, Position, Rect, Span, Style},
-    table::{
-        Column, SelectionEvent, SelectionTable, Table, TableOptions, TableSession, TableWidget,
-    },
+    table::{Column, SelectionEvent, SelectionTable, Table, TableOptions, TableWidget},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -394,8 +392,7 @@ impl Choices {
         )
         .unwrap()
         .without_header();
-        let mut table =
-            TableWidget::new(TableSession::new(table, Picker::new(items).unwrap()).unwrap());
+        let mut table = TableWidget::from_items(table, items).expect("Unique choice indices");
         table.configure(&TableOptions {
             multi_select: false,
             filtering: false,

@@ -6,13 +6,12 @@ use myr::{
     Widget,
     focus::{Context, Kind, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
-    picker::{Item, Picker},
+    picker::Item,
     render::{Frame, Line, Paragraph, Position, Rect, Span},
-    table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
+    table::{Column, Direction, Table, TableOptions, TableWidget},
     theme::{Role, Theme, ThemeColor},
     widget::{Event, Outcome, View},
 };
-use std::collections::BTreeMap;
 
 mod details;
 mod history;
@@ -123,7 +122,6 @@ pub struct Views {
     charts: Histories,
     history_visible: std::collections::BTreeSet<PaneId>,
     pub sampling_failed: bool,
-    range_anchors: BTreeMap<PaneId, String>,
     pub core_offset: usize,
     pub disks: TableWidget<String>,
     pub network: TableWidget<String>,
@@ -137,11 +135,12 @@ impl Views {
                 .into_iter()
                 .collect(),
             sampling_failed: false,
-            range_anchors: BTreeMap::new(),
             core_offset: 0,
-            disks: session(disk_table(sample), disk_items(sample))
+            disks: TableWidget::from_items(disk_table(sample), disk_items(sample))
+                .expect("Unique volumes")
                 .with_empty_message("No mounted volumes reported"),
-            network: session(network_table(sample), network_items(sample))
+            network: TableWidget::from_items(network_table(sample), network_items(sample))
+                .expect("Unique interfaces")
                 .with_empty_message("No non-loopback interfaces reported"),
             processes: processes::list(),
         }
@@ -153,13 +152,12 @@ impl Views {
                 .iter()
                 .map(|v| (&v.mount, &v.filesystem))
                 .eq(sample.disks.iter().map(|v| (&v.mount, &v.filesystem)));
-            refresh_table(
-                &mut self.disks,
-                self.range_anchors.get(&DISKS),
-                same_devices,
-                disk_table(sample),
-                || disk_items(sample),
-            );
+            self.disks
+                .refresh(
+                    disk_table(sample),
+                    (!same_devices).then(|| disk_items(sample)),
+                )
+                .expect("Stable disk columns and unique volumes");
         }
         let same_interfaces = previous
             .network
@@ -173,13 +171,12 @@ impl Views {
                 .zip(&sample.network)
                 .any(|(old, new)| (old.down, old.up) != (new.down, new.up))
         {
-            refresh_table(
-                &mut self.network,
-                self.range_anchors.get(&NETWORK),
-                same_interfaces,
-                network_table(sample),
-                || network_items(sample),
-            );
+            self.network
+                .refresh(
+                    network_table(sample),
+                    (!same_interfaces).then(|| network_items(sample)),
+                )
+                .expect("Stable network columns and unique interfaces");
         }
     }
     pub fn show_history(&self, id: PaneId) -> bool {
@@ -256,51 +253,6 @@ impl Views {
             _ => None,
         }
     }
-}
-fn refresh_table(
-    widget: &mut TableWidget<String>,
-    anchor: Option<&String>,
-    same_items: bool,
-    table: Table<String>,
-    items: impl FnOnce() -> Vec<Item<String>>,
-) {
-    let session = &mut widget.session;
-    let rows = &mut session.picker.rows;
-    let endpoints = anchor
-        .filter(|_| rows.is_visual())
-        .zip(rows.current())
-        .map(|(a, c)| (a, c.clone()));
-    // Search terms are stable metadata. A live metric sort during filtering
-    // also needs Myr to re-sort the private Escape snapshot.
-    let live_sort = session.sort.is_some_and(|sort| sort.column != 0);
-    if same_items && !(live_sort && session.filter.is_some()) {
-        if !live_sort {
-            session.table = table;
-            return;
-        }
-        table
-            .sort(rows, session.sort)
-            .expect("Stable metric columns");
-        session.table = table;
-    } else {
-        widget
-            .replace_items(table, items())
-            .expect("Stable metric columns");
-    }
-    let rows = &mut widget.session.picker.rows;
-    if let Some((anchor, cursor)) = endpoints
-        && rows.current() == Some(&cursor)
-        && rows.select(anchor)
-    {
-        rows.begin_visual();
-        rows.select(&cursor);
-    }
-}
-fn session(table: Table<String>, items: Vec<Item<String>>) -> TableWidget<String> {
-    TableWidget::new(
-        TableSession::new(table, Picker::new(items).expect("Unique metric identities"))
-            .expect("Matching table and picker"),
-    )
 }
 fn disk_items(sample: &Sample) -> Vec<Item<String>> {
     sample
@@ -400,18 +352,7 @@ impl Widget for MetricWidget<'_> {
     }
     fn event(&mut self, event: Event, now: std::time::Instant) -> Outcome<String> {
         if let Some(table) = self.views.table_mut(self.id) {
-            let was_visual = table.session.picker.rows.is_visual();
-            let result = table.event(event, now);
-            let rows = &table.session.picker.rows;
-            if !was_visual
-                && rows.is_visual()
-                && let Some(id) = rows.current().cloned()
-            {
-                self.views.range_anchors.insert(self.id, id);
-            } else if was_visual && !rows.is_visual() {
-                self.views.range_anchors.remove(&self.id);
-            }
-            return result;
+            return table.event(event, now);
         }
         if self.id != CPU {
             return Outcome::Ignored;
@@ -633,7 +574,7 @@ impl MetricWidget<'_> {
         );
     }
     fn disks(&mut self, frame: &mut Frame, mut view: View) {
-        if let Some(selected) = self.views.disks.session.picker.rows.current()
+        if let Some(selected) = self.views.disks.rows().current()
             && let Some(v) = self
                 .model
                 .sample
@@ -676,7 +617,7 @@ impl MetricWidget<'_> {
         render_table(&mut self.views.disks, frame, view);
     }
     fn network(&mut self, frame: &mut Frame, mut view: View) {
-        if let Some(selected) = self.views.network.session.picker.rows.current()
+        if let Some(selected) = self.views.network.rows().current()
             && let Some(v) = self
                 .model
                 .sample
@@ -750,7 +691,7 @@ impl MetricWidget<'_> {
 
 fn render_table(table: &mut TableWidget<String>, frame: &mut Frame, view: View) {
     table.render(frame, view);
-    let rows = &table.session.picker.rows;
+    let rows = table.rows();
     if view.bordered
         && view.area.x > 0
         && !table.sort_is_open()

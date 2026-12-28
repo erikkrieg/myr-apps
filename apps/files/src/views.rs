@@ -5,10 +5,10 @@ use crate::{
 use myr::{
     Widget,
     focus::PaneId,
-    picker::{Item, Picker},
+    picker::Item,
     request::{RequestId, Resource},
     scroll::ScrollState,
-    table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
+    table::{Column, Direction, Table, TableOptions, TableWidget},
     text::{SemanticLine, TextView},
     theme::Role,
     widget::WidgetRef,
@@ -130,8 +130,7 @@ pub fn items(entries: &[Entry], show_hidden: bool) -> Vec<Item<FileId>> {
         .collect()
 }
 pub fn table_widget<Id: Ord + Clone>(table: Table<Id>, items: Vec<Item<Id>>) -> TableWidget<Id> {
-    let mut widget =
-        TableWidget::new(TableSession::new(table, Picker::new(items).unwrap()).unwrap());
+    let mut widget = TableWidget::from_items(table, items).expect("Unique row per path");
     widget.configure(&TableOptions {
         activate: true,
         ..Default::default()
@@ -139,7 +138,12 @@ pub fn table_widget<Id: Ord + Clone>(table: Table<Id>, items: Vec<Item<Id>>) -> 
     widget
 }
 pub fn bookmarks(paths: &[PathBuf]) -> TableWidget<PathBuf> {
-    table_widget(
+    let (table, items) = bookmark_rows(paths);
+    table_widget(table, items).with_empty_message("No bookmarks shown.")
+}
+
+pub fn bookmark_rows(paths: &[PathBuf]) -> (Table<PathBuf>, Vec<Item<PathBuf>>) {
+    (
         Table::new(
             vec![
                 Column::text("Directory", |p: &PathBuf| fs::path_label(p).into())
@@ -156,7 +160,6 @@ pub fn bookmarks(paths: &[PathBuf]) -> TableWidget<PathBuf> {
             .map(|p| Item::new(p.clone(), fs::path_label(p), "Bookmarked directory"))
             .collect(),
     )
-    .with_empty_message("No bookmarks shown.")
 }
 pub struct Listing {
     pub entries: Vec<Entry>,
@@ -222,7 +225,7 @@ impl Default for DirectoryView {
 }
 impl DirectoryView {
     pub fn selected(&self) -> Option<&Entry> {
-        self.entry(self.files.session.picker.rows.current()?)
+        self.entry(self.files.rows().current()?)
     }
     pub fn entry(&self, path: &Path) -> Option<&Entry> {
         let entries = &self.listing.value()?.entries;
@@ -250,9 +253,12 @@ impl DirectoryView {
             {
                 self.show_hidden = true;
             }
-            self.project(table);
+            let listing = self.listing.value().expect("Loaded directory");
+            self.files
+                .replace_items(table, items(&listing.entries, self.show_hidden))
+                .expect("File paths are unique");
             if let Some(path) = initial {
-                self.files.session.picker.rows.select(&path);
+                self.files.rows_mut().select(&path);
             }
             self.details = None;
         }
@@ -260,20 +266,11 @@ impl DirectoryView {
     }
     pub fn toggle_hidden(&mut self) {
         self.show_hidden = !self.show_hidden;
-        if self.listing.value().is_some() {
-            // Reuse the full listing's cells and ranks. Only picker membership changes.
-            let table = std::mem::replace(
-                &mut self.files.session.table,
-                file_table(&[], SystemTime::now()),
-            );
-            self.project(table);
+        if let Some(listing) = self.listing.value() {
+            self.files
+                .replace_search_items(items(&listing.entries, self.show_hidden))
+                .expect("File paths are unique");
         }
-    }
-    fn project(&mut self, table: Table<FileId>) {
-        let listing = self.listing.value().expect("Loaded directory");
-        self.files
-            .replace_items(table, items(&listing.entries, self.show_hidden))
-            .expect("File paths are unique");
     }
     pub fn reset_preview(&mut self) {
         self.preview.take();

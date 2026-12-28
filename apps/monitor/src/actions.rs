@@ -73,7 +73,7 @@ pub struct RowState {
 }
 impl RowState {
     pub fn from_view(views: &Views, pane: PaneId) -> Self {
-        let rows = views.table(pane).map(|table| &table.session.picker.rows);
+        let rows = views.table(pane).map(|table| table.rows());
         Self {
             selected: rows.is_some_and(|rows| rows.current().is_some()),
             marked: rows.is_some_and(|rows| !rows.marked().is_empty()),

@@ -14,7 +14,7 @@ fn draw(app: &mut App, width: u16, height: u16) -> String {
 #[test]
 fn task_selection_and_marks_survive_a_too_small_screen() {
     let mut app = app();
-    let rows = &mut app.widgets.tasks.content.session.picker.rows;
+    let rows = app.widgets.tasks.content.rows_mut();
     rows.select(&2);
     rows.mark(2);
     assert!(draw(&mut app, 80, 24).contains("1 marked (0 hidden)"));
@@ -51,7 +51,7 @@ fn details_search_keeps_task_shortcuts_and_selection_independent() {
     let mut app = app();
     let id = app.store.tasks[0].id;
     app.store.tasks[0].notes = "First sketch\nSecond sketch".into();
-    app.widgets.tasks.content.session.picker.rows.select(&id);
+    app.widgets.tasks.content.rows_mut().select(&id);
     draw(&mut app, 120, 40);
     let key = |app: &mut App, code: KeyCode| {
         app.input(WidgetEvent::Key(code.into()));
@@ -82,14 +82,14 @@ fn details_search_keeps_task_shortcuts_and_selection_independent() {
 fn batch_draft_captures_ids_and_only_applies_changed_fields() {
     let mut app = app();
     draw(&mut app, 120, 40);
-    app.widgets.tasks.content.session.picker.rows.mark(1);
-    app.widgets.tasks.content.session.picker.rows.mark(2);
+    app.widgets.tasks.content.rows_mut().mark(1);
+    app.widgets.tasks.content.rows_mut().mark(2);
     let before = app.store.tasks.clone();
     app.action(Action::Custom("editTasks"), 1);
     assert_eq!(app.widgets.editor.targets, vec![1, 2]);
     assert_eq!(app.widgets.editor.session.form.value(STATUS), None);
     assert!(draw(&mut app, 120, 40).contains("Mixed values"));
-    app.widgets.tasks.content.session.picker.rows.select(&6);
+    app.widgets.tasks.content.rows_mut().select(&6);
     app.widgets
         .editor
         .session
@@ -107,10 +107,7 @@ fn batch_draft_captures_ids_and_only_applies_changed_fields() {
             assert_eq!(task, &old);
         }
     }
-    assert_eq!(
-        app.widgets.tasks.content.session.picker.rows.marked().len(),
-        2
-    );
+    assert_eq!(app.widgets.tasks.content.rows().marked().len(), 2);
 }
 #[test]
 fn new_save_again_does_not_duplicate_and_failed_validation_keeps_draft() {
@@ -333,7 +330,7 @@ fn visual_selection_can_open_batch_editor_and_form_commands_win() {
     }
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.widgets.editor.targets.len(), 2);
-    assert!(!app.widgets.tasks.content.session.picker.rows.is_visual());
+    assert!(!app.widgets.tasks.content.rows().is_visual());
     app.input(WidgetEvent::Action(Action::Commands, 1));
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.controls().context().mode, myr::focus::Mode::Command);
@@ -406,9 +403,7 @@ fn details_preserve_description_lines_and_whitespace() {
     app.widgets
         .tasks
         .content
-        .session
-        .picker
-        .rows
+        .rows_mut()
         .select(&app.store.tasks[0].id);
     let rendered = draw(&mut app, 120, 40);
     let rows: Vec<_> = rendered.lines().collect();

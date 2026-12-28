@@ -158,9 +158,7 @@ fn yank_flash_stays_inside_the_marked_device_cells() {
             assert_eq!(
                 app.views
                     .network
-                    .session
-                    .picker
-                    .rows
+                    .rows()
                     .row_at(Position::new(cell.x, cell.y))
                     .map(String::as_str),
                 Some("en1")
@@ -201,10 +199,7 @@ fn visual_endpoints_follow_ids_through_live_reordering_pause_and_sort() {
     let index = app.views.network.session.picker.items().as_ptr();
     app.receive(Ok(rates(60, [300.0, 100.0, 200.0])));
     assert_eq!(app.context().mode, Mode::Visual);
-    assert_eq!(
-        app.views.network.session.picker.rows.ids(),
-        &["en0", "utun0", "en1"]
-    );
+    assert_eq!(app.views.network.rows().ids(), &["en0", "utun0", "en1"]);
     command(&mut app, "pause");
     assert!(!app.receive(Ok(rates(61, [100.0, 300.0, 250.0]))));
     assert_eq!(app.model.sample.elapsed, 60.0);
@@ -213,13 +208,7 @@ fn visual_endpoints_follow_ids_through_live_reordering_pause_and_sort() {
     assert_eq!(app.views.network.session.picker.items().as_ptr(), index);
     assert_eq!(app.context().mode, Mode::Visual);
     assert_eq!(
-        app.views
-            .network
-            .session
-            .picker
-            .rows
-            .current()
-            .map(String::as_str),
+        app.views.network.rows().current().map(String::as_str),
         Some("en1")
     );
     press(&mut app, 'j');
@@ -366,7 +355,7 @@ fn footer_and_discovery_follow_filter_sort_help_and_navigation_profile() {
     key(&mut app, KeyCode::Enter);
     assert!(render(&mut app, 140, 42).contains("PANE · NORMAL"));
     press(&mut app, ' ');
-    assert_eq!(app.views.network.session.picker.rows.marked().len(), 1);
+    assert_eq!(app.views.network.rows().marked().len(), 1);
     assert!(!app.paused);
 }
 

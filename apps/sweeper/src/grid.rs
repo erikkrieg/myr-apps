@@ -86,26 +86,33 @@ const EIGHTHS: u16 = 8;
 impl CellPixels {
     #[cfg(feature = "kitty")]
     pub fn terminal() -> Self {
-        myr::terminal::window_size()
-            .ok()
-            .and_then(|s| Self::measure(s.width, s.height, s.columns, s.rows))
+        myr::terminal::cell_size()
+            .map(Self::raster)
             .unwrap_or_default()
     }
 
-    #[cfg(any(feature = "kitty", test))]
+    #[cfg(test)]
     pub fn measure(width: u16, height: u16, columns: u16, rows: u16) -> Option<Self> {
-        if width == 0 || height == 0 || columns == 0 || rows == 0 {
-            return None;
-        }
-        let w = f32::from(width) / f32::from(columns);
-        let h = f32::from(height) / f32::from(rows);
+        myr::terminal::CellSize::from_window(myr::terminal::WindowSize {
+            width,
+            height,
+            columns,
+            rows,
+        })
+        .map(Self::raster)
+    }
+
+    #[cfg(any(feature = "kitty", test))]
+    fn raster(cell: myr::terminal::CellSize) -> Self {
+        let w = cell.width as f32;
+        let h = cell.height as f32;
         // Retina terminals can report logical pixels. Keep enough detail for
         // the backing store, rounding fractional cell bounds outwards.
         let density = (24. / w).max(1.);
-        Some(Self {
+        Self {
             size: Size::new((w * density).ceil() as u16, (h * density).ceil() as u16),
             fine: false,
-        })
+        }
     }
 
     #[cfg(feature = "kitty")]

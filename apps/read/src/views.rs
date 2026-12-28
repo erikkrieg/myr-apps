@@ -7,9 +7,9 @@ use myr::{
     Widget,
     focus::{Context, Kind, Mode, PaneId},
     layout::PaneWidgets,
-    picker::{Item, Picker},
+    picker::Item,
     render::{Frame, Paragraph, Wrap},
-    table::{Column, Direction, Table, TableOptions, TableSession, TableWidget},
+    table::{Column, Direction, Table, TableOptions, TableWidget},
     theme::Role,
     widget::{View, WidgetRef},
 };
@@ -43,16 +43,14 @@ impl Visit {
             None,
         )
         .unwrap();
-        let picker = Picker::new(
-            entries
-                .iter()
-                .map(|e| Item::new(e.source.clone(), e.label.clone(), "Markdown document"))
-                .collect(),
-        )
-        .unwrap();
+        let items = entries
+            .iter()
+            .map(|e| Item::new(e.source.clone(), e.label.clone(), "Markdown document"))
+            .collect();
         Self {
             body: Body::Library(Box::new(
-                TableWidget::new(TableSession::new(table, picker).unwrap())
+                TableWidget::from_items(table, items)
+                    .expect("Unique document sources")
                     .with_empty_message("No Markdown documents in this directory."),
             )),
             contents: contents(&[]),
@@ -152,8 +150,8 @@ fn heading_rows(headings: &[Heading]) -> (Table<usize>, Vec<Item<usize>>) {
 }
 fn contents(headings: &[Heading]) -> TableWidget<usize> {
     let (table, items) = heading_rows(headings);
-    let picker = Picker::new(items).unwrap();
-    let mut widget = TableWidget::new(TableSession::new(table, picker).unwrap())
+    let mut widget = TableWidget::from_items(table, items)
+        .expect("Unique heading indices")
         .with_empty_message("This document has no headings.");
     widget.configure(&TableOptions {
         filtering: true,

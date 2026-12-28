@@ -10,10 +10,10 @@ use myr::{
     keys::{Binding, Key},
     layout::PaneWidgets,
     pane::{Footer, Pane, PaneRender},
-    picker::{Item, Picker},
+    picker::Item,
     render::{Frame, Line},
     scroll::ScrollState,
-    table::{Column, SelectionTable, Table, TableSession, TableWidget},
+    table::{Column, SelectionTable, Table, TableWidget},
     text::TextView,
     theme::Role,
     widget::{Event, Outcome, View, WidgetRef},
@@ -201,6 +201,8 @@ pub fn difficulties() -> SelectionTable<Difficulty> {
         .into_iter()
         .map(|d| Item::new(d, d.label(), "Start a new board"))
         .collect();
-    let widget = TableWidget::new(TableSession::new(table, Picker::new(items).unwrap()).unwrap());
-    widget.with_selection_events().with_click_activation(true)
+    TableWidget::from_items(table, items)
+        .expect("One row per difficulty")
+        .with_selection_events()
+        .with_click_activation(true)
 }

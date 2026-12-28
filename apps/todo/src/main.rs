@@ -49,7 +49,7 @@ impl PaneWidgets for Widgets {
     }
 
     fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
-        let rows = &self.tasks.content.session.picker.rows;
+        let rows = self.tasks.content.rows();
         if context.pane == TASKS
             && context.mode == Mode::Normal
             && context.kind == Kind::Rows
@@ -333,7 +333,7 @@ impl ConfiguredApplication for App {
             Action::Escape if self.active() == EDITOR => self.request(Intent::Close),
             Action::Custom("newTask") => self.request(Intent::New),
             Action::Custom("editTasks") => {
-                let rows = &mut self.widgets.tasks.content.session.picker.rows;
+                let rows = self.widgets.tasks.content.rows_mut();
                 let ids = rows.action_targets();
                 if !ids.is_empty() {
                     rows.commit_visual();
@@ -381,7 +381,7 @@ impl ConfiguredApplication for App {
 
     fn render(&mut self, frame: &mut Frame) {
         let theme = self.theme();
-        let rows = &self.widgets.tasks.content.session.picker.rows;
+        let rows = self.widgets.tasks.content.rows();
         let selected = rows.current().copied();
         if self.detail_id != selected {
             self.widgets.details.scroll = Default::default();

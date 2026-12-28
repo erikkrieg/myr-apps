@@ -53,13 +53,13 @@ fn a_changing_cpu_rank_follows_the_process_until_it_exits() {
     let mut sample = metrics::synthetic(60, 60.0);
     sample.processes.get_mut("317:1").unwrap().cpu = Some(290.0);
     app.receive(Ok(sample.clone()));
-    let rows = &app.views.processes.session.picker.rows;
+    let rows = app.views.processes.rows();
     assert_eq!(rows.current().unwrap(), "243:1");
     assert_eq!(rows.cursor(), 1);
     sample.processes.remove("243:1");
     sample.elapsed += 1.0;
     app.receive(Ok(sample));
-    assert_eq!(app.views.processes.session.picker.rows.cursor(), 1);
+    assert_eq!(app.views.processes.rows().cursor(), 1);
 }
 
 #[test]
@@ -78,10 +78,7 @@ fn cpu_and_memory_open_ranked_processes_and_back_restores_the_origin() {
             list.contains("Enter details") && list.contains("Esc back"),
             "{list}"
         );
-        assert_eq!(
-            app.views.processes.session.picker.rows.current().unwrap(),
-            first
-        );
+        assert_eq!(app.views.processes.rows().current().unwrap(), first);
         key(&mut app, KeyCode::Enter);
         let detail = render(&mut app, 135, 40);
         assert!(detail.contains("Parent") && detail.contains("Resident memory"));
@@ -91,10 +88,7 @@ fn cpu_and_memory_open_ranked_processes_and_back_restores_the_origin() {
         );
         key(&mut app, KeyCode::Esc);
         assert_eq!(app.controls().active(), PROCESSES);
-        assert_eq!(
-            app.views.processes.session.picker.rows.current().unwrap(),
-            first
-        );
+        assert_eq!(app.views.processes.rows().current().unwrap(), first);
         key(&mut app, KeyCode::Esc);
         assert_eq!(app.controls().active(), origin);
     }
@@ -115,16 +109,8 @@ fn process_filters_sorts_and_marks_survive_samples_and_detail_visits() {
     key(&mut app, KeyCode::Esc);
     press(&mut app, ' ');
     assert!(!app.paused);
-    let current = app
-        .views
-        .processes
-        .session
-        .picker
-        .rows
-        .current()
-        .unwrap()
-        .clone();
-    assert!(app.views.processes.session.picker.rows.is_marked(&current));
+    let current = app.views.processes.rows().current().unwrap().clone();
+    assert!(app.views.processes.rows().is_marked(&current));
     assert!(render(&mut app, 100, 34).contains("Esc clear marks"));
     key(&mut app, KeyCode::Enter);
     let mut sample = metrics::synthetic(60, 60.0);
@@ -138,7 +124,7 @@ fn process_filters_sorts_and_marks_survive_samples_and_detail_visits() {
     assert!(list.rows.is_marked(&current));
     assert_eq!(list.rows.current(), Some(&current));
     key(&mut app, KeyCode::Esc);
-    assert!(app.views.processes.session.picker.rows.marked().is_empty());
+    assert!(app.views.processes.rows().marked().is_empty());
     assert_eq!(app.controls().active(), PROCESSES);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.controls().active(), CPU);
@@ -156,7 +142,7 @@ fn pid_reuse_does_not_retarget_an_open_detail_or_inherit_history() {
     press(&mut app, '/');
     terminal::dispatch(&mut app, Event::Paste("243".into()));
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.views.processes.session.picker.rows.ids(), &["243:1"]);
+    assert_eq!(app.views.processes.rows().ids(), &["243:1"]);
     key(&mut app, KeyCode::Enter);
     let mut sample = metrics::synthetic(61, 61.0);
     let mut replacement = sample.processes.remove("243:1").unwrap();
@@ -188,14 +174,7 @@ fn device_details_keep_the_selected_device_even_when_it_disappears() {
         key(&mut app, KeyCode::Esc);
         assert_eq!(app.ui.host.floating(), Some(pane));
         assert_eq!(
-            app.views
-                .table(pane)
-                .unwrap()
-                .session
-                .picker
-                .rows
-                .current()
-                .unwrap(),
+            app.views.table(pane).unwrap().rows().current().unwrap(),
             target
         );
         key(&mut app, KeyCode::Enter);

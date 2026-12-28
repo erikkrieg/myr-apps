@@ -4,7 +4,7 @@ use myr::{
     commands::Command,
     event::KeyCode,
     focus::{Kind, Mode},
-    keys::{Action, BindingGroup, CommandScope, DefaultBindings, Key, Keymap},
+    keys::{Action, BindingGroup, CommandScope, DefaultBindings, Key},
     layout::{self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, WidgetSettings},
     render::Size,
     table::TableOptions,
@@ -50,7 +50,7 @@ fn page_settings() -> WidgetSettings {
         Ok(settings)
     })
 }
-pub fn actions(reader: bool, has_config: bool) -> ActionCatalog {
+fn actions(reader: bool, has_config: bool) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
     actions.define(ActionDefinition::from(
         Command::quit().aliases(&["q", "q!"]),
@@ -112,13 +112,6 @@ pub fn actions(reader: bool, has_config: bool) -> ActionCatalog {
     actions.add_standard_commands(has_config);
     actions
 }
-pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
-    Keymap::application(actions.bindings())?.with_defaults([
-        DefaultBindings::Common,
-        DefaultBindings::PaneNavigation,
-        DefaultBindings::ScreenNavigation,
-    ])
-}
 
 pub fn screen_setup(
     route: &crate::routes::Location,
@@ -126,6 +119,9 @@ pub fn screen_setup(
 ) -> Result<layout::ScreenSetup, String> {
     let reader = matches!(route, crate::routes::Location::Document(..));
     let actions = actions(reader, has_config);
-    let keymap = keymap(&actions)?;
-    Ok(layout::ScreenSetup::new(actions, keymap))
+    layout::ScreenSetup::standard_with(
+        actions,
+        Default::default(),
+        [DefaultBindings::ScreenNavigation],
+    )
 }

@@ -1,7 +1,8 @@
-use super::{Interface, Picker, Sample, network_items, network_table, speed};
+use super::{Interface, Sample, network_items, network_table, speed};
 use crate::{App, terminal};
 use myr::{
     event::{Event, KeyCode, KeyEvent, KeyModifiers},
+    picker::Picker,
     render::Surface,
 };
 use std::{
@@ -109,10 +110,7 @@ fn changing_device_snapshots() {
         let changed = devices(count, true);
         measure("changed rates", || app.receive(Ok(changed)));
         measure("paint", || paint(&mut app));
-        assert_eq!(
-            app.views.network.session.picker.rows.current().unwrap(),
-            "if00001"
-        );
+        assert_eq!(app.views.network.rows().current().unwrap(), "if00001");
         key(&mut app, KeyCode::Char('/'));
         measure("filter to frame", || {
             terminal::dispatch(&mut app, Event::Paste("if000".into()));
@@ -123,7 +121,7 @@ fn changing_device_snapshots() {
         measure("refresh while filtering", || app.receive(Ok(next)));
         assert_eq!(app.views.network.session.picker.query.value(), "if000");
         key(&mut app, KeyCode::Esc);
-        let rows = &app.views.network.session.picker.rows;
+        let rows = app.views.network.rows();
         assert_eq!(rows.ids().len(), count);
         assert_eq!(rows.current().unwrap(), "if00001");
         assert_eq!(rows.ids()[0], "if00000");

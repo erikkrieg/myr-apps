@@ -1,5 +1,5 @@
 use crate::{fs, views::DirectoryView};
-use myr::screen::{Destination, Route, ScreenCatalog, ScreenDefinition, ScreenId};
+use myr::screen::{Route, ScreenCatalog, ScreenDefinition, ScreenId};
 use std::path::{Component, Path, PathBuf};
 #[derive(Clone, PartialEq, Eq)]
 pub struct Directory(pub PathBuf);
@@ -39,9 +39,6 @@ impl ScreenCatalog for Catalog {
         } else {
             current.0.join(path)
         })))
-    }
-    fn complete(&self, _: &str, _: &Directory) -> Vec<Destination<Directory>> {
-        vec![]
     }
 }
 

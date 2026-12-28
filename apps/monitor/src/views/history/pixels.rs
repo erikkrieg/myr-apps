@@ -47,13 +47,8 @@ struct Plot {
 
 impl Plot {
     fn new(trace: Trace<'_>, cells: Size) -> Option<Self> {
-        let [cw, ch] = match terminal::window_size() {
-            Ok(s) if s.width > 0 && s.height > 0 && s.columns > 0 && s.rows > 0 => [
-                f32::from(s.width) / f32::from(s.columns),
-                f32::from(s.height) / f32::from(s.rows),
-            ],
-            _ => [12.0, 24.0],
-        };
+        let [cw, ch] = terminal::cell_size()
+            .map_or([12.0, 24.0], |cell| [cell.width as f32, cell.height as f32]);
         // Bound each live image even in very tall single-pane layouts.
         let width = (cw * f32::from(cells.width)).round().clamp(16.0, 2048.0) as u32;
         let height = (ch * f32::from(cells.height)).round().clamp(12.0, 512.0) as u32;

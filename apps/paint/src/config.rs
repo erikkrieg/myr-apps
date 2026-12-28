@@ -4,7 +4,7 @@ use myr::{
     commands::Command,
     focus::Kind,
     form::FormSettings,
-    keys::{Action, DefaultBindings, Key, Keymap, KeymapOptions},
+    keys::{Action, Key, KeymapOptions},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
     render::Size,
 };
@@ -39,15 +39,17 @@ pub fn screen_setup(
     has_config: bool,
 ) -> Result<layout::ScreenSetup, String> {
     let actions = actions(has_config, screen);
-    let keymap = keymap(&actions)?;
+    let options = KeymapOptions {
+        counted_motions: true,
+    };
     let initial = if screen.name() == "documents" {
         OPEN_FILE
     } else {
         CANVAS
     };
-    Ok(layout::ScreenSetup::new(actions, keymap).focus(initial))
+    Ok(layout::ScreenSetup::standard_with(actions, options, [])?.focus(initial))
 }
-pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
+fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
     actions.define(Command::force_quit().into());
     actions.define(
@@ -76,13 +78,4 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     actions.add_panes(screen, &PANES);
     actions.add_standard_commands(has_config);
     actions
-}
-pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
-    Keymap::application_with_options(
-        actions.bindings(),
-        KeymapOptions {
-            counted_motions: true,
-        },
-    )?
-    .with_defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation])
 }

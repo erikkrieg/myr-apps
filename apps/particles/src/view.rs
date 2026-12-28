@@ -33,16 +33,6 @@ pub const GIF: PaneId = PaneId("gifOptions");
 pub const CHOICES: PaneId = PaneId("choices");
 pub const HELP: PaneId = PaneId("help");
 pub const COMMANDS: PaneId = PaneId("commands");
-const PANES: myr::pane_hotkeys::PaneSet<8> = myr::pane_set![
-    (SIM, "canvas"),
-    (CONTROLS, "controls"),
-    (PERFORMANCE, "performance"),
-    (EDIT, "edit run"),
-    (GIF, "GIF settings"),
-    (CHOICES, "choose value"),
-    (HELP, "help"),
-    (COMMANDS, "commands")
-];
 
 pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
     let panes = PaneCatalog::with_utilities(
@@ -75,7 +65,6 @@ pub fn setup(
         )
         .into(),
     );
-    actions.add_panes(screen, &PANES);
     actions.add_standard_commands(has_config);
     let initial = if screen.name() == "lab" {
         CONTROLS
@@ -264,10 +253,8 @@ impl Stage {
 }
 
 pub fn cell_ratio() -> f32 {
-    myr::terminal::window_size()
-        .ok()
-        .filter(|s| s.width > 0 && s.height > 0 && s.columns > 0 && s.rows > 0)
-        .map(|s| (s.height as f32 * s.columns as f32) / (s.width as f32 * s.rows as f32))
+    myr::terminal::cell_size()
+        .map(|cell| cell.height_over_width() as f32)
         .filter(|r| (0.5..=4.).contains(r))
         .unwrap_or(2.)
 }

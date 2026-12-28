@@ -36,7 +36,7 @@ fn refresh_reuses_unchanged_rows_and_keeps_filter_sort_cursor_and_marks() {
         direction: Direction::Descending,
     };
     view.files.session.set_sort(sort).unwrap();
-    let rows = &mut view.files.session.picker.rows;
+    let rows = view.files.rows_mut();
     rows.mark(marked.clone());
     assert!(rows.select(&selected));
     view.files.session.begin_filter();
@@ -62,13 +62,13 @@ fn refresh_reuses_unchanged_rows_and_keeps_filter_sort_cursor_and_marks() {
     assert_eq!(view.files.session.sort, Some(sort));
     assert!(view.files.session.filter.is_some());
     assert_eq!(view.files.session.picker.query.value(), "item");
-    let rows = &view.files.session.picker.rows;
+    let rows = view.files.rows();
     assert_eq!(rows.ids().len(), 2);
     assert_eq!(rows.ids()[0].file_name().unwrap(), "item two");
     assert_eq!(rows.hidden_marks(), 1);
     assert_eq!(view.selected().unwrap().path, selected);
     view.files.session.cancel_filter();
-    let rows = &view.files.session.picker.rows;
+    let rows = view.files.rows();
     assert_eq!(rows.ids().len(), 4);
     assert!(rows.marked().contains(&marked));
     assert_eq!(view.selected().unwrap().path, selected);
@@ -180,8 +180,8 @@ fn directory_refresh_costs() {
                 .event(Event::Key(KeyCode::Down.into()), Instant::now());
             paint(&mut view);
         });
-        assert_eq!(view.files.session.picker.rows.cursor(), 1);
-        view.files.session.picker.rows.toggle();
+        assert_eq!(view.files.rows().cursor(), 1);
+        view.files.rows_mut().toggle();
         view.files.session.begin_filter();
         measure(count, "filter + sort", || {
             view.files

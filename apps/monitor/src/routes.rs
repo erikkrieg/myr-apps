@@ -2,7 +2,7 @@ use crate::{App, actions, content, views::*};
 use myr::{
     focus::PaneId,
     layout::ScreenNavigation,
-    screen::{Destination, Route, ScreenCatalog, ScreenDefinition, ScreenId},
+    screen::{Route, ScreenCatalog, ScreenDefinition, ScreenId},
     terminal::ConfiguredApplication,
 };
 
@@ -75,10 +75,6 @@ impl ScreenCatalog for Catalog {
             "processes" => Ok(Page::Processes),
             _ => Err("Choose monitor or processes".into()),
         }
-    }
-
-    fn complete(&self, _: &str, _: &Page) -> Vec<Destination<Page>> {
-        Vec::new()
     }
 }
 

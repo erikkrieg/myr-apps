@@ -333,7 +333,7 @@ impl ConfiguredApplication for App {
             ),
         ];
         if let Some(table) = self.views.table(context.pane) {
-            let rows = &table.session.picker.rows;
+            let rows = table.rows();
             if table.sort_is_open() {
                 status.insert(2, theme.span(" · Sort", Role::Strong));
             } else if !rows.marked().is_empty() {

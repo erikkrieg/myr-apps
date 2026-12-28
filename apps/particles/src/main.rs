@@ -294,26 +294,15 @@ impl App {
 
     fn show_inspector(&mut self, visible: bool) -> Result<(), String> {
         let name = if visible { "lab" } else { "fullscreen" };
-        let screen = self
-            .ui
-            .runtime
-            .configuration()
-            .screen(name)
-            .ok_or_else(|| format!("Missing screen {name}"))?;
-        let setup = view::setup(screen, self.ui.runtime.path().is_some())?;
-        let mut next = ScreenSession::standalone(screen, setup)?;
-        next.input.delegate_yank([view::SIM]);
-        self.ui
-            .configure_widgets(
-                &next.screen,
-                Panels {
-                    lab: &self.lab,
-                    stage: &mut self.stage,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-        self.ui.host.close(&mut self.screens.focus);
-        self.screens = next;
+        self.ui.switch_screen(
+            &mut self.screens,
+            name,
+            view::setup,
+            Panels {
+                lab: &self.lab,
+                stage: &mut self.stage,
+            },
+        )?;
         self.stage.perf = visible;
         self.stage.drag = None;
         self.stage.meter.reset_window();

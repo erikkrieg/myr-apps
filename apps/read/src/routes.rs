@@ -3,7 +3,7 @@ use crate::{
     reader::Reader,
     views::Visit,
 };
-use myr::screen::{Destination, Route, ScreenCatalog, ScreenDefinition, ScreenId};
+use myr::screen::{Route, ScreenCatalog, ScreenDefinition, ScreenId};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
     Library,
@@ -67,8 +67,5 @@ impl ScreenCatalog for Library {
             .find(|e| e.label == input)
             .map(|e| Location::Document(e.source.clone(), String::new()))
             .ok_or("Document not in library".into())
-    }
-    fn complete(&self, _: &str, _: &Location) -> Vec<Destination<Location>> {
-        vec![]
     }
 }

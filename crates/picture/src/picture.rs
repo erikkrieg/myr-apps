@@ -139,18 +139,7 @@ impl myr::Widget for PictureView<'_> {
 }
 
 pub fn cell_size() -> [f64; 2] {
-    if let Ok(size) = terminal::window_size()
-        && size.width > 0
-        && size.height > 0
-        && size.rows > 0
-        && size.columns > 0
-    {
-        return [
-            f64::from(size.width) / f64::from(size.columns),
-            f64::from(size.height) / f64::from(size.rows),
-        ];
-    }
-    [10., 20.]
+    terminal::cell_size().map_or([10., 20.], |cell| [cell.width, cell.height])
 }
 
 /// Centre a preview at up to its native pixel size.

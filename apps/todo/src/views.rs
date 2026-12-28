@@ -5,9 +5,9 @@ use myr::{
     focus::{Context, PaneId},
     form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption},
     keys::{Action, Binding, Key},
-    picker::{Item, Picker},
+    picker::Item,
     render::{Frame, Line, Paragraph, Rect, Wrap},
-    table::{Column, Direction, Table, TableSession, TableWidget},
+    table::{Column, Direction, Table, TableWidget},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -93,10 +93,9 @@ pub fn items(tasks: &[Task]) -> Vec<Item<u64>> {
 pub type TaskList = ActionPanel<TableWidget<u64>>;
 pub fn task_list(tasks: &[Task]) -> TaskList {
     ActionPanel::new(
-        TableWidget::new(
-            TableSession::new(table(tasks), Picker::new(items(tasks)).unwrap()).unwrap(),
-        )
-        .with_empty_message("No tasks."),
+        TableWidget::from_items(table(tasks), items(tasks))
+            .expect("One row per task ID")
+            .with_empty_message("No tasks."),
         vec![
             ActionButton::new("new", Action::Custom("newTask")).shortcut(Key::char('n')),
             ActionButton::new("edit selected", Action::Custom("editTasks"))

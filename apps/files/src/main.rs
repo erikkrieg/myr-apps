@@ -163,7 +163,7 @@ impl App {
     fn sync_preview(&mut self) {
         let visit = self.router.current_id();
         let state = &mut self.router.current_mut().state;
-        let selected = state.files.session.picker.rows.current().cloned();
+        let selected = state.files.rows().current().cloned();
         let graphics = self.ui.runtime.session().graphics().is_enabled()
             && (self.ui.host.floating() == Some(PREVIEW)
                 || self.screens.focus.areas().any(|(id, _)| id == PREVIEW));
@@ -328,18 +328,17 @@ impl App {
             self.set_error(Some(format!("Cannot save bookmarks: {e}")));
             return;
         }
-        let next_table = views::bookmarks(&next.paths);
-        let items = next_table.session.picker.items().to_vec();
+        let (table, items) = views::bookmark_rows(&next.paths);
         self.bookmark_table
-            .replace_items(next_table.session.table, items)
-            .unwrap();
+            .replace_items(table, items)
+            .expect("Unique bookmark paths");
         self.bookmarks = next;
     }
 
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
         let state = &self.router.current().state;
         let listing = state.listing.value();
-        let files = &state.files.session.picker;
+        let visible = state.files.rows().ids();
         let searching_text = context.pane == PREVIEW
             && (context.mode == Mode::Filter
                 || actions
@@ -352,7 +351,7 @@ impl App {
             let noun = if count == 1 { "visit" } else { "visits" };
             text.push_str(&format!(" · {count} {noun}"));
         } else if listing.is_some() && !searching_text {
-            let count = files.rows.ids().len();
+            let count = visible.len();
             let dotfiles = if state.show_hidden { "shown" } else { "hidden" };
             let noun = if count == 1 { "entry" } else { "entries" };
             text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
@@ -389,8 +388,8 @@ impl App {
                 (Action::Custom("bookmark"), "bookmark directory"),
             ]
         } else if context.pane == FILES
-            && files.rows.ids().is_empty()
-            && listing.is_some_and(|l| l.entries.len() > files.items().len())
+            && visible.is_empty()
+            && listing.is_some_and(|l| l.entries.len() > state.files.session.picker.items().len())
         {
             &[hints::HELP, (Action::Custom("hidden"), "show dotfiles")]
         } else if context.pane == FILES

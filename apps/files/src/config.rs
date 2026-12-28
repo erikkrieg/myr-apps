@@ -3,7 +3,7 @@ use myr::{
     actions::{ActionCatalog, ActionDefinition, Shortcut},
     commands::Command,
     focus::Kind,
-    keys::{Action, BindingGroup, CommandScope, DefaultBindings, Key, Keymap, KeymapOptions},
+    keys::{Action, BindingGroup, CommandScope, Key, KeymapOptions},
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec},
     render::Size,
     table::TableOptions,
@@ -37,26 +37,7 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
 }
 
 pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>> {
-    use layout::catalog::{Kind, Setting};
-
-    let mut catalog = definition()?.tooling_catalog("Myr Files")?;
-    let boolean = |key: &str, description: &str| Setting {
-        path: vec![key.into()],
-        kind: Some(Kind::Boolean),
-        description: description.into(),
-        choices: vec![],
-    };
-    for pane in &mut catalog.panes {
-        match pane.definition.name.value.as_str() {
-            "files" | "bookmarks" => pane.settings.extend([
-                boolean("filtering", "Allow filtering rows"),
-                boolean("sorting", "Allow sorting rows"),
-            ]),
-            "preview" | "details" => pane.settings.push(boolean("wrap", "Wrap long lines")),
-            _ => {}
-        }
-    }
-    Ok(catalog)
+    Ok(definition()?.tooling_catalog("Myr Files")?)
 }
 
 pub fn screen_setup(
@@ -139,12 +120,8 @@ pub fn screen_setup(
             .command("history"),
     );
     actions.add_standard_commands(has_config_path);
-    let keys = Keymap::application_with_options(
-        actions.bindings(),
-        KeymapOptions {
-            counted_motions: true,
-        },
-    )?
-    .with_defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation])?;
-    Ok(layout::ScreenSetup::new(actions, keys).focus(FILES))
+    let options = KeymapOptions {
+        counted_motions: true,
+    };
+    Ok(layout::ScreenSetup::standard_with(actions, options, [])?.focus(FILES))
 }

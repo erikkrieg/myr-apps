@@ -1,7 +1,4 @@
-use super::{
-    CPU, MEMORY, MetricWidget, PROCESSES, Series, Views, bytes, line, refresh_table, render_table,
-    session, top,
-};
+use super::{CPU, MEMORY, MetricWidget, PROCESSES, Series, Views, bytes, line, render_table, top};
 use crate::metrics::{Process, Sample};
 use myr::{
     focus::PaneId,
@@ -34,7 +31,9 @@ pub(super) fn duration(seconds: u64) -> String {
 }
 
 pub(super) fn list() -> TableWidget<String> {
-    session(table(&Sample::default()), Vec::new()).with_empty_message("No processes reported")
+    TableWidget::from_items(table(&Sample::default()), Vec::new())
+        .expect("Empty process list")
+        .with_empty_message("No processes reported")
 }
 
 fn table(sample: &Sample) -> Table<String> {
@@ -84,8 +83,10 @@ fn table(sample: &Sample) -> Table<String> {
 
 impl Views {
     pub fn refresh_processes(&mut self, sample: &Sample) {
-        let list = &self.processes.session.picker;
-        let same_processes = list
+        let same_processes = self
+            .processes
+            .session
+            .picker
             .items()
             .iter()
             .map(|item| (&item.id, &item.label))
@@ -93,31 +94,24 @@ impl Views {
                 .processes
                 .iter()
                 .map(|(id, process)| (id, &process.name)));
-        let departed = list
-            .rows
+        let rows = self.processes.rows();
+        let departed = rows
             .current()
             .is_some_and(|id| !sample.processes.contains_key(id));
-        let rank = list.rows.cursor();
-        refresh_table(
-            &mut self.processes,
-            self.range_anchors.get(&PROCESSES),
-            same_processes,
-            table(sample),
-            || {
-                sample
-                    .processes
-                    .iter()
-                    .map(|(id, p)| {
-                        Item::new(id.clone(), &p.name, "").search_terms(p.pid.to_string())
-                    })
-                    .collect()
-            },
-        );
+        let rank = rows.cursor();
+        let items = (!same_processes).then(|| {
+            sample
+                .processes
+                .iter()
+                .map(|(id, p)| Item::new(id.clone(), &p.name, "").search_terms(p.pid.to_string()))
+                .collect()
+        });
+        self.processes
+            .refresh(table(sample), items)
+            .expect("Stable process columns and unique IDs");
         if departed {
             self.processes
-                .session
-                .picker
-                .rows
+                .rows_mut()
                 .move_cursor(Motion::Line(rank + 1));
         }
     }
@@ -128,22 +122,23 @@ impl Views {
             MEMORY => MEMORY_COLUMN,
             _ => return,
         };
-        let list = &mut self.processes.session;
-        list.set_sort(Sort {
-            column,
-            direction: Direction::Descending,
-        })
-        .expect("Sortable process metric");
-        list.picker.rows.move_cursor(Motion::First);
+        self.processes
+            .session
+            .set_sort(Sort {
+                column,
+                direction: Direction::Descending,
+            })
+            .expect("Sortable process metric");
+        self.processes.rows_mut().move_cursor(Motion::First);
     }
 }
 
 impl MetricWidget<'_> {
     pub(super) fn processes(&mut self, frame: &mut Frame, mut view: View) {
         let sample = &self.model.sample;
-        let list = &self.views.processes.session;
+        let list = &self.views.processes;
         let count = sample.processes.len();
-        let visible = list.picker.rows.ids().len();
+        let visible = list.rows().ids().len();
         let theme = view.theme;
         let label = if count == visible {
             format!("{count} processes")
@@ -151,7 +146,7 @@ impl MetricWidget<'_> {
             format!("{visible} of {count} processes")
         };
         let mut summary = vec![theme.span(label, Role::Strong)];
-        let memory = list.sort.is_some_and(|s| s.column == MEMORY_COLUMN);
+        let memory = list.session.sort.is_some_and(|s| s.column == MEMORY_COLUMN);
         if view.area.width >= 48 {
             let cpu = cpu_label(sample.cpu_ready.then(|| sample.cpu_average() as f32));
             summary.push(theme.span(format!("   CPU {cpu}"), Role::Accent));

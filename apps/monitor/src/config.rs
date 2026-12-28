@@ -4,6 +4,7 @@ use myr::{
     layout::{
         self, ApplicationDefinition, Options, PaneCatalog, PaneSpec, SettingsContract,
         WidgetSettings,
+        catalog::{Kind as SettingKind, Setting},
     },
     logs::LogPane,
     render::Size,
@@ -62,6 +63,14 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
         .with_app_settings(app_settings()))
 }
 
+fn history_descriptor() -> Setting {
+    Setting::new(
+        "showHistory",
+        SettingKind::Boolean,
+        "Show the history chart",
+    )
+}
+
 fn panel_settings() -> WidgetSettings {
     WidgetSettings::new(Options::object([("showHistory", true.into())]), |options| {
         let settings: PanelSettings = options.decode()?;
@@ -70,6 +79,7 @@ fn panel_settings() -> WidgetSettings {
             table: None,
         })
     })
+    .with_catalog_settings([history_descriptor()])
 }
 
 fn table_settings() -> WidgetSettings {
@@ -92,6 +102,8 @@ fn table_settings() -> WidgetSettings {
             })
         },
     )
+    .with_catalog_settings([history_descriptor()])
+    .with_catalog_settings(TableOptions::filter_sort_descriptors())
 }
 
 fn app_settings() -> SettingsContract {
@@ -121,45 +133,20 @@ fn app_settings() -> SettingsContract {
             Ok(settings)
         },
     )
+    .with_catalog_settings([
+        Setting::new(
+            "intervalMs",
+            SettingKind::Number,
+            "Sampling interval in milliseconds (500 to 10000)",
+        ),
+        Setting::new(
+            "historySeconds",
+            SettingKind::Number,
+            "History length in seconds (10 to 300)",
+        ),
+    ])
 }
 
 pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>> {
-    use layout::catalog::{Kind, Setting};
-
-    let mut catalog = definition()?.tooling_catalog("Myr Monitor")?;
-    let setting = |key: &str, kind, description: &str| Setting {
-        path: vec![key.into()],
-        kind: Some(kind),
-        description: description.into(),
-        choices: vec![],
-    };
-    catalog.app_settings = vec![
-        setting(
-            "intervalMs",
-            Kind::Number,
-            "Sampling interval in milliseconds (500 to 10000)",
-        ),
-        setting(
-            "historySeconds",
-            Kind::Number,
-            "History length in seconds (10 to 300)",
-        ),
-    ];
-    for pane in &mut catalog.panes {
-        let name = pane.definition.name.value.as_str();
-        if matches!(
-            name,
-            "cpu" | "memory" | "disks" | "network" | "processes" | "details"
-        ) {
-            let history = setting("showHistory", Kind::Boolean, "Show the history chart");
-            pane.settings.push(history);
-        }
-        if matches!(name, "disks" | "network" | "processes") {
-            pane.settings.extend([
-                setting("filtering", Kind::Boolean, "Allow filtering rows"),
-                setting("sorting", Kind::Boolean, "Allow sorting rows"),
-            ]);
-        }
-    }
-    Ok(catalog)
+    Ok(definition()?.tooling_catalog("Myr Monitor")?)
 }

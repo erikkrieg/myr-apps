@@ -38,15 +38,12 @@ fn responsive_layout_and_hidden_pane_keep_the_same_view() {
     render(&mut app, 50, 20);
     key(&mut app, KeyCode::Char('n'));
     assert_eq!(app.ui.host.floating(), Some(NETWORK));
-    let selected = app.views.network.session.picker.rows.current().cloned();
+    let selected = app.views.network.rows().current().cloned();
     assert!(render(&mut app, 50, 20).contains("network"));
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.ui.host.floating(), None);
     render(&mut app, 160, 48);
-    assert_eq!(
-        selected,
-        app.views.network.session.picker.rows.current().cloned()
-    );
+    assert_eq!(selected, app.views.network.rows().current().cloned());
 }
 #[test]
 fn filter_survives_new_samples_and_cancel_restores_selection() {
@@ -60,20 +57,11 @@ fn filter_survives_new_samples_and_cancel_restores_selection() {
     assert_eq!(app.context().mode, Mode::Filter);
     app.receive(Ok(metrics::synthetic(61, 61.0)));
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
-    assert_eq!(
-        app.views.network.session.picker.rows.ids(),
-        &["en1".to_string()]
-    );
+    assert_eq!(app.views.network.rows().ids(), &["en1".to_string()]);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.views.network.session.picker.query.value(), "");
     assert_eq!(
-        app.views
-            .network
-            .session
-            .picker
-            .rows
-            .current()
-            .map(String::as_str),
+        app.views.network.rows().current().map(String::as_str),
         Some("en0")
     );
 }
@@ -113,12 +101,7 @@ fn cpu_history_does_not_depend_on_widget_visibility() {
 fn config_changes_validate_and_preserve_selection_and_history() {
     let mut app = App::new(true, None, false).unwrap();
     render(&mut app, 120, 40);
-    app.views
-        .network
-        .session
-        .picker
-        .rows
-        .select(&"en1".to_owned());
+    app.views.network.rows_mut().select(&"en1".to_owned());
     let doc = layout::parse("test.myr", "app { intervalMs: 1500, historySeconds: 30 } pane cpu { title: 'processor', showHistory: false }").unwrap();
     let configuration = config::definition()
         .unwrap()
@@ -130,13 +113,7 @@ fn config_changes_validate_and_preserve_selection_and_history() {
     assert_eq!(app.settings.interval_ms, 1500);
     assert_eq!(app.model.cpu_history.len(), 60);
     assert_eq!(
-        app.views
-            .network
-            .session
-            .picker
-            .rows
-            .current()
-            .map(String::as_str),
+        app.views.network.rows().current().map(String::as_str),
         Some("en1")
     );
     let invalid = layout::parse("bad.myr", "app { intervalMs: 1 }").unwrap();
@@ -156,18 +133,9 @@ fn throughput_sort_is_numeric_and_cursor_tracks_identity() {
     sample.network[1].down = Some(10000.0);
     sample.network[2].down = Some(1000.0);
     app.receive(Ok(sample));
+    assert_eq!(app.views.network.rows().ids(), &["en1", "utun0", "en0"]);
     assert_eq!(
-        app.views.network.session.picker.rows.ids(),
-        &["en1", "utun0", "en0"]
-    );
-    assert_eq!(
-        app.views
-            .network
-            .session
-            .picker
-            .rows
-            .current()
-            .map(String::as_str),
+        app.views.network.rows().current().map(String::as_str),
         Some("en0")
     );
 }
@@ -183,10 +151,7 @@ fn sort_picker_binding_changes_the_actual_order() {
     key(&mut app, KeyCode::Char('k'));
     key(&mut app, KeyCode::Enter);
     assert!(!app.views.network.sort_is_open());
-    assert_eq!(
-        app.views.network.session.picker.rows.ids(),
-        &["utun0", "en1", "en0"]
-    );
+    assert_eq!(app.views.network.rows().ids(), &["utun0", "en1", "en0"]);
 }
 
 #[test]
@@ -565,13 +530,7 @@ fn widget_configuration_preserves_filters_sort_and_hidden_view_state() {
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
     assert_eq!(app.views.network.session.sort, sort);
     assert_eq!(
-        app.views
-            .network
-            .session
-            .picker
-            .rows
-            .current()
-            .map(String::as_str),
+        app.views.network.rows().current().map(String::as_str),
         Some("en1")
     );
     assert_eq!(app.views.core_offset, 3);
@@ -662,7 +621,7 @@ fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
         !app.paused,
         "Table selection must take priority over the pause shortcut"
     );
-    assert_eq!(app.views.network.session.picker.rows.marked().len(), 1);
+    assert_eq!(app.views.network.rows().marked().len(), 1);
 }
 
 #[test]
@@ -752,13 +711,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     assert!(app.ui.runtime.path().is_none());
     assert_eq!(app.views.network.session.picker.query.value(), "en1");
     assert_eq!(
-        app.views
-            .network
-            .session
-            .picker
-            .rows
-            .current()
-            .map(String::as_str),
+        app.views.network.rows().current().map(String::as_str),
         Some("en1")
     );
     assert_eq!(app.views.network.session.sort, sort);

@@ -112,11 +112,8 @@ fn listings_sort_by_values_and_preserve_non_utf8_identities() {
             direction: myr::table::Direction::Descending,
         })
         .unwrap();
-    assert_eq!(
-        table.session.picker.rows.ids()[0].file_name().unwrap(),
-        "large"
-    );
-    let sorted = table.session.picker.rows.ids();
+    assert_eq!(table.rows().ids()[0].file_name().unwrap(), "large");
+    let sorted = table.rows().ids();
     let position = |name: &str| {
         sorted
             .iter()
@@ -127,7 +124,7 @@ fn listings_sort_by_values_and_preserve_non_utf8_identities() {
     assert!(position("empty") < position("notes"));
     #[cfg(unix)]
     for entry in &entries[entries.len() - 2..] {
-        assert!(table.session.picker.rows.select(&entry.path));
+        assert!(table.rows_mut().select(&entry.path));
         let activation = myr::Widget::event(
             &mut table,
             WidgetEvent::Action(Action::Accept, 1),
@@ -374,7 +371,7 @@ fn literal_directory_command_row_bookmark_and_history_agree() {
     app.action(Action::Back, 1);
     settle(&mut app);
     draw(&mut app, 120);
-    let rows = &mut app.router.current_mut().state.files.session.picker.rows;
+    let rows = app.router.current_mut().state.files.rows_mut();
     assert!(rows.select(&root.join("notes").into()));
     let point = (0..32)
         .flat_map(|y| (0..120).map(move |x| Position::new(x, y)))
@@ -422,7 +419,7 @@ fn native_bookmarks_round_trip_alongside_existing_string_paths() {
     );
     let mut table = views::bookmarks(&restored.paths);
     for path in [a, b] {
-        assert!(table.session.picker.rows.select(&path));
+        assert!(table.rows_mut().select(&path));
         let selected = myr::Widget::event(
             &mut table,
             WidgetEvent::Action(Action::Accept, 1),
@@ -616,16 +613,7 @@ fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
     let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
     settle(&mut app);
     app.resized(Size::new(120, 32));
-    let selected = app
-        .router
-        .current()
-        .state
-        .files
-        .session
-        .picker
-        .rows
-        .current()
-        .cloned();
+    let selected = app.router.current().state.files.rows().current().cloned();
     app.action(Action::Custom("theme"), 1);
     terminal::dispatch(&mut app, Event::Key(KeyCode::Char('j').into()));
     let catalog = app.current_actions();
@@ -653,15 +641,7 @@ fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
     );
     assert!(app.finished());
     assert_eq!(
-        app.router
-            .current()
-            .state
-            .files
-            .session
-            .picker
-            .rows
-            .current()
-            .cloned(),
+        app.router.current().state.files.rows().current().cloned(),
         selected
     );
 }
@@ -685,16 +665,7 @@ fn configured_pane_chooser_changes_focus_without_creating_a_directory_visit() {
     .unwrap();
     app.resized(Size::new(100, 32));
     let visit = app.router.current_id();
-    let selected = app
-        .router
-        .current()
-        .state
-        .files
-        .session
-        .picker
-        .rows
-        .current()
-        .cloned();
+    let selected = app.router.current().state.files.rows().current().cloned();
     app.action(Action::Custom("panes"), 1);
     terminal::dispatch(&mut app, Event::Key(KeyCode::Char('/').into()));
     terminal::dispatch(&mut app, Event::Paste("bookmarks".into()));
@@ -706,15 +677,7 @@ fn configured_pane_chooser_changes_focus_without_creating_a_directory_visit() {
     assert_eq!(app.ui.host.floating(), Some(BOOKMARKS));
     assert_eq!(app.router.current_id(), visit);
     assert_eq!(
-        app.router
-            .current()
-            .state
-            .files
-            .session
-            .picker
-            .rows
-            .current()
-            .cloned(),
+        app.router.current().state.files.rows().current().cloned(),
         selected
     );
     app.action(Action::Custom("panes"), 1);

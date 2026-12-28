@@ -65,10 +65,7 @@ fn network_only_starts_restarts_and_reloads_with_the_same_commands() {
         render(&mut app, 80, 20);
         assert_eq!(app.controls().active(), NETWORK);
         assert_eq!(app.ui.utilities.origin(), NETWORK);
-        assert_eq!(
-            app.views.network.session.picker.rows.current().unwrap(),
-            "en1"
-        );
+        assert_eq!(app.views.network.rows().current().unwrap(), "en1");
     }
 }
 
@@ -157,10 +154,7 @@ fn resize_and_chooser_keep_the_device_and_return_from_help() {
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.controls().active(), CPU);
     render(&mut app, 90, 34);
-    assert_eq!(
-        app.views.network.session.picker.rows.current().unwrap(),
-        "en1"
-    );
+    assert_eq!(app.views.network.rows().current().unwrap(), "en1");
 }
 
 #[test]

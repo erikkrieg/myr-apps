@@ -102,7 +102,7 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
     table.session.picker.query.set("welcome");
     table.session.picker.refresh();
     let options = table.options();
-    let selected = table.session.picker.rows.current().cloned();
+    let selected = table.rows().current().cloned();
     app.screens
         .input
         .event(
@@ -151,7 +151,7 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
     };
     assert_eq!(table.options(), options);
     assert_eq!(table.session.picker.query.value(), "welcome");
-    assert_eq!(table.session.picker.rows.current(), selected.as_ref());
+    assert_eq!(table.rows().current(), selected.as_ref());
 
     let valid = config::definition()
         .unwrap()

@@ -62,7 +62,7 @@ impl App {
             config::screen_setup,
         )?;
         let mut choices = difficulties();
-        choices.session.picker.rows.select(&difficulty);
+        choices.rows_mut().select(&difficulty);
         let mut app = Self {
             screens,
             ui,

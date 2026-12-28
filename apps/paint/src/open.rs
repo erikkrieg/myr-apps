@@ -9,11 +9,9 @@ use myr::{
     event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Context, Mode, PaneId},
     keys::{Action, Binding, CommandScope, Key},
-    picker::{Item, Picker},
+    picker::Item,
     render::{Color, Frame, Paragraph, Position, Rect, Style, Wrap},
-    table::{
-        Column, SelectionEvent, SelectionTable, Table, TableOptions, TableSession, TableWidget,
-    },
+    table::{Column, SelectionEvent, SelectionTable, Table, TableOptions, TableWidget},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -59,13 +57,10 @@ impl OpenBrowser {
         }
     }
     fn table(entries: Vec<(PathBuf, String)>) -> SelectionTable<PathBuf> {
-        let picker = Picker::new(
-            entries
-                .iter()
-                .map(|(path, name)| Item::new(path.clone(), name, ""))
-                .collect(),
-        )
-        .unwrap();
+        let items = entries
+            .iter()
+            .map(|(path, name)| Item::new(path.clone(), name, ""))
+            .collect();
         let table = Table::new(
             vec![Column::text("documents", |name: &String| name.clone().into()).unsortable()],
             entries,
@@ -73,7 +68,7 @@ impl OpenBrowser {
         )
         .unwrap()
         .without_header();
-        let mut table = TableWidget::new(TableSession::new(table, picker).unwrap());
+        let mut table = TableWidget::from_items(table, items).expect("Unique document paths");
         table.configure(&TableOptions {
             multi_select: false,
             filtering: true,
@@ -94,11 +89,7 @@ impl OpenBrowser {
         self.directory = directory;
         self.table = Self::table(entries);
         if let Some(selected) = selected {
-            self.table
-                .session
-                .picker
-                .rows
-                .select(&selected.to_path_buf());
+            self.table.rows_mut().select(&selected.to_path_buf());
         }
         self.path_focused = false;
         self.clear_preview();
@@ -110,7 +101,7 @@ impl OpenBrowser {
         self.preview_error = None;
     }
     pub fn selected(&self) -> Option<PathBuf> {
-        self.table.session.picker.rows.current().cloned()
+        self.table.rows().current().cloned()
     }
     pub fn path_focused(&self) -> bool {
         self.path_focused
@@ -138,11 +129,7 @@ impl Widget for OpenBrowser {
         &mut self,
         result: std::io::Result<std::process::ExitStatus>,
     ) -> Outcome<OpenMessage> {
-        match self.editor.editor_finished(result) {
-            Outcome::Message(action) => Outcome::Message(OpenMessage::Action(action)),
-            Outcome::Handled => Outcome::Handled,
-            Outcome::Ignored => Outcome::Ignored,
-        }
+        self.editor.editor_finished(result).map(OpenMessage::Action)
     }
     fn context(&self, pane: PaneId) -> Option<Context> {
         if self.path_focused {
@@ -235,22 +222,14 @@ impl Widget for OpenBrowser {
             }
         }
         if self.path_focused {
-            return match self.editor.event(event, now) {
-                Outcome::Message(action) => Outcome::Message(OpenMessage::Action(action)),
-                Outcome::Handled => Outcome::Handled,
-                Outcome::Ignored => Outcome::Ignored,
-            };
+            return self.editor.event(event, now).map(OpenMessage::Action);
         }
-        match self.table.event(event, now) {
-            Outcome::Message(SelectionEvent::Activated(path)) => {
-                Outcome::Message(OpenMessage::Visit(path))
-            }
-            Outcome::Message(SelectionEvent::Changed(path)) => {
-                Outcome::Message(OpenMessage::Preview(path))
-            }
-            Outcome::Handled => Outcome::Handled,
-            Outcome::Ignored => Outcome::Ignored,
-        }
+        self.table
+            .event(event, now)
+            .map(|selection| match selection {
+                SelectionEvent::Activated(path) => OpenMessage::Visit(path),
+                SelectionEvent::Changed(path) => OpenMessage::Preview(path),
+            })
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
         let header_height = if self.path_focused {
@@ -312,7 +291,7 @@ impl Widget for OpenBrowser {
                 ..view
             },
         );
-        if self.table.session.picker.rows.ids().is_empty() && list.height > 1 {
+        if self.table.rows().ids().is_empty() && list.height > 1 {
             frame.render_widget(
                 Paragraph::new(view.theme.line("No matching documents", Role::Muted)),
                 Rect::new(list.x, list.y + 1, list.width, list.height - 1),

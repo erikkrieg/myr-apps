@@ -73,7 +73,7 @@ fn focused_yanks_and_commands_deliver_original_text_and_selected_paths() {
     assert_eq!(copied(&mut app), "a file.txt");
     command(&mut app, "yankRelative");
     assert_eq!(copied(&mut app), "./a file.txt");
-    let rows = &mut app.router.current_mut().state.files.session.picker.rows;
+    let rows = app.router.current_mut().state.files.rows_mut();
     rows.mark(hidden.clone().into());
     rows.mark(path.clone().into());
     press(&mut app, KeyCode::Char('/'));

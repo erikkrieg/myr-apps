@@ -142,15 +142,9 @@ impl App {
                 .map(|_| state.details())
                 .ok_or_else(|| "Select a file first.".into())
         } else if pane == BOOKMARKS {
-            target.paths(
-                &self.path_bar,
-                self.bookmark_table.session.picker.rows.copy_targets(),
-            )
+            target.paths(&self.path_bar, self.bookmark_table.rows().copy_targets())
         } else if pane == FILES {
-            target.paths(
-                &self.path_bar,
-                state.files.session.picker.rows.copy_targets(),
-            )
+            target.paths(&self.path_bar, state.files.rows().copy_targets())
         } else {
             target.paths(&self.path_bar, selected.map(|entry| &entry.path))
         };

@@ -157,7 +157,7 @@ fn compact_difficulty_picker_preserves_play_until_enter() {
     assert!(wide.contains("Mines"), "{wide}");
     assert!(draw(&mut app, 24, 16).contains("Intermediate"));
     assert_eq!(
-        app.widgets.choices.session.picker.rows.current(),
+        app.widgets.choices.rows().current(),
         Some(&Difficulty::Intermediate)
     );
     key(&mut app, KeyCode::Esc);
@@ -183,6 +183,10 @@ fn compact_difficulty_picker_preserves_play_until_enter() {
 fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
     let mut app = App::new(Difficulty::Expert, 42, None).unwrap();
     draw(&mut app, 45, 18);
+    assert_eq!(
+        app.widgets.choices.rows().current(),
+        Some(&Difficulty::Expert)
+    );
     app.input(WidgetEvent::Action(Action::Custom("right"), usize::MAX));
     app.input(WidgetEvent::Action(Action::Custom("down"), usize::MAX));
     draw(&mut app, 45, 18);
