@@ -14,8 +14,12 @@ use myr::{
     confirmation::{Confirmation, UnsavedChanges, UnsavedDecision},
     event::WidgetEvent,
     focus::{Context, Mode, PaneId},
+    form,
     keys::Action,
-    layout::{ConfigArgs, ConfigSession, Configuration, PaneControls, PaneWidgets, ScreenSession},
+    layout::{
+        ConfigArgs, ConfigSession, Configuration, PaneControls, PaneWidgets, ScreenSession,
+        WidgetScope,
+    },
     render::{Frame, Line, Size},
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
     theme::Role,
@@ -160,6 +164,10 @@ struct PaintWidgets<'a> {
 impl PaneWidgets for PaintWidgets<'_> {
     type Message = Message;
 
+    fn settings_scope(&self) -> WidgetScope {
+        WidgetScope::Catalog
+    }
+
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         if id == CANVAS && self.preview_canvas {
             return WidgetRef::direct(open::CanvasPreview(&self.widgets.open));
@@ -262,7 +270,6 @@ impl App {
         if app.screens.screen.name() == "documents" {
             app.prepare_file_pane(OPEN_FILE);
         }
-        app.apply_initial_config()?;
         Ok(app)
     }
     fn active(&self) -> PaneId {
@@ -430,10 +437,7 @@ impl App {
             .select(&self.ink.color);
     }
     fn editor_action(&mut self, id: PaneId, action: Action) {
-        if !matches!(
-            action,
-            Action::Save | Action::SaveClose | Action::Custom("submit")
-        ) {
+        if !matches!(action, Action::Save | Action::SaveClose | form::SUBMIT) {
             self.action(action, 1);
             return;
         }
@@ -479,7 +483,7 @@ impl App {
                 editor.session.form.mark_saved();
                 self.files.notice = None;
                 self.clamp_cursor();
-                if matches!(action, Action::SaveClose | Action::Custom("submit")) {
+                if matches!(action, Action::SaveClose | form::SUBMIT) {
                     self.focus_pane(CANVAS);
                 }
             }
@@ -510,7 +514,7 @@ impl ConfiguredApplication for App {
             self.screens.screen.name() == "documents" && self.active() == OPEN_FILE;
         let mut widgets = self.widgets.panes(&self.canvas, &self.ink);
         widgets.preview_canvas = preview_canvas;
-        self.ui.visit(&mut self.screens, "Paint", widgets)
+        self.ui.screen_controls(&mut self.screens, "Paint", widgets)
     }
 
     fn focus_pane(&mut self, id: PaneId) {
@@ -589,10 +593,7 @@ impl ConfiguredApplication for App {
                 return true;
             }
         }
-        if matches!(
-            action,
-            Action::Save | Action::SaveClose | Action::Custom("submit")
-        ) {
+        if matches!(action, Action::Save | Action::SaveClose | form::SUBMIT) {
             if matches!(active, UNSAVED | OVERWRITE) {
                 return true;
             }
@@ -756,9 +757,7 @@ impl ConfiguredApplication for App {
     }
 
     fn on_tick(&mut self, _: Instant) -> bool {
-        let mut changed = self.poll_document();
-        changed |= self.poll_config();
-        changed
+        self.poll_document()
     }
     fn tracking(&self) -> terminal::MouseTracking {
         terminal::MouseTracking::Motion
@@ -805,6 +804,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(path) = document {
         app.load_document(path)?;
     }
-    terminal::run(&mut app)?;
+    terminal::run_configured(&mut app)?;
     Ok(())
 }

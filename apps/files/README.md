@@ -334,15 +334,17 @@ still browse directories and preview text files.
 | `ConfigSession` manages the theme and pane pickers | Available application actions and directory navigation |
 | Terminal runner and scoped configuration editor | Bookmarks and explicit file-editor requests |
 
-Files implements `ConfiguredApplication`. `AppSession::visit` pairs the
-current `ScreenSession` with the directory and bookmarks borrowed in
-[`content.rs`](src/content.rs).
-Both tables return a path. [`main.rs`](src/main.rs) decides what to open.
+Files implements `ConfiguredApplication`. `AppSession::screen_controls` borrows
+the current directory and bookmarks through the [pane selector](src/content.rs).
+Both tables return a path. [Files](src/main.rs) decides what to open.
+`AppSession::navigate` checks the destination's widgets before changing history.
+Only a successful move starts a fresh directory read.
 The [path bar](src/header.rs) uses `Pane::controls_area` to position links.
 Only the file list opts into `TableWidget::with_controls_on_bottom_border()`.
 The [History pane](src/history.rs) uses Myr's `HistoryPane` with the router's
 visit IDs. `ScreenNavigation::Jump` restores the chosen visit even when two
-rows have the same directory name.
+rows have the same directory name. `HistoryPane::reset` clears the last
+search while keeping the pane settings.
 For `:cd directory notes`, Myr restores focus and passes the entire argument
 to Files. Files resolves the path and creates a visit. Opening and closing
 Help leaves directory history alone.

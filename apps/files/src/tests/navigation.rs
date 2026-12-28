@@ -18,7 +18,7 @@ fn path_row(screen: &str) -> &str {
 #[test]
 fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
     let demo = fs::demo().unwrap();
-    let mut app = App::demo(demo.path().to_owned(), None).unwrap();
+    let mut app = ready(App::demo(demo.path().to_owned(), None));
     settle(&mut app);
     let first = app.router.current_id();
     assert_eq!(path_row(&draw(&mut app, 120)), ".");
@@ -72,7 +72,7 @@ fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
 #[test]
 fn path_is_independent_of_back_and_forward_visits() {
     let demo = fs::demo().unwrap();
-    let mut app = App::demo(demo.path().to_owned(), None).unwrap();
+    let mut app = ready(App::demo(demo.path().to_owned(), None));
     for name in ["notes", "src", "notes", "src", "notes", "src"] {
         app.navigate(Directory(demo.path().join(name)));
     }
@@ -104,7 +104,7 @@ fn path_clicks_open_ancestors_and_respect_modal_input() {
     let demo = fs::demo().unwrap();
     let nested = demo.path().join("notes/山/project/src");
     stdfs::create_dir_all(&nested).unwrap();
-    let mut app = App::demo(demo.path().to_owned(), None).unwrap();
+    let mut app = ready(App::demo(demo.path().to_owned(), None));
     app.navigate(Directory(nested));
     settle(&mut app);
     let visit = app.router.current_id();
@@ -137,7 +137,7 @@ fn path_clicks_open_ancestors_and_respect_modal_input() {
 #[test]
 fn compact_history_closes_without_navigating_and_escape_tracks_real_visits() {
     let demo = fs::demo().unwrap();
-    let mut app = App::demo(demo.path().to_owned(), None).unwrap();
+    let mut app = ready(App::demo(demo.path().to_owned(), None));
     settle(&mut app);
     draw(&mut app, 44);
     app.open(demo.path().join("notes"));
@@ -186,7 +186,7 @@ fn path_is_relative_to_launch_even_after_visiting_parents_and_siblings() {
     let sibling = root.path().join("project-b/src");
     stdfs::create_dir_all(start.join("child")).unwrap();
     stdfs::create_dir_all(&sibling).unwrap();
-    let mut app = App::new(start, None, None).unwrap();
+    let mut app = ready(App::new(start, None, None));
     settle(&mut app);
     let launch = app.router.current_id();
     let wide = draw(&mut app, 120);
@@ -225,7 +225,7 @@ fn path_is_relative_to_launch_even_after_visiting_parents_and_siblings() {
 #[test]
 fn file_controls_share_the_bottom_border_with_the_filter_editor() {
     let demo = fs::demo().unwrap();
-    let mut app = App::demo(demo.path().to_owned(), None).unwrap();
+    let mut app = ready(App::demo(demo.path().to_owned(), None));
     settle(&mut app);
     let small = draw_at(&mut app, 22, 8);
     assert_eq!(path_row(&small), ".");
@@ -264,7 +264,7 @@ fn up_selects_the_child_and_escape_traverses_visits() {
     stdfs::create_dir(root.path().join("aaa")).unwrap();
     let child = root.path().join("second");
     stdfs::create_dir(&child).unwrap();
-    let mut app = App::new(child.clone(), None, None).unwrap();
+    let mut app = ready(App::new(child.clone(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     let first = app.router.current_id();
@@ -303,7 +303,7 @@ fn up_selects_the_child_and_escape_traverses_visits() {
 fn enter_opens_files_but_lowercase_l_only_enters_directories() {
     let demo = fs::demo().unwrap();
     for width in [120, 40] {
-        let mut app = App::demo(demo.path().to_owned(), None).unwrap();
+        let mut app = ready(App::demo(demo.path().to_owned(), None));
         app.opener = desktop::Opener::new("/missing/test-opener");
         draw(&mut app, width);
         settle(&mut app);
@@ -338,13 +338,13 @@ fn switching_to_hl_keeps_lowercase_directory_controls() {
     let root = tempfile::tempdir().unwrap();
     let child = root.path().join("folder");
     stdfs::create_dir(&child).unwrap();
-    let mut app = App::new(child.clone(), None, None).unwrap();
+    let mut app = ready(App::new(child.clone(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     press(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("navigationKeys hl".into()));
     press(&mut app, KeyCode::Enter);
-    app.tick(Instant::now());
+    terminal::tick_configured(&mut app, Instant::now());
     draw(&mut app, 120);
     press(&mut app, KeyCode::Char('h'));
     settle(&mut app);
@@ -359,7 +359,7 @@ fn parent_command_reveals_a_hidden_child_and_escape_leaves_preview_first() {
     let root = tempfile::tempdir().unwrap();
     let child = root.path().join(".hidden");
     stdfs::create_dir(&child).unwrap();
-    let mut app = App::new(child.clone(), None, None).unwrap();
+    let mut app = ready(App::new(child.clone(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     press(&mut app, KeyCode::Char(':'));
@@ -380,7 +380,7 @@ fn parent_command_reveals_a_hidden_child_and_escape_leaves_preview_first() {
 #[test]
 fn demo_starts_with_a_preview_and_refresh_respects_the_new_selection() {
     let demo = fs::demo().unwrap();
-    let mut app = App::demo(demo.path().to_owned(), None).unwrap();
+    let mut app = ready(App::demo(demo.path().to_owned(), None));
     draw(&mut app, 120);
     settle(&mut app);
     if cfg!(feature = "kitty") && app.ui.runtime.session().graphics().is_enabled() {

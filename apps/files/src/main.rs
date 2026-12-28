@@ -20,8 +20,8 @@ use myr::{
     history::HistoryResult,
     keys::Action,
     layout::{
-        self, ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets,
-        ScreenNavigation, ScreenSession,
+        ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
+        ScreenSession,
     },
     render::{Frame, Line},
     screen::{Router, ScreenCatalog},
@@ -72,7 +72,7 @@ impl App {
             .map(|path| path.with_file_name("syntaxes"));
         let runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
         let router = Router::new(Directory(directory.clone()), &Catalog)?;
-        let history = history::visits(&router, runtime.session().theme());
+        let history = history::Visits::new(history::entries(&router), runtime.session().theme())?;
         let (ui, mut screens) = AppSession::start_with_router(
             runtime,
             &router,
@@ -108,9 +108,12 @@ impl App {
             editor_owner: None,
             hint: None,
         };
-        app.apply_initial_config()?;
         if let Some(error) = bookmark_error {
-            app.set_error(Some(format!("Cannot read bookmarks: {error}")));
+            let mut message = format!("Cannot read bookmarks: {error}");
+            if let Some(config) = app.ui.runtime.take_error() {
+                message.push_str(&format!(" · {config}"));
+            }
+            app.set_error(Some(message));
         }
         app.refresh();
         Ok(app)
@@ -128,18 +131,6 @@ impl App {
     }
     fn active(&self) -> PaneId {
         self.ui.host.focus(&self.screens.focus).context().pane
-    }
-    fn configure_widgets(&mut self) -> Result<(), layout::Error> {
-        self.ui.configure_widgets(
-            &self.screens.screen,
-            content::Widgets {
-                visit: self.router.current_mut(),
-                path_bar: &mut self.path_bar,
-                graphics: self.ui.runtime.session().graphics().is_enabled(),
-                bookmarks: &mut self.bookmark_table,
-                history: &mut self.history,
-            },
-        )
     }
     fn refresh(&mut self) {
         let visit = self.router.current_id();
@@ -195,12 +186,18 @@ impl App {
         }
     }
     fn reset_history_pane(&mut self) {
-        self.history = history::visits(&self.router, self.theme());
-        self.configure_widgets().expect("Validated settings");
+        self.history
+            .reset(history::entries(&self.router), self.theme())
+            .expect("Router visit IDs are unique");
+        if self.router.can_go_back() {
+            // Keep Back in view even after a long run of Forward entries.
+            self.history
+                .event(WidgetEvent::Action(Action::Down, 1), Instant::now());
+        }
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
         self.close_navigation_panes();
-        let has_config = self.ui.runtime.path().is_some();
+        let graphics = self.ui.runtime.session().graphics().is_enabled();
         let previous = self.router.current_id();
         let current = &self.router.current().route().0;
         let child = match &navigation {
@@ -211,13 +208,21 @@ impl App {
                 .map(|child| parent.0.join(child).into()),
             _ => None,
         };
-        match self.screens.navigate(
+        match self.ui.navigate(
+            &mut self.screens,
             &mut self.router,
             navigation,
             &Catalog,
-            self.ui.runtime.configuration(),
-            &self.ui.host,
-            |_, screen| config::screen_setup(screen, has_config),
+            |_, screen, has_path| config::screen_setup(screen, has_path),
+            |visit, settings| {
+                settings.configure(content::Widgets {
+                    visit,
+                    path_bar: &mut self.path_bar,
+                    graphics,
+                    bookmarks: &mut self.bookmark_table,
+                    history: &mut self.history,
+                })
+            },
         ) {
             Ok(true) => {
                 // Revisiting a directory always schedules a fresh preview.
@@ -457,7 +462,7 @@ impl ConfiguredApplication for App {
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
-        self.ui.visit(
+        self.ui.screen_controls(
             &mut self.screens,
             "Directory",
             content::Widgets {
@@ -591,7 +596,6 @@ impl ConfiguredApplication for App {
                     .complete(reply.job.request, reply.result);
             }
         }
-        changed |= self.poll_config();
         self.sync_preview();
         changed |= self.poll_yanks();
         if let Some(error) = self.opener.poll_error() {
@@ -687,6 +691,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         App::new(directory, config.path, bookmarks)?
     };
-    terminal::run(&mut app)?;
+    terminal::run_configured(&mut app)?;
     Ok(())
 }

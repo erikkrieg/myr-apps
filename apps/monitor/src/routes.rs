@@ -102,29 +102,26 @@ impl App {
         let origin = self.ui.host.floating();
         self.router.current_mut().state = origin;
         self.ui.host.close(&mut self.screens.focus);
-        let has_config = self.ui.runtime.path().is_some();
-        let result = self.screens.navigate(
+        let result = self.ui.navigate(
+            &mut self.screens,
             &mut self.router,
             to,
             &Catalog,
-            self.ui.runtime.configuration(),
-            &self.ui.host,
-            |_, screen| actions::screen_setup(screen, has_config),
+            |_, screen, has_path| actions::screen_setup(screen, has_path),
+            |visit, settings| {
+                settings.configure(content::Widgets {
+                    page: visit.route(),
+                    logs: &mut self.diagnostics.pane,
+                    views: &mut self.views,
+                    model: &self.model,
+                    history_seconds: self.settings.history_seconds as f64,
+                })
+            },
         );
         match result {
             Ok(true) => {
                 self.utility_context = None;
                 self.refresh_processes();
-                let widgets = content::Widgets {
-                    page: self.router.current().route(),
-                    logs: &mut self.diagnostics.pane,
-                    views: &mut self.views,
-                    model: &self.model,
-                    history_seconds: self.settings.history_seconds as f64,
-                };
-                if let Err(error) = self.ui.configure_widgets(&self.screens.screen, widgets) {
-                    self.set_error(Some(error.to_string()));
-                }
             }
             Ok(false) => (),
             Err(error) => self.set_error(Some(error)),

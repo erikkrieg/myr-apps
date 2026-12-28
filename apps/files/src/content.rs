@@ -108,7 +108,7 @@ impl PaneWidgets for Widgets<'_> {
                 .visit
                 .state
                 .content(id, self.graphics)
-                .configure_on_draw(),
+                .configure_on_select(),
         }
     }
 }

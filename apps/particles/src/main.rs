@@ -218,7 +218,6 @@ impl App {
         if !options.perf && app.stage.perf {
             app.show_inspector(false)?;
         }
-        app.apply_initial_config()?;
         Ok(app)
     }
 
@@ -403,6 +402,10 @@ impl App {
 }
 
 impl Reloadable for App {
+    fn ready_for_config(&self) -> bool {
+        self.preview.is_none()
+    }
+
     fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
         self.ui.reload_screen(
             &mut self.screens,
@@ -424,7 +427,7 @@ impl ConfiguredApplication for App {
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Message>> {
-        self.ui.visit(
+        self.ui.screen_controls(
             &mut self.screens,
             "Particles",
             Panels {
@@ -640,7 +643,7 @@ impl ConfiguredApplication for App {
                 true
             });
         }
-        let mut changed = self.poll_config();
+        let mut changed = false;
         if self.copied_until.is_some_and(|until| now >= until) {
             self.copied_until = None;
             changed = true;
@@ -694,7 +697,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return clip.save(options.settings);
     }
     let mut app = App::new(options)?;
-    terminal::run(&mut app)?;
+    terminal::run_configured(&mut app)?;
     if let Some(report) = app.stage.meter.report() {
         let run = view::run_label(&app.lab, &app.stage);
         let inspector = if app.stage.perf { "on" } else { "off" };

@@ -13,6 +13,16 @@ use myr::{
 
 const EXAMPLE_LAYOUT: &str = include_str!("../examples/monitor.myr");
 
+pub(super) fn ready(demo: bool, path: Option<PathBuf>) -> App {
+    let mut app = App::new(demo, path, false).unwrap();
+    app.apply_initial_config().unwrap();
+    app
+}
+
+fn demo_app() -> App {
+    ready(true, None)
+}
+
 fn render(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Surface::new(width, height);
     terminal.draw(|frame| terminal::draw(app, frame));
@@ -23,7 +33,7 @@ fn key(app: &mut App, code: KeyCode) {
 }
 #[test]
 fn responsive_layout_and_hidden_pane_keep_the_same_view() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     let wide = render(&mut app, 160, 48);
     for label in [
         "cpu",
@@ -47,7 +57,7 @@ fn responsive_layout_and_hidden_pane_keep_the_same_view() {
 }
 #[test]
 fn filter_survives_new_samples_and_cancel_restores_selection() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('/'));
@@ -67,7 +77,7 @@ fn filter_survives_new_samples_and_cancel_restores_selection() {
 }
 #[test]
 fn command_quit_and_help_are_reachable() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('?'));
     assert_eq!(app.ui.host.floating(), Some(HELP));
@@ -86,7 +96,7 @@ fn command_quit_and_help_are_reachable() {
 }
 #[test]
 fn cpu_history_does_not_depend_on_widget_visibility() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     let before = app.model.cpu_history.clone();
     app.action(Action::Custom("pause"), 1);
@@ -99,7 +109,7 @@ fn cpu_history_does_not_depend_on_widget_visibility() {
 
 #[test]
 fn config_changes_validate_and_preserve_selection_and_history() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     app.views.network.rows_mut().select(&"en1".to_owned());
     let doc = layout::parse("test.myr", "app { intervalMs: 1500, historySeconds: 30 } pane cpu { title: 'processor', showHistory: false }").unwrap();
@@ -127,7 +137,7 @@ fn config_changes_validate_and_preserve_selection_and_history() {
 }
 #[test]
 fn throughput_sort_is_numeric_and_cursor_tracks_identity() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     let mut sample = metrics::synthetic(0, 0.0);
     sample.network[0].down = Some(90.0);
     sample.network[1].down = Some(10000.0);
@@ -142,7 +152,7 @@ fn throughput_sort_is_numeric_and_cursor_tracks_identity() {
 
 #[test]
 fn sort_picker_binding_changes_the_actual_order() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('s'));
@@ -157,7 +167,7 @@ fn sort_picker_binding_changes_the_actual_order() {
 #[test]
 fn mouse_focus_and_core_scroll_work_in_the_display_widget() {
     use myr::event::MouseEvent;
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     app.model.sample.cpu = vec![25.0; 96];
     render(&mut app, 120, 40);
     let event = |kind, column, row| {
@@ -196,7 +206,7 @@ fn mouse_focus_and_core_scroll_work_in_the_display_widget() {
 
 #[test]
 fn an_empty_configured_title_can_render_without_panicking() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     let document = layout::parse("test.myr", "pane cpu { title: '' }").unwrap();
     app.apply_config(
         config::definition()
@@ -210,7 +220,7 @@ fn an_empty_configured_title_can_render_without_panicking() {
 
 #[test]
 fn command_adapter_handles_paste_navigation_and_escape() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(
@@ -231,7 +241,7 @@ fn command_adapter_handles_paste_navigation_and_escape() {
 
 #[test]
 fn floating_table_handles_cancel_before_close_and_keeps_sort_state() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 50, 20);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('/'));
@@ -255,7 +265,7 @@ fn floating_table_handles_cancel_before_close_and_keeps_sort_state() {
 
 #[test]
 fn disabled_table_settings_remove_controls_and_contextual_actions() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('?'));
@@ -302,7 +312,7 @@ fn disabled_table_settings_remove_controls_and_contextual_actions() {
 
 #[test]
 fn pane_chooser_uses_widget_filter_and_selection() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 100, 35);
     app.action(Action::Custom("panes"), 1);
     key(&mut app, KeyCode::Char('/'));
@@ -320,7 +330,7 @@ fn pane_chooser_uses_widget_filter_and_selection() {
 
 #[test]
 fn shortcuts_commands_and_help_share_available_actions() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     for action in [
         Action::Custom("quit"),
@@ -401,7 +411,7 @@ fn shortcuts_commands_and_help_share_available_actions() {
 
 #[test]
 fn configured_command_pane_preserves_open_draft_clears_on_close_and_dispatches_to_origin() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     let config = layout::parse("test.myr", "pane commands { title: 'actions', border: false } screen monitor { floating: ['help'] } [network commands]").unwrap();
     app.apply_config(
         config::definition()
@@ -431,7 +441,7 @@ fn configured_command_pane_preserves_open_draft_clears_on_close_and_dispatches_t
 
 #[test]
 fn pane_shortcuts_keep_working_with_renamed_or_empty_titles() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     let config = layout::parse(
         "test.myr",
         "pane cpu { title: 'processor' } pane memory { title: '' }",
@@ -461,7 +471,7 @@ fn pane_shortcuts_keep_working_with_renamed_or_empty_titles() {
 #[test]
 fn shared_dispatch_does_not_run_a_command_when_clicking_another_pane() {
     use myr::event::MouseEvent;
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     let config = layout::parse(
         "test.myr",
         "screen monitor { floating: ['help'] } [network commands]",
@@ -500,7 +510,7 @@ fn shared_dispatch_does_not_run_a_command_when_clicking_another_pane() {
 
 #[test]
 fn widget_configuration_preserves_filters_sort_and_hidden_view_state() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 140, 42);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('/'));
@@ -549,7 +559,7 @@ fn widget_configuration_preserves_filters_sort_and_hidden_view_state() {
 
 #[test]
 fn successful_commands_clear_the_query_for_the_next_invocation() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     for paused in [true, false] {
         key(&mut app, KeyCode::Char(':'));
@@ -562,7 +572,7 @@ fn successful_commands_clear_the_query_for_the_next_invocation() {
 
 #[test]
 fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 140, 42);
     assert_eq!(app.controls().active(), CPU);
     key(&mut app, KeyCode::Char('p'));
@@ -627,7 +637,7 @@ fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
 #[test]
 fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     use myr::theme::BuiltinTheme;
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     assert_eq!(
         app.ui.runtime.session().theme().palette(),
         BuiltinTheme::Lavender.palette()
@@ -729,7 +739,7 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
 #[test]
 fn configured_theme_recolors_charts_gauges_and_cached_tables() {
     use myr::render::Color;
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     app.ui.runtime = ConfigRuntime::load(config::definition().unwrap(), None, None, true).unwrap();
     let document = layout::parse("colors.myr", "app {theme:'custom',themes:{custom:{base:'paper',colors:{accent:'#123456',accent2:'#234567',positive:'#345678'}}}}").unwrap();
     app.apply_config(
@@ -781,7 +791,7 @@ fn configured_theme_recolors_charts_gauges_and_cached_tables() {
 
 #[test]
 fn framework_theme_pane_can_be_placed_in_monitor_layout() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     let document = layout::parse(
         "user.myr",
         "pane themes {title:'appearance',border:false} screen monitor [cpu themes themes]",
@@ -819,7 +829,7 @@ fn framework_theme_pane_can_be_placed_in_monitor_layout() {
 
 #[test]
 fn utility_help_keeps_its_origin_through_commands_and_returns_from_fixed_placement() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     let doc = layout::parse(
         "test.myr",
         "screen monitor {floating: []} [network help commands]",
@@ -850,7 +860,7 @@ fn utility_help_keeps_its_origin_through_commands_and_returns_from_fixed_placeme
 
 #[test]
 fn logs_use_normal_pane_input_without_changing_background_picker_state() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 40);
     app.action(Action::Custom("panes"), 1);
     key(&mut app, KeyCode::Char('/'));
@@ -871,7 +881,7 @@ fn logs_use_normal_pane_input_without_changing_background_picker_state() {
 
 #[test]
 fn logs_retain_filter_and_scroll_across_updates_help_and_configuration() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     for n in 0..30 {
         app.diagnostics
             .record("config", format!("invalid option {n}"));
@@ -922,14 +932,14 @@ fn documented_monitor_layout_is_a_valid_configuration() {
         .unwrap()
         .resolve(&doc.overrides)
         .unwrap();
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     app.apply_config(configuration).unwrap();
     assert!(render(&mut app, 120, 40).contains("logs"));
 }
 
 #[test]
 fn mismatched_widget_binding_preserves_the_active_monitor_configuration() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     app.views.core_offset = 3;
     let interval = app.settings.interval_ms;
     let original_theme = app

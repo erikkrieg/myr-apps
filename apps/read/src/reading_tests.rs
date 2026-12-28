@@ -10,7 +10,7 @@ fn chapter(text: &str) -> (tempfile::TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().canonicalize().unwrap().join("index.md");
     fs::write(&path, text).unwrap();
-    let mut app = App::new(Library::file(path.clone()), Some(Source::File(path)), None).unwrap();
+    let mut app = App::ready(Library::file(path.clone()), Some(Source::File(path)), None);
     terminal::dispatch(&mut app, Event::Resize(110, 36));
     (dir, app)
 }
@@ -155,7 +155,7 @@ fn authored_page_turns_stay_in_one_visit_and_follow_reflow() {
 
 #[test]
 fn focus_reporting_depends_on_graphics_support_even_in_text_mode() {
-    let mut app = App::new(Library::demo(), None, None).unwrap();
+    let mut app = App::ready(Library::demo(), None, None);
     let available = app.ui.runtime.session().graphics().is_available();
     assert_eq!(app.mouse_tracking(), terminal::MouseTracking::Buttons);
     assert_eq!(app.focus_reporting(), available);
@@ -174,7 +174,7 @@ fn arcane_launch_survives_only_the_initial_settings_snapshot() {
     let source = "app { theme: 'paper' }\npane page { maxWidth: 73 }";
     fs::write(&file, source).unwrap();
     let (library, first) = Library::arcane();
-    let mut app = App::new(library, first, Some(file.clone())).unwrap();
+    let mut app = App::ready(library, first, Some(file.clone()));
     let saved = app.ui.runtime.configuration().clone();
     let opening = if app.ui.runtime.session().graphics().is_available() {
         "arcane"
@@ -187,8 +187,7 @@ fn arcane_launch_survives_only_the_initial_settings_snapshot() {
         opening
     );
     for expected in [opening, "paper"] {
-        app.apply_config(saved.clone()).unwrap();
-        app.after_config_reload();
+        app.config_result(Ok(saved.clone()));
         assert_eq!(
             app.ui.runtime.configuration().app().theme_name.value,
             expected
@@ -201,7 +200,7 @@ fn arcane_launch_survives_only_the_initial_settings_snapshot() {
 #[test]
 fn theme_picker_leaves_and_reopens_arcane_at_the_same_link() {
     let (library, source) = Library::arcane();
-    let mut app = App::new(library, source, None).unwrap();
+    let mut app = App::ready(library, source, None);
     terminal::dispatch(&mut app, Event::Resize(121, 38));
     let graphics = app.ui.runtime.session().graphics().is_enabled();
     app.toggle_arcane().unwrap();
@@ -243,7 +242,7 @@ fn theme_picker_leaves_and_reopens_arcane_at_the_same_link() {
 #[test]
 fn arcane_keeps_the_link_and_releases_the_old_print_across_visits() {
     let (library, source) = Library::arcane();
-    let mut app = App::new(library, source, None).unwrap();
+    let mut app = App::ready(library, source, None);
     let change = myr::layout::parse("arcane.myr", "app { theme: 'arcane' }").unwrap();
     app.apply_config(
         config::definition()
@@ -467,7 +466,7 @@ fn resize_and_back_follow_the_chosen_occurrence_by_keyboard_and_mouse() {
 
 #[test]
 fn escape_closes_contents_then_retraces_links_to_the_filtered_library() {
-    let mut app = App::new(Library::demo(), None, None).unwrap();
+    let mut app = App::ready(Library::demo(), None, None);
     let library = app.router.current_id();
     draw(&mut app, 80, 24);
     key(&mut app, KeyCode::Char('/'));
@@ -715,7 +714,7 @@ fn controls_follow_the_active_profile_and_contents_filter() {
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("navigationKeys hl".into()));
     key(&mut app, KeyCode::Enter);
-    app.tick(Instant::now());
+    terminal::tick_configured(&mut app, Instant::now());
     let links = text(&draw(&mut app, 100, 30));
     assert!(links.contains("Enter follow") && !links.contains("Esc library"));
     let actions = app.current_actions();
@@ -765,7 +764,7 @@ fn anchor_cost_probe() {
                 let parse = start.elapsed();
                 assert_eq!(doc.headings.len(), n);
                 assert_eq!(doc.headings[n - 1].slug, last);
-                let mut app = App::new(Library::file(path.clone()), None, None).unwrap();
+                let mut app = App::ready(Library::file(path.clone()), None, None);
                 let start = Instant::now();
                 app.navigate(route.clone());
                 let open = start.elapsed();

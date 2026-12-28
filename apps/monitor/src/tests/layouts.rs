@@ -11,7 +11,7 @@ fn resolve(source: &str) -> Configuration {
 
 #[test]
 fn long_config_path_keeps_reload_reason_visible_and_location_in_logs() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     app.config_result(Ok(resolve("app { intervalMs: 1500 }")));
     let path = format!("{}/monitor.myr", "/synthetic/long-directory".repeat(10));
     let doc = layout::parse(&path, "app { intervalMs: 0 }").unwrap();
@@ -46,7 +46,7 @@ fn long_config_path_keeps_reload_reason_visible_and_location_in_logs() {
 fn network_only_starts_restarts_and_reloads_with_the_same_commands() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/tests/network.myr");
     for _ in 0..2 {
-        let mut app = App::new(true, Some(path.clone()), false).unwrap();
+        let mut app = ready(true, Some(path.clone()));
         assert_eq!(app.controls().active(), NETWORK);
         assert_eq!(app.ui.utilities.origin(), NETWORK);
         assert!(render(&mut app, 80, 20).contains("en0"));
@@ -72,7 +72,7 @@ fn network_only_starts_restarts_and_reloads_with_the_same_commands() {
 #[test]
 fn sample_and_default_grids_fit_their_breakpoints_and_keep_actionable_rows() {
     for example in [true, false] {
-        let mut app = App::new(true, None, false).unwrap();
+        let mut app = demo_app();
         if example {
             app.apply_config(resolve(EXAMPLE_LAYOUT)).unwrap();
         }
@@ -129,7 +129,7 @@ fn sample_and_default_grids_fit_their_breakpoints_and_keep_actionable_rows() {
 
 #[test]
 fn resize_and_chooser_keep_the_device_and_return_from_help() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     app.apply_config(resolve(EXAMPLE_LAYOUT)).unwrap();
     render(&mut app, 90, 30);
     key(&mut app, KeyCode::Char('n'));
@@ -159,7 +159,7 @@ fn resize_and_chooser_keep_the_device_and_return_from_help() {
 
 #[test]
 fn custom_grid_error_reports_the_actual_pane_budget() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     app.apply_config(resolve("screen monitor [ disks network ]"))
         .unwrap();
     let small = render(&mut app, 59, 20);

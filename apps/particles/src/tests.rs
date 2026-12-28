@@ -18,7 +18,9 @@ fn app() -> App {
     )
     .unwrap()
     .unwrap();
-    App::new(options).unwrap()
+    let mut app = App::new(options).unwrap();
+    app.apply_initial_config().unwrap();
+    app
 }
 
 fn draw(app: &mut App, w: u16, h: u16) -> String {

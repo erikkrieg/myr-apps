@@ -1,16 +1,23 @@
 use super::*;
 use myr::event::{Event, KeyCode, KeyEvent, KeyModifiers, WidgetEvent};
+impl App {
+    pub(super) fn ready(library: Library, initial: Option<Source>, path: Option<PathBuf>) -> Self {
+        let mut app = Self::new(library, initial, path).unwrap();
+        app.apply_initial_config().unwrap();
+        app
+    }
+}
+
 fn key(app: &mut App, code: KeyCode) {
     terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 #[test]
 fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
-    let mut app = App::new(
+    let mut app = App::ready(
         Library::demo(),
         Some(Source::Demo("welcome.md".into())),
         None,
-    )
-    .unwrap();
+    );
     terminal::dispatch(&mut app, Event::Resize(80, 24));
     let reader = app.router.current_mut().state.page_mut().unwrap();
     reader.reflow(40, 8);
@@ -39,12 +46,11 @@ fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
 }
 #[test]
 fn page_turns_and_escape_at_the_start_keep_the_opening_visit() {
-    let mut app = App::new(
+    let mut app = App::ready(
         Library::demo(),
         Some(Source::Demo("welcome.md".into())),
         None,
-    )
-    .unwrap();
+    );
     terminal::dispatch(&mut app, Event::Resize(80, 24));
     app.router
         .current_mut()
@@ -81,7 +87,7 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
         keys::{Binding, Key, Keymap},
         layout::{Options, PaneCatalog, WidgetSettings, parse},
     };
-    let mut app = App::new(Library::demo(), None, None).unwrap();
+    let mut app = App::ready(Library::demo(), None, None);
     let library = app.router.current_id();
     let book = Location::Document(Source::Demo("welcome.md".into()), String::new());
     app.router.goto(book, &app.library).unwrap();
@@ -175,7 +181,7 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
 #[test]
 fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
     use myr::{layout, render::Surface};
-    let mut app = App::new(Library::demo(), None, None).unwrap();
+    let mut app = App::ready(Library::demo(), None, None);
     let library_visit = app.router.current_id();
     app.navigate(Location::Document(
         Source::Demo("welcome.md".into()),
@@ -255,12 +261,11 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
 #[test]
 fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
     use myr::render::Surface;
-    let mut app = App::new(
+    let mut app = App::ready(
         Library::demo(),
         Some(Source::Demo("welcome.md".into())),
         None,
-    )
-    .unwrap();
+    );
     let mut terminal = Surface::new(110, 32);
     terminal.draw(|f| terminal::draw(&mut app, f));
     assert_eq!(app.controls().context().mode, Mode::Normal);

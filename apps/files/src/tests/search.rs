@@ -2,7 +2,7 @@ use super::*;
 use myr::render::Modifier;
 
 fn preview(root: &std::path::Path) -> App {
-    let mut app = App::new(root.to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(root.to_owned(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     press(&mut app, KeyCode::Char('v'));
@@ -179,7 +179,7 @@ fn long_lines_reveal_the_hit_with_wrapping_on_or_off() {
     assert!((9..=12).contains(&line), "{wrapped}");
     let config = root.path().join(".config.myr");
     stdfs::write(&config, "pane preview { wrap: false }").unwrap();
-    let mut app = App::new(root.path().to_owned(), Some(config), None).unwrap();
+    let mut app = ready(App::new(root.path().to_owned(), Some(config), None));
     settle(&mut app);
     draw(&mut app, 78);
     keys(&mut app, "v/target");
@@ -213,7 +213,7 @@ fn search_excludes_the_truncation_notice_and_unread_text() {
 fn floating_preview_owns_the_search_until_it_is_cleared() {
     let root = tempfile::tempdir().unwrap();
     stdfs::write(root.path().join("small.txt"), "hello hello hello").unwrap();
-    let mut app = App::new(root.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(root.path().to_owned(), None, None));
     settle(&mut app);
     draw_at(&mut app, 50, 16);
     keys(&mut app, "v/hello");

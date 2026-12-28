@@ -7,6 +7,7 @@ use super::*;
 use myr::{
     event::{Event, KeyCode},
     keys::Action,
+    layout,
     render::{Size, Surface},
 };
 use std::{
@@ -16,6 +17,12 @@ use std::{
 
 const EXAMPLE_LAYOUT: &str = include_str!("../examples/files.myr");
 
+fn ready(result: Result<App, Box<dyn Error>>) -> App {
+    let mut app = result.unwrap();
+    app.apply_initial_config().unwrap();
+    app
+}
+
 fn press(app: &mut App, code: KeyCode) {
     terminal::dispatch(app, Event::Key(code.into()));
 }
@@ -24,7 +31,7 @@ fn settle(app: &mut App) {
     while app.router.current().state.listing.loading()
         || app.router.current().state.preview.loading()
     {
-        app.tick(Instant::now());
+        terminal::tick_configured(app, Instant::now());
         assert!(Instant::now() < deadline, "Filesystem work did not finish");
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -137,7 +144,7 @@ fn listings_sort_by_values_and_preserve_non_utf8_identities() {
 fn directory_history_retains_filters_and_stale_previews_are_ignored() {
     let demo = fs::demo().unwrap();
     let root = demo.path().to_owned();
-    let mut app = App::new(root.clone(), None, None).unwrap();
+    let mut app = ready(App::new(root.clone(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     app.input(WidgetEvent::Key(KeyCode::Char('/').into()));
@@ -178,7 +185,7 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
 #[test]
 fn invalid_bookmark_settings_leave_all_directory_visits_untouched() {
     let demo = fs::demo().unwrap();
-    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), None, None));
     app.router
         .goto(Directory(demo.path().join("notes")), &Catalog)
         .unwrap();
@@ -224,7 +231,7 @@ fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_control
     let demo = fs::demo().unwrap();
     let saved = tempfile::tempdir().unwrap();
     let path = saved.path().join("bookmarks.json");
-    let mut app = App::new(demo.path().to_owned(), None, Some(path.clone())).unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), None, Some(path.clone())));
     settle(&mut app);
     assert_eq!(app.router.current().state.selected().unwrap().name, "notes");
     let before = app
@@ -284,7 +291,7 @@ fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_control
 #[test]
 fn missing_directory_errors_stay_in_the_pane_and_leave_navigation_available() {
     let demo = fs::demo().unwrap();
-    let mut app = App::new(demo.path().join("missing"), None, None).unwrap();
+    let mut app = ready(App::new(demo.path().join("missing"), None, None));
     settle(&mut app);
     assert!(app.router.current().state.listing.error().is_some());
     assert!(draw(&mut app, 120).contains("Failed"));
@@ -302,7 +309,11 @@ fn malformed_bookmarks_are_not_overwritten() {
     stdfs::write(&path, "broken document").unwrap();
     let config = state.path().join("ui.myr");
     stdfs::write(&config, "app { startScreen: 'missing' }").unwrap();
-    let mut app = App::new(demo.path().to_owned(), Some(config), Some(path.clone())).unwrap();
+    let mut app = ready(App::new(
+        demo.path().to_owned(),
+        Some(config),
+        Some(path.clone()),
+    ));
     assert!(draw(&mut app, 120).contains("Cannot read bookmarks"));
     app.set_error(None);
     app.toggle_bookmark();
@@ -346,7 +357,7 @@ fn literal_directory_command_row_bookmark_and_history_agree() {
         stdfs::create_dir(&path).unwrap();
         stdfs::write(path.join("marker"), name).unwrap();
     }
-    let mut app = App::new(root.to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(root.to_owned(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     app.input(WidgetEvent::Key(KeyCode::Char(':').into()));
@@ -439,7 +450,7 @@ fn desktop_and_editor_refuse_stale_targets_at_dispatch() {
         let target = dir.path().join("project notes");
         let other = dir.path().join("other");
         stdfs::write(&target, "original").unwrap();
-        let mut app = App::new(dir.path().to_owned(), None, None).unwrap();
+        let mut app = ready(App::new(dir.path().to_owned(), None, None));
         app.opener = desktop::Opener::new("/missing/test-opener");
         settle(&mut app);
         if change != "rename" {
@@ -495,7 +506,7 @@ fn queued_file_never_consumes_a_configuration_completion() {
         let target = dir.path().join("project notes");
         stdfs::write(&target, "original").unwrap();
         stdfs::write(dir.path().join("second"), "another").unwrap();
-        let mut app = App::new(dir.path().to_owned(), Some(config.clone()), None).unwrap();
+        let mut app = ready(App::new(dir.path().to_owned(), Some(config.clone()), None));
         settle(&mut app);
         app.ui
             .runtime
@@ -562,7 +573,7 @@ fn custom_layout_can_start_without_the_file_list() {
     let demo = fs::demo().unwrap();
     let config = demo.path().join("ui.myr");
     stdfs::write(&config, "screen browser [ preview ]").unwrap();
-    let mut app = App::new(demo.path().to_owned(), Some(config), None).unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), Some(config), None));
     settle(&mut app);
     assert!(draw(&mut app, 100).contains("preview"));
     assert_eq!(app.active(), PREVIEW);
@@ -571,7 +582,7 @@ fn custom_layout_can_start_without_the_file_list() {
 #[test]
 fn utility_commands_keep_arguments_and_help_does_not_add_directory_history() {
     let demo = fs::demo().unwrap();
-    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     let visit = app.router.current_id();
@@ -597,7 +608,7 @@ fn utility_only_startup_still_offers_application_commands() {
     let config = tempfile::tempdir().unwrap();
     let path = config.path().join("ui.myr");
     stdfs::write(&path, "screen browser {floating: []} [help commands]").unwrap();
-    let mut app = App::new(demo.path().to_owned(), Some(path), None).unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), Some(path), None));
     settle(&mut app);
     assert!(draw(&mut app, 120).contains("Quit"));
     app.focus_pane(COMMANDS);
@@ -610,7 +621,7 @@ fn utility_only_startup_still_offers_application_commands() {
 fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
     use myr::event::{KeyCode, KeyEvent, KeyModifiers};
     let demo = fs::demo().unwrap();
-    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), None, None));
     settle(&mut app);
     app.resized(Size::new(120, 32));
     let selected = app.router.current().state.files.rows().current().cloned();
@@ -649,7 +660,7 @@ fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
 #[test]
 fn configured_pane_chooser_changes_focus_without_creating_a_directory_visit() {
     let demo = fs::demo().unwrap();
-    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), None, None));
     settle(&mut app);
     let doc = layout::parse(
         "test.myr",
@@ -688,7 +699,7 @@ fn configured_pane_chooser_changes_focus_without_creating_a_directory_visit() {
 #[test]
 fn documented_browser_layout_preserves_preview_and_bookmark_widgets() {
     let demo = fs::demo().unwrap();
-    let mut app = App::new(demo.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), None, None));
     settle(&mut app);
     let doc = layout::parse("files.myr", EXAMPLE_LAYOUT).unwrap();
     app.apply_config(
@@ -721,7 +732,7 @@ fn files_layout_fits_each_boundary_and_recovers_after_resize() {
     stdfs::write(root.path().join("report.txt"), "unique preview").unwrap();
     stdfs::write(&custom, EXAMPLE_LAYOUT).unwrap();
     for path in [None, Some(custom)] {
-        let mut app = App::new(root.path().to_owned(), path.clone(), None).unwrap();
+        let mut app = ready(App::new(root.path().to_owned(), path.clone(), None));
         settle(&mut app);
         let compact_at = if path.is_some() { 80 } else { 65 };
         for width in [
@@ -761,7 +772,7 @@ fn files_mode_stays_visible_after_an_unavailable_editor_action() {
     let root = tempfile::tempdir().unwrap();
     stdfs::create_dir(root.path().join("docs")).unwrap();
     stdfs::write(root.path().join("report.txt"), "example").unwrap();
-    let mut app = App::new(root.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(root.path().to_owned(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     let key = |c| WidgetEvent::Key(KeyCode::Char(c).into());

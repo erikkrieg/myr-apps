@@ -9,7 +9,7 @@ use myr::{
     button::ActionPanelMessage,
     confirmation::{UnsavedChanges, UnsavedDecision},
     focus::{Context, Kind, Mode, PaneId},
-    form::SubmissionMode,
+    form::{self, SubmissionMode},
     keys::Action,
     layout::{ConfigArgs, Configuration, PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Line},
@@ -18,7 +18,7 @@ use myr::{
     theme::Role,
     widget::WidgetRef,
 };
-use std::{error::Error, path::PathBuf, time::Instant};
+use std::{error::Error, path::PathBuf};
 use views::*;
 enum Message {
     List(ActionPanelMessage<u64>),
@@ -44,7 +44,7 @@ impl PaneWidgets for Widgets {
                 &self.details.lines,
                 &mut self.details.scroll,
             ))
-            .configure_on_draw(),
+            .configure_on_select(),
         }
     }
 
@@ -102,7 +102,7 @@ impl App {
                 "Keep editing",
             ),
         };
-        let mut app = Self {
+        Ok(Self {
             ui,
             screens,
             widgets,
@@ -110,9 +110,7 @@ impl App {
             last_content: initial,
             editor_origin: TASKS,
             detail_id: None,
-        };
-        app.apply_initial_config()?;
-        Ok(app)
+        })
     }
     fn active(&self) -> PaneId {
         self.ui.host.focus(&self.screens.focus).context().pane
@@ -167,17 +165,17 @@ impl App {
                 return actions.hint_groups(theme, width, mode, &[hints::TEXT_SEARCH, &local]);
             }
             (Mode::Normal, EDITOR) if self.widgets.editor.session.has_editor_draft() => &[
-                (Action::Custom("editForm"), "retry edit"),
-                (Action::Custom("discardFormEdit"), "discard editor draft"),
+                (form::EDIT, "retry edit"),
+                (form::DISCARD_EDIT, "discard editor draft"),
                 hints::CLOSE,
             ],
             (Mode::Normal, EDITOR) => &[
                 (Action::Insert, "edit field"),
-                (Action::Custom("submit"), "save and close"),
+                (form::SUBMIT, "save and close"),
                 (Action::Save, "save"),
                 hints::CLOSE,
-                (Action::Custom("clearFormField"), "clear field"),
-                (Action::Custom("resetFormField"), "restore field"),
+                (form::CLEAR_FIELD, "clear field"),
+                (form::RESET_FIELD, "restore field"),
             ],
             (Mode::Normal, UNSAVED) => {
                 &[(Action::Accept, "choose"), (Action::Escape, "keep editing")]
@@ -305,7 +303,8 @@ impl ConfiguredApplication for App {
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
         self.update_availability();
-        self.ui.visit(&mut self.screens, "Tasks", &mut self.widgets)
+        self.ui
+            .screen_controls(&mut self.screens, "Tasks", &mut self.widgets)
     }
 
     fn on_quit(&mut self) {
@@ -355,7 +354,7 @@ impl ConfiguredApplication for App {
                 Action::Save => {
                     self.save(false);
                 }
-                Action::SaveClose | Action::Custom("submit") => {
+                Action::SaveClose | form::SUBMIT => {
                     self.save(true);
                 }
                 _ => {
@@ -413,9 +412,6 @@ impl ConfiguredApplication for App {
         self.draw_screen(frame, &header, Self::footer);
         self.remember_focus();
     }
-    fn on_tick(&mut self, _: Instant) -> bool {
-        self.poll_config()
-    }
 }
 fn main() -> Result<(), Box<dyn Error>> {
     let dirs =
@@ -449,6 +445,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         Store::load(data.unwrap_or_else(|| dirs.data_dir().join("tasks.json")))?
     };
-    terminal::run(&mut App::new(store, config.path)?)?;
+    terminal::run_configured(&mut App::new(store, config.path)?)?;
     Ok(())
 }

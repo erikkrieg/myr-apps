@@ -242,6 +242,9 @@ explains how the app uses Myr for focus, tables and configuration.
 Follow a [process sample](src/metrics/process.rs) through the
 [process table](src/views/processes.rs) and its [detail view](src/views/details.rs).
 The [screen routes](src/routes.rs) keep selections independent of row positions.
+`AppSession::navigate` checks a detail view before switching to it. The
+[monitor](src/main.rs) collects samples on each tick while Myr watches
+for configuration changes.
 
 ```sh
 cargo test --locked

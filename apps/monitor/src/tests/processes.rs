@@ -6,7 +6,7 @@ fn press(app: &mut App, c: char) {
 
 #[test]
 fn activity_preview_follows_selection_across_layout_and_graph_modes() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 120, 24);
     press(&mut app, 'P');
     let wide = render(&mut app, 120, 24);
@@ -47,7 +47,7 @@ fn activity_preview_follows_selection_across_layout_and_graph_modes() {
 
 #[test]
 fn a_changing_cpu_rank_follows_the_process_until_it_exits() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 80, 24);
     press(&mut app, 'P');
     let mut sample = metrics::synthetic(60, 60.0);
@@ -64,7 +64,7 @@ fn a_changing_cpu_rank_follows_the_process_until_it_exits() {
 
 #[test]
 fn cpu_and_memory_open_ranked_processes_and_back_restores_the_origin() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     for (hotkey, origin, metric, first) in
         [('c', CPU, "CPU", "243:1"), ('m', MEMORY, "Memory", "317:1")]
     {
@@ -96,7 +96,7 @@ fn cpu_and_memory_open_ranked_processes_and_back_restores_the_origin() {
 
 #[test]
 fn process_filters_sorts_and_marks_survive_samples_and_detail_visits() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 90, 34);
     press(&mut app, 'P');
     press(&mut app, '/');
@@ -136,7 +136,7 @@ fn process_filters_sorts_and_marks_survive_samples_and_detail_visits() {
 
 #[test]
 fn pid_reuse_does_not_retarget_an_open_detail_or_inherit_history() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 80, 24);
     press(&mut app, 'P');
     press(&mut app, '/');
@@ -160,7 +160,7 @@ fn pid_reuse_does_not_retarget_an_open_detail_or_inherit_history() {
 
 #[test]
 fn device_details_keep_the_selected_device_even_when_it_disappears() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     for (hotkey, pane, target, label) in [
         ('n', NETWORK, "en1", "Received"),
         ('d', DISKS, "/Volumes/archive", "Write"),
@@ -191,7 +191,7 @@ fn device_details_keep_the_selected_device_even_when_it_disappears() {
 
 #[test]
 fn compact_and_empty_views_stay_usable() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 30, 12);
     press(&mut app, 'P');
     let list = render(&mut app, 30, 12);

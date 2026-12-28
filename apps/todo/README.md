@@ -190,8 +190,10 @@ available through `d` or `:panes`.
 
 [Todo](src/main.rs) implements `ConfiguredApplication` for one screen.
 A standalone `ScreenSession` keeps focus, bindings and layout together.
-`Reloadable` validates widget settings before updating that screen. `on_quit` checks the
-draft and calls `AppSession::finish` only when Todo can exit.
+[Todo's entry point](src/main.rs) calls `terminal::run_configured` to apply
+the initial settings and watch for changes. `Reloadable::reconfigure` checks
+widget settings before updating the screen. `on_quit` checks the draft and
+calls `AppSession::finish` only when Todo can exit.
 
 [The pane catalog](src/config.rs) uses `TableOptions::filter_sort_settings`
 to expose just filtering and sorting. Todo picks the footer actions for

@@ -1,14 +1,10 @@
 use crate::{fs, routes::Directory, views::DirectoryView};
 use myr::{
-    Widget,
-    event::WidgetEvent,
     history::{HistoryEntry, HistoryPane},
-    keys::Action,
     navigation::HistoryEntryId,
     screen::Router,
-    theme::Theme,
 };
-use std::{path::Path, time::Instant};
+use std::path::Path;
 
 pub type Visits = HistoryPane<HistoryEntryId>;
 
@@ -27,7 +23,7 @@ fn visit_label(path: &Path, current: &Path) -> String {
     }
 }
 
-pub fn visits(router: &Router<Directory, DirectoryView>, theme: Theme) -> Visits {
+pub fn entries(router: &Router<Directory, DirectoryView>) -> Vec<HistoryEntry<HistoryEntryId>> {
     let here = &router.current().route().0;
     let mut entries: Vec<_> = router
         .history()
@@ -50,14 +46,8 @@ pub fn visits(router: &Router<Directory, DirectoryView>, theme: Theme) -> Visits
     if current > 0 {
         entries[current - 1].context = "Forward".into();
     }
-    let has_back = current + 1 < entries.len();
-    if has_back {
+    if current + 1 < entries.len() {
         entries[current + 1].context = "Back".into();
     }
-    let mut pane = Visits::new(entries, theme).expect("Router visit IDs are unique");
-    if has_back {
-        // Follow Back so a long forward history can't push it below the viewport.
-        pane.event(WidgetEvent::Action(Action::Down, 1), Instant::now());
-    }
-    pane
+    entries
 }

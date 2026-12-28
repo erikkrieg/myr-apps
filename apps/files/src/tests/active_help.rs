@@ -5,7 +5,7 @@ fn filter_takes_text_keys_without_advertising_help_or_hiding_editor_errors() {
     let root = tempfile::tempdir().unwrap();
     stdfs::write(root.path().join("report.txt"), "example").unwrap();
     stdfs::write(root.path().join(".hidden"), "example").unwrap();
-    let mut app = App::new(root.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(root.path().to_owned(), None, None));
     settle(&mut app);
     let initial = draw(&mut app, 120);
     assert!(
@@ -60,13 +60,13 @@ fn help_and_sort_follow_the_entered_pane_after_a_profile_switch() {
     let root = tempfile::tempdir().unwrap();
     stdfs::write(root.path().join("report.txt"), "example").unwrap();
     let config = root.path().join(".ui.myr");
-    let mut app = App::new(root.path().to_owned(), Some(config.clone()), None).unwrap();
+    let mut app = ready(App::new(root.path().to_owned(), Some(config.clone()), None));
     settle(&mut app);
     draw(&mut app, 120);
     press(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("navigationKeys escapeEnter".into()));
     press(&mut app, KeyCode::Enter);
-    assert!(app.tick(Instant::now()));
+    assert!(terminal::tick_configured(&mut app, Instant::now()));
     assert!(
         stdfs::read_to_string(config)
             .unwrap()
@@ -102,7 +102,7 @@ fn help_and_sort_follow_the_entered_pane_after_a_profile_switch() {
 #[test]
 fn empty_bookmarks_do_not_offer_a_bookmark_key_while_filtering() {
     let root = tempfile::tempdir().unwrap();
-    let mut app = App::new(root.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(root.path().to_owned(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     press(&mut app, KeyCode::Char('b'));
@@ -124,7 +124,7 @@ fn empty_bookmarks_do_not_offer_a_bookmark_key_while_filtering() {
 #[test]
 fn loading_and_failed_listings_do_not_claim_an_empty_directory() {
     let root = tempfile::tempdir().unwrap();
-    let mut app = App::new(root.path().join("missing"), None, None).unwrap();
+    let mut app = ready(App::new(root.path().join("missing"), None, None));
     assert!(!draw(&mut app, 120).contains("0 entries"));
     settle(&mut app);
     let failed = draw(&mut app, 120);

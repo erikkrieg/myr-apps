@@ -22,11 +22,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1798441344,
-        "narHash": "sha256-95/ONAS5uT5DQZWlT65eU5u6EXWicHycBiW4z1+eemU=",
+        "lastModified": 1798491036,
+        "narHash": "sha256-ZkJmtK0oqZWNdelBTM2E14b2x67eQ3EusikBPNLXmoY=",
         "ref": "main",
-        "rev": "f1f98e0ab3b5ecf967279979b9ba8cf5a03f1a6a",
-        "revCount": 276,
+        "rev": "804214e271b46b387426c74a32c7c0a0906609f7",
+        "revCount": 286,
         "type": "git",
         "url": "https://github.com/erikkrieg/myr.git"
       },

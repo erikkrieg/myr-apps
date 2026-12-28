@@ -87,7 +87,7 @@ fn changing_device_snapshots() {
         assert_eq!(picker.rows.ids(), &["if00000"]);
         drop((picker, table));
 
-        let mut app = App::new(false, None, false).unwrap();
+        let mut app = crate::tests::ready(false, None);
         let mut surface = Surface::new(140, 42);
         let mut paint = |app: &mut App| {
             surface.draw(|frame| terminal::draw(app, frame));

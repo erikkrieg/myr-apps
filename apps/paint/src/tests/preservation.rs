@@ -254,7 +254,7 @@ fn invalid_external_path_blocks_button_save_commands_and_click_until_corrected()
     check_route(&mut app, "click");
     app.request_new();
     unchanged(&app);
-    for action in [Action::Save, Action::SaveClose, Action::Custom("submit")] {
+    for action in [Action::Save, Action::SaveClose, form::SUBMIT] {
         app.action(action, 1);
         unchanged(&app);
         app.submit_file(SAVE_FILE, action);
@@ -299,7 +299,7 @@ fn invalid_external_edits_cannot_apply_other_paint_forms() {
             _ => unreachable!(),
         }
         external_edit(&mut app, pane, "invalid");
-        for action in [Action::Save, Action::SaveClose, Action::Custom("submit")] {
+        for action in [Action::Save, Action::SaveClose, form::SUBMIT] {
             app.editor_action(pane, action);
             assert_eq!(app.active(), pane);
             assert!(app.widgets.editor(pane).unwrap().error.is_some());

@@ -240,6 +240,7 @@ fn controls_can_cancel_a_gif_and_resume_a_running_simulation() {
     assert!(before.contains("g GIF · G setup"), "{before}");
     assert_eq!(app.controls().active(), view::CONTROLS);
     press(&mut app, 'g');
+    assert!(!app.ready_for_config());
     let text = render(&mut app);
     assert!(
         text.contains("Creating GIF") && text.contains("Esc cancel"),
@@ -250,6 +251,7 @@ fn controls_can_cancel_a_gif_and_resume_a_running_simulation() {
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.controls().active(), view::CONTROLS);
     assert!(app.preview.is_none());
+    assert!(app.ready_for_config());
     assert!(render(&mut app).contains("Running"));
     assert!(app.on_tick(app.wake_at().unwrap()));
     assert_eq!(app.lab.step, 1);

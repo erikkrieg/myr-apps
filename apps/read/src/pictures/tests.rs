@@ -117,7 +117,7 @@ fn hidden_tabs_finish_the_still_but_do_not_start_or_advance_motion() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().canonicalize().unwrap().join("book.md");
     fs::write(&file, "![Spiral](sky.gif)").unwrap();
-    let mut app = App::new(Library::file(file.clone()), Some(Source::File(file)), None).unwrap();
+    let mut app = App::ready(Library::file(file.clone()), Some(Source::File(file)), None);
     app.on_terminal_focus(false);
     let reader = app.router.current_mut().state.page_mut().unwrap();
     reader.pictures = graphics();

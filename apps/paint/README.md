@@ -293,6 +293,9 @@ document write succeeds, even if the user needs to choose a filename
 or confirm an overwrite. A separate `Confirmation` handles file conflicts.
 `Command::force_quit()` requires the complete name or alias.
 
+The canvas and document browser share one set of forms. The [pane
+selector](src/main.rs) returns `WidgetScope::Catalog` from `settings_scope`
+so even a layout with only the canvas keeps draft forms configured.
 `Reloadable` ends an active stroke when a new layout takes effect.
 Invalid widget settings leave the stroke and layout intact.
 

@@ -19,8 +19,13 @@ fn draw(app: &mut App, width: u16, height: u16) -> String {
 fn key(app: &mut App, code: KeyCode) {
     terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
+fn ready(difficulty: Difficulty) -> App {
+    let mut app = App::new(difficulty, 42, None).unwrap();
+    app.apply_initial_config().unwrap();
+    app
+}
 fn app() -> App {
-    App::new(Difficulty::Beginner, 42, None).unwrap()
+    ready(Difficulty::Beginner)
 }
 fn dock_status(app: &mut App, enabled: bool) {
     let profile = format!(
@@ -181,7 +186,7 @@ fn compact_difficulty_picker_preserves_play_until_enter() {
 
 #[test]
 fn cursor_scrolls_the_board_and_survives_resize_and_reconfiguration() {
-    let mut app = App::new(Difficulty::Expert, 42, None).unwrap();
+    let mut app = ready(Difficulty::Expert);
     draw(&mut app, 45, 18);
     assert_eq!(
         app.widgets.choices.rows().current(),
@@ -722,7 +727,7 @@ fn zoom_drag_captures_until_release_or_interruption_without_touching_cells() {
 
 #[test]
 fn title_line_preserves_expert_space_and_live_progress_at_narrow_widths() {
-    let mut expert = App::new(Difficulty::Expert, 42, None).unwrap();
+    let mut expert = ready(Difficulty::Expert);
     let screen = draw(&mut expert, 80, 24);
     let header: String = screen.chars().take(80).collect();
     assert!(header.starts_with("myrsweeper · Expert · 30 × 16"));

@@ -63,7 +63,7 @@ impl App {
         )?;
         let mut choices = difficulties();
         choices.rows_mut().select(&difficulty);
-        let mut app = Self {
+        Ok(Self {
             screens,
             ui,
             prefer_voxel: false,
@@ -78,9 +78,7 @@ impl App {
             random: fastrand::Rng::with_seed(seed),
             clock: Instant::now(),
             displayed_second: 0,
-        };
-        app.apply_initial_config()?;
-        Ok(app)
+        })
     }
     fn view_state(&self) -> ViewState {
         ViewState {
@@ -143,7 +141,7 @@ impl ConfiguredApplication for App {
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
         let view = self.view_state();
-        self.ui.visit(
+        self.ui.screen_controls(
             &mut self.screens,
             "Game",
             GameWidgets {
@@ -296,7 +294,6 @@ impl ConfiguredApplication for App {
             changed |= self.widgets.board.island.tick(now);
         }
         self.displayed_second = second;
-        changed |= self.poll_config();
         if let Some(meter) = &mut self.widgets.perf {
             changed |= meter.tick(now, changed);
         }
@@ -313,6 +310,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = App::new(args.difficulty, args.seed, args.config.path)?;
     app.widgets.perf = args.perf.then(perf::Meter::default);
     app.prefer_voxel = args.voxel;
-    terminal::run(&mut app)?;
+    terminal::run_configured(&mut app)?;
     Ok(())
 }

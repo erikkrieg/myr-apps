@@ -115,6 +115,7 @@ fn actions(reader: bool, has_config: bool) -> ActionCatalog {
 
 pub fn screen_setup(
     route: &crate::routes::Location,
+    _: &layout::ResolvedScreen,
     has_config: bool,
 ) -> Result<layout::ScreenSetup, String> {
     let reader = matches!(route, crate::routes::Location::Document(..));

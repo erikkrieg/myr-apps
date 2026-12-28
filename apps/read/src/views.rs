@@ -107,14 +107,6 @@ impl Visit {
             visit.contents.configure(&contents);
         })
     }
-    pub fn configure(
-        &mut self,
-        screen: &myr::layout::ResolvedScreen,
-    ) -> Result<(), myr::layout::Error> {
-        let apply = self.prepare_settings(screen)?;
-        apply(self);
-        Ok(())
-    }
     pub fn page(&self) -> Option<&Reader> {
         if let Body::Reader(r) = &self.body {
             Some(r)

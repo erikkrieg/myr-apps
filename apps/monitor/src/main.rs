@@ -60,7 +60,14 @@ impl App {
                 std::env::var_os("NO_COLOR").is_none(),
             )?
         };
-        let router = Router::new(Page::Monitor, &Catalog)?;
+        let mut router = Router::new(Page::Monitor, &Catalog)?;
+        if runtime
+            .configuration()
+            .start_screen()
+            .is_some_and(|screen| screen.name() == "processes")
+        {
+            router.visit(Page::Processes, &Catalog)?;
+        }
         let (ui, screens) = AppSession::start_with_router(
             runtime,
             &router,
@@ -101,19 +108,7 @@ impl App {
             demo,
             diagnostics: Diagnostics::default(),
         };
-        app.apply_initial_config()?;
-        if app
-            .ui
-            .runtime
-            .configuration()
-            .start_screen()
-            .is_some_and(|screen| screen.name() == "processes")
-        {
-            app.navigate(ScreenNavigation::Goto(Page::Processes));
-        } else {
-            app.refresh_processes();
-        }
-        app.update_utilities();
+        app.refresh_processes();
         Ok(app)
     }
     fn context(&mut self) -> Context {
@@ -213,7 +208,7 @@ impl ConfiguredApplication for App {
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
-        self.ui.visit(
+        self.ui.screen_controls(
             &mut self.screens,
             "Screen",
             content::Widgets {
@@ -376,11 +371,10 @@ impl ConfiguredApplication for App {
         frame.render_widget(Line::from(status), screen.footer);
     }
     fn on_tick(&mut self, _: Instant) -> bool {
-        let mut changed = false;
-        if let Some(sample) = self.sampler.as_ref().and_then(Sampler::take) {
-            changed = self.receive(sample);
-        }
-        self.poll_config() | changed
+        self.sampler
+            .as_ref()
+            .and_then(Sampler::take)
+            .is_some_and(|sample| self.receive(sample))
     }
     fn on_editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
         let error = self
@@ -418,7 +412,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let mut app = App::new(demo, config.path, true)?;
-    terminal::run(&mut app)?;
+    terminal::run_configured(&mut app)?;
     Ok(())
 }
 

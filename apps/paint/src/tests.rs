@@ -57,9 +57,14 @@ impl std::ops::DerefMut for TestApp {
         &mut self.app
     }
 }
+fn ready(documents: PathBuf) -> App {
+    let mut app = App::new(false, None, documents).unwrap();
+    app.apply_initial_config().unwrap();
+    app
+}
 fn app() -> TestApp {
     let folder = tempfile::tempdir().unwrap();
-    let mut app = App::new(false, None, folder.path().join("Pictures/Myr Paint")).unwrap();
+    let mut app = ready(folder.path().join("Pictures/Myr Paint"));
     draw(&mut app, 140, 36);
     TestApp {
         app,
@@ -443,7 +448,7 @@ fn finish_read(app: &mut App) {
     let deadline = Instant::now() + std::time::Duration::from_secs(10);
     while app.widgets.open.loader.loading() {
         assert!(Instant::now() < deadline, "Document read did not finish");
-        app.tick(Instant::now());
+        terminal::tick_configured(app, Instant::now());
         std::thread::yield_now();
     }
 }
@@ -911,7 +916,7 @@ fn document_defaults_and_relative_names_use_the_document_folder() {
     command(&mut app, "export");
     submit_path(&mut app, std::path::Path::new("drawing.png"));
     assert!(directory.join("drawing.png").exists());
-    let mut reopened = App::new(false, None, directory.clone()).unwrap();
+    let mut reopened = ready(directory.clone());
     draw(&mut reopened, 140, 36);
     keys(&mut reopened, "o");
     assert_eq!(

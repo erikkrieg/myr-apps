@@ -65,13 +65,8 @@ impl App {
         });
         let route = initial.map_or(Location::Library, |s| Location::Document(s, String::new()));
         let router = Router::new(route, &library)?;
-        let (ui, screens) = AppSession::start_with_router(
-            runtime,
-            &router,
-            HELP,
-            COMMANDS,
-            |route, _, has_path| config::screen_setup(route, has_path),
-        )?;
+        let (ui, screens) =
+            AppSession::start_with_router(runtime, &router, HELP, COMMANDS, config::screen_setup)?;
         let mut app = Self {
             ui,
             router,
@@ -85,42 +80,30 @@ impl App {
             #[cfg(feature = "kitty")]
             backgrounded: false,
         };
-        app.router
-            .current_mut()
-            .state
-            .configure(&app.screens.screen)?;
-        if let Some(error) = app.ui.runtime.take_error() {
-            app.config_result(Err(error));
-        }
         app.watch_document();
         Ok(app)
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Location>) {
         let previous = self.router.current_id();
-        let has_config = self.ui.runtime.path().is_some();
-        let config = self.ui.runtime.configuration();
-        let setup = |route: &Location, _: &myr::layout::ResolvedScreen| {
-            config::screen_setup(route, has_config)
-        };
         let result = match navigation {
             ScreenNavigation::Goto(route) => self
-                .screens
-                .visit(
+                .ui
+                .open_visit(
+                    &mut self.screens,
                     &mut self.router,
                     route,
                     &self.library,
-                    config,
-                    &self.ui.host,
-                    setup,
+                    config::screen_setup,
+                    |visit, settings| settings.configure(&mut visit.state),
                 )
                 .map(|()| true),
-            other => self.screens.navigate(
+            other => self.ui.navigate(
+                &mut self.screens,
                 &mut self.router,
                 other,
                 &self.library,
-                config,
-                &self.ui.host,
-                setup,
+                config::screen_setup,
+                |visit, settings| settings.configure(&mut visit.state),
             ),
         };
         match result {
@@ -148,14 +131,7 @@ impl App {
                     book.follow(std::sync::Arc::ptr_eq(&old, &reader.document));
                     reader.book = Some(book);
                 }
-                let error = self
-                    .router
-                    .current_mut()
-                    .state
-                    .configure(&self.screens.screen)
-                    .err()
-                    .map(|e| e.to_string());
-                self.set_error(error);
+                self.set_error(None);
                 self.watch_document();
             }
             Ok(false) => (),
@@ -288,6 +264,20 @@ impl App {
     }
 }
 impl Reloadable for App {
+    #[cfg(feature = "kitty")]
+    fn config_result(&mut self, result: Result<Configuration, myr::layout::Error>) {
+        match result
+            .map_err(|error| error.to_string())
+            .and_then(|config| self.apply_config(config))
+        {
+            Ok(()) => {
+                self.set_error(None);
+                self.after_config_reload();
+            }
+            Err(error) => self.set_error(Some(error)),
+        }
+    }
+
     fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
         for name in ["library", "reader"] {
             if candidate.screen(name).is_none() {
@@ -298,7 +288,7 @@ impl Reloadable for App {
         self.screens.refresh_visits(
             &mut self.router,
             candidate,
-            |route, _| config::screen_setup(route, has_config),
+            |route, screen| config::screen_setup(route, screen, has_config),
             Visit::prepare_settings,
         )
     }
@@ -312,7 +302,7 @@ impl ConfiguredApplication for App {
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
-        self.ui.visit(
+        self.ui.screen_controls(
             &mut self.screens,
             "Document",
             &mut self.router.current_mut().state,
@@ -426,12 +416,7 @@ impl ConfiguredApplication for App {
     }
 
     fn on_tick(&mut self, _now: Instant) -> bool {
-        let changed = self.poll_config();
-        #[cfg(feature = "kitty")]
-        if changed {
-            self.after_config_reload();
-        }
-        let changed = self.poll_document() || changed;
+        let changed = self.poll_document();
         #[cfg(feature = "kitty")]
         let changed =
             self.poll_pictures() || self.next_frame().is_some_and(|at| _now >= at) || changed;
@@ -519,6 +504,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if arcane {
         app.launch_arcane();
     }
-    terminal::run(&mut app)?;
+    terminal::run_configured(&mut app)?;
     Ok(())
 }

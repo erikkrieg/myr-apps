@@ -3,8 +3,13 @@ use myr::{
     event::{KeyCode, WidgetEvent},
     render::Surface,
 };
+fn ready(store: Store, path: Option<PathBuf>) -> App {
+    let mut app = App::new(store, path).unwrap();
+    app.apply_initial_config().unwrap();
+    app
+}
 fn app() -> App {
-    App::new(Store::demo(), None).unwrap()
+    ready(Store::demo(), None)
 }
 fn draw(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Surface::new(width, height);
@@ -210,7 +215,7 @@ fn fresh_confirmation_saves_after_escape_and_after_discard() {
         .save(&[], &Patch::from([("title".into(), "Original".into())]))
         .unwrap();
     let original = std::fs::read(&path).unwrap();
-    let mut app = App::new(store, Some(config)).unwrap();
+    let mut app = ready(store, Some(config));
     draw(&mut app, 120, 40);
     let press = |app: &mut App, key: myr::event::KeyCode| {
         app.input(WidgetEvent::Key(key.into()));
@@ -338,12 +343,7 @@ fn visual_selection_can_open_batch_editor_and_form_commands_win() {
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.controls().context().mode, myr::focus::Mode::Normal);
     let actions = app.current_actions();
-    assert!(
-        actions
-            .entries
-            .iter()
-            .any(|a| a.action == Action::Custom("editForm"))
-    );
+    assert!(actions.entries.iter().any(|a| a.action == form::EDIT));
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn invalid_editor_draft_prevents_quit_or_saving_old_values() {
         .editor_finished(Ok(std::process::ExitStatus::from_raw(0)));
     assert!(!app.widgets.editor.session.form.is_dirty());
     assert!(app.widgets.editor.session.is_dirty());
-    for action in [Action::Save, Action::SaveClose, Action::Custom("submit")] {
+    for action in [Action::Save, Action::SaveClose, form::SUBMIT] {
         app.message(Message::Editor(action));
         assert_eq!(app.active(), EDITOR);
         assert_eq!(app.store.tasks, before);
@@ -378,10 +378,7 @@ fn invalid_editor_draft_prevents_quit_or_saving_old_values() {
     assert!(!app.finished());
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.store.tasks, before);
-    app.widgets
-        .editor
-        .session
-        .action(Action::Custom("discardFormEdit"), 1);
+    app.widgets.editor.session.action(form::DISCARD_EDIT, 1);
     assert!(!app.widgets.editor.session.is_dirty());
     app.action(Action::Custom("quit"), 1);
     assert!(app.finished());
@@ -437,7 +434,7 @@ fn details_preserve_description_lines_and_whitespace() {
 fn failed_save_keeps_the_prepared_draft_dirty_for_retry() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("tasks.json");
-    let mut app = App::new(Store::load(path.clone()).unwrap(), None).unwrap();
+    let mut app = ready(Store::load(path.clone()).unwrap(), None);
     draw(&mut app, 100, 30);
     app.request(Intent::New);
     app.widgets
@@ -486,7 +483,7 @@ fn intervening_writer_wins_first_and_existing_saves_and_draft_can_retry() {
                 .unwrap();
         }
         let before = store.tasks.clone();
-        let mut app = App::new(store, None).unwrap();
+        let mut app = ready(store, None);
         draw(&mut app, 120, 40);
         app.request(if existing {
             Intent::Edit(vec![1])

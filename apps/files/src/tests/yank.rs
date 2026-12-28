@@ -44,7 +44,7 @@ fn focused_yanks_and_commands_deliver_original_text_and_selected_paths() {
     let text = "  text\tfrom file\r\n";
     stdfs::write(&path, text).unwrap();
     stdfs::write(&hidden, "other").unwrap();
-    let mut app = App::new(root.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(root.path().to_owned(), None, None));
     settle(&mut app);
     let command = |app: &mut App, name: &str| {
         press(app, KeyCode::Char(':'));
@@ -55,7 +55,7 @@ fn focused_yanks_and_commands_deliver_original_text_and_selected_paths() {
         let start = Instant::now();
         while matches!(app.yanks.feedback(), Some((_, Role::Muted))) {
             assert!(start.elapsed() < Duration::from_secs(3));
-            app.tick(Instant::now());
+            terminal::tick_configured(app, Instant::now());
             std::thread::sleep(Duration::from_millis(2));
         }
         let frame = draw(app, 120);
@@ -111,7 +111,7 @@ fn focused_yanks_and_commands_deliver_original_text_and_selected_paths() {
 fn a_rejected_file_never_yanks_the_rendered_placeholder() {
     let root = tempfile::tempdir().unwrap();
     stdfs::write(root.path().join("binary"), [0, 1, 2]).unwrap();
-    let mut app = App::new(root.path().to_owned(), None, None).unwrap();
+    let mut app = ready(App::new(root.path().to_owned(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
     press(&mut app, KeyCode::Char('v'));

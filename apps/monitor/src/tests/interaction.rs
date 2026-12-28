@@ -32,7 +32,7 @@ fn filter(app: &mut App, query: &str) {
 fn graphics_switches_only_the_graphs_and_keeps_the_paused_interface() {
     use myr::{graphics::Mode as Graphics, layout::GraphicsPreference};
 
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     let mode = |app: &App| app.ui.runtime.session().graphics();
     assert_eq!(
         app.ui.runtime.configuration().app().graphics.value,
@@ -100,7 +100,7 @@ fn expect_copy(app: &mut App, expected: Option<&str>) {
 
 #[test]
 fn device_yanks_follow_display_order_and_never_fall_back_to_the_chart() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 140, 42);
     press(&mut app, 'n');
     press(&mut app, 'j');
@@ -144,7 +144,7 @@ fn device_yanks_follow_display_order_and_never_fall_back_to_the_chart() {
 #[test]
 fn yank_flash_stays_inside_the_marked_device_cells() {
     for by_command in [false, true] {
-        let mut app = App::new(true, None, false).unwrap();
+        let mut app = demo_app();
         let mut terminal = Surface::new(140, 42);
         terminal.draw(|f| terminal::draw(&mut app, f));
         for c in "nj j".chars() {
@@ -191,7 +191,7 @@ fn rates(step: usize, down: [f64; 3]) -> metrics::Sample {
 
 #[test]
 fn visual_endpoints_follow_ids_through_live_reordering_pause_and_sort() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     render(&mut app, 140, 42);
     for c in "nVj".chars() {
         press(&mut app, c);
@@ -224,7 +224,7 @@ fn visual_endpoints_follow_ids_through_live_reordering_pause_and_sort() {
 #[test]
 fn removing_either_visual_endpoint_cancels_the_range_but_keeps_other_marks() {
     for missing in [0, 1] {
-        let mut app = App::new(true, None, false).unwrap();
+        let mut app = demo_app();
         render(&mut app, 140, 42);
         for c in "nG ggVj".chars() {
             press(&mut app, c);
@@ -261,7 +261,7 @@ fn choose(app: &mut App, name: &str) {
 fn changing_panes_keeps_the_draft_until_explicit_accept_or_cancel() {
     for via in ["click", "tab", "chooser"] {
         for accept in [false, true] {
-            let mut app = App::new(true, None, false).unwrap();
+            let mut app = demo_app();
             render(&mut app, 140, 42);
             press(&mut app, 'n');
             filter(&mut app, "en");
@@ -316,7 +316,7 @@ fn changing_panes_keeps_the_draft_until_explicit_accept_or_cancel() {
 
 #[test]
 fn footer_and_discovery_follow_filter_sort_help_and_navigation_profile() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     assert!(render(&mut app, 140, 42).contains("j Scroll cores down"));
     press(&mut app, 'n');
     assert!(render(&mut app, 140, 42).contains("Space Toggle mark"));
@@ -343,7 +343,7 @@ fn footer_and_discovery_follow_filter_sort_help_and_navigation_profile() {
     assert!(render(&mut app, 140, 42).contains(" · Sort"));
     key(&mut app, KeyCode::Esc);
     command(&mut app, "navigationKeys escapeEnter");
-    assert!(app.tick(Instant::now()));
+    assert!(terminal::tick_configured(&mut app, Instant::now()));
     let screen = render(&mut app, 140, 42);
     assert!(screen.contains("SCREEN · NORMAL") && screen.contains("Enter focused pane"));
     assert!(
@@ -361,7 +361,7 @@ fn footer_and_discovery_follow_filter_sort_help_and_navigation_profile() {
 
 #[test]
 fn first_sample_empty_and_failed_are_distinct_and_empty_yank_is_silent() {
-    let mut app = App::new(false, None, false).unwrap();
+    let mut app = ready(false, None);
     render(&mut app, 140, 42);
     press(&mut app, 'n');
     let waiting = render(&mut app, 140, 42);
@@ -379,7 +379,7 @@ fn first_sample_empty_and_failed_are_distinct_and_empty_yank_is_silent() {
 
 #[test]
 fn plain_rows_keep_cursor_marks_and_untruncated_unicode_copy_distinct() {
-    let mut app = App::new(true, None, false).unwrap();
+    let mut app = demo_app();
     app.ui.runtime = ConfigRuntime::load(config::definition().unwrap(), None, None, false).unwrap();
     let mut sample = rates(60, [300.0, 200.0, 100.0]);
     sample.network[0].name = "東京 e\u{301} synthetic adapter".into();

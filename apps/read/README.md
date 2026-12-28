@@ -265,9 +265,14 @@ configuration draft in your editor.
 
 [Each visit](src/views.rs) implements `PaneWidgets`. The reader's
 [`ConfiguredApplication` implementation](src/main.rs) passes the current
-visit to `AppSession::visit`. The app binds page turns to the page pane.
+visit to `AppSession::screen_controls`. The app binds page turns to the page pane.
 The reader widget handles link selection. Both contribute shortcuts to the
 same Help pane.
+
+Following a link uses `AppSession::open_visit` so two visits to the same
+heading can keep different reading positions. Back and Forward use
+`AppSession::navigate`. Both paths check the destination's widgets before
+changing history.
 During reload, `ScreenSession::refresh_visits` asks each visit to prepare
 its settings. A failure in forward history leaves the current view intact.
 
