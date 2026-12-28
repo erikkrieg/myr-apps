@@ -153,6 +153,19 @@ fn authored_page_turns_stay_in_one_visit_and_follow_reflow() {
     assert_eq!(app.router.current_id(), opening);
 }
 
+#[test]
+fn focus_reporting_depends_on_graphics_support_even_in_text_mode() {
+    let mut app = App::new(Library::demo(), None, None).unwrap();
+    let available = app.ui.runtime.session().graphics().is_available();
+    assert_eq!(app.mouse_tracking(), terminal::MouseTracking::Buttons);
+    assert_eq!(app.focus_reporting(), available);
+    app.ui
+        .runtime
+        .session_mut()
+        .set_graphics(myr::layout::GraphicsPreference::Text);
+    assert_eq!(app.focus_reporting(), available);
+}
+
 #[cfg(feature = "kitty")]
 #[test]
 fn arcane_launch_survives_only_the_initial_settings_snapshot() {
@@ -250,10 +263,6 @@ fn arcane_keeps_the_link_and_releases_the_old_print_across_visits() {
     assert_eq!(spread.contains("pages 1–2"), enabled);
     assert_eq!(page(&app).target(), Some("#the-drowned-tower"));
     assert_eq!(app.next_frame().is_some(), enabled);
-    assert_eq!(
-        app.mouse_tracking() == terminal::MouseTracking::Drag,
-        app.ui.runtime.session().graphics().is_available()
-    );
     terminal::dispatch(&mut app, Event::FocusLost);
     assert!(app.next_frame().is_none());
     terminal::dispatch(&mut app, Event::FocusGained);

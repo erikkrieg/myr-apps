@@ -417,13 +417,8 @@ impl ConfiguredApplication for App {
     }
 
     #[cfg(feature = "kitty")]
-    fn tracking(&self) -> terminal::MouseTracking {
-        // Drag is the lightest Myr mode that also requests terminal focus events.
-        if self.ui.runtime.session().graphics().is_available() {
-            terminal::MouseTracking::Drag
-        } else {
-            terminal::MouseTracking::Buttons
-        }
+    fn report_terminal_focus(&self) -> bool {
+        self.ui.runtime.session().graphics().is_available()
     }
 
     #[cfg(feature = "kitty")]
