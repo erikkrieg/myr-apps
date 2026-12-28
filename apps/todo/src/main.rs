@@ -79,7 +79,6 @@ struct App {
     pending: Option<Intent>,
     last_content: PaneId,
     editor_origin: PaneId,
-    error: Option<String>,
     detail_id: Option<u64>,
 }
 impl App {
@@ -111,7 +110,6 @@ impl App {
             pending: None,
             last_content: initial,
             editor_origin: TASKS,
-            error: None,
             detail_id: None,
         };
         app.apply_initial_config()?;
@@ -131,8 +129,8 @@ impl App {
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
         let mode = self.screens.input.mode_label(context);
         let theme = self.theme();
-        if let Some(error) = &self.error {
-            return theme.line(format!("{mode} · {error}"), Role::Negative);
+        if let Some(line) = self.ui.error_line(Some(mode)) {
+            return line;
         }
         let row: &[Hint<'_>] = match (context.mode, context.pane) {
             (Mode::Insert, _) => &[
@@ -227,7 +225,7 @@ impl App {
                 if let Some(settings) = self.screens.screen.pane(EDITOR)
                     && let Err(e) = settings.widget.configure(&mut self.widgets.editor)
                 {
-                    self.error = Some(e.to_string());
+                    self.set_error(Some(e.to_string()));
                     return;
                 }
                 self.focus_pane(EDITOR);
@@ -311,10 +309,6 @@ impl ConfiguredApplication for App {
         self.ui.visit(&mut self.screens, "Tasks", &mut self.widgets)
     }
 
-    fn set_error(&mut self, error: Option<String>) {
-        self.error = error;
-    }
-
     fn on_quit(&mut self) {
         self.request(Intent::Quit);
     }
@@ -326,7 +320,7 @@ impl ConfiguredApplication for App {
     fn focus_pane(&mut self, id: PaneId) {
         let result = self.controls().open(id);
         if let Err(error) = result {
-            self.error = Some(error);
+            self.set_error(Some(error));
         }
         self.remember_focus();
     }

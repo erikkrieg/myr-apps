@@ -11,7 +11,7 @@ use {
         library::{BookRoot, Source, open_file},
         routes::Location,
     },
-    myr::navigation::HistoryEntryId,
+    myr::{navigation::HistoryEntryId, terminal::ConfiguredApplication},
     myr_app_picture::{Picture, Preview},
     std::thread::{self, JoinHandle},
 };
@@ -343,7 +343,7 @@ impl App {
                     if let Some(page) = self.router.current_mut().state.page_mut() {
                         page.pictures.stop();
                     }
-                    self.error = Some(error.to_string());
+                    self.set_error(Some(error.to_string()));
                     return true;
                 }
             }

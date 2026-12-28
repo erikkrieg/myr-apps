@@ -47,7 +47,6 @@ struct App {
     random: fastrand::Rng,
     clock: Instant,
     displayed_second: u64,
-    error: Option<String>,
 }
 impl App {
     fn new(
@@ -79,7 +78,6 @@ impl App {
             random: fastrand::Rng::with_seed(seed),
             clock: Instant::now(),
             displayed_second: 0,
-            error: None,
         };
         app.apply_initial_config()?;
         Ok(app)
@@ -93,8 +91,8 @@ impl App {
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
         let theme = self.theme();
         let mode = self.screens.input.mode_label(context);
-        if let Some(error) = &self.error {
-            return theme.line(format!("{mode} · {error}"), Role::Negative);
+        if let Some(line) = self.ui.error_line(Some(mode)) {
+            return line;
         }
         let row: &[Hint<'_>] = match (context.mode, context.pane) {
             (Mode::Normal, NEW_GAME) => &[(Action::Accept, "start"), hints::CANCEL],
@@ -154,10 +152,6 @@ impl ConfiguredApplication for App {
                 view,
             },
         )
-    }
-
-    fn set_error(&mut self, error: Option<String>) {
-        self.error = error;
     }
 
     fn on_action(&mut self, action: Action, _: usize) -> bool {
@@ -226,7 +220,7 @@ impl ConfiguredApplication for App {
         self.widgets.show_perf = context.pane == BOARD
             && context.mode == Mode::Normal
             && active.is_ok()
-            && self.error.is_none()
+            && self.ui.error().is_none()
             && screen.panes.error().is_none();
         if !self.widgets.show_perf
             && let Some(meter) = &mut self.widgets.perf

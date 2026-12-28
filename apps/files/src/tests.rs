@@ -303,15 +303,14 @@ fn malformed_bookmarks_are_not_overwritten() {
     let state = tempfile::tempdir().unwrap();
     let path = state.path().join("bookmarks.json");
     stdfs::write(&path, "broken document").unwrap();
-    let mut app = App::new(demo.path().to_owned(), None, Some(path.clone())).unwrap();
+    let config = state.path().join("ui.myr");
+    stdfs::write(&config, "app { startScreen: 'missing' }").unwrap();
+    let mut app = App::new(demo.path().to_owned(), Some(config), Some(path.clone())).unwrap();
+    assert!(draw(&mut app, 120).contains("Cannot read bookmarks"));
+    app.set_error(None);
     app.toggle_bookmark();
     assert_eq!(stdfs::read_to_string(path).unwrap(), "broken document");
-    assert!(
-        app.error
-            .as_deref()
-            .unwrap()
-            .contains("Cannot read bookmarks")
-    );
+    assert!(app.ui.error().unwrap().contains("Cannot read bookmarks"));
 }
 
 #[test]
@@ -470,13 +469,14 @@ fn desktop_and_editor_refuse_stale_targets_at_dispatch() {
             _ => unreachable!(),
         }
         app.open(target);
-        assert!(app.error.take().unwrap().contains("Refresh"), "{change}");
+        assert!(app.ui.error().unwrap().contains("Refresh"), "{change}");
+        app.set_error(None);
         assert!(app.pending_file.is_some());
         assert!(
             app.next_editor_request(|| panic!("editor reached for {change}"))
                 .is_none()
         );
-        assert!(app.error.as_deref().unwrap().contains("Refresh"));
+        assert!(app.ui.error().unwrap().contains("Refresh"));
         assert!(app.pending_file.is_none());
         assert_eq!(app.editor_owner, None);
     }
@@ -530,9 +530,9 @@ fn queued_file_never_consumes_a_configuration_completion() {
                 stdfs::read_to_string(draft).unwrap(),
                 "pane files { title: 'Changed' }"
             );
-            assert!(app.error.as_deref().unwrap().contains("Draft retained"));
+            assert!(app.ui.error().unwrap().contains("Draft retained"));
         }
-        assert_eq!(app.error.is_none(), status == Some(0));
+        assert_eq!(app.ui.error().is_none(), status == Some(0));
         assert!(!app.router.current().state.listing.loading());
         let request = app
             .next_editor_request(|| Ok("record-file".into()))
@@ -545,7 +545,7 @@ fn queued_file_never_consumes_a_configuration_completion() {
         assert_eq!(app.editor_owner, Some(EditorOwner::File));
         assert!(app.take_editor_request().is_none());
         app.editor_finished(result());
-        assert_eq!(app.error.is_none(), status == Some(0));
+        assert_eq!(app.ui.error().is_none(), status == Some(0));
         assert!(app.router.current().state.listing.loading());
         assert_eq!(app.editor_owner, None);
         assert!(app.take_editor_request().is_none());
@@ -553,8 +553,8 @@ fn queued_file_never_consumes_a_configuration_completion() {
         app.editor_finished(Err(io::Error::other("late result")));
         assert!(!app.router.current().state.listing.loading());
         assert!(
-            app.error
-                .as_deref()
+            app.ui
+                .error()
                 .is_none_or(|error| !error.contains("late result"))
         );
     }
@@ -807,7 +807,7 @@ fn files_mode_stays_visible_after_an_unavailable_editor_action() {
     app.input(key('j'));
     assert!(!draw(&mut app, 120).contains("Select a regular file"));
     app.input(key('/'));
-    app.error = Some("Configuration draft retained".into());
+    app.set_error(Some("Configuration draft retained".into()));
     let display = draw(&mut app, 120);
     assert!(display.contains("FILTER"), "{display}");
     assert!(display.contains("Configuration draft retained"));

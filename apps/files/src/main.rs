@@ -58,7 +58,6 @@ struct App {
     bookmark_path: Option<PathBuf>,
     pending_file: Option<fs::Entry>,
     editor_owner: Option<EditorOwner>,
-    error: Option<String>,
     hint: Option<String>,
 }
 impl App {
@@ -71,8 +70,7 @@ impl App {
             .path
             .filter(|_| config_path.is_some())
             .map(|path| path.with_file_name("syntaxes"));
-        let mut runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
-        let mut error = runtime.take_error().map(|e| e.to_string());
+        let runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
         let router = Router::new(Directory(directory.clone()), &Catalog)?;
         let history = history::visits(&router, runtime.session().theme());
         let (ui, mut screens) = AppSession::start_with_router(
@@ -89,12 +87,9 @@ impl App {
             .as_deref()
             .map(fs::Bookmarks::read)
             .transpose();
-        let bookmarks = match bookmark_data {
-            Ok(value) => value.unwrap_or_default(),
-            Err(e) => {
-                error = Some(format!("Cannot read bookmarks: {e}"));
-                fs::Bookmarks::default()
-            }
+        let (bookmarks, bookmark_error) = match bookmark_data {
+            Ok(value) => (value.unwrap_or_default(), None),
+            Err(error) => (fs::Bookmarks::default(), Some(error)),
         };
         let mut app = Self {
             ui,
@@ -111,10 +106,12 @@ impl App {
             bookmark_path,
             pending_file: None,
             editor_owner: None,
-            error,
             hint: None,
         };
-        app.configure_widgets()?;
+        app.apply_initial_config()?;
+        if let Some(error) = bookmark_error {
+            app.set_error(Some(format!("Cannot read bookmarks: {error}")));
+        }
         app.refresh();
         Ok(app)
     }
@@ -234,7 +231,7 @@ impl App {
                 self.refresh();
             }
             Ok(false) => (),
-            Err(error) => self.error = Some(error),
+            Err(error) => self.set_error(Some(error)),
         }
     }
     fn navigate(&mut self, directory: Directory) {
@@ -254,7 +251,10 @@ impl App {
         };
         match entry.kind {
             fs::Kind::Directory => self.navigate(Directory(path)),
-            fs::Kind::File => self.error = self.opener.open(entry).err(),
+            fs::Kind::File => {
+                let error = self.opener.open(entry).err();
+                self.set_error(error);
+            }
             fs::Kind::Link | fs::Kind::Other => {
                 self.hint = Some("Select a directory or a regular file to open".into());
             }
@@ -262,7 +262,7 @@ impl App {
     }
     fn edit_file(&mut self) {
         if self.pending_file.is_some() || self.editor_owner == Some(EditorOwner::File) {
-            self.error = Some("A file edit is already pending or open".into());
+            self.set_error(Some("A file edit is already pending or open".into()));
             return;
         }
         let Some(entry) = self.router.current().state.selected() else {
@@ -287,10 +287,10 @@ impl App {
         }
         let entry = self.pending_file.take()?;
         if let Err(error) = entry.verify_listed_file() {
-            self.error = Some(format!(
+            self.set_error(Some(format!(
                 "Cannot edit {}: {error}. Refresh with r.",
                 entry.name
-            ));
+            )));
             return None;
         }
         let command = editor().and_then(|value| myr::editor::command(&value, &entry.path));
@@ -300,7 +300,7 @@ impl App {
                 Some(myr::editor::Request::from_environment(command))
             }
             Err(error) => {
-                self.error = Some(error.to_string());
+                self.set_error(Some(error.to_string()));
                 None
             }
         }
@@ -314,7 +314,7 @@ impl App {
         {
             Ok(saved) => saved,
             Err(e) => {
-                self.error = Some(format!("Cannot read bookmarks: {e}"));
+                self.set_error(Some(format!("Cannot read bookmarks: {e}")));
                 return;
             }
         };
@@ -325,7 +325,7 @@ impl App {
         if let Some(path) = &self.bookmark_path
             && let Err(e) = next.save(path)
         {
-            self.error = Some(format!("Cannot save bookmarks: {e}"));
+            self.set_error(Some(format!("Cannot save bookmarks: {e}")));
             return;
         }
         let next_table = views::bookmarks(&next.paths);
@@ -471,10 +471,6 @@ impl ConfiguredApplication for App {
         )
     }
 
-    fn set_error(&mut self, error: Option<String>) {
-        self.error = error;
-    }
-
     fn message(&mut self, message: Self::Message) {
         match message {
             content::Message::Open(path) => self.open(path),
@@ -528,12 +524,12 @@ impl ConfiguredApplication for App {
 
     fn on_command(&mut self, action: Action, path: String) {
         if action != Action::Custom("cd") {
-            self.error = Some("Unexpected command arguments".into());
+            self.set_error(Some("Unexpected command arguments".into()));
             return;
         }
         match Catalog.resolve(&path, self.router.current().route()) {
             Ok(route) => self.navigate(route),
-            Err(error) => self.error = Some(error),
+            Err(error) => self.set_error(Some(error)),
         }
     }
 
@@ -613,20 +609,21 @@ impl ConfiguredApplication for App {
     fn on_editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
         match self.editor_owner.take() {
             Some(EditorOwner::File) => {
-                self.error = match result {
+                self.set_error(match result {
                     Ok(status) if status.success() => None,
                     Ok(status) => Some(format!("Editor exited with {status}")),
                     Err(e) => Some(e.to_string()),
-                };
+                });
                 self.refresh();
             }
             Some(EditorOwner::Configuration) => {
-                self.error = self
+                let error = self
                     .ui
                     .runtime
                     .editor_finished(result)
                     .err()
                     .map(|e| e.to_string());
+                self.set_error(error);
             }
             None => (),
         }

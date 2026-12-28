@@ -299,9 +299,15 @@ fn canvas_yank_is_scoped_to_the_canvas_in_both_layouts() {
         // A draw without a completed flush exercises dispatch without touching the OS clipboard.
         assert!(app.last_canvas.is_none());
         press(&mut app, 'y');
-        assert_eq!(app.error.as_deref(), Some("No canvas frame to copy yet."));
+        assert_eq!(
+            app.ui.error().as_deref(),
+            Some("No canvas frame to copy yet.")
+        );
         command(&mut app, "yank");
-        assert_eq!(app.error.as_deref(), Some("No canvas frame to copy yet."));
+        assert_eq!(
+            app.ui.error().as_deref(),
+            Some("No canvas frame to copy yet.")
+        );
         assert!(app.screens.input.clipboard().take_copy().is_none());
         press(&mut app, 'p');
     }
@@ -733,7 +739,7 @@ fn seed_entry_supports_the_full_range_and_rejects_invalid_input_without_restarti
     assert_eq!(app.lab.settings.seed, u64::MAX);
     assert_eq!(app.controls().active(), view::CONTROLS);
     terminal::dispatch(&mut app, Event::Paste("12\n34".into()));
-    assert!(app.error.is_some());
+    assert!(app.ui.error().is_some());
     assert_eq!(app.controls().context().mode, Mode::Normal);
     assert_eq!(app.lab.settings.seed, u64::MAX);
     for ch in "2026".chars() {

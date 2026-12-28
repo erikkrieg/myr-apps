@@ -26,7 +26,7 @@ fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
     assert_eq!(app.controls().context().mode, Mode::Normal);
     let count = app.router.history().count();
     app.follow("missing.md".into());
-    assert!(app.error.is_some());
+    assert!(app.ui.error().is_some());
     assert_eq!(app.router.history().count(), count);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.router.current().state.page().unwrap().anchor, position);

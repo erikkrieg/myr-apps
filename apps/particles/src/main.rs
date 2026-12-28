@@ -178,7 +178,6 @@ struct App {
     next: Option<Instant>,
     pending: Option<Duration>,
     focused: bool,
-    error: Option<String>,
 }
 
 impl App {
@@ -208,7 +207,6 @@ impl App {
             copied_until: None,
             next: None,
             pending: None,
-            error: None,
         };
         if options.frame_marker {
             if !app.stage.kitty {
@@ -362,7 +360,7 @@ impl App {
         match action {
             "gif" => {
                 if let Err(error) = self.preview_gif() {
-                    self.error = Some(error.to_string());
+                    self.set_error(Some(error.to_string()));
                 }
             }
             "gifSettings" => self.focus_pane(view::GIF),
@@ -379,7 +377,7 @@ impl App {
             }
             "perf" => {
                 if let Err(e) = self.show_inspector(!self.stage.perf) {
-                    self.error = Some(e);
+                    self.set_error(Some(e));
                 }
             }
             "controls" => self.focus_pane(self.controls_pane()),
@@ -447,19 +445,15 @@ impl ConfiguredApplication for App {
         )
     }
 
-    fn set_error(&mut self, error: Option<String>) {
-        self.error = error;
-    }
-
     fn on_action(&mut self, action: Action, _: usize) -> bool {
         if action == Action::Yank && self.controls().active() == view::SIM {
             if let Err(error) = self.yank_canvas() {
-                self.error = Some(match error.kind() {
+                self.set_error(Some(match error.kind() {
                     io::ErrorKind::Unsupported => {
                         "PNG copy needs the local macOS clipboard.".into()
                     }
                     _ => error.to_string(),
-                });
+                }));
             }
             return true;
         }
@@ -471,7 +465,7 @@ impl ConfiguredApplication for App {
         } else if self.stage.kitty {
             self.stage.frame_marker = Some(0);
         } else {
-            self.error = Some("Frame markers require Kitty graphics".into());
+            self.set_error(Some("Frame markers require Kitty graphics".into()));
         }
         self.stage.meter.reset_window();
         true
@@ -499,7 +493,7 @@ impl ConfiguredApplication for App {
         }
         let result = self.controls().open(id);
         if let Err(error) = result {
-            self.error = Some(error);
+            self.set_error(Some(error));
         }
     }
 
@@ -523,7 +517,7 @@ impl ConfiguredApplication for App {
                 self.control("gif");
             }
             Message::InvalidSeed => {
-                self.error = Some(format!("Seed must be from 0 to {}", u64::MAX));
+                self.set_error(Some(format!("Seed must be from 0 to {}", u64::MAX)));
             }
             Message::Apply(s) => {
                 if self.ui.host.floating() == Some(view::EDIT) {
@@ -592,8 +586,8 @@ impl ConfiguredApplication for App {
         };
         view::heading(frame, screen.header, &self.lab, &self.stage, theme, status);
         let local = view::hints_for(&mut actions, context, self.lab.paused, screen.footer.width);
-        let footer = if let Some(error) = &self.error {
-            theme.line(error, Role::Negative)
+        let footer = if let Some(line) = self.ui.error_line(None) {
+            line
         } else if self.copied_until.is_some() {
             theme.line("Copied canvas as PNG", Role::Positive)
         } else {
@@ -626,7 +620,7 @@ impl ConfiguredApplication for App {
     }
 
     fn input_handled(&mut self) {
-        self.error = None;
+        self.set_error(None);
         self.copied_until = None;
     }
 
@@ -636,7 +630,7 @@ impl ConfiguredApplication for App {
                 Ok(Response::Ignored) => return false,
                 Ok(Response::Redraw) => return true,
                 Ok(Response::Close) => {}
-                Err(error) => self.error = Some(error.to_string()),
+                Err(error) => self.set_error(Some(error.to_string())),
             }
             self.close_preview();
             return true;
@@ -652,7 +646,7 @@ impl ConfiguredApplication for App {
     fn on_tick(&mut self, now: Instant) -> bool {
         if let Some(preview) = &mut self.preview {
             return preview.tick(now).unwrap_or_else(|error| {
-                self.error = Some(error.to_string());
+                self.set_error(Some(error.to_string()));
                 self.close_preview();
                 true
             });

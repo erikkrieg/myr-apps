@@ -40,7 +40,6 @@ struct App {
     library: Library,
     router: Router<Location, Visit>,
     screens: ScreenSession,
-    error: Option<String>,
     watch: Option<reload::Watch>,
     #[cfg(feature = "kitty")]
     edition: edition::Edition,
@@ -55,8 +54,7 @@ impl App {
         initial: Option<Source>,
         path: Option<PathBuf>,
     ) -> Result<Self, Box<dyn Error>> {
-        let mut runtime = ConfigRuntime::watched(config::definition()?, path)?;
-        let error = runtime.take_error().map(|e| e.to_string());
+        let runtime = ConfigRuntime::watched(config::definition()?, path)?;
         let initial = initial.or_else(|| {
             (runtime
                 .configuration()
@@ -79,7 +77,6 @@ impl App {
             router,
             library,
             screens,
-            error,
             watch: None,
             #[cfg(feature = "kitty")]
             edition: edition::Edition::default(),
@@ -92,6 +89,9 @@ impl App {
             .current_mut()
             .state
             .configure(&app.screens.screen)?;
+        if let Some(error) = app.ui.runtime.take_error() {
+            app.config_result(Err(error));
+        }
         app.watch_document();
         Ok(app)
     }
@@ -148,21 +148,22 @@ impl App {
                     book.follow(std::sync::Arc::ptr_eq(&old, &reader.document));
                     reader.book = Some(book);
                 }
-                self.error = self
+                let error = self
                     .router
                     .current_mut()
                     .state
                     .configure(&self.screens.screen)
                     .err()
                     .map(|e| e.to_string());
+                self.set_error(error);
                 self.watch_document();
             }
             Ok(false) => (),
-            Err(e) => self.error = Some(e),
+            Err(e) => self.set_error(Some(e)),
         }
     }
     fn navigate(&mut self, route: Location) {
-        self.error = None;
+        self.set_error(None);
         let visit = self.router.current();
         if let (Location::Document(from, _), Location::Document(to, fragment)) =
             (visit.route(), &route)
@@ -173,7 +174,7 @@ impl App {
                 Ok(anchor) if reader.at(anchor) => return,
                 Ok(_) => (),
                 Err(error) => {
-                    self.error = Some(error);
+                    self.set_error(Some(error));
                     return;
                 }
             }
@@ -202,16 +203,17 @@ impl App {
                     reader.pictures.play_on_open = true;
                 }
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => self.set_error(Some(e)),
         }
     }
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
         let mode = self.screens.input.mode_label(context);
         let theme = self.theme();
         if let Some(error) = self
-            .error
-            .as_ref()
-            .or_else(|| self.watch.as_ref()?.error.as_ref())
+            .ui
+            .error()
+            .as_deref()
+            .or_else(|| self.watch.as_ref()?.error.as_deref())
         {
             let message = if width < 60 {
                 format!("! {error}")
@@ -317,18 +319,14 @@ impl ConfiguredApplication for App {
         )
     }
 
-    fn set_error(&mut self, error: Option<String>) {
-        self.error = error;
-    }
-
     fn on_action(&mut self, action: Action, count: usize) -> bool {
         match action {
             #[cfg(feature = "kitty")]
             Action::Custom("arcane") => {
                 if !self.ui.runtime.session().graphics().is_enabled() {
-                    self.error = Some("Arcane needs Kitty graphics. Check :graphics.".into());
+                    self.set_error(Some("Arcane needs Kitty graphics. Check :graphics.".into()));
                 } else if let Err(error) = self.toggle_arcane() {
-                    self.error = Some(error);
+                    self.set_error(Some(error));
                 }
             }
             Action::Parent | Action::Escape if self.ui.host.floating().is_none() => {
@@ -348,7 +346,7 @@ impl ConfiguredApplication for App {
     }
 
     fn input_handled(&mut self) {
-        self.error = None;
+        self.set_error(None);
     }
 
     fn message(&mut self, message: Message) {
@@ -442,7 +440,7 @@ impl ConfiguredApplication for App {
             && let Some(reader) = self.router.current_mut().state.page_mut()
         {
             return reader.pictures.tick(_now).unwrap_or_else(|e| {
-                self.error = Some(e);
+                self.set_error(Some(e));
                 true
             }) || changed;
         }

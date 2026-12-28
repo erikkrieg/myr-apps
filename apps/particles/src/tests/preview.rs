@@ -76,7 +76,7 @@ fn try_interactions(app: &mut App) {
     assert!(!app.finished());
     assert!(app.screens.input.clipboard().take_copy().is_none());
     assert!(app.stage.drag.is_none());
-    assert!(app.error.is_none());
+    assert!(app.ui.error().is_none());
 }
 
 #[test]

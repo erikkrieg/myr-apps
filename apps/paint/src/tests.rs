@@ -268,7 +268,11 @@ fn edit_text(app: &mut App, text: &str) {
 fn command(app: &mut App, text: &str) {
     keys(app, ":");
     draw(app, 140, 36);
-    assert!(app.error.is_none(), "Command catalog: {:?}", app.error);
+    assert!(
+        app.ui.error().is_none(),
+        "Command catalog: {:?}",
+        app.ui.error()
+    );
     keys(app, text);
     key(app, KeyCode::Enter);
 }

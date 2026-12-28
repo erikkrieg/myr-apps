@@ -3,6 +3,7 @@ use crate::{
     document::Document,
     library::{Source, read_markdown},
 };
+use myr::terminal::ConfiguredApplication;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -129,7 +130,7 @@ impl App {
         self.watch = match Watch::start(path, document) {
             Ok(watch) => Some(watch),
             Err(error) => {
-                self.error = Some(format!("Cannot watch Markdown file: {error}"));
+                self.set_error(Some(format!("Cannot watch Markdown file: {error}")));
                 None
             }
         };

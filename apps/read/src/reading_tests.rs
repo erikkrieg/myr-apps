@@ -534,9 +534,9 @@ fn repeated_anchor_visits_restore_both_pages_and_links_in_order() {
         }
         assert_eq!(app.controls().context().mode, Mode::Normal);
         key(&mut app, KeyCode::Enter);
-        assert!(app.error.is_some());
+        assert!(app.ui.error().is_some());
         key(&mut app, KeyCode::Tab);
-        assert!(app.error.is_none());
+        assert!(app.ui.error().is_none());
         assert_eq!(page(&app).target(), Some("#start"));
         key(&mut app, KeyCode::Enter);
         assert_eq!(page(&app).page, 0);
@@ -551,7 +551,7 @@ fn repeated_anchor_visits_restore_both_pages_and_links_in_order() {
         if key_code == 'o' {
             let visit = app.router.current_id();
             app.follow("#absent".into());
-            assert!(app.error.is_some());
+            assert!(app.ui.error().is_some());
             assert_eq!(app.router.current_id(), visit);
             assert_eq!(page(&app).target(), Some("#start"));
         }
@@ -579,7 +579,7 @@ fn linked_source_opens_at_the_requested_line_and_back_restores_the_link() {
     assert_eq!(page(&app).target(), Some("the%20file.rs#L42-L44"));
     let visit = app.router.current_id();
     app.follow("the%20file.rs#L99".into());
-    assert!(app.error.is_some());
+    assert!(app.ui.error().is_some());
     assert_eq!(app.router.current_id(), visit);
     history(&mut app, 'f');
     assert!(text(&draw(&mut app, 88, 21)).contains("[literal](no.md)"));
@@ -633,7 +633,7 @@ fn pictures_respect_enclosing_links_and_the_library_boundary() {
         key(&mut app, KeyCode::Char('n'));
         assert_eq!(page(&app).target(), Some(url));
         key(&mut app, KeyCode::Enter);
-        assert!(app.error.is_some());
+        assert!(app.ui.error().is_some());
         assert_eq!(app.router.current_id(), start);
     }
 }
@@ -727,7 +727,8 @@ fn controls_follow_the_active_profile_and_contents_filter() {
             .any(|c| c.name == "contents" && c.action == Action::FocusPane(CONTENTS))
     );
     key(&mut app, KeyCode::Enter);
-    assert!(text(&draw(&mut app, 100, 30)).contains("Cannot open link"));
+    assert!(text(&draw(&mut app, 100, 30)).contains("NORMAL · Cannot open link"));
+    assert!(text(&draw(&mut app, 48, 20)).contains("! Cannot open link"));
     key(&mut app, KeyCode::Tab);
     assert!(text(&draw(&mut app, 100, 30)).contains("[2/2] #book"));
     key(&mut app, KeyCode::Char('c'));

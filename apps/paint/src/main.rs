@@ -200,7 +200,6 @@ struct App {
     files: FileState,
     last_content: PaneId,
     browser_origin: PaneId,
-    error: Option<String>,
 }
 impl App {
     fn new(demo: bool, path: Option<PathBuf>, documents: PathBuf) -> Result<Self, Box<dyn Error>> {
@@ -256,7 +255,6 @@ impl App {
                 initial
             },
             browser_origin: CANVAS,
-            error: None,
         };
         if app.screens.screen.name() == "documents" {
             app.prepare_file_pane(OPEN_FILE);
@@ -280,8 +278,8 @@ impl App {
         use Action::{Accept, Custom, Escape, FocusNext, Insert};
         let theme = self.theme();
         let mode = self.screens.input.mode_label(context);
-        if let Some(error) = &self.error {
-            return theme.line(format!("{mode} · {error}"), Role::Negative);
+        if let Some(line) = self.ui.error_line(Some(mode)) {
+            return line;
         }
         if context.pane == CANVAS
             && context.mode == Mode::Normal
@@ -414,7 +412,8 @@ impl App {
     }
     fn leave_browser(&mut self, pane: PaneId) {
         self.widgets.open.clear_preview();
-        self.error = self.switch_screen("paint", pane).err();
+        let error = self.switch_screen("paint", pane).err();
+        self.set_error(error);
     }
     fn return_from_prompt(&mut self) {
         if self.last_content == OPEN_FILE {
@@ -428,7 +427,7 @@ impl App {
         match result {
             Ok(true) => self.remember_focus(),
             Ok(false) => (),
-            Err(error) => self.error = Some(error),
+            Err(error) => self.set_error(Some(error)),
         }
     }
     fn paint(&self) -> myr_paint::Pixel {
@@ -534,10 +533,6 @@ impl ConfiguredApplication for App {
         self.ui.visit(&mut self.screens, "Paint", widgets)
     }
 
-    fn set_error(&mut self, error: Option<String>) {
-        self.error = error;
-    }
-
     fn focus_pane(&mut self, id: PaneId) {
         if !self.files.available(id) {
             return;
@@ -546,7 +541,7 @@ impl ConfiguredApplication for App {
             self.browser_origin = self.last_content;
             match self.switch_screen("documents", OPEN_FILE) {
                 Ok(()) => self.prepare_file_pane(OPEN_FILE),
-                Err(error) => self.error = Some(error),
+                Err(error) => self.set_error(Some(error)),
             }
             return;
         }
@@ -569,12 +564,14 @@ impl ConfiguredApplication for App {
         if !ConfigSession::owns_pane(id)
             && !self.ui.utilities.owns(id)
             && let Some(pane) = self.screens.screen.pane(id)
-            && let Err(error) =
-                pane.widget
-                    .configure(&mut self.widgets.select(id, &self.canvas, &self.ink))
         {
-            self.error = Some(error.to_string());
-            return;
+            let result =
+                pane.widget
+                    .configure(&mut self.widgets.select(id, &self.canvas, &self.ink));
+            if let Err(error) = result {
+                self.set_error(Some(error.to_string()));
+                return;
+            }
         }
         if preparing
             && id != OPEN_FILE

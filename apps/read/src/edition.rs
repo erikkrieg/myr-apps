@@ -1,7 +1,7 @@
 use crate::{App, config};
 use myr::{
     layout::{self, ConfigRuntime, Options},
-    terminal::Reloadable,
+    terminal::{ConfiguredApplication, Reloadable},
     theme::Theme,
 };
 
@@ -46,7 +46,7 @@ impl App {
         }
         match self.toggle_arcane() {
             Ok(()) => self.edition.awaiting_startup = self.ui.runtime.path().is_some(),
-            Err(error) => self.error = Some(error),
+            Err(error) => self.set_error(Some(error)),
         }
     }
 
@@ -58,7 +58,7 @@ impl App {
                 == Some(&self.ui.runtime.configuration().app().theme_name.value)
             && let Err(error) = self.toggle_arcane()
         {
-            self.error = Some(error);
+            self.set_error(Some(error));
         }
     }
 
