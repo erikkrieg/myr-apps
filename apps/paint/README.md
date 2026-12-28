@@ -285,8 +285,14 @@ an interrupted stroke.
 
 Paint uses [`ConfiguredApplication`](src/main.rs) to share focus and
 command routing. Its `focus_pane` hook prepares editors and switches to
-the file browser. A click that switches screens stops there. `on_quit`
-checks for unsaved edits before the session can finish.
+the file browser. A click that switches screens stops there.
+
+New, Open and Quit share Myr's `UnsavedChanges<Intent>` prompt.
+After Save, [Paint](src/files.rs) holds the requested action until the
+document write succeeds, even if the user needs to choose a filename
+or confirm an overwrite. A separate `Confirmation` handles file conflicts.
+`Command::force_quit()` requires the complete name or alias.
+
 `Reloadable` ends an active stroke when a new layout takes effect.
 Invalid widget settings leave the stroke and layout intact.
 

@@ -7,7 +7,7 @@ use model::{Patch, Store};
 use myr::{
     actions::{ActionCatalog, Hint, hints},
     button::ActionPanelMessage,
-    confirmation::Confirmation,
+    confirmation::{UnsavedChanges, UnsavedDecision},
     focus::{Context, Kind, Mode, PaneId},
     form::SubmissionMode,
     keys::Action,
@@ -23,13 +23,13 @@ use views::*;
 enum Message {
     List(ActionPanelMessage<u64>),
     Editor(Action),
-    Decide(Decision),
+    Decide(UnsavedDecision<Intent>),
 }
 struct Widgets {
     tasks: TaskList,
     details: Details,
     editor: Editor,
-    unsaved: Confirmation<Decision>,
+    unsaved: UnsavedChanges<Intent>,
 }
 
 impl PaneWidgets for Widgets {
@@ -64,7 +64,6 @@ impl PaneWidgets for Widgets {
     }
 }
 
-#[derive(Clone)]
 enum Intent {
     Quit,
     Close,
@@ -76,23 +75,19 @@ struct App {
     screens: ScreenSession,
     widgets: Widgets,
     store: Store,
-    pending: Option<Intent>,
     last_content: PaneId,
     editor_origin: PaneId,
     detail_id: Option<u64>,
 }
 impl App {
     fn new(store: Store, path: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
-        let (mut ui, screens) = AppSession::start(
+        let (ui, screens) = AppSession::start(
             config::definition()?,
             path,
             HELP,
             COMMANDS,
             config::screen_setup,
         )?;
-        ui.utilities
-            .commands
-            .set_exact_name_actions(&[Action::Custom("forceQuit")]);
         let initial = screens.focus.context().pane;
         let mut editor = Editor::new(&[]);
         editor.active = false;
@@ -100,14 +95,18 @@ impl App {
             tasks: task_list(&store.tasks),
             details: Details::default(),
             editor,
-            unsaved: unsaved(),
+            unsaved: UnsavedChanges::with_labels(
+                "Save this task draft before continuing?",
+                "Save changes",
+                "Discard changes",
+                "Keep editing",
+            ),
         };
         let mut app = Self {
             ui,
             screens,
             widgets,
             store,
-            pending: None,
             last_content: initial,
             editor_origin: TASKS,
             detail_id: None,
@@ -122,9 +121,10 @@ impl App {
         self.screens
             .focus
             .set_available(EDITOR, self.widgets.editor.active);
-        self.screens
-            .focus
-            .set_available(UNSAVED, self.pending.is_some() && self.dirty_draft());
+        self.screens.focus.set_available(
+            UNSAVED,
+            self.widgets.unsaved.is_pending() && self.dirty_draft(),
+        );
     }
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
         let mode = self.screens.input.mode_label(context);
@@ -192,21 +192,20 @@ impl App {
     fn remember_focus(&mut self) {
         let active = self.active();
         if matches!(active, TASKS | DETAILS | EDITOR) {
-            self.pending = None;
+            self.widgets.unsaved.cancel();
             self.last_content = active;
         }
     }
     fn request(&mut self, intent: Intent) {
         if self.dirty_draft() {
-            self.widgets.unsaved = unsaved();
-            self.pending = Some(intent);
+            self.widgets.unsaved.request(intent);
             self.focus_pane(UNSAVED);
         } else {
             self.finish(intent);
         }
     }
     fn finish(&mut self, intent: Intent) {
-        self.pending = None;
+        self.widgets.unsaved.cancel();
         match intent {
             Intent::Quit => self.ui.finish(),
             Intent::Close => {
@@ -327,9 +326,9 @@ impl ConfiguredApplication for App {
 
     fn on_action(&mut self, action: Action, _: usize) -> bool {
         match action {
-            Action::Custom("forceQuit") => self.ui.finish(),
-            Action::Escape if self.active() == UNSAVED => {
-                self.message(Message::Decide(Decision::Cancel))
+            Action::FORCE_QUIT => self.ui.finish(),
+            Action::Escape | Action::Parent if self.active() == UNSAVED => {
+                self.focus_pane(self.last_content);
             }
             Action::Escape if self.active() == EDITOR => self.request(Intent::Close),
             Action::Custom("newTask") => self.request(Intent::New),
@@ -367,13 +366,14 @@ impl ConfiguredApplication for App {
                 if self.active() != UNSAVED || !self.dirty_draft() {
                     return;
                 }
-                let Some(intent) = self.pending.take() else {
-                    return;
-                };
-                if choice == Decision::Cancel {
-                    self.focus_pane(self.last_content);
-                } else if choice == Decision::Discard || self.save(false) {
-                    self.finish(intent);
+                match choice {
+                    UnsavedDecision::Save(intent) => {
+                        if self.save(false) {
+                            self.finish(intent);
+                        }
+                    }
+                    UnsavedDecision::Discard(intent) => self.finish(intent),
+                    UnsavedDecision::Cancel => self.focus_pane(self.last_content),
                 }
             }
         }

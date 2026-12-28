@@ -1,6 +1,9 @@
 use crate::{App, Editor, Ink, preview::Drawing, views::*};
 use myr::{
-    confirmation::Confirmation, focus::PaneId, form::Field, keys::Action,
+    confirmation::{Confirmation, UnsavedDecision},
+    focus::PaneId,
+    form::Field,
+    keys::Action,
     terminal::ConfiguredApplication,
 };
 use myr_paint::{
@@ -16,9 +19,7 @@ pub enum Intent {
     Open(Box<Drawing>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Decision {
-    Save,
-    Discard,
+pub enum OverwriteDecision {
     Cancel,
     Replace,
     SaveAs,
@@ -46,8 +47,7 @@ pub struct FileState {
     pub path: Option<PathBuf>,
     pub saved: Option<Document>,
     revision: Option<Revision>,
-    pending: Option<Intent>,
-    confirming: bool,
+    after_save: Option<Intent>,
     replace: Option<PendingWrite>,
     pub notice: Option<String>,
     close_after_write: bool,
@@ -59,8 +59,7 @@ impl FileState {
             path: None,
             saved: (!demo).then(|| Document::capture(canvas, &[])),
             revision: None,
-            pending: None,
-            confirming: false,
+            after_save: None,
             replace: None,
             notice: None,
             close_after_write: true,
@@ -70,23 +69,6 @@ impl FileState {
         self.saved
             .as_ref()
             .is_none_or(|doc| !doc.matches(canvas, &ink.custom))
-    }
-    pub fn cancel(&mut self) {
-        self.pending = None;
-        self.confirming = false;
-        self.replace = None;
-    }
-    pub fn available(&self, id: PaneId) -> bool {
-        match id {
-            UNSAVED => self.confirming && self.pending.is_some(),
-            OVERWRITE => self.replace.is_some(),
-            _ => true,
-        }
-    }
-    pub fn enter_content(&mut self, pane: PaneId) {
-        if pane != SAVE_FILE || self.confirming || self.replace.is_some() {
-            self.cancel();
-        }
     }
 }
 
@@ -108,49 +90,37 @@ pub fn file_editor(pane: PaneId, path: &str) -> Editor {
     Editor::new(vec![Field::new(PATH, "file path", path)], button, hint)
 }
 
-pub type Prompt = Confirmation<Decision>;
-pub fn unsaved_prompt() -> Prompt {
-    Confirmation::new(
-        "Save your work before continuing?",
-        vec![
-            (Decision::Save, "Save work".into()),
-            (Decision::Discard, "Discard changes".into()),
-            (Decision::Cancel, "Cancel".into()),
-        ],
-        Decision::Cancel,
-    )
-    .unwrap()
-    .with_initial(&Decision::Save)
-    .unwrap()
-}
-pub fn overwrite_prompt(path: &Path) -> Prompt {
+pub fn overwrite_prompt(path: &Path) -> Confirmation<OverwriteDecision> {
     Confirmation::new(
         format!("Replace {}?", path.display()),
         vec![
-            (Decision::Cancel, "Cancel".into()),
-            (Decision::Replace, "Replace file".into()),
+            (OverwriteDecision::Cancel, "Cancel".into()),
+            (OverwriteDecision::Replace, "Replace file".into()),
         ],
-        Decision::Cancel,
+        OverwriteDecision::Cancel,
     )
     .unwrap()
 }
-fn conflict_prompt(path: &Path, missing: bool) -> Prompt {
+fn conflict_prompt(path: &Path, missing: bool) -> Confirmation<OverwriteDecision> {
     let mut choices = vec![
-        (Decision::Cancel, "Cancel".into()),
-        (Decision::SaveAs, "Save As".into()),
+        (OverwriteDecision::Cancel, "Cancel".into()),
+        (OverwriteDecision::SaveAs, "Save As".into()),
     ];
     let change = if missing {
-        choices.push((Decision::Replace, "Recreate file".into()));
+        choices.push((OverwriteDecision::Replace, "Recreate file".into()));
         "File deleted"
     } else {
-        choices.push((Decision::Reload, "Reload and discard local edits".into()));
-        choices.push((Decision::Replace, "Replace file on disk".into()));
+        choices.push((
+            OverwriteDecision::Reload,
+            "Reload and discard local edits".into(),
+        ));
+        choices.push((OverwriteDecision::Replace, "Replace file on disk".into()));
         "File changed on disk"
     };
     Confirmation::new(
         format!("{change}: {}", path.display()),
         choices,
-        Decision::Cancel,
+        OverwriteDecision::Cancel,
     )
     .unwrap()
 }
@@ -173,6 +143,23 @@ fn path(value: &str, native: bool, base: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 impl App {
+    pub fn cancel_transition(&mut self) {
+        self.widgets.unsaved.cancel();
+        self.files.after_save = None;
+        self.files.replace = None;
+    }
+    pub fn pane_available(&self, id: PaneId) -> bool {
+        match id {
+            UNSAVED => self.widgets.unsaved.is_pending(),
+            OVERWRITE => self.files.replace.is_some(),
+            _ => true,
+        }
+    }
+    pub fn enter_content(&mut self, pane: PaneId) {
+        if pane != SAVE_FILE || self.widgets.unsaved.is_pending() || self.files.replace.is_some() {
+            self.cancel_transition();
+        }
+    }
     pub fn load_document(&mut self, path: PathBuf) -> Result<(), String> {
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         let (document, revision) = Document::load_with_revision(&path)
@@ -197,7 +184,7 @@ impl App {
         self.widgets.tools = Choices::tools();
         self.widgets.presets = Choices::presets();
         self.refresh_palette();
-        self.files.cancel();
+        self.cancel_transition();
     }
     pub fn request_quit(&mut self) {
         self.request_transition(Intent::Quit);
@@ -207,21 +194,19 @@ impl App {
     }
     fn request_transition(&mut self, intent: Intent) {
         self.canvas.finish();
-        self.files.cancel();
+        self.cancel_transition();
         if self.files.dirty(&self.canvas, &self.ink) {
             if self.active() == SAVE_FILE && !self.widgets.save.prepare_submission() {
                 return;
             }
-            self.files.pending = Some(intent);
-            self.files.confirming = true;
-            self.widgets.unsaved = unsaved_prompt();
+            self.widgets.unsaved.request(intent);
             self.focus_pane(UNSAVED);
         } else {
             self.continue_with(intent);
         }
     }
     pub fn start_save(&mut self, quit: bool) {
-        self.files.pending = quit.then_some(Intent::Quit);
+        self.files.after_save = quit.then_some(Intent::Quit);
         self.save_current();
     }
     fn save_current(&mut self) {
@@ -249,7 +234,7 @@ impl App {
         match id {
             SAVE_FILE => self.widgets.save = file_editor(id, &current),
             OPEN_FILE => {
-                self.files.cancel();
+                self.cancel_transition();
                 self.widgets.open.clear_preview();
                 let directory = self
                     .files
@@ -269,7 +254,7 @@ impl App {
                 self.browse_documents(directory);
             }
             EXPORT_FILE => {
-                self.files.cancel();
+                self.cancel_transition();
                 self.widgets.export = file_editor(
                     id,
                     &PathBuf::from(current)
@@ -480,7 +465,7 @@ impl App {
                     if id == SAVE_FILE { "Saved" } else { "Exported" },
                     path.display()
                 ));
-                let pending = self.files.pending.take();
+                let pending = self.files.after_save.take();
                 if self.files.close_after_write || pending.is_some() {
                     self.focus_pane(CANVAS);
                 } else {
@@ -530,57 +515,57 @@ impl App {
         self.file_error(id, format!("Cannot write {}: {error}", path.display()));
     }
     fn return_to_file(&mut self, id: PaneId, path: &Path) {
-        let pending = self.files.pending.take();
+        let pending = self.files.after_save.take();
         self.focus_pane(id);
-        self.files.pending = pending;
+        self.files.after_save = pending;
         if let Some(editor) = self.widgets.editor(id) {
             editor.set(PATH, path.to_string_lossy().into_owned());
         }
     }
-    pub fn decide(&mut self, id: PaneId, decision: Decision) {
-        if id != self.active() || !self.files.available(id) || !matches!(id, UNSAVED | OVERWRITE) {
+    pub fn decide_unsaved(&mut self, decision: UnsavedDecision<Intent>) {
+        if self.active() != UNSAVED {
             return;
         }
-        if id == OVERWRITE {
-            let Some(PendingWrite {
-                pane,
-                path,
-                revision,
-            }) = self.files.replace.take()
-            else {
-                return;
-            };
-            match decision {
-                Decision::Replace => self.write_file(pane, path, revision),
-                Decision::SaveAs => self.focus_pane(SAVE_FILE),
-                Decision::Reload => {
-                    self.files.cancel();
-                    self.focus_pane(CANVAS);
-                    if let Err(error) = self.load_document(path) {
-                        self.files.notice = Some(error);
-                    }
-                }
-                _ if self.current_document(pane, &path) => {
-                    self.files.cancel();
-                    self.return_from_prompt();
-                }
-                _ if self.last_content == pane => self.open_pane(pane),
-                _ => self.return_to_file(pane, &path),
-            }
-            return;
-        }
-        self.files.confirming = false;
         match decision {
-            Decision::Save => self.save_current(),
-            Decision::Discard => {
-                if let Some(intent) = self.files.pending.take() {
-                    self.continue_with(intent);
-                }
+            UnsavedDecision::Save(intent) => {
+                self.files.after_save = Some(intent);
+                self.save_current();
             }
-            _ => {
-                self.files.cancel();
+            UnsavedDecision::Discard(intent) => self.continue_with(intent),
+            UnsavedDecision::Cancel => {
+                self.cancel_transition();
                 self.return_from_prompt();
             }
+        }
+    }
+    pub fn decide_overwrite(&mut self, decision: OverwriteDecision) {
+        if self.active() != OVERWRITE {
+            return;
+        }
+        let Some(PendingWrite {
+            pane,
+            path,
+            revision,
+        }) = self.files.replace.take()
+        else {
+            return;
+        };
+        match decision {
+            OverwriteDecision::Replace => self.write_file(pane, path, revision),
+            OverwriteDecision::SaveAs => self.focus_pane(SAVE_FILE),
+            OverwriteDecision::Reload => {
+                self.cancel_transition();
+                self.focus_pane(CANVAS);
+                if let Err(error) = self.load_document(path) {
+                    self.files.notice = Some(error);
+                }
+            }
+            OverwriteDecision::Cancel if self.current_document(pane, &path) => {
+                self.cancel_transition();
+                self.return_from_prompt();
+            }
+            OverwriteDecision::Cancel if self.last_content == pane => self.open_pane(pane),
+            OverwriteDecision::Cancel => self.return_to_file(pane, &path),
         }
     }
     fn continue_with(&mut self, intent: Intent) {

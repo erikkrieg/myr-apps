@@ -473,6 +473,11 @@ fn quit_offers_save_discard_cancel_and_force_quit_always_exits() {
     draw(&mut force, 140, 36);
     assert_eq!(force.active(), UNSAVED);
     assert!(!force.finished());
+    command(&mut force, "force");
+    assert!(!force.finished());
+    assert!(force.widgets.unsaved.is_pending());
+    key(&mut force, KeyCode::Esc);
+    assert_eq!(force.active(), UNSAVED);
     command(&mut force, "q!");
     assert!(force.finished());
 }
@@ -560,6 +565,37 @@ fn saving_before_open_reopens_requested_work_after_saving_current_work() {
     assert_eq!(previous.painted(), 1);
     assert!(!app.finished());
 }
+#[test]
+fn opening_after_save_as_waits_for_the_overwrite_decision() {
+    use myr_paint::document::Document;
+    let mut app = app();
+    let target = app._folder.path().join("next.myrpaint");
+    Document::capture(&Canvas::new(2, 3), &[])
+        .save(&target, false)
+        .unwrap();
+    let save = app._folder.path().join("previous.myrpaint");
+    std::fs::write(&save, b"existing").unwrap();
+    keys(&mut app, "Pl");
+    command(&mut app, "openFile");
+    submit_path(&mut app, &target);
+    assert_eq!(app.active(), UNSAVED);
+    draw(&mut app, 140, 36);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), SAVE_FILE);
+    assert!(!app.widgets.unsaved.is_pending());
+    submit_path(&mut app, &save);
+    assert_eq!(app.active(), OVERWRITE);
+    assert_eq!(app.canvas.painted(), 1);
+    assert_eq!(std::fs::read(&save).unwrap(), b"existing");
+    draw(&mut app, 140, 36);
+    keys(&mut app, "j");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(Document::load(&save).unwrap().restore().0.painted(), 1);
+    assert_eq!(app.active(), CANVAS);
+    assert_eq!(app.files.path, Some(target));
+    assert_eq!((app.canvas.width(), app.canvas.height()), (2, 3));
+}
+
 #[test]
 fn save_as_and_export_confirm_overwrites_and_export_does_not_clear_dirty_state() {
     let dir = tempfile::tempdir().unwrap();

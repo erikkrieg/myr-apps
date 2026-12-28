@@ -2,7 +2,6 @@ use crate::model::Task;
 use myr::{
     Widget,
     button::{ActionButton, ActionPanel, Button},
-    confirmation::Confirmation,
     focus::{Context, PaneId},
     form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption},
     keys::{Action, Binding, Key},
@@ -105,26 +104,6 @@ pub fn task_list(tasks: &[Task]) -> TaskList {
                 .editable(),
         ],
     )
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum Decision {
-    Save,
-    Discard,
-    Cancel,
-}
-pub fn unsaved() -> Confirmation<Decision> {
-    Confirmation::new(
-        "Save this task draft before continuing?",
-        vec![
-            (Decision::Save, "Save changes".into()),
-            (Decision::Discard, "Discard changes".into()),
-            (Decision::Cancel, "Keep editing".into()),
-        ],
-        Decision::Cancel,
-    )
-    .unwrap()
-    .with_initial(&Decision::Save)
-    .unwrap()
 }
 pub struct Editor {
     pub session: FormSession,

@@ -1,6 +1,6 @@
 use crate::views::*;
 use myr::{
-    actions::{ActionCatalog, ActionDefinition},
+    actions::ActionCatalog,
     commands::Command,
     focus::{Kind, Mode},
     form::FormSettings,
@@ -45,14 +45,7 @@ pub fn screen_setup(
 }
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
-    actions.define(ActionDefinition::from(
-        Command::new(
-            "forceQuit",
-            "Discard draft and quit",
-            Action::Custom("forceQuit"),
-        )
-        .aliases(&["q!"]),
-    ));
+    actions.define(Command::force_quit().into());
     for (key, action, command, label, modes) in [
         ('n', "newTask", "new", "Create a task", vec![Mode::Normal]),
         (

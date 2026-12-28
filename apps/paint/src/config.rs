@@ -49,14 +49,7 @@ pub fn screen_setup(
 }
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
-    actions.define(ActionDefinition::from(
-        Command::new(
-            "forceQuit",
-            "Discard unsaved work and quit",
-            Action::Custom("forceQuit"),
-        )
-        .aliases(&["q!"]),
-    ));
+    actions.define(Command::force_quit().into());
     actions.define(
         ActionDefinition::from(
             Command::new("w", "Save editable document", Action::Save).aliases(&["save"]),

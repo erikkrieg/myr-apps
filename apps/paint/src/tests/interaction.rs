@@ -55,7 +55,7 @@ fn chooser_and_direct_focus_require_a_live_decision() {
     keys(&mut app, "j");
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), TOOLS);
-    app.decide(UNSAVED, Decision::Discard);
+    app.decide_unsaved(UnsavedDecision::Discard(Intent::New));
     assert_eq!(app.canvas.painted(), 1);
     app.request_new();
     draw(&mut app, 140, 36);
@@ -71,7 +71,7 @@ fn chooser_and_direct_focus_require_a_live_decision() {
     submit_path(&mut app, &path);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), SAVE_FILE);
-    app.decide(OVERWRITE, Decision::Replace);
+    app.decide_overwrite(OverwriteDecision::Replace);
     assert_eq!(fs::read(&path).unwrap(), b"original");
     keys(&mut app, "s");
     draw(&mut app, 140, 36);

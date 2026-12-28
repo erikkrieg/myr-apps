@@ -8,9 +8,10 @@ mod tests;
 mod views;
 
 use editors::{ColorEditor, Editor};
-use files::{Decision, FileState, Prompt};
+use files::{FileState, Intent, OverwriteDecision};
 use myr::{
     actions::{ActionCatalog, Hint, hints},
+    confirmation::{Confirmation, UnsavedChanges, UnsavedDecision},
     event::WidgetEvent,
     focus::{Context, Focus, Mode, PaneId},
     keys::Action,
@@ -37,7 +38,8 @@ pub enum Message {
     Color(usize),
     Palette(usize),
     Editor(PaneId, Action),
-    Decide(PaneId, Decision),
+    Unsaved(UnsavedDecision<Intent>),
+    Overwrite(OverwriteDecision),
     OpenDocument(OpenMessage),
     BrushSize(bool),
     Undo,
@@ -98,8 +100,8 @@ struct Widgets {
     save: Editor,
     open: OpenBrowser,
     export: Editor,
-    unsaved: Prompt,
-    overwrite: Prompt,
+    unsaved: UnsavedChanges<Intent>,
+    overwrite: Confirmation<OverwriteDecision>,
 }
 impl Widgets {
     fn editor(&mut self, id: PaneId) -> Option<&mut Editor> {
@@ -135,8 +137,8 @@ impl Widgets {
             SAVE_FILE => WidgetRef::new(&mut self.save, |a| Message::Editor(SAVE_FILE, a)),
             OPEN_FILE => WidgetRef::new(&mut self.open, Message::OpenDocument),
             EXPORT_FILE => WidgetRef::new(&mut self.export, |a| Message::Editor(EXPORT_FILE, a)),
-            UNSAVED => WidgetRef::new(&mut self.unsaved, |d| Message::Decide(UNSAVED, d)),
-            OVERWRITE => WidgetRef::new(&mut self.overwrite, |d| Message::Decide(OVERWRITE, d)),
+            UNSAVED => WidgetRef::new(&mut self.unsaved, Message::Unsaved),
+            OVERWRITE => WidgetRef::new(&mut self.overwrite, Message::Overwrite),
             BRUSH => WidgetRef::new(&mut self.brush, |a| Message::Editor(BRUSH, a)),
             RESIZE => WidgetRef::new(&mut self.resize, |a| Message::Editor(RESIZE, a)),
             COLOR_PICKER => WidgetRef::new(&mut self.color, |a| Message::Editor(COLOR_PICKER, a)),
@@ -203,16 +205,13 @@ struct App {
 }
 impl App {
     fn new(demo: bool, path: Option<PathBuf>, documents: PathBuf) -> Result<Self, Box<dyn Error>> {
-        let (mut ui, screens) = AppSession::start(
+        let (ui, screens) = AppSession::start(
             config::definition()?,
             path,
             HELP,
             COMMANDS,
             config::screen_setup,
         )?;
-        ui.utilities
-            .commands
-            .set_exact_name_actions(&[Action::Custom("forceQuit")]);
         let initial = screens.focus.context().pane;
         let canvas = if demo {
             Canvas::demo()
@@ -243,7 +242,12 @@ impl App {
                     EXPORT_FILE,
                     &files.directory.join("untitled.png").to_string_lossy(),
                 ),
-                unsaved: files::unsaved_prompt(),
+                unsaved: UnsavedChanges::with_labels(
+                    "Save your work before continuing?",
+                    "Save work",
+                    "Discard changes",
+                    "Cancel",
+                ),
                 overwrite: files::overwrite_prompt(std::path::Path::new("")),
             },
             canvas,
@@ -270,7 +274,7 @@ impl App {
         for id in [UNSAVED, OVERWRITE] {
             self.screens
                 .focus
-                .set_available(id, self.files.available(id));
+                .set_available(id, self.pane_available(id));
         }
     }
 
@@ -392,14 +396,14 @@ impl App {
             self.widgets.open.loader.cancel_open();
         }
         if !ConfigSession::owns_pane(id) && !matches!(id, HELP | COMMANDS | UNSAVED | OVERWRITE) {
-            self.files.enter_content(id);
+            self.enter_content(id);
             self.last_content = id;
         }
     }
     fn reconcile_focus(&mut self) -> bool {
         // The framework chooser can move the host without dispatching FocusPane.
         let id = self.active();
-        if !self.files.available(id) {
+        if !self.pane_available(id) {
             self.open_pane(self.last_content);
             return false;
         }
@@ -534,7 +538,7 @@ impl ConfiguredApplication for App {
     }
 
     fn focus_pane(&mut self, id: PaneId) {
-        if !self.files.available(id) {
+        if !self.pane_available(id) {
             return;
         }
         if id == OPEN_FILE && self.screens.screen.name() != "documents" {
@@ -590,25 +594,25 @@ impl ConfiguredApplication for App {
         if matches!(action, Action::FocusPane(UNSAVED | OVERWRITE)) {
             return true;
         }
-        if matches!(action, Action::Escape | Action::Parent)
-            && matches!(self.active(), UNSAVED | OVERWRITE)
-        {
-            self.decide(self.active(), Decision::Cancel);
-            return true;
-        }
-        if matches!(action, Action::Escape | Action::Parent)
-            && matches!(self.active(), SAVE_FILE | OPEN_FILE | EXPORT_FILE)
-        {
-            self.files.cancel();
-        }
-        if matches!(action, Action::Escape | Action::Parent)
-            && self.active() == OPEN_FILE
-            && self.screens.screen.name() == "documents"
-        {
-            self.leave_browser(self.browser_origin);
-            return true;
-        }
         let active = self.active();
+        if matches!(action, Action::Escape | Action::Parent) {
+            match active {
+                UNSAVED => {
+                    self.decide_unsaved(UnsavedDecision::Cancel);
+                    return true;
+                }
+                OVERWRITE => {
+                    self.decide_overwrite(OverwriteDecision::Cancel);
+                    return true;
+                }
+                SAVE_FILE | OPEN_FILE | EXPORT_FILE => self.cancel_transition(),
+                _ => (),
+            }
+            if active == OPEN_FILE && self.screens.screen.name() == "documents" {
+                self.leave_browser(self.browser_origin);
+                return true;
+            }
+        }
         if matches!(
             action,
             Action::Save | Action::SaveClose | Action::Custom("submit")
@@ -625,11 +629,11 @@ impl ConfiguredApplication for App {
         }
         match action {
             Action::Custom("new") => self.request_new(),
-            Action::Custom("forceQuit") => self.ui.finish(),
+            Action::FORCE_QUIT => self.ui.finish(),
             Action::Save => self.start_save(false),
             Action::SaveClose => self.start_save(true),
             Action::FocusPane(_) => {
-                self.files.cancel();
+                self.cancel_transition();
                 return false;
             }
             _ => return false,
@@ -731,7 +735,8 @@ impl ConfiguredApplication for App {
                 self.refresh_palette();
             }
             Message::Editor(id, action) => self.editor_action(id, action),
-            Message::Decide(id, decision) => self.decide(id, decision),
+            Message::Unsaved(decision) => self.decide_unsaved(decision),
+            Message::Overwrite(decision) => self.decide_overwrite(decision),
             Message::OpenDocument(message) => match message {
                 OpenMessage::Action(action) => self.editor_action(OPEN_FILE, action),
                 OpenMessage::Visit(path) => self.visit_document(path),

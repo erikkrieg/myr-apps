@@ -166,14 +166,41 @@ fn unsaved_quit_cancel_and_discard_preserve_saved_records() {
     assert_eq!(app.active(), HELP);
     app.input(WidgetEvent::Key(KeyCode::Esc.into()));
     assert_eq!(app.active(), UNSAVED);
-    assert!(matches!(app.pending, Some(Intent::Quit)));
-    app.message(Message::Decide(Decision::Cancel));
+    assert!(app.widgets.unsaved.is_pending());
+    app.input(WidgetEvent::Key(KeyCode::Esc.into()));
     assert_eq!(app.active(), EDITOR);
     app.action(Action::Custom("quit"), 1);
-    app.message(Message::Decide(Decision::Discard));
+    app.input(WidgetEvent::Key(KeyCode::Char('j').into()));
+    app.input(WidgetEvent::Key(KeyCode::Enter.into()));
     assert!(app.finished());
     assert_eq!(app.store.tasks, before);
 }
+#[test]
+fn partial_force_quit_preserves_the_draft_until_the_name_is_completed() {
+    let mut app = app();
+    draw(&mut app, 100, 30);
+    app.request(Intent::Edit(vec![1]));
+    let before = app.store.tasks.clone();
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(TITLE, "Draft")
+        .unwrap();
+    app.request(Intent::Quit);
+    app.input(WidgetEvent::Key(KeyCode::Char(':').into()));
+    draw(&mut app, 100, 30);
+    app.input(WidgetEvent::Paste("force".into()));
+    app.input(WidgetEvent::Key(KeyCode::Enter.into()));
+    assert!(!app.finished());
+    assert!(app.dirty_draft());
+    assert!(app.widgets.unsaved.is_pending());
+    app.input(WidgetEvent::Key(KeyCode::Tab.into()));
+    app.input(WidgetEvent::Key(KeyCode::Enter.into()));
+    assert!(app.finished());
+    assert_eq!(app.store.tasks, before);
+}
+
 #[test]
 fn fresh_confirmation_saves_after_escape_and_after_discard() {
     use myr::event::KeyCode::{Char, Enter, Esc};
@@ -253,8 +280,12 @@ fn inactive_dialogs_refuse_direct_and_host_focus_and_stale_decisions() {
     app.action(Action::FocusPane(UNSAVED), 1);
     assert_eq!(app.active(), EDITOR);
     app.request(Intent::Quit);
-    app.message(Message::Decide(Decision::Cancel));
-    for choice in [Decision::Save, Decision::Discard, Decision::Cancel] {
+    app.input(WidgetEvent::Key(KeyCode::Esc.into()));
+    for choice in [
+        UnsavedDecision::Save(Intent::Quit),
+        UnsavedDecision::Discard(Intent::Quit),
+        UnsavedDecision::Cancel,
+    ] {
         app.message(Message::Decide(choice));
         assert_eq!(app.active(), EDITOR);
         assert!(app.widgets.editor.session.is_dirty());
@@ -262,9 +293,10 @@ fn inactive_dialogs_refuse_direct_and_host_focus_and_stale_decisions() {
         assert_eq!(app.store.tasks, before);
     }
     app.request(Intent::Close);
-    app.message(Message::Decide(Decision::Discard));
+    app.input(WidgetEvent::Key(KeyCode::Char('j').into()));
+    app.input(WidgetEvent::Key(KeyCode::Enter.into()));
     assert_eq!(app.active(), DETAILS);
-    app.message(Message::Decide(Decision::Cancel));
+    app.message(Message::Decide(UnsavedDecision::Cancel));
     assert_eq!(app.active(), DETAILS);
     assert!(!app.widgets.editor.active);
 }
@@ -345,7 +377,7 @@ fn invalid_editor_draft_prevents_quit_or_saving_old_values() {
     }
     app.action(Action::Custom("quit"), 1);
     assert_eq!(app.active(), UNSAVED);
-    app.message(Message::Decide(Decision::Save));
+    app.input(WidgetEvent::Key(KeyCode::Enter.into()));
     assert!(!app.finished());
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.store.tasks, before);
@@ -479,9 +511,9 @@ fn intervening_writer_wins_first_and_existing_saves_and_draft_can_retry() {
             fs::write(path, b"independent edit\n").unwrap();
         });
         app.request(Intent::Quit);
-        app.message(Message::Decide(Decision::Save));
+        app.input(WidgetEvent::Key(KeyCode::Enter.into()));
         assert!(!app.finished());
-        assert!(app.pending.is_none());
+        assert!(!app.widgets.unsaved.is_pending());
         assert_eq!(app.active(), EDITOR);
         assert!(app.widgets.editor.session.is_dirty());
         assert_eq!(app.widgets.editor.session.form.value(TITLE), Some("Draft"));
