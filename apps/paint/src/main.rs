@@ -10,7 +10,7 @@ mod views;
 use editors::{ColorEditor, Editor};
 use files::{FileState, Intent, OverwriteDecision};
 use myr::{
-    actions::{ActionCatalog, Hint, hints},
+    actions::{ActionCatalog, Availability, Hint, hints},
     confirmation::{Confirmation, UnsavedChanges, UnsavedDecision},
     event::WidgetEvent,
     focus::{Context, Mode, PaneId},
@@ -24,7 +24,7 @@ use myr::{
 };
 use myr_paint::{Brush, COLORS, Canvas, Point, Rgb, Tool, color, document::MAX_CUSTOM_COLORS};
 use open::{OpenBrowser, OpenMessage};
-use std::{error::Error, path::PathBuf, time::Instant};
+use std::{borrow::Cow, error::Error, path::PathBuf, time::Instant};
 use views::*;
 
 pub enum Message {
@@ -172,28 +172,28 @@ impl PaneWidgets for PaintWidgets<'_> {
         self.widgets.select(id, self.canvas, self.ink)
     }
 
-    fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
-        let id = context.pane;
-        if matches!(id, UNSAVED | OVERWRITE) {
-            actions
-                .entries
-                .retain(|entry| !matches!(entry.action, Action::Save | Action::SaveClose));
-        } else if matches!(id, BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | EXPORT_FILE)
-            || (id == OPEN_FILE && self.widgets.open.path_focused())
-        {
-            for entry in &mut actions.entries {
-                entry.label = match (id, entry.action) {
-                    (OPEN_FILE, Action::Save | Action::SaveClose) => "Open file or folder".into(),
-                    (EXPORT_FILE, Action::Save) => "Export image".into(),
-                    (EXPORT_FILE, Action::SaveClose) => "Export image and close pane".into(),
-                    (SAVE_FILE, Action::SaveClose) => "Save document and close pane".into(),
-                    (SAVE_FILE, _) => continue,
-                    (_, Action::Save) => "Apply changes".into(),
-                    (_, Action::SaveClose) => "Apply changes and close pane".into(),
-                    _ => continue,
-                };
+    fn action_availability(&self) -> impl Fn(Context, Action) -> Availability + 'static {
+        |context, action| match (context.pane, action) {
+            (UNSAVED | OVERWRITE, Action::Save | Action::SaveClose | form::SUBMIT) => {
+                Availability::Unavailable
             }
+            _ => Availability::Available,
         }
+    }
+
+    fn action_label(&self, context: Context, action: Action) -> Option<Cow<'static, str>> {
+        let label = match (context.pane, action) {
+            (OPEN_FILE, Action::Save | Action::SaveClose) if self.widgets.open.path_focused() => {
+                "Open file or folder"
+            }
+            (EXPORT_FILE, Action::Save) => "Export image",
+            (EXPORT_FILE, Action::SaveClose) => "Export image and close pane",
+            (SAVE_FILE, Action::SaveClose) => "Save document and close pane",
+            (BRUSH | RESIZE | COLOR_PICKER, Action::Save) => "Apply changes",
+            (BRUSH | RESIZE | COLOR_PICKER, Action::SaveClose) => "Apply changes and close pane",
+            _ => return None,
+        };
+        Some(label.into())
     }
 }
 
@@ -582,16 +582,12 @@ impl ConfiguredApplication for App {
                 return true;
             }
         }
-        if matches!(action, Action::Save | Action::SaveClose | form::SUBMIT) {
-            if matches!(active, UNSAVED | OVERWRITE) {
-                return true;
-            }
-            if (active != OPEN_FILE || self.widgets.open.path_focused())
-                && self.widgets.editor(active).is_some()
-            {
-                self.editor_action(active, action);
-                return true;
-            }
+        if matches!(action, Action::Save | Action::SaveClose | form::SUBMIT)
+            && (active != OPEN_FILE || self.widgets.open.path_focused())
+            && self.widgets.editor(active).is_some()
+        {
+            self.editor_action(active, action);
+            return true;
         }
         match action {
             Action::Custom("new") => self.request_new(),

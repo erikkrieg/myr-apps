@@ -32,6 +32,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Handling input with Myr
 
+- Todo, Paint and Files use Myr's action availability rules for both
+  shortcuts and commands. Monitor keeps its unlisted navigation bindings
+  active. Files and Paint change action descriptions with the focused pane.
 - Todo and Paint update which panes can receive focus without constructing
   widget views. They use the same focus check as the pane chooser.
 - All seven apps use `terminal::run` for startup and live reload.

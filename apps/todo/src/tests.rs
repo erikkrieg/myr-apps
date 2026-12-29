@@ -325,6 +325,34 @@ fn configuration_reload_preserves_draft_and_selection() {
 }
 
 #[test]
+fn edit_follows_the_selection_even_while_commands_is_open() {
+    let mut app = app();
+    draw(&mut app, 120, 40);
+    let edit = Action::Custom("editTasks");
+    assert!(app.current_actions().hint_key(edit).is_some());
+    app.focus_pane(COMMANDS);
+    app.input(WidgetEvent::Paste("edit".into()));
+    app.widgets
+        .tasks
+        .content
+        .rows_mut()
+        .set_visible(vec![])
+        .unwrap();
+    app.input(WidgetEvent::Key(KeyCode::Enter.into()));
+    assert_eq!(app.active(), TASKS);
+    assert!(!app.widgets.editor.active);
+    let actions = app.current_actions();
+    for action in [Action::Accept, Action::Toggle, Action::Visual, edit] {
+        assert!(actions.hint_key(action).is_none());
+    }
+    app.widgets.tasks.content.rows_mut().mark(1);
+    assert!(app.current_actions().hint_key(edit).is_some());
+    app.input(WidgetEvent::Key(KeyCode::Char('e').into()));
+    assert_eq!(app.active(), EDITOR);
+    assert_eq!(app.widgets.editor.targets, [1]);
+}
+
+#[test]
 fn visual_selection_can_open_batch_editor_and_form_commands_win() {
     let mut app = app();
     draw(&mut app, 120, 40);

@@ -198,11 +198,14 @@ calls `AppSession::finish` only when Todo can exit.
 [The pane catalog](src/config.rs) uses `TableOptions::filter_sort_settings`
 to expose just filtering and sorting. Todo picks the footer actions for
 each mode. `ActionCatalog::hint_line` resolves their current keys and fits
-whole hints into the available space.
+whole hints into the available space. `PaneWidgets::action_availability`
+blocks editing when the list has no selection. A marked task still counts
+even if the filter hides it.
 
 Todo updates `Focus::set_available` in `state` so even a resize keeps
-the editor out of the pane chooser until a draft exists. Myr's `UnsavedChanges<Intent>` holds
-the requested action while the prompt is open. Todo validates and writes
+the editor out of the pane chooser until a draft exists.
+Myr's `UnsavedChanges<Intent>` holds the requested action while the prompt
+is open. Todo validates and writes
 the draft before continuing on Save. Cancel returns to the previous pane.
 `Command::force_quit()` requires the complete name or alias.
 The [editor](src/views.rs) handles

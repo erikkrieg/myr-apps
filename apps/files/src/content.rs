@@ -1,6 +1,6 @@
 use crate::{header::PathBar, routes::Directory, views::*, yank};
 use myr::{
-    actions::ActionCatalog,
+    actions::Availability,
     focus::{Context, Mode, PaneId},
     history::HistoryResult,
     keys::Action,
@@ -12,7 +12,7 @@ use myr::{
     theme::Role,
     widget::WidgetRef,
 };
-use std::{path::PathBuf, time::Instant};
+use std::{borrow::Cow, path::PathBuf, time::Instant};
 
 pub enum Message {
     Open(PathBuf),
@@ -35,32 +35,31 @@ impl PaneWidgets for Widgets<'_> {
         matches!(id, FILES | BOOKMARKS | HISTORY)
     }
 
-    fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
-        actions.entries.retain_mut(|entry| {
-            if context.pane == FILES
-                && context.mode == Mode::Normal
-                && entry.action == Action::Accept
-            {
-                entry.label = "Enter directory or open file with default app".into();
-            }
-            if entry.action == Action::Yank {
-                entry.label = match context.pane {
-                    FILES | BOOKMARKS => "Copy absolute paths",
-                    PREVIEW => "Copy original file contents",
-                    DETAILS => "Copy full details",
-                    _ => return true,
-                }
-                .into();
-            }
-            if let Action::Custom(name) = entry.action
+    fn action_availability(&self) -> impl Fn(Context, Action) -> Availability + 'static {
+        |context, action| {
+            if let Action::Custom(name) = action
                 && yank::COMMANDS
                     .iter()
                     .any(|(command, _, _)| name == *command)
+                && yank::Target::resolve(context.pane, action).is_none()
             {
-                return yank::Target::resolve(context.pane, entry.action).is_some();
+                return Availability::Unavailable;
             }
-            true
-        });
+            Availability::Available
+        }
+    }
+
+    fn action_label(&self, context: Context, action: Action) -> Option<Cow<'static, str>> {
+        let label = match (context.pane, action) {
+            (FILES, Action::Accept) if context.mode == Mode::Normal => {
+                "Enter directory or open file with default app"
+            }
+            (FILES | BOOKMARKS, Action::Yank) => "Copy absolute paths",
+            (PREVIEW, Action::Yank) => "Copy original file contents",
+            (DETAILS, Action::Yank) => "Copy full details",
+            _ => return None,
+        };
+        Some(label.into())
     }
 
     fn decorate<'a>(&mut self, render: PaneRender, mut pane: Pane<'a>) -> Pane<'a> {

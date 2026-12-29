@@ -1133,6 +1133,28 @@ fn cancelling_save_for_new_file_does_not_leave_a_pending_reset() {
 }
 
 #[test]
+fn save_describes_the_active_form_and_cannot_skip_confirmation() {
+    let mut app = app();
+    app.focus_pane(BRUSH);
+    let actions = app.current_actions();
+    assert!(
+        actions
+            .entries
+            .iter()
+            .any(|entry| entry.action == Action::Save && entry.label == "Apply changes")
+    );
+    app.focus_pane(CANVAS);
+    keys(&mut app, "Plq");
+    assert_eq!(app.active(), UNSAVED);
+    for action in [Action::Save, Action::SaveClose] {
+        assert!(app.current_actions().hint_key(action).is_none());
+        app.input(WidgetEvent::Action(action, 1));
+        assert_eq!(app.active(), UNSAVED);
+        assert!(!app.finished());
+    }
+}
+
+#[test]
 fn canvas_save_commands_remain_available_alongside_control_s() {
     let mut app = app();
     let actions = app.current_actions();

@@ -5,7 +5,7 @@ mod tests;
 mod views;
 use model::{Patch, Store};
 use myr::{
-    actions::{ActionCatalog, Hint, hints},
+    actions::{ActionCatalog, Availability, Hint, hints},
     button::ActionPanelMessage,
     confirmation::{UnsavedChanges, UnsavedDecision},
     focus::{Context, Kind, Mode, PaneId},
@@ -48,18 +48,23 @@ impl PaneWidgets for Widgets {
         }
     }
 
-    fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
+    fn action_availability(&self) -> impl Fn(Context, Action) -> Availability + 'static {
         let rows = self.tasks.content.rows();
-        if context.pane == TASKS
-            && context.mode == Mode::Normal
-            && context.kind == Kind::Rows
-            && rows.current().is_none()
-        {
-            actions.entries.retain(|entry| match entry.action {
-                Action::Accept | Action::Toggle | Action::Visual => false,
-                Action::Custom("editTasks") => !rows.marked().is_empty(),
-                _ => true,
-            });
+        let empty = rows.current().is_none();
+        let any_marked = !rows.marked().is_empty();
+        move |context, action| {
+            if context.pane != TASKS || !empty {
+                return Availability::Available;
+            }
+            match action {
+                Action::Accept | Action::Toggle | Action::Visual
+                    if context.mode == Mode::Normal && context.kind == Kind::Rows =>
+                {
+                    Availability::Unavailable
+                }
+                Action::Custom("editTasks") if !any_marked => Availability::Unavailable,
+                _ => Availability::Available,
+            }
         }
     }
 }

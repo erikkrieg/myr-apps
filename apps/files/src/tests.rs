@@ -625,6 +625,38 @@ fn utility_only_startup_still_offers_application_commands() {
 }
 
 #[test]
+fn yank_descriptions_and_commands_follow_the_focused_pane() {
+    let demo = fs::demo().unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), None, None));
+    settle(&mut app);
+    draw(&mut app, 120);
+    for (pane, label) in [
+        (FILES, "Copy absolute paths"),
+        (PREVIEW, "Copy original file contents"),
+        (DETAILS, "Copy full details"),
+        (BOOKMARKS, "Copy absolute paths"),
+    ] {
+        app.focus_pane(pane);
+        assert_eq!(app.active(), pane);
+        let actions = app.current_actions();
+        let yank = actions
+            .entries
+            .iter()
+            .find(|entry| entry.action == Action::Yank)
+            .unwrap();
+        assert_eq!(yank.label, label);
+        assert!(actions.hint_key(Action::Yank).is_some());
+        assert_eq!(
+            actions
+                .entries
+                .iter()
+                .any(|entry| entry.action == Action::Custom("yankContents")),
+            pane != BOOKMARKS
+        );
+    }
+}
+
+#[test]
 fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
     use myr::event::{KeyCode, KeyEvent, KeyModifiers};
     let demo = fs::demo().unwrap();
@@ -642,6 +674,12 @@ fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
             .any(|a| a.action == Action::Custom("themePaletteDown"))
     );
     assert!(!catalog.entries.iter().any(|a| a.action == Action::Sort));
+    assert!(
+        !catalog
+            .entries
+            .iter()
+            .any(|a| a.action == Action::Custom("yankPath"))
+    );
     terminal::dispatch(&mut app, Event::Key(KeyCode::Char('?').into()));
     assert_eq!(app.active(), HELP);
     terminal::dispatch(&mut app, Event::Key(KeyCode::Esc.into()));

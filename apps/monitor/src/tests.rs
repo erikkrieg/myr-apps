@@ -589,6 +589,8 @@ fn host_defaults_navigate_panes_without_advertising_unsupported_actions() {
     );
     for action in [
         Action::Down,
+        Action::Left,
+        Action::Right,
         Action::Filter,
         Action::Sort,
         Action::Insert,

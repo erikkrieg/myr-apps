@@ -1,6 +1,6 @@
 use crate::{WidgetMessage, metrics::Model, routes::Page, views::*};
 use myr::{
-    actions::ActionCatalog,
+    actions::Availability,
     focus::{Context, PaneId},
     keys::Action,
     layout::PaneWidgets,
@@ -43,14 +43,13 @@ impl PaneWidgets for Widgets<'_> {
         pane
     }
 
-    fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
-        if matches!(
-            context.pane,
-            CPU | MEMORY | DISKS | NETWORK | PROCESSES | DETAILS
-        ) {
-            actions
-                .entries
-                .retain(|entry| !matches!(entry.action, Action::Left | Action::Right));
+    fn action_availability(&self) -> impl Fn(Context, Action) -> Availability + 'static {
+        |context, action| match (context.pane, action) {
+            (
+                CPU | MEMORY | DISKS | NETWORK | PROCESSES | DETAILS,
+                Action::Left | Action::Right,
+            ) => Availability::Hidden,
+            _ => Availability::Available,
         }
     }
 }
