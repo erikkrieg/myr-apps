@@ -30,7 +30,14 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
             PaneSpec::new(UNSAVED, Kind::Rows, Size::new(24, 8)),
             PaneSpec::new(OVERWRITE, Kind::Rows, Size::new(24, 8)),
         ],
-    )?;
+    )?
+    .check_screens(|screen| {
+        screen.require_focus([UNSAVED, SAVE_FILE, OVERWRITE])?;
+        if screen.name() == "documents" {
+            screen.require_focus([OPEN_FILE])?;
+        }
+        Ok(())
+    });
     layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
 

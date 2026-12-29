@@ -28,7 +28,8 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
                 .with_settings(FormSettings::layout_settings()),
             PaneSpec::new(UNSAVED, Kind::Rows, minimum),
         ],
-    )?;
+    )?
+    .check_screens(|screen| screen.require_focus([EDITOR, UNSAVED]));
     layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
 
@@ -36,10 +37,9 @@ pub fn screen_setup(
     screen: &layout::ResolvedScreen,
     has_config: bool,
 ) -> Result<layout::ScreenSetup, String> {
-    let panes = screen.layout().panes();
     let initial = [TASKS, DETAILS]
         .into_iter()
-        .find(|id| panes.iter().any(|pane| pane.id == *id && pane.focusable))
+        .find(|id| screen.layout().is_focusable(*id))
         .ok_or("No task panes")?;
     Ok(layout::ScreenSetup::standard(actions(has_config, screen))?.focus(initial))
 }

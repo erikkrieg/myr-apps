@@ -22,6 +22,21 @@ fn draw(app: &mut App, width: u16, height: u16) -> String {
 fn key(app: &mut App, code: KeyCode) {
     terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
+#[test]
+fn both_paint_screens_must_be_able_to_finish_a_save() {
+    for name in ["paint", "documents"] {
+        for pane in ["unsaved", "saveFile", "overwrite"] {
+            let input = format!("screen {name} {{ panes: {{ {pane}: {{ focusable: false }} }} }}");
+            let doc = layout::parse("custom.myr", &input).unwrap();
+            let error = config::definition()
+                .unwrap()
+                .resolve(&doc.overrides)
+                .unwrap_err();
+            assert!(error.message.contains(pane) && error.message.contains(name));
+        }
+    }
+}
+
 fn keys(app: &mut App, text: &str) {
     for c in text.chars() {
         key(app, KeyCode::Char(c));
@@ -196,7 +211,7 @@ fn theme_preview_and_configuration_preserve_pixels_and_history() {
     assert_eq!(app.canvas.undo_count(), 1);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.theme().palette(), theme);
-    let doc=layout::parse("test.myr","app {theme:'paper'} pane canvas {title:'drawing'} screen paint {floating:['help','commands']} [canvas tools palette] cols < 150 [tools palette] ").unwrap();
+    let doc=layout::parse("test.myr","app {theme:'paper'} pane canvas {title:'drawing'} screen paint {floating:['help','commands','unsaved','saveFile','overwrite']} [canvas tools palette] cols < 150 [tools palette] ").unwrap();
     app.apply_config(
         config::definition()
             .unwrap()
@@ -242,7 +257,7 @@ fn layout_reload_ends_stroke_before_hit_testing_geometry_changes() {
     assert!(app.canvas.drawing());
     let doc = layout::parse(
         "test.myr",
-        "screen paint {floating:['help','commands']} [tools canvas palette]",
+        "screen paint {floating:['help','commands','unsaved','saveFile','overwrite']} [tools canvas palette]",
     )
     .unwrap();
     app.apply_config(
@@ -1265,14 +1280,7 @@ fn configuration_reaches_omitted_forms_through_the_input_widget_selector() {
         Instant::now(),
     );
     assert!(app.widgets.open.commands().iter().any(|c| c.name == "edit"));
-    let ids = [
-        BRUSH,
-        RESIZE,
-        COLOR_PICKER,
-        SAVE_FILE,
-        OPEN_FILE,
-        EXPORT_FILE,
-    ];
+    let ids = [BRUSH, RESIZE, COLOR_PICKER, OPEN_FILE, EXPORT_FILE];
     let panes = ids
         .iter()
         .map(|id| format!("pane {} {{editor:{{enabled:false}}}}", id.0))
@@ -1280,7 +1288,7 @@ fn configuration_reaches_omitted_forms_through_the_input_widget_selector() {
         .join("\n");
     let doc = layout::parse(
         "test.myr",
-        &format!("{panes}\nscreen paint {{floating:[]}} [canvas]"),
+        &format!("{panes}\nscreen paint {{floating:['unsaved','saveFile','overwrite']}} [canvas]"),
     )
     .unwrap();
     app.apply_config(

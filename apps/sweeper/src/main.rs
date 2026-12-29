@@ -83,6 +83,7 @@ impl App {
     fn view_state(&self) -> ViewState {
         ViewState {
             now: self.clock.elapsed(),
+            new_game: self.screens.screen().layout().is_focusable(NEW_GAME),
             display: Display::new(self.ui.runtime.session().graphics(), self.prefer_voxel),
         }
     }

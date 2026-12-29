@@ -12,6 +12,17 @@ fn key(app: &mut App, code: KeyCode) {
     terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 #[test]
+fn validate_unvisited_reader_widgets_without_restricting_the_guide() {
+    let definition = config::definition().unwrap();
+    let resolve =
+        |input| definition.resolve(&myr::layout::parse("custom.myr", input).unwrap().overrides);
+    let error = resolve("screen reader [page documents]").unwrap_err();
+    assert_eq!(error.source.name, "custom.myr");
+    assert!(error.message.contains("documents"));
+    assert!(resolve("screen reader [page guide]").is_ok());
+}
+
+#[test]
 fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
     let mut app = App::ready(
         Library::demo(),

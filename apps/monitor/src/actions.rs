@@ -14,13 +14,11 @@ pub fn screen_setup(
     has_config: bool,
 ) -> Result<layout::ScreenSetup, String> {
     let actions = catalog(has_config, screen);
-    let keymap = keymap(&actions, screen)?;
+    let keymap = keymap(&actions)?;
     Ok(layout::ScreenSetup::new(actions, keymap))
 }
 pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut catalog = ActionCatalog::default();
-    let targets = screen.layout().panes();
-    let available = |id| targets.iter().any(|p| p.id == id && p.focusable);
     catalog.define(ActionDefinition::from(
         Command::quit().aliases(&["q", "q!"]),
     ));
@@ -44,19 +42,12 @@ pub fn catalog(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
             .command("pause")
             .shortcut(pause),
     );
-    if available(LOGS) {
-        catalog.define(ActionDefinition::from(
-            Command::new("logs", "Inspect session errors", Action::FocusPane(LOGS))
-                .aliases(&["errors"]),
-        ));
-    }
+    catalog.define(ActionDefinition::from(
+        Command::new("logs", "Inspect session errors", Action::FocusPane(LOGS))
+            .aliases(&["errors"]),
+    ));
     catalog.add_panes(screen, &PANES);
     catalog.add_standard_commands(has_config);
-    catalog.entries.retain(|entry| match entry.action {
-        Action::Help => available(HELP),
-        Action::FocusPane(id) => available(id),
-        _ => true,
-    });
     if has_config {
         catalog.define(
             ActionDefinition::new(Action::Custom("reloadConfig"), "Reload user configuration")
@@ -134,14 +125,8 @@ pub fn hints(
     hints
 }
 
-pub fn keymap(actions: &ActionCatalog, screen: &layout::ResolvedScreen) -> Result<Keymap, String> {
+pub fn keymap(actions: &ActionCatalog) -> Result<Keymap, String> {
     let mut bindings = Keymap::defaults([DefaultBindings::Common, DefaultBindings::PaneNavigation]);
-    let targets = screen.layout().panes();
-    bindings.retain(|binding| match binding.action {
-        Action::Help => targets.iter().any(|p| p.id == HELP && p.focusable),
-        Action::Commands => targets.iter().any(|p| p.id == COMMANDS && p.focusable),
-        _ => true,
-    });
     for binding in &mut bindings {
         if binding.action == Action::Commands && !binding.modes.contains(&Mode::Visual) {
             binding.modes.push(Mode::Visual);

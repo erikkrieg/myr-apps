@@ -17,6 +17,20 @@ fn draw(app: &mut App, width: u16, height: u16) -> String {
     terminal.text()
 }
 #[test]
+fn removing_the_unsaved_prompt_rejects_the_layout() {
+    let definition = config::definition().unwrap();
+    for input in [
+        "screen tasks {floating:['editor','help','commands']} [tasks]",
+        "pane unsaved {focusable:false}",
+    ] {
+        let doc = myr::layout::parse("custom.myr", input).unwrap();
+        let error = definition.resolve(&doc.overrides).unwrap_err();
+        assert_eq!(error.source.name, "custom.myr");
+        assert!(error.message.contains("unsaved"));
+    }
+}
+
+#[test]
 fn task_selection_and_marks_survive_a_too_small_screen() {
     let mut app = app();
     let rows = app.widgets.tasks.content.rows_mut();

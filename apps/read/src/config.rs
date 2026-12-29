@@ -32,7 +32,12 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
             PaneSpec::new(PAGE, Kind::Display, PAGE_MIN).with_settings(page_settings()),
             PaneSpec::new(GUIDE, Kind::Display, Size::new(20, 5)).with_settings(guide),
         ],
-    )?;
+    )?
+    .check_screens(|screen| match screen.name() {
+        "reader" => screen.allow_only(&[PAGE, CONTENTS, GUIDE, HELP, COMMANDS]),
+        "library" => screen.allow_only(&[DOCUMENTS, CONTENTS, GUIDE, HELP, COMMANDS]),
+        _ => Ok(()),
+    });
     layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
 

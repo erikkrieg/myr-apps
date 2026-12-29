@@ -7,6 +7,10 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Layouts can omit optional tools without leaving dead shortcuts.
+  Todo and Paint report missing save dialogs and keep a working layout.
+  myread checks which widgets each screen supports before you visit it.
+
 - Myrsweeper and Particles use Myr's `WakeHandle` for voxel rendering and
   GIF export. Both apps keep their own animation and playback timing.
 - Files and Paint use Myr's `LatestWorker` for previews. Moving quickly skips

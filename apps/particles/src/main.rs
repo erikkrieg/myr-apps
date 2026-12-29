@@ -335,14 +335,6 @@ impl App {
         self.stage.meter.reset_window();
     }
 
-    fn controls_pane(&self) -> PaneId {
-        if self.stage.compact || !self.stage.perf {
-            view::EDIT
-        } else {
-            view::CONTROLS
-        }
-    }
-
     fn control(&mut self, action: &str) {
         let mut s = self.lab.settings;
         match action {
@@ -368,7 +360,7 @@ impl App {
                     self.set_error(Some(e));
                 }
             }
-            "controls" => self.focus_pane(self.controls_pane()),
+            "controls" => self.focus_pane(self.stage.controls_pane()),
             "editRun" => self.focus_pane(view::EDIT),
             "restart" => self.apply(s, true),
             "merge" => {
@@ -454,12 +446,18 @@ impl ConfiguredApplication for App {
     }
 
     fn focus_pane(&mut self, mut id: PaneId) {
+        let seed = id == view::CHOICES && self.stage.controls.field == inspector::Field::Seed;
+        if seed {
+            id = self.stage.controls_pane();
+        }
+        if !self.controls().available(id) {
+            return;
+        }
         if id == view::GIF && self.ui.host.floating() != Some(id) {
             self.stage.gif_dialog.open(self.gif_settings);
             self.next = None;
         }
-        if id == view::CHOICES && self.stage.controls.field == inspector::Field::Seed {
-            id = self.controls_pane();
+        if seed {
             if id == view::EDIT {
                 self.stage.editor.edit_seed();
             } else {

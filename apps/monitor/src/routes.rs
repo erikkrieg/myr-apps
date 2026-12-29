@@ -131,14 +131,7 @@ impl App {
     }
 
     pub(super) fn refresh_processes(&mut self) {
-        if self
-            .screens
-            .screen()
-            .layout()
-            .panes()
-            .iter()
-            .any(|p| p.id == PROCESSES)
-        {
+        if self.screens.screen().layout().target(PROCESSES).is_some() {
             self.views.refresh_processes(&self.model.sample);
         }
     }

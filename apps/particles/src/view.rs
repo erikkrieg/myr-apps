@@ -11,7 +11,7 @@ use crate::{
 };
 use myr::{
     Widget,
-    actions::{ActionCatalog, Hint, hints},
+    actions::{ActionCatalog, Availability, Hint, hints},
     choice::{ChoiceDialog, ChoiceResult, ChoiceSettings},
     commands::Command,
     event::{KeyCode, MouseButton, MouseEvent, MouseEventKind},
@@ -130,6 +130,14 @@ pub struct Stage {
 }
 
 impl Stage {
+    pub fn controls_pane(&self) -> PaneId {
+        if self.compact || !self.perf {
+            EDIT
+        } else {
+            CONTROLS
+        }
+    }
+
     pub fn new(s: Settings, kitty: bool, frames: Option<usize>) -> Self {
         Self {
             area: Rect::default(),
@@ -269,6 +277,17 @@ pub struct Panels<'a> {
 
 impl PaneWidgets for Panels<'_> {
     type Message = Message;
+
+    fn action_availability(&self) -> impl Fn(Context, Action) -> Availability + 'static {
+        let controls = self.stage.controls_pane();
+        move |_, action| match action {
+            Action::Custom("gifSettings") => Availability::RequiresPane(GIF),
+            Action::Custom("controls") => Availability::RequiresPane(controls),
+            Action::Custom("editRun") => Availability::RequiresPane(EDIT),
+            _ => Availability::Available,
+        }
+    }
+
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         match id {
             GIF => {

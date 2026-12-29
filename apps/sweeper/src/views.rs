@@ -39,6 +39,7 @@ pub const PANES: myr::pane_hotkeys::PaneSet<5> = myr::pane_set![
 
 #[derive(Clone, Copy)]
 pub struct ViewState {
+    pub new_game: bool,
     pub now: Duration,
     pub display: Display,
 }
@@ -79,6 +80,7 @@ impl PaneWidgets for GameWidgets<'_> {
                     game: self.game,
                     scroll: &mut widgets.status,
                     now: self.view.now,
+                    new_game: self.view.new_game,
                     island: self.view.display.current == Style::Voxel,
                 },
                 identity,
@@ -98,6 +100,7 @@ impl PaneWidgets for GameWidgets<'_> {
 
 struct Status<'a> {
     pub island: bool,
+    pub new_game: bool,
     pub game: &'a Game,
     pub scroll: &'a mut ScrollState,
     pub now: Duration,
@@ -158,7 +161,9 @@ impl Widget for Status<'_> {
             )]),
         ];
         lines.push(t.hint_line(&[("scroll", "zoom"), ("=", "fit")]));
-        if let Some(key) = PANES.get(NEW_GAME).shortcut() {
+        if self.new_game
+            && let Some(key) = PANES.get(NEW_GAME).shortcut()
+        {
             lines.push(t.hint_line(&[(&key.to_string(), "new game")]));
         }
         if self.island {

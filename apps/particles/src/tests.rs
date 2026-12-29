@@ -29,6 +29,31 @@ fn draw(app: &mut App, w: u16, h: u16) -> String {
     surface.text()
 }
 
+#[test]
+fn omitted_gif_options_cannot_prepare_a_dialog_or_interrupt_the_scene() {
+    let mut app = app();
+    let config = myr::layout::parse(
+        "user.myr",
+        "screen lab {floating:['help','commands']} [simulation]",
+    )
+    .unwrap();
+    app.apply_config(
+        view::definition()
+            .unwrap()
+            .resolve(&config.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    draw(&mut app, 120, 36);
+    let next = Some(Instant::now() + Duration::from_secs(1));
+    app.next = next;
+    let actions = app.controls().refresh().unwrap();
+    assert!(actions.hint_key(Action::Custom("gifSettings")).is_none());
+    press(&mut app, 'G');
+    assert_eq!(app.next, next);
+    assert_eq!(app.controls().active(), view::SIM);
+}
+
 fn finish_frame(app: &mut App) {
     let now = Instant::now();
     app.on_frame(terminal::FrameStats {
