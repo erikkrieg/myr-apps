@@ -38,12 +38,6 @@ use views::*;
 #[cfg(feature = "kitty")]
 myr_app_picture::register_decoder!(DECODER);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EditorOwner {
-    File,
-    Configuration,
-}
-
 struct FileRequest {
     visit: HistoryEntryId,
     request: RequestId,
@@ -70,7 +64,7 @@ struct App {
     bookmark_table: TableWidget<PathBuf>,
     bookmark_path: Option<PathBuf>,
     pending_file: Option<fs::Entry>,
-    editor_owner: Option<EditorOwner>,
+    editor: fn() -> std::io::Result<String>,
     hint: Option<String>,
 }
 impl App {
@@ -124,7 +118,7 @@ impl App {
             bookmarks,
             bookmark_path,
             pending_file: None,
-            editor_owner: None,
+            editor: myr::editor::environment,
             hint: None,
         };
         if let Some(error) = bookmark_error {
@@ -284,7 +278,7 @@ impl App {
         }
     }
     fn edit_file(&mut self) {
-        if self.pending_file.is_some() || self.editor_owner == Some(EditorOwner::File) {
+        if self.pending_file.is_some() {
             self.set_error(Some("A file edit is already pending or open".into()));
             return;
         }
@@ -296,37 +290,6 @@ impl App {
             return;
         }
         self.pending_file = Some(entry.clone());
-    }
-    fn next_editor_request(
-        &mut self,
-        editor: impl FnOnce() -> std::io::Result<String>,
-    ) -> Option<myr::editor::Request> {
-        if self.editor_owner.is_some() {
-            return None;
-        }
-        if let Some(request) = self.ui.runtime.take_editor_request() {
-            self.editor_owner = Some(EditorOwner::Configuration);
-            return Some(request);
-        }
-        let entry = self.pending_file.take()?;
-        if let Err(error) = entry.verify_listed_file() {
-            self.set_error(Some(format!(
-                "Cannot edit {}: {error}. Refresh with r.",
-                entry.name
-            )));
-            return None;
-        }
-        let command = editor().and_then(|value| myr::editor::command(&value, &entry.path));
-        match command {
-            Ok(command) => {
-                self.editor_owner = Some(EditorOwner::File);
-                Some(myr::editor::Request::from_environment(command))
-            }
-            Err(error) => {
-                self.set_error(Some(error.to_string()));
-                None
-            }
-        }
     }
     fn toggle_bookmark(&mut self) {
         let current = match self
@@ -608,30 +571,34 @@ impl ConfiguredApplication for App {
             || self.screens.current().state.listing.loading()
             || self.screens.current().state.preview.loading()
     }
-    fn editor_request(&mut self) -> Option<myr::editor::Request> {
-        self.next_editor_request(myr::editor::environment)
-    }
-    fn on_editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
-        match self.editor_owner.take() {
-            Some(EditorOwner::File) => {
-                self.set_error(match result {
-                    Ok(status) if status.success() => None,
-                    Ok(status) => Some(format!("Editor exited with {status}")),
-                    Err(e) => Some(e.to_string()),
-                });
-                self.refresh();
-            }
-            Some(EditorOwner::Configuration) => {
-                let error = self
-                    .ui
-                    .runtime
-                    .editor_finished(result)
-                    .err()
-                    .map(|e| e.to_string());
-                self.set_error(error);
-            }
-            None => (),
+    fn app_editor_request(&mut self) -> Option<myr::editor::Request> {
+        let entry = self.pending_file.take()?;
+        if let Err(error) = entry.verify_listed_file() {
+            self.set_error(Some(format!(
+                "Cannot edit {}: {error}. Refresh with r.",
+                entry.name
+            )));
+            return None;
         }
+        match (self.editor)().and_then(|value| myr::editor::command(&value, &entry.path)) {
+            Ok(command) => {
+                self.pending_file = Some(entry);
+                Some(myr::editor::Request::from_environment(command))
+            }
+            Err(error) => {
+                self.set_error(Some(error.to_string()));
+                None
+            }
+        }
+    }
+    fn on_app_editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
+        self.pending_file = None;
+        self.set_error(match result {
+            Ok(status) if status.success() => None,
+            Ok(status) => Some(format!("Editor exited with {status}")),
+            Err(error) => Some(error.to_string()),
+        });
+        self.refresh();
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {

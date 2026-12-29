@@ -13,10 +13,8 @@ fn filter_takes_text_keys_without_advertising_help_or_hiding_editor_errors() {
         "{initial}"
     );
     press(&mut app, KeyCode::Char('e'));
-    assert!(
-        app.next_editor_request(|| Err(std::io::Error::other("Editor unavailable")))
-            .is_none()
-    );
+    app.editor = || Err(std::io::Error::other("Editor unavailable"));
+    assert!(app.take_editor_request().is_none());
     press(&mut app, KeyCode::Char('/'));
     for c in ['?', 's', 'h', 'l', 'H', 'L', '.'] {
         press(&mut app, KeyCode::Char(c));

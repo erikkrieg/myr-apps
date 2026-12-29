@@ -371,14 +371,9 @@ impl ConfiguredApplication for App {
             .and_then(Sampler::take)
             .is_some_and(|sample| self.receive(sample))
     }
-    fn on_editor_finished(&mut self, result: std::io::Result<std::process::ExitStatus>) {
-        let error = self
-            .ui
-            .runtime
-            .editor_finished(result)
-            .err()
-            .map(|e| e.to_string());
-        self.diagnostics.result("config editor", error);
+    fn on_config_editor_finished(&mut self, result: Result<bool, myr::layout::Error>) {
+        self.diagnostics
+            .result("config editor", result.err().map(|error| error.to_string()));
     }
     fn on_editor_notice(&mut self, message: &str) {
         self.diagnostics.record("config editor", message);

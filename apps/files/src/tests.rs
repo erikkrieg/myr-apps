@@ -484,14 +484,29 @@ fn desktop_and_editor_refuse_stale_targets_at_dispatch() {
         assert!(app.ui.error().unwrap().contains("Refresh"), "{change}");
         app.set_error(None);
         assert!(app.pending_file.is_some());
-        assert!(
-            app.next_editor_request(|| panic!("editor reached for {change}"))
-                .is_none()
-        );
+        app.editor = || panic!("File identity must be checked before starting the editor");
+        assert!(app.take_editor_request().is_none(), "{change}");
         assert!(app.ui.error().unwrap().contains("Refresh"));
         assert!(app.pending_file.is_none());
-        assert_eq!(app.editor_owner, None);
     }
+}
+
+#[test]
+fn editor_configuration_failure_allows_an_immediate_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    stdfs::write(dir.path().join("notes"), "original").unwrap();
+    let mut app = ready(App::new(dir.path().to_owned(), None, None));
+    settle(&mut app);
+    app.editor = || Err(std::io::Error::other("No editor configured"));
+    app.edit_file();
+    assert!(app.take_editor_request().is_none());
+    assert_eq!(app.ui.error().as_deref(), Some("No editor configured"));
+    app.editor = || Ok("configured".into());
+    app.edit_file();
+    assert_eq!(
+        app.take_editor_request().unwrap().command.get_program(),
+        "configured"
+    );
 }
 
 #[cfg(unix)]
@@ -527,11 +542,9 @@ fn queued_file_never_consumes_a_configuration_completion() {
         app.edit_file();
         app.input(WidgetEvent::Action(Action::Down, 1));
         app.edit_file();
-        assert!(
-            app.next_editor_request(|| panic!("already running"))
-                .is_none()
-        );
-        assert_eq!(app.editor_owner, Some(EditorOwner::Configuration));
+        app.editor = || panic!("A configuration edit is still active");
+        assert!(app.take_editor_request().is_none());
+        assert!(app.pending_file.is_some());
         app.editor_finished(result());
         assert!(!app.ui.runtime.editor_active());
         if status.is_some() {
@@ -546,20 +559,20 @@ fn queued_file_never_consumes_a_configuration_completion() {
         }
         assert_eq!(app.ui.error().is_none(), status == Some(0));
         assert!(!app.screens.current().state.listing.loading());
-        let request = app
-            .next_editor_request(|| Ok("record-file".into()))
-            .unwrap();
+        app.editor = || Ok("record-file".into());
+        let request = app.take_editor_request().unwrap();
         assert_eq!(request.command.get_program(), "record-file");
         assert_eq!(
             request.command.get_args().collect::<Vec<_>>(),
             [target.as_os_str()]
         );
-        assert_eq!(app.editor_owner, Some(EditorOwner::File));
+        app.edit_file();
+        assert!(app.ui.error().unwrap().contains("already pending"));
         assert!(app.take_editor_request().is_none());
         app.editor_finished(result());
         assert_eq!(app.ui.error().is_none(), status == Some(0));
         assert!(app.screens.current().state.listing.loading());
-        assert_eq!(app.editor_owner, None);
+        assert!(app.pending_file.is_none());
         assert!(app.take_editor_request().is_none());
         settle(&mut app);
         app.editor_finished(Err(io::Error::other("late result")));
