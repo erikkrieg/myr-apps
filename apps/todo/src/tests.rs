@@ -52,6 +52,29 @@ fn details_shortcuts_fit_at_eighty_columns() {
 }
 
 #[test]
+fn new_detail_views_keep_the_reloaded_wrapping_setting() {
+    let mut app = app();
+    let id = app.store.tasks[0].id;
+    app.store.tasks[0].notes = "sketch ".repeat(50);
+    app.widgets.tasks.content.rows_mut().select(&id);
+    draw(&mut app, 120, 40);
+    let wrapped = app.widgets.details.scroll.metrics().total;
+    let settings = myr::layout::parse("ui.myr", "pane details {wrap: false}").unwrap();
+    app.apply_config(
+        config::definition()
+            .unwrap()
+            .resolve(&settings.overrides)
+            .unwrap(),
+    )
+    .unwrap();
+    for width in [120, 100] {
+        draw(&mut app, width, 40);
+        assert!(app.widgets.details.scroll.metrics().total < wrapped);
+        assert_eq!(app.detail_id, Some(id));
+    }
+}
+
+#[test]
 fn details_search_keeps_task_shortcuts_and_selection_independent() {
     let mut app = app();
     let id = app.store.tasks[0].id;

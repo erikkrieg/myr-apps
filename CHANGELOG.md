@@ -32,6 +32,10 @@ to reproduce a build or update the locked Myr revision.
 
 ### Handling input with Myr
 
+- All seven examples select stable widgets with `WidgetRef::retained` and
+  temporary views with `WidgetRef::view`. Todo and Files now bind preview
+  settings where they create the view.
+
 - Todo, Paint and Files use Myr's action availability rules for both
   shortcuts and commands. Monitor keeps its unlisted navigation bindings
   active. Files and Paint change action descriptions with the focused pane.

@@ -22,9 +22,9 @@ impl PaneWidgets for Widgets<'_> {
 
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, WidgetMessage> {
         if id == LOGS {
-            return WidgetRef::new(&mut *self.logs, WidgetMessage::Log);
+            return WidgetRef::retained(self.logs, WidgetMessage::Log);
         }
-        WidgetRef::new(
+        WidgetRef::view(
             MetricWidget {
                 id,
                 page: self.page,

@@ -102,12 +102,12 @@ impl PaneWidgets for Widgets<'_> {
 
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         match id {
-            HISTORY => WidgetRef::new(&mut *self.history, Message::History),
-            BOOKMARKS => WidgetRef::new(&mut *self.bookmarks, Message::Open),
-            FILES => WidgetRef::new(&mut self.state.files, |path| {
+            HISTORY => WidgetRef::retained(self.history, Message::History),
+            BOOKMARKS => WidgetRef::retained(self.bookmarks, Message::Open),
+            FILES => WidgetRef::retained(&mut self.state.files, |path| {
                 Message::Open(path.to_path_buf())
             }),
-            id => self.state.content(id, self.graphics).configure_on_select(),
+            id => self.state.content(id, self.graphics),
         }
     }
 }

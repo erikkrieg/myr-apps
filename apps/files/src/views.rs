@@ -11,7 +11,7 @@ use myr::{
     table::{Column, Direction, Table, TableOptions, TableWidget},
     text::{SemanticLine, TextView},
     theme::Role,
-    widget::WidgetRef,
+    widget::{WidgetRef, no_message},
 };
 use std::{
     path::{Path, PathBuf},
@@ -320,7 +320,7 @@ impl DirectoryView {
                         picture,
                         graphics: _graphics,
                     };
-                    return WidgetRef::without_messages(image);
+                    return WidgetRef::view(image, no_message);
                 }
                 None => {
                     self.notice = if let Some(error) = self.preview.error() {
@@ -336,7 +336,7 @@ impl DirectoryView {
             };
             TextView::semantic(lines, &mut self.preview_scroll)
         };
-        WidgetRef::without_messages(text)
+        WidgetRef::view(text, no_message)
     }
 }
 

@@ -16,7 +16,7 @@ use myr::{
     terminal::{self, AppSession, Application, ConfiguredApplication},
     text::TextView,
     theme::Role,
-    widget::WidgetRef,
+    widget::{WidgetRef, no_message},
 };
 use std::{error::Error, path::PathBuf};
 use views::*;
@@ -37,14 +37,13 @@ impl PaneWidgets for Widgets {
 
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         match id {
-            TASKS => WidgetRef::new(&mut self.tasks, Message::List),
-            EDITOR => WidgetRef::new(&mut self.editor, Message::Editor),
-            UNSAVED => WidgetRef::new(&mut self.unsaved, Message::Decide),
-            _ => WidgetRef::without_messages(TextView::new(
-                &self.details.lines,
-                &mut self.details.scroll,
-            ))
-            .configure_on_select(),
+            TASKS => WidgetRef::retained(&mut self.tasks, Message::List),
+            EDITOR => WidgetRef::retained(&mut self.editor, Message::Editor),
+            UNSAVED => WidgetRef::retained(&mut self.unsaved, Message::Decide),
+            _ => WidgetRef::view(
+                TextView::new(&self.details.lines, &mut self.details.scroll),
+                no_message,
+            ),
         }
     }
 

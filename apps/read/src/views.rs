@@ -11,7 +11,7 @@ use myr::{
     render::{Frame, Paragraph, Wrap},
     table::{Column, Direction, Table, TableOptions, TableWidget},
     theme::Role,
-    widget::{View, WidgetRef},
+    widget::{View, WidgetRef, no_message},
 };
 use std::sync::Arc;
 pub const DOCUMENTS: PaneId = PaneId("documents");
@@ -216,12 +216,12 @@ impl PaneWidgets for Visit {
 
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         if id == CONTENTS {
-            return WidgetRef::new(&mut self.contents, Message::Heading);
+            return WidgetRef::retained(&mut self.contents, Message::Heading);
         }
         match (&mut self.body, id) {
-            (Body::Library(table), DOCUMENTS) => WidgetRef::new(table.as_mut(), Message::Open),
-            (Body::Reader(reader), PAGE) => WidgetRef::new(reader.as_mut(), Message::Link),
-            _ => WidgetRef::without_messages(Guide),
+            (Body::Library(table), DOCUMENTS) => WidgetRef::retained(table.as_mut(), Message::Open),
+            (Body::Reader(reader), PAGE) => WidgetRef::retained(reader.as_mut(), Message::Link),
+            _ => WidgetRef::view(Guide, no_message),
         }
     }
 }

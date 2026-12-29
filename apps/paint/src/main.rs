@@ -24,7 +24,7 @@ use myr::{
 };
 use myr_paint::{Brush, COLORS, Canvas, Point, Rgb, Tool, color, document::MAX_CUSTOM_COLORS};
 use open::{OpenBrowser, OpenMessage};
-use std::{borrow::Cow, error::Error, path::PathBuf, time::Instant};
+use std::{borrow::Cow, convert::identity, error::Error, path::PathBuf, time::Instant};
 use views::*;
 
 pub enum Message {
@@ -131,22 +131,29 @@ impl Widgets {
         ink: &'a Ink,
     ) -> WidgetRef<'a, Message> {
         match id {
-            TOOLS => WidgetRef::new(&mut self.tools, |c| c.message(Message::Tool)),
-            PALETTE => WidgetRef::new(&mut self.palette, |c| c.message(Message::Color)),
-            PRESETS => WidgetRef::new(&mut self.presets, |c| c.message(Message::Palette)),
-            SAVE_FILE => WidgetRef::new(&mut self.save, |a| Message::Editor(SAVE_FILE, a)),
-            OPEN_FILE => WidgetRef::new(&mut self.open, Message::OpenDocument),
-            EXPORT_FILE => WidgetRef::new(&mut self.export, |a| Message::Editor(EXPORT_FILE, a)),
-            UNSAVED => WidgetRef::new(&mut self.unsaved, Message::Unsaved),
-            OVERWRITE => WidgetRef::new(&mut self.overwrite, Message::Overwrite),
-            BRUSH => WidgetRef::new(&mut self.brush, |a| Message::Editor(BRUSH, a)),
-            RESIZE => WidgetRef::new(&mut self.resize, |a| Message::Editor(RESIZE, a)),
-            COLOR_PICKER => WidgetRef::new(&mut self.color, |a| Message::Editor(COLOR_PICKER, a)),
-            _ => WidgetRef::direct(CanvasWidget {
-                canvas,
-                state: &mut self.canvas,
-                ink,
-            }),
+            TOOLS => WidgetRef::retained(&mut self.tools, |c| c.message(Message::Tool)),
+            PALETTE => WidgetRef::retained(&mut self.palette, |c| c.message(Message::Color)),
+            PRESETS => WidgetRef::retained(&mut self.presets, |c| c.message(Message::Palette)),
+            SAVE_FILE => WidgetRef::retained(&mut self.save, |a| Message::Editor(SAVE_FILE, a)),
+            OPEN_FILE => WidgetRef::retained(&mut self.open, Message::OpenDocument),
+            EXPORT_FILE => {
+                WidgetRef::retained(&mut self.export, |a| Message::Editor(EXPORT_FILE, a))
+            }
+            UNSAVED => WidgetRef::retained(&mut self.unsaved, Message::Unsaved),
+            OVERWRITE => WidgetRef::retained(&mut self.overwrite, Message::Overwrite),
+            BRUSH => WidgetRef::retained(&mut self.brush, |a| Message::Editor(BRUSH, a)),
+            RESIZE => WidgetRef::retained(&mut self.resize, |a| Message::Editor(RESIZE, a)),
+            COLOR_PICKER => {
+                WidgetRef::retained(&mut self.color, |a| Message::Editor(COLOR_PICKER, a))
+            }
+            _ => WidgetRef::view(
+                CanvasWidget {
+                    canvas,
+                    state: &mut self.canvas,
+                    ink,
+                },
+                identity,
+            ),
         }
     }
 }
@@ -167,7 +174,7 @@ impl PaneWidgets for PaintWidgets<'_> {
 
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         if id == CANVAS && self.preview_canvas {
-            return WidgetRef::direct(open::CanvasPreview(&self.widgets.open));
+            return WidgetRef::view(open::CanvasPreview(&self.widgets.open), identity);
         }
         self.widgets.select(id, self.canvas, self.ink)
     }

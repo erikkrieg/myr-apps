@@ -19,7 +19,10 @@ use myr::{
     widget::{Event, Outcome, View, WidgetRef},
 };
 use myrsweeper::{Difficulty, Game, Phase};
-use std::time::{Duration, Instant};
+use std::{
+    convert::identity,
+    time::{Duration, Instant},
+};
 
 pub const BOARD: PaneId = PaneId("board");
 pub const STATUS: PaneId = PaneId("status");
@@ -70,19 +73,25 @@ impl PaneWidgets for GameWidgets<'_> {
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
         let widgets = &mut *self.widgets;
         match id {
-            NEW_GAME => WidgetRef::new(&mut widgets.choices, Message::Difficulty),
-            STATUS => WidgetRef::direct(Status {
-                game: self.game,
-                scroll: &mut widgets.status,
-                now: self.view.now,
-                island: self.view.display.current == Style::Voxel,
-            }),
-            _ => WidgetRef::direct(Board {
-                game: self.game,
-                state: &mut widgets.board,
-                meter: widgets.perf.as_mut().filter(|_| widgets.show_perf),
-                display: self.view.display,
-            }),
+            NEW_GAME => WidgetRef::retained(&mut widgets.choices, Message::Difficulty),
+            STATUS => WidgetRef::view(
+                Status {
+                    game: self.game,
+                    scroll: &mut widgets.status,
+                    now: self.view.now,
+                    island: self.view.display.current == Style::Voxel,
+                },
+                identity,
+            ),
+            _ => WidgetRef::view(
+                Board {
+                    game: self.game,
+                    state: &mut widgets.board,
+                    meter: widgets.perf.as_mut().filter(|_| widgets.show_perf),
+                    display: self.view.display,
+                },
+                identity,
+            ),
         }
     }
 }

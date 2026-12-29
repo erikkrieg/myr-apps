@@ -21,9 +21,12 @@ use myr::{
     render::{Frame, Line, Rect, Size},
     selection::Rows,
     theme::{Role, Theme},
-    widget::{Draw, Event, Outcome, View, WidgetRef},
+    widget::{Draw, Event, Outcome, View, WidgetRef, no_message},
 };
-use std::time::{Duration, Instant};
+use std::{
+    convert::identity,
+    time::{Duration, Instant},
+};
 
 pub const SIM: PaneId = PaneId("simulation");
 pub const CONTROLS: PaneId = PaneId("controls");
@@ -271,44 +274,50 @@ impl PaneWidgets for Panels<'_> {
             GIF => {
                 self.stage.gif_dialog.canvas = self.stage.gif_canvas(self.lab.settings.width);
                 self.stage.gif_dialog.cap = self.lab.settings.fps;
-                WidgetRef::direct(&mut self.stage.gif_dialog)
+                WidgetRef::retained(&mut self.stage.gif_dialog, identity)
             }
             CONTROLS | EDIT => {
                 let editing = id == EDIT;
-                WidgetRef::direct(Fields {
-                    cursor: if editing {
-                        &mut self.stage.editor
-                    } else {
-                        &mut self.stage.controls
+                WidgetRef::view(
+                    Fields {
+                        cursor: if editing {
+                            &mut self.stage.editor
+                        } else {
+                            &mut self.stage.controls
+                        },
+                        settings: if editing {
+                            self.stage.draft
+                        } else {
+                            self.lab.settings
+                        },
+                        editing,
+                        kitty: self.stage.kitty,
+                        can_merge: self.lab.can_merge(),
                     },
-                    settings: if editing {
-                        self.stage.draft
-                    } else {
-                        self.lab.settings
-                    },
-                    editing,
-                    kitty: self.stage.kitty,
-                    can_merge: self.lab.can_merge(),
-                })
+                    identity,
+                )
             }
-            CHOICES if self.stage.controls.field == Field::Scene => WidgetRef::new(
+            CHOICES if self.stage.controls.field == Field::Scene => WidgetRef::view(
                 SceneChoices {
                     dialog: &mut self.stage.picker,
                     outline: &mut self.stage.scene_outline,
                 },
                 Message::Choice,
             ),
-            CHOICES => WidgetRef::new(&mut self.stage.picker, Message::Choice),
-            PERFORMANCE => WidgetRef::without_messages(Draw(|frame: &mut Frame, view: View| {
-                self.stage.meter.draw(
-                    frame,
-                    view,
-                    self.stage.kitty,
-                    self.lab.paused,
-                    self.lab.settings.fps,
-                )
-            })),
-            _ => WidgetRef::direct(self),
+            CHOICES => WidgetRef::retained(&mut self.stage.picker, Message::Choice),
+            PERFORMANCE => WidgetRef::view(
+                Draw(|frame: &mut Frame, view: View| {
+                    self.stage.meter.draw(
+                        frame,
+                        view,
+                        self.stage.kitty,
+                        self.lab.paused,
+                        self.lab.settings.fps,
+                    )
+                }),
+                no_message,
+            ),
+            _ => WidgetRef::view(self, identity),
         }
     }
 }

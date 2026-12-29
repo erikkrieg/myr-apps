@@ -161,6 +161,10 @@ fn sort_picker_binding_changes_the_actual_order() {
     key(&mut app, KeyCode::Char('k'));
     key(&mut app, KeyCode::Enter);
     assert!(!app.views.network.sort_is_open());
+    let selected = app.views.network.rows().current().cloned();
+    app.current_actions();
+    render(&mut app, 120, 40);
+    assert_eq!(app.views.network.rows().current(), selected.as_ref());
     assert_eq!(app.views.network.rows().ids(), &["utun0", "en1", "en0"]);
 }
 
