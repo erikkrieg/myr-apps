@@ -72,7 +72,7 @@ fn live_search_centers_repeats_wraps_and_restores_a_cancelled_draft() {
     keys(&mut app, "N");
     assert!(draw(&mut app, 120).contains("Last match"));
     assert!(
-        app.router
+        app.screens
             .current()
             .state
             .files

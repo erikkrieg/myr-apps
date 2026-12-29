@@ -219,7 +219,7 @@ impl App {
                     _ => vec![],
                 };
                 self.widgets.editor = Editor::new(&tasks);
-                if let Some(settings) = self.screens.screen.pane(EDITOR)
+                if let Some(settings) = self.screens.screen().pane(EDITOR)
                     && let Err(e) = settings.widget.configure(&mut self.widgets.editor)
                 {
                     self.set_error(Some(e.to_string()));

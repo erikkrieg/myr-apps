@@ -119,7 +119,7 @@ fn hidden_tabs_finish_the_still_but_do_not_start_or_advance_motion() {
     fs::write(&file, "![Spiral](sky.gif)").unwrap();
     let mut app = App::ready(Library::file(file.clone()), Some(Source::File(file)), None);
     app.on_terminal_focus(false);
-    let reader = app.router.current_mut().state.page_mut().unwrap();
+    let reader = app.screens.current_state_mut().page_mut().unwrap();
     reader.pictures = graphics();
     reader.reflow(80, 30);
     assert!(app.wake_at().is_some());
@@ -132,7 +132,7 @@ fn hidden_tabs_finish_the_still_but_do_not_start_or_advance_motion() {
             ..image()
         }),
     );
-    let reader = app.router.current_mut().state.page_mut().unwrap();
+    let reader = app.screens.current_state_mut().page_mut().unwrap();
     let now = Instant::now();
     reader.pictures.toggle(sky, Some(0), now);
     assert!(!app.on_tick(now));

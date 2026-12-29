@@ -111,14 +111,14 @@ impl App {
         self.yanks.reader.cancel();
         self.yanks.dismiss();
         let pane = self.active();
-        let state = &self.router.current().state;
+        let state = &self.screens.current().state;
         let selected = state.selected();
         if target == Target::Contents {
             let Some(entry) = selected else {
                 self.yanks.result = Some(Err("Select a file first.".into()));
                 return;
             };
-            let origin = (self.router.current_id(), pane, entry.clone());
+            let origin = (self.screens.current_id(), pane, entry.clone());
             let entry = entry.clone();
             self.yanks.reader.submit(origin, move |cancel| {
                 preview::contents(&entry, || cancel.check())
@@ -143,9 +143,9 @@ impl App {
         let Some(((visit, pane, entry), result)) = self.yanks.reader.poll() else {
             return false;
         };
-        if self.router.current_id() == visit
+        if self.screens.current_id() == visit
             && self.active() == pane
-            && self.router.current().state.selected() == Some(&entry)
+            && self.screens.current().state.selected() == Some(&entry)
         {
             let result =
                 result.map_err(|error| format!("{}: {error}", crate::fs::path_label(&entry.path)));
@@ -158,7 +158,7 @@ impl App {
         self.yanks.result = Some(result.and_then(|content| {
             let regions = match pane {
                 FILES if target == Target::Contents => Some(Vec::new()),
-                FILES => self.router.current().state.files.copy_regions(),
+                FILES => self.screens.current().state.files.copy_regions(),
                 BOOKMARKS => self.bookmark_table.copy_regions(),
                 _ => None,
             };

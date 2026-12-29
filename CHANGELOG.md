@@ -36,9 +36,11 @@ to reproduce a build or update the locked Myr revision.
   [Paint](apps/paint/src/main.rs) keeps shared draft forms configured even
   when a layout omits them. [Particles](apps/particles/src/main.rs) waits
   until GIF preview closes before applying layout changes.
-- Files, Monitor and myread check destination widgets before changing
-  history. Files and myread validate retained visits before reloading them.
-  Todo and Paint use Myr's named form actions.
+- Files, Monitor and myread keep navigation, focus and retained visits
+  together in Myr's `RoutedSession`. All three check destination widgets
+  before changing history. Files and myread validate every retained visit
+  before reloading settings.
+- Todo and Paint use Myr's named form actions.
 - Todo, Myrsweeper, Files, myread and Paint use Myr's
   `AppSession::standard_hints` for common shortcuts. [Files](apps/files/src/main.rs)
   and [Todo](apps/todo/src/main.rs) combine shared text search hints with

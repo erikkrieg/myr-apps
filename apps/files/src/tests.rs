@@ -28,8 +28,8 @@ fn press(app: &mut App, code: KeyCode) {
 }
 fn settle(app: &mut App) {
     let deadline = Instant::now() + Duration::from_secs(3);
-    while app.router.current().state.listing.loading()
-        || app.router.current().state.preview.loading()
+    while app.screens.current().state.listing.loading()
+        || app.screens.current().state.preview.loading()
     {
         terminal::tick_configured(app, Instant::now());
         assert!(Instant::now() < deadline, "Filesystem work did not finish");
@@ -153,25 +153,24 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
     app.input(WidgetEvent::Key(KeyCode::Char('/').into()));
     app.input(WidgetEvent::Paste("notes".into()));
     app.input(WidgetEvent::Key(KeyCode::Enter.into()));
-    let stale = app.router.current_mut().state.preview.begin();
-    app.router.current_mut().state.preview.begin();
+    let stale = app.screens.current_state_mut().preview.begin();
+    app.screens.current_state_mut().preview.begin();
     assert!(
-        !app.router
-            .current_mut()
-            .state
+        !app.screens
+            .current_state_mut()
             .preview
             .complete(stale, Ok(Preview::Text { lines: vec![] }))
     );
     app.focus_pane(DETAILS);
     app.open(root.join("notes"));
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, root.join("notes"));
+    assert_eq!(app.screens.current().route().0, root.join("notes"));
     app.action(Action::Back, 1);
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, root);
+    assert_eq!(app.screens.current().route().0, root);
     assert_eq!(app.active(), DETAILS);
     assert_eq!(
-        app.router
+        app.screens
             .current()
             .state
             .files
@@ -181,7 +180,10 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
             .value(),
         "notes"
     );
-    assert_eq!(app.router.current().state.selected().unwrap().name, "notes");
+    assert_eq!(
+        app.screens.current().state.selected().unwrap().name,
+        "notes"
+    );
     app.action(Action::Forward, 1);
     assert_eq!(app.active(), FILES);
 }
@@ -189,16 +191,15 @@ fn directory_history_retains_filters_and_stale_previews_are_ignored() {
 fn invalid_bookmark_settings_leave_all_directory_visits_untouched() {
     let demo = fs::demo().unwrap();
     let mut app = ready(App::new(demo.path().to_owned(), None, None));
-    app.router
-        .goto(Directory(demo.path().join("notes")), &Catalog)
-        .unwrap();
-    assert!(app.router.back());
-    let current = app.router.current_id();
+    app.navigate(Directory(demo.path().join("notes")));
+    app.change_visit(ScreenNavigation::Back);
+    assert!(app.screens.router().can_go_forward());
+    let current = app.screens.current_id();
     let focus = app.screens.focus.context();
     let theme = app.ui.runtime.session().theme();
     let bookmarks = app.bookmark_table.options();
-    for (visit, query) in app.router.screens_mut().zip(["first", "second"]) {
-        visit.state.files.session.picker.query.set(query);
+    for ((_, visit), query) in app.screens.states_mut().zip(["first", "second"]) {
+        visit.files.session.picker.query.set(query);
     }
 
     let mut definition = config::definition().unwrap();
@@ -215,14 +216,14 @@ fn invalid_bookmark_settings_leave_all_directory_visits_untouched() {
     let candidate = definition.resolve(&changes.overrides).unwrap();
     let error = app.apply_config(candidate).unwrap_err();
     assert!(error.contains("different Rust type"), "{error}");
-    assert_eq!(app.router.current_id(), current);
-    assert!(app.router.can_go_forward());
+    assert_eq!(app.screens.current_id(), current);
+    assert!(app.screens.router().can_go_forward());
     assert_eq!(app.screens.focus.context(), focus);
-    assert_ne!(app.screens.screen.title().value, "Changed");
+    assert_ne!(app.screens.screen().title().value, "Changed");
     assert_eq!(app.ui.runtime.session().theme(), theme);
     assert_eq!(app.ui.runtime.configuration().theme(theme.color), theme);
     assert_eq!(app.bookmark_table.options(), bookmarks);
-    for (visit, query) in app.router.history().zip(["first", "second"]) {
+    for (visit, query) in app.screens.history().zip(["first", "second"]) {
         let files = &visit.screen.state.files;
         assert!(files.options().filtering && files.options().sorting);
         assert_eq!(files.session.picker.query.value(), query);
@@ -236,9 +237,12 @@ fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_control
     let path = saved.path().join("bookmarks.json");
     let mut app = ready(App::new(demo.path().to_owned(), None, Some(path.clone())));
     settle(&mut app);
-    assert_eq!(app.router.current().state.selected().unwrap().name, "notes");
+    assert_eq!(
+        app.screens.current().state.selected().unwrap().name,
+        "notes"
+    );
     let before = app
-        .router
+        .screens
         .current()
         .state
         .files
@@ -248,7 +252,7 @@ fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_control
         .len();
     app.action(Action::Custom("hidden"), 1);
     assert_eq!(
-        app.router
+        app.screens
             .current()
             .state
             .files
@@ -287,8 +291,8 @@ fn hidden_files_bookmarks_and_configured_panes_work_without_app_specific_control
             .unwrap(),
     )
     .unwrap();
-    assert!(!app.router.current().state.files.options().sorting);
-    assert!(!app.router.current().state.files.options().filtering);
+    assert!(!app.screens.current().state.files.options().sorting);
+    assert!(!app.screens.current().state.files.options().filtering);
     assert!(draw(&mut app, 120).contains("preview"));
 }
 #[test]
@@ -296,12 +300,12 @@ fn missing_directory_errors_stay_in_the_pane_and_leave_navigation_available() {
     let demo = fs::demo().unwrap();
     let mut app = ready(App::new(demo.path().join("missing"), None, None));
     settle(&mut app);
-    assert!(app.router.current().state.listing.error().is_some());
+    assert!(app.screens.current().state.listing.error().is_some());
     assert!(draw(&mut app, 120).contains("Failed"));
     press(&mut app, KeyCode::Char('h'));
     settle(&mut app);
-    assert!(app.router.current().state.listing.error().is_none());
-    assert_eq!(app.router.current().route().0, demo.path());
+    assert!(app.screens.current().state.listing.error().is_none());
+    assert_eq!(app.screens.current().route().0, demo.path());
 }
 
 #[test]
@@ -368,24 +372,24 @@ fn literal_directory_command_row_bookmark_and_history_agree() {
     app.input(WidgetEvent::Paste("cd directory notes".into()));
     app.input(WidgetEvent::Key(KeyCode::Enter.into()));
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, target);
-    match app.router.current().state.preview.value().unwrap() {
+    assert_eq!(app.screens.current().route().0, target);
+    match app.screens.current().state.preview.value().unwrap() {
         Preview::Text { lines } => assert_eq!(lines[0].plain_text(), "directory notes"),
         #[cfg(feature = "kitty")]
         Preview::Image(_) => panic!("expected the selected document"),
     }
     app.toggle_bookmark();
-    let visit = app.router.current_id();
+    let visit = app.screens.current_id();
     app.action(Action::Back, 1);
     settle(&mut app);
     app.action(Action::Forward, 1);
     settle(&mut app);
-    assert_eq!(app.router.current_id(), visit);
-    assert_eq!(app.router.current().route().0, target);
+    assert_eq!(app.screens.current_id(), visit);
+    assert_eq!(app.screens.current().route().0, target);
     app.action(Action::Back, 1);
     settle(&mut app);
     draw(&mut app, 120);
-    let rows = app.router.current_mut().state.files.rows_mut();
+    let rows = app.screens.current_state_mut().files.rows_mut();
     assert!(rows.select(&root.join("notes").into()));
     let point = (0..32)
         .flat_map(|y| (0..120).map(move |x| Position::new(x, y)))
@@ -399,13 +403,13 @@ fn literal_directory_command_row_bookmark_and_history_agree() {
     }));
     app.input(WidgetEvent::Key(KeyCode::Enter.into()));
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, target);
+    assert_eq!(app.screens.current().route().0, target);
     app.action(Action::Back, 1);
     settle(&mut app);
     app.focus_pane(BOOKMARKS);
     app.input(WidgetEvent::Key(KeyCode::Enter.into()));
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, target);
+    assert_eq!(app.screens.current().route().0, target);
 }
 
 #[cfg(unix)]
@@ -544,7 +548,7 @@ fn queued_file_never_consumes_a_configuration_completion() {
             assert!(app.ui.error().unwrap().contains("Draft retained"));
         }
         assert_eq!(app.ui.error().is_none(), status == Some(0));
-        assert!(!app.router.current().state.listing.loading());
+        assert!(!app.screens.current().state.listing.loading());
         let request = app
             .next_editor_request(|| Ok("record-file".into()))
             .unwrap();
@@ -557,12 +561,12 @@ fn queued_file_never_consumes_a_configuration_completion() {
         assert!(app.take_editor_request().is_none());
         app.editor_finished(result());
         assert_eq!(app.ui.error().is_none(), status == Some(0));
-        assert!(app.router.current().state.listing.loading());
+        assert!(app.screens.current().state.listing.loading());
         assert_eq!(app.editor_owner, None);
         assert!(app.take_editor_request().is_none());
         settle(&mut app);
         app.editor_finished(Err(io::Error::other("late result")));
-        assert!(!app.router.current().state.listing.loading());
+        assert!(!app.screens.current().state.listing.loading());
         assert!(
             app.ui
                 .error()
@@ -588,21 +592,21 @@ fn utility_commands_keep_arguments_and_help_does_not_add_directory_history() {
     let mut app = ready(App::new(demo.path().to_owned(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
-    let visit = app.router.current_id();
+    let visit = app.screens.current_id();
     app.focus_pane(PREVIEW);
     app.input(WidgetEvent::Key(KeyCode::Char('?').into()));
     assert_eq!(app.active(), HELP);
     app.input(WidgetEvent::Key(KeyCode::Esc.into()));
     assert_eq!(app.active(), PREVIEW);
-    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.screens.current_id(), visit);
     app.input(WidgetEvent::Key(KeyCode::Char(':').into()));
     app.input(WidgetEvent::Paste("cd notes".into()));
     app.input(WidgetEvent::Key(KeyCode::Enter.into()));
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, demo.path().join("notes"));
+    assert_eq!(app.screens.current().route().0, demo.path().join("notes"));
     app.action(Action::Back, 1);
     settle(&mut app);
-    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.screens.current_id(), visit);
 }
 
 #[test]
@@ -627,7 +631,7 @@ fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
     let mut app = ready(App::new(demo.path().to_owned(), None, None));
     settle(&mut app);
     app.resized(Size::new(120, 32));
-    let selected = app.router.current().state.files.rows().current().cloned();
+    let selected = app.screens.current().state.files.rows().current().cloned();
     app.action(Action::Custom("theme"), 1);
     terminal::dispatch(&mut app, Event::Key(KeyCode::Char('j').into()));
     let catalog = app.current_actions();
@@ -655,7 +659,7 @@ fn framework_picker_discovery_commands_and_quit_do_not_reach_file_widgets() {
     );
     assert!(app.finished());
     assert_eq!(
-        app.router.current().state.files.rows().current().cloned(),
+        app.screens.current().state.files.rows().current().cloned(),
         selected
     );
 }
@@ -678,8 +682,8 @@ fn configured_pane_chooser_changes_focus_without_creating_a_directory_visit() {
     )
     .unwrap();
     app.resized(Size::new(100, 32));
-    let visit = app.router.current_id();
-    let selected = app.router.current().state.files.rows().current().cloned();
+    let visit = app.screens.current_id();
+    let selected = app.screens.current().state.files.rows().current().cloned();
     app.action(Action::Custom("panes"), 1);
     terminal::dispatch(&mut app, Event::Key(KeyCode::Char('/').into()));
     terminal::dispatch(&mut app, Event::Paste("bookmarks".into()));
@@ -689,9 +693,9 @@ fn configured_pane_chooser_changes_focus_without_creating_a_directory_visit() {
     terminal::dispatch(&mut app, Event::Key(KeyCode::Enter.into()));
     assert_eq!(app.active(), BOOKMARKS);
     assert_eq!(app.ui.host.floating(), Some(BOOKMARKS));
-    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.screens.current_id(), visit);
     assert_eq!(
-        app.router.current().state.files.rows().current().cloned(),
+        app.screens.current().state.files.rows().current().cloned(),
         selected
     );
     app.action(Action::Custom("panes"), 1);

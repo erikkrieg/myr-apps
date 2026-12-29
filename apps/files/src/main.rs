@@ -19,8 +19,8 @@ use myr::{
     history::HistoryResult,
     keys::Action,
     layout::{
-        ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
-        ScreenSession,
+        ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, RoutedSession,
+        ScreenNavigation,
     },
     navigation::HistoryEntryId,
     render::{Frame, Line},
@@ -58,8 +58,7 @@ impl FileRequest {
 
 struct App {
     ui: AppSession,
-    screens: ScreenSession,
-    router: Router<Directory, DirectoryView>,
+    screens: RoutedSession<Directory, DirectoryView>,
     history: history::Visits,
     path_bar: header::PathBar,
     directory_worker: LatestWorker<FileRequest, DirectoryUpdate>,
@@ -86,14 +85,15 @@ impl App {
             .map(|path| path.with_file_name("syntaxes"));
         let runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
         let router = Router::new(Directory(directory.clone()), &Catalog)?;
-        let history = history::Visits::new(history::entries(&router), runtime.session().theme())?;
         let (ui, mut screens) = AppSession::start_with_router(
             runtime,
-            &router,
+            router,
             HELP,
             COMMANDS,
             |_, screen, has_path| config::screen_setup(screen, has_path),
         )?;
+        let history =
+            history::Visits::new(history::entries(&screens), ui.runtime.session().theme())?;
         screens
             .input
             .delegate_yank([FILES, PREVIEW, DETAILS, BOOKMARKS]);
@@ -108,7 +108,6 @@ impl App {
         let mut app = Self {
             ui,
             screens,
-            router,
             history,
             path_bar: header::PathBar::new(directory),
             directory_worker: LatestWorker::new("directory-reader")?,
@@ -141,16 +140,16 @@ impl App {
         } else {
             "README.md"
         };
-        app.router.current_mut().state.select_on_load = Some(root.join(sample).into());
+        app.screens.current_state_mut().select_on_load = Some(root.join(sample).into());
         Ok(app)
     }
     fn active(&self) -> PaneId {
         self.ui.host.focus(&self.screens.focus).context().pane
     }
     fn refresh(&mut self) {
-        let visit = self.router.current_id();
-        let path = fs::FileId::from(self.router.current().route().0.clone());
-        let state = &mut self.router.current_mut().state;
+        let visit = self.screens.current_id();
+        let path = fs::FileId::from(self.screens.current().route().0.clone());
+        let state = self.screens.current_state_mut();
         let previous = state.listing.value().cloned();
         let job = FileRequest {
             visit,
@@ -164,12 +163,12 @@ impl App {
         self.sync_preview();
     }
     fn sync_preview(&mut self) {
-        let visit = self.router.current_id();
-        let state = &mut self.router.current_mut().state;
-        let selected = state.files.rows().current().cloned();
+        let visit = self.screens.current_id();
         let graphics = self.ui.runtime.session().graphics().is_enabled()
             && (self.ui.host.floating() == Some(PREVIEW)
                 || self.screens.focus.areas().any(|(id, _)| id == PREVIEW));
+        let state = self.screens.current_state_mut();
+        let selected = state.files.rows().current().cloned();
         let load_pixels = graphics && state.preview.value().is_some_and(Preview::needs_pixels);
         if selected != state.previewed {
             state.previewed = selected.clone();
@@ -201,9 +200,9 @@ impl App {
     }
     fn reset_history_pane(&mut self) {
         self.history
-            .reset(history::entries(&self.router), self.theme())
+            .reset(history::entries(&self.screens), self.theme())
             .expect("Router visit IDs are unique");
-        if self.router.can_go_back() {
+        if self.screens.router().can_go_back() {
             // Keep Back in view even after a long run of Forward entries.
             self.history
                 .event(WidgetEvent::Action(Action::Down, 1), Instant::now());
@@ -212,8 +211,8 @@ impl App {
     fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
         self.close_navigation_panes();
         let graphics = self.ui.runtime.session().graphics().is_enabled();
-        let previous = self.router.current_id();
-        let current = &self.router.current().route().0;
+        let previous = self.screens.current_id();
+        let current = &self.screens.current().route().0;
         let child = match &navigation {
             ScreenNavigation::Goto(parent) => current
                 .strip_prefix(&parent.0)
@@ -224,13 +223,13 @@ impl App {
         };
         match self.ui.navigate(
             &mut self.screens,
-            &mut self.router,
             navigation,
             &Catalog,
             |_, screen, has_path| config::screen_setup(screen, has_path),
-            |visit, settings| {
+            |directory, state, settings| {
                 settings.configure(content::Widgets {
-                    visit,
+                    directory,
+                    state,
                     path_bar: &mut self.path_bar,
                     graphics,
                     bookmarks: &mut self.bookmark_table,
@@ -240,13 +239,13 @@ impl App {
         ) {
             Ok(true) => {
                 // Revisiting a directory always schedules fresh reads.
-                if let Some(visit) = self.router.screen_mut(previous) {
-                    visit.state.listing.cancel();
-                    visit.state.reset_preview();
+                if let Some(visit) = self.screens.state_mut(previous) {
+                    visit.listing.cancel();
+                    visit.reset_preview();
                 }
                 self.preview_worker.cancel();
                 if let Some(child) = child {
-                    self.router.current_mut().state.select_on_load = Some(child);
+                    self.screens.current_state_mut().select_on_load = Some(child);
                 }
                 self.reset_history_pane();
                 self.refresh();
@@ -256,7 +255,7 @@ impl App {
         }
     }
     fn navigate(&mut self, directory: Directory) {
-        if self.router.current().route() == &directory {
+        if self.screens.current().route() == &directory {
             self.focus_pane(FILES);
         } else {
             self.change_visit(ScreenNavigation::Goto(directory));
@@ -267,7 +266,7 @@ impl App {
             self.navigate(Directory(path));
             return;
         }
-        let Some(entry) = self.router.current().state.entry(&path) else {
+        let Some(entry) = self.screens.current().state.entry(&path) else {
             return;
         };
         match entry.kind {
@@ -286,7 +285,7 @@ impl App {
             self.set_error(Some("A file edit is already pending or open".into()));
             return;
         }
-        let Some(entry) = self.router.current().state.selected() else {
+        let Some(entry) = self.screens.current().state.selected() else {
             return;
         };
         if entry.kind != fs::Kind::File {
@@ -342,7 +341,7 @@ impl App {
         let next = current
             .as_ref()
             .unwrap_or(&self.bookmarks)
-            .toggled(&self.router.current().route().0);
+            .toggled(&self.screens.current().route().0);
         if let Some(path) = &self.bookmark_path
             && let Err(e) = next.save(path)
         {
@@ -357,7 +356,7 @@ impl App {
     }
 
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
-        let state = &self.router.current().state;
+        let state = &self.screens.current().state;
         let listing = state.listing.value();
         let visible = state.files.rows().ids();
         let searching_text = context.pane == PREVIEW
@@ -368,7 +367,7 @@ impl App {
                     .any(|entry| entry.action == search::FORWARD));
         let mut text = self.screens.input.mode_label(context).to_string();
         if context.pane == HISTORY {
-            let count = self.router.history().count();
+            let count = self.screens.history().count();
             let noun = if count == 1 { "visit" } else { "visits" };
             text.push_str(&format!(" · {count} {noun}"));
         } else if listing.is_some() && !searching_text {
@@ -456,7 +455,6 @@ impl Reloadable for App {
             .map_err(|error| error.to_string())?;
         let has_config = self.ui.runtime.path().is_some();
         self.screens.refresh_visits(
-            &mut self.router,
             candidate,
             |_, screen| config::screen_setup(screen, has_config),
             |visit, screen| {
@@ -478,24 +476,25 @@ impl ConfiguredApplication for App {
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
-        self.ui.screen_controls(
-            &mut self.screens,
-            "Directory",
-            content::Widgets {
-                visit: self.router.current_mut(),
-                path_bar: &mut self.path_bar,
-                graphics: self.ui.runtime.session().graphics().is_enabled(),
-                bookmarks: &mut self.bookmark_table,
-                history: &mut self.history,
-            },
-        )
+        let graphics = self.ui.runtime.session().graphics().is_enabled();
+        self.ui
+            .visit_controls(&mut self.screens, "Directory", |directory, state| {
+                content::Widgets {
+                    directory,
+                    state,
+                    path_bar: &mut self.path_bar,
+                    graphics,
+                    bookmarks: &mut self.bookmark_table,
+                    history: &mut self.history,
+                }
+            })
     }
 
     fn message(&mut self, message: Self::Message) {
         match message {
             content::Message::Open(path) => self.open(path),
             content::Message::History(HistoryResult::Jump(id))
-                if id != self.router.current_id() =>
+                if id != self.screens.current_id() =>
             {
                 self.change_visit(ScreenNavigation::Jump(id));
             }
@@ -517,12 +516,12 @@ impl ConfiguredApplication for App {
                 }
             }
             Action::Custom("directoryUp") => {
-                if let Some(parent) = Catalog.parent(self.router.current().route()) {
+                if let Some(parent) = Catalog.parent(self.screens.current().route()) {
                     self.navigate(parent);
                 }
             }
             Action::Custom("directoryDown") => {
-                if let Some(entry) = self.router.current().state.selected()
+                if let Some(entry) = self.screens.current().state.selected()
                     && entry.kind == fs::Kind::Directory
                 {
                     self.navigate(Directory(entry.path.to_path_buf()));
@@ -532,7 +531,7 @@ impl ConfiguredApplication for App {
             Action::Forward => self.change_visit(ScreenNavigation::Forward),
             Action::Custom("refresh") => self.refresh(),
             Action::Custom("hidden") => {
-                self.router.current_mut().state.toggle_hidden();
+                self.screens.current_state_mut().toggle_hidden();
                 self.sync_preview();
             }
             Action::Custom("bookmark") => self.toggle_bookmark(),
@@ -547,7 +546,7 @@ impl ConfiguredApplication for App {
             self.set_error(Some("Unexpected command arguments".into()));
             return;
         }
-        match Catalog.resolve(&path, self.router.current().route()) {
+        match Catalog.resolve(&path, self.screens.current().route()) {
             Ok(route) => self.navigate(route),
             Err(error) => self.set_error(Some(error)),
         }
@@ -562,15 +561,15 @@ impl ConfiguredApplication for App {
         if let Some(path) = self.path_bar.clicked(&event)
             && self.ui.host.floating().is_none()
             && self.controls().context().mode == Mode::Normal
-            && !self.router.current().state.files.overlay_active()
+            && !self.screens.current().state.files.overlay_active()
         {
             self.navigate(Directory(path));
             return true;
         }
-        let browsing = (self.active() == HISTORY).then(|| self.router.current_id());
+        let browsing = (self.active() == HISTORY).then(|| self.screens.current_id());
         let handled = self.widget_event(event);
         if handled {
-            if browsing == Some(self.router.current_id())
+            if browsing == Some(self.screens.current_id())
                 && self.active() != HISTORY
                 && self.ui.host.floating().is_none()
             {
@@ -598,18 +597,15 @@ impl ConfiguredApplication for App {
     fn on_tick(&mut self, _: Instant) -> bool {
         let mut changed = false;
         if let Some((job, result)) = self.directory_worker.poll()
-            && let Some(visit) = self.router.screen_mut(job.visit)
+            && let Some(visit) = self.screens.state_mut(job.visit)
         {
-            changed |= visit.state.complete(job.request, job.result(result));
+            changed |= visit.complete(job.request, job.result(result));
         }
         self.sync_preview();
         if let Some((job, result)) = self.preview_worker.poll()
-            && let Some(visit) = self.router.screen_mut(job.visit)
+            && let Some(visit) = self.screens.state_mut(job.visit)
         {
-            changed |= visit
-                .state
-                .preview
-                .complete(job.request, job.result(result));
+            changed |= visit.preview.complete(job.request, job.result(result));
             self.sync_preview();
         }
         changed |= self.poll_yanks();
@@ -618,8 +614,8 @@ impl ConfiguredApplication for App {
             changed = true;
         }
         changed
-            || self.router.current().state.listing.loading()
-            || self.router.current().state.preview.loading()
+            || self.screens.current().state.listing.loading()
+            || self.screens.current().state.preview.loading()
     }
     fn editor_request(&mut self) -> Option<myr::editor::Request> {
         self.next_editor_request(myr::editor::environment)

@@ -39,7 +39,7 @@ fn history(app: &mut App, key: char) {
 }
 
 fn page(app: &App) -> &reader::Reader {
-    app.router.current().state.page().unwrap()
+    app.screens.current().state.page().unwrap()
 }
 
 fn wait_for_save(app: &mut App) {
@@ -56,7 +56,7 @@ fn replacement_saves_refresh_headings_notes_and_history_in_place() {
         "# Dawn\n\n---\n\n## Noon\n\n[First](#dawn)\n\n\
          <details><summary>Why?</summary>Old note</details>",
     );
-    let start = app.router.current_id();
+    let start = app.screens.current_id();
     draw(&mut app, 100, 32);
     key(&mut app, KeyCode::Char('l'));
     key(&mut app, KeyCode::Char('n'));
@@ -77,8 +77,8 @@ fn replacement_saves_refresh_headings_notes_and_history_in_place() {
         "{screen}"
     );
     assert_eq!(page(&app).toggle_hint(), Some("collapse"));
-    assert_eq!(app.router.current_id(), start);
-    assert_eq!(app.router.history().count(), 1);
+    assert_eq!(app.screens.current_id(), start);
+    assert_eq!(app.screens.history().count(), 1);
     key(&mut app, KeyCode::Char('c'));
     assert!(text(&draw(&mut app, 100, 32)).contains("Afternoon"));
     key(&mut app, KeyCode::Enter);
@@ -92,7 +92,7 @@ fn replacement_saves_refresh_headings_notes_and_history_in_place() {
     assert!(text(&draw(&mut app, 100, 32)).contains("Sunrise"));
     key(&mut app, KeyCode::Esc);
     assert!(text(&draw(&mut app, 100, 32)).contains("Last page."));
-    assert_eq!(app.router.current_id(), start);
+    assert_eq!(app.screens.current_id(), start);
     assert_eq!(page(&app).page, 1);
 }
 
@@ -127,7 +127,7 @@ fn authored_page_turns_stay_in_one_visit_and_follow_reflow() {
     let (_dir, mut app) = chapter(
         "---\n\n# Dawn\n\nFirst light\n\n---\n\n---\n\n## Noon\n\n[Go back](#dawn)\n\n---\n\nLast light\n\n---\n",
     );
-    let opening = app.router.current_id();
+    let opening = app.screens.current_id();
     for (key_press, expected, visible) in [
         (None, 0, "First light"),
         (Some('l'), 1, "Go back"),
@@ -143,14 +143,14 @@ fn authored_page_turns_stay_in_one_visit_and_follow_reflow() {
             assert!(screen.contains(visible), "{screen}");
             assert_eq!(page(&app).page_count(), 3);
             assert_eq!(page(&app).page, expected);
-            assert_eq!(app.router.current_id(), opening);
+            assert_eq!(app.screens.current_id(), opening);
         }
     }
     key(&mut app, KeyCode::Enter);
     assert!(text(&draw(&mut app, 110, 36)).contains("First light"));
     key(&mut app, KeyCode::Esc);
     assert!(text(&draw(&mut app, 110, 36)).contains("Go back"));
-    assert_eq!(app.router.current_id(), opening);
+    assert_eq!(app.screens.current_id(), opening);
 }
 
 #[test]
@@ -266,16 +266,15 @@ fn arcane_keeps_the_link_and_releases_the_old_print_across_visits() {
     assert!(app.next_frame().is_none());
     terminal::dispatch(&mut app, Event::FocusGained);
     assert_eq!(app.next_frame().is_some(), enabled);
-    let first = app.router.current_id();
+    let first = app.screens.current_id();
     key(&mut app, KeyCode::Enter);
     draw(&mut app, 120, 34);
     assert!(page(&app).page > 1);
     assert_eq!(app.next_frame().is_some(), enabled);
     assert!(
-        app.router
-            .screen_mut(first)
+        app.screens
+            .state_mut(first)
             .unwrap()
-            .state
             .page()
             .unwrap()
             .book
@@ -304,7 +303,7 @@ fn arcane_keeps_the_link_and_releases_the_old_print_across_visits() {
     }
     key(&mut app, KeyCode::Esc);
     draw(&mut app, 120, 34);
-    assert_eq!(app.router.current_id(), first);
+    assert_eq!(app.screens.current_id(), first);
     assert_eq!(page(&app).target(), Some("letter.md"));
     key(&mut app, KeyCode::Char('l'));
     assert_eq!(page(&app).page, 1);
@@ -318,7 +317,7 @@ fn contents_toggles_in_place_and_back_restores_the_open_list() {
          [Cover](#book)\n\n## First\n\n{}\n## Second\n",
         "Paragraph.\n\n".repeat(24)
     ));
-    let start = app.router.current_id();
+    let start = app.screens.current_id();
     let screen = text(&draw(&mut app, 90, 24));
     assert!(screen.contains("▸ Table of contents") && screen.contains("[1/2]"));
     assert!(!screen.contains("First chapter") && !screen.contains("<details>"));
@@ -338,7 +337,7 @@ fn contents_toggles_in_place_and_back_restores_the_open_list() {
             .unwrap()
             .contains("▾ Table of contents\n  • First chapter\n  • Second chapter")
     );
-    assert_eq!(app.router.current_id(), start);
+    assert_eq!(app.screens.current_id(), start);
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Char('n'));
     assert_eq!(page(&app).target(), Some("#second"));
@@ -347,7 +346,7 @@ fn contents_toggles_in_place_and_back_restores_the_open_list() {
     assert!(page(&app).page > 0);
     key(&mut app, KeyCode::Esc);
     let back = draw(&mut app, 62, 18);
-    assert_eq!(app.router.current_id(), start);
+    assert_eq!(app.screens.current_id(), start);
     assert_eq!(page(&app).target(), Some("#second"));
     let arrow = back.content.iter().position(|c| c.symbol() == "▾").unwrap();
     terminal::dispatch(
@@ -363,7 +362,7 @@ fn contents_toggles_in_place_and_back_restores_the_open_list() {
     assert!(collapsed.contains("▸ Table of contents") && !collapsed.contains("First chapter"));
     key(&mut app, KeyCode::Char(' '));
     assert!(text(&draw(&mut app, 62, 18)).contains("▾ Table of contents"));
-    assert_eq!(app.router.current_id(), start);
+    assert_eq!(app.screens.current_id(), start);
 }
 
 #[test]
@@ -458,22 +457,22 @@ fn resize_and_back_follow_the_chosen_occurrence_by_keyboard_and_mouse() {
     let no_links = text(&draw(&mut app, 66, 15));
     assert!(no_links.contains("No links") && no_links.contains("h/l pages"));
     assert!(!no_links.contains("n/N links"));
-    let visit = app.router.current_id();
+    let visit = app.screens.current_id();
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.screens.current_id(), visit);
     assert_eq!(page(&app).target(), None);
 }
 
 #[test]
 fn escape_closes_contents_then_retraces_links_to_the_filtered_library() {
     let mut app = App::ready(Library::demo(), None, None);
-    let library = app.router.current_id();
+    let library = app.screens.current_id();
     draw(&mut app, 80, 24);
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("welcome".into()));
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Enter);
-    let welcome = app.router.current_id();
+    let welcome = app.screens.current_id();
     let screen = text(&draw(&mut app, 80, 24));
     assert!(
         screen.contains("h/l pages · n/N links") && screen.contains("Esc back"),
@@ -486,7 +485,7 @@ fn escape_closes_contents_then_retraces_links_to_the_filtered_library() {
     key(&mut app, KeyCode::Char('n'));
     key(&mut app, KeyCode::Enter);
     draw(&mut app, 80, 24);
-    let linked = app.router.current_id();
+    let linked = app.screens.current_id();
     assert_eq!(page(&app).document.title, "The observatory");
 
     key(&mut app, KeyCode::Char('c'));
@@ -496,20 +495,20 @@ fn escape_closes_contents_then_retraces_links_to_the_filtered_library() {
     assert_eq!(app.controls().active(), CONTENTS);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.controls().active(), PAGE);
-    assert_eq!(app.router.current_id(), linked);
+    assert_eq!(app.screens.current_id(), linked);
     key(&mut app, KeyCode::Esc);
     draw(&mut app, 80, 24);
-    assert_eq!(app.router.current_id(), welcome);
+    assert_eq!(app.screens.current_id(), welcome);
     assert_eq!(page(&app).target(), Some("observatory.md"));
     key(&mut app, KeyCode::Esc);
     let screen = text(&draw(&mut app, 80, 24));
-    assert_eq!(app.router.current_id(), library);
+    assert_eq!(app.screens.current_id(), library);
     assert!(screen.contains("welcome.md") && !screen.contains("observatory.md"));
     assert!(!screen.contains("Esc back"));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current_id(), library);
+    assert_eq!(app.screens.current_id(), library);
     history(&mut app, 'f');
-    assert_eq!(app.router.current_id(), welcome);
+    assert_eq!(app.screens.current_id(), welcome);
 }
 
 #[test]
@@ -519,9 +518,8 @@ fn repeated_anchor_visits_restore_both_pages_and_links_in_order() {
          # Three\n\n[Bad](missing.md) [Go](#start)",
     );
     let reflow = |app: &mut App| {
-        app.router
-            .current_mut()
-            .state
+        app.screens
+            .current_state_mut()
             .page_mut()
             .unwrap()
             .reflow(20, 4);
@@ -542,16 +540,16 @@ fn repeated_anchor_visits_restore_both_pages_and_links_in_order() {
     }
     reflow(&mut app);
     app.follow("#start".into());
-    assert_eq!(app.router.history().count(), 3);
+    assert_eq!(app.screens.history().count(), 3);
     for (key_code, index, link) in [('o', 1, 2), ('o', 2, 4), ('f', 1, 2), ('f', 0, 0)] {
         history(&mut app, key_code);
         reflow(&mut app);
         assert_eq!((page(&app).page, page(&app).selected), (index, Some(link)));
         if key_code == 'o' {
-            let visit = app.router.current_id();
+            let visit = app.screens.current_id();
             app.follow("#absent".into());
             assert!(app.ui.error().is_some());
-            assert_eq!(app.router.current_id(), visit);
+            assert_eq!(app.screens.current_id(), visit);
             assert_eq!(page(&app).target(), Some("#start"));
         }
     }
@@ -576,10 +574,10 @@ fn linked_source_opens_at_the_requested_line_and_back_restores_the_link() {
     key(&mut app, KeyCode::Esc);
     draw(&mut app, 88, 21);
     assert_eq!(page(&app).target(), Some("the%20file.rs#L42-L44"));
-    let visit = app.router.current_id();
+    let visit = app.screens.current_id();
     app.follow("the%20file.rs#L99".into());
     assert!(app.ui.error().is_some());
-    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.screens.current_id(), visit);
     history(&mut app, 'f');
     assert!(text(&draw(&mut app, 88, 21)).contains("[literal](no.md)"));
 }
@@ -590,7 +588,7 @@ fn enter_opens_the_selected_picture_and_back_restores_its_occurrence() {
         chapter("# Album\n\n![First](blue%20sky.png) and ![Second](blue%20sky.png) [More](#album)");
     let file = dir.path().canonicalize().unwrap().join("blue sky.png");
     fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
-    let start = app.router.current_id();
+    let start = app.screens.current_id();
     draw(&mut app, 110, 30);
     key(&mut app, KeyCode::Char('n'));
     let screen = text(&draw(&mut app, 110, 30));
@@ -609,7 +607,7 @@ fn enter_opens_the_selected_picture_and_back_restores_its_occurrence() {
     assert_eq!(page(&app).copy_text().as_deref(), file.to_str());
     key(&mut app, KeyCode::Esc);
     let screen = text(&draw(&mut app, 90, 20));
-    assert_eq!(app.router.current_id(), start);
+    assert_eq!(app.screens.current_id(), start);
     assert!(screen.contains("[2/3] blue%20sky.png"), "{screen}");
     key(&mut app, KeyCode::Char('n'));
     assert_eq!(page(&app).target(), Some("#album"));
@@ -621,7 +619,7 @@ fn pictures_respect_enclosing_links_and_the_library_boundary() {
         "[![Map](map.png)](guide.md) ![](../outside.png) ![Web](https://example.org/map.png)",
     );
     fs::write(dir.path().join("guide.md"), "# Guide").unwrap();
-    let start = app.router.current_id();
+    let start = app.screens.current_id();
     let screen = text(&draw(&mut app, 110, 30));
     assert!(screen.contains("[1/3] guide.md") && screen.contains("Enter follow"));
     key(&mut app, KeyCode::Enter);
@@ -633,7 +631,7 @@ fn pictures_respect_enclosing_links_and_the_library_boundary() {
         assert_eq!(page(&app).target(), Some(url));
         key(&mut app, KeyCode::Enter);
         assert!(app.ui.error().is_some());
-        assert_eq!(app.router.current_id(), start);
+        assert_eq!(app.screens.current_id(), start);
     }
 }
 
@@ -772,7 +770,7 @@ fn anchor_cost_probe() {
                 let start = Instant::now();
                 app.action(Action::Back, 1);
                 let back = start.elapsed();
-                assert_eq!(app.router.current().route(), &Location::Library);
+                assert_eq!(app.screens.current().route(), &Location::Library);
                 let start = Instant::now();
                 app.navigate(route.clone());
                 let reopen = start.elapsed();

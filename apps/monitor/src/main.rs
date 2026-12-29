@@ -13,8 +13,8 @@ use myr::{
     focus::{Context, PaneId},
     keys::Action,
     layout::{
-        ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
-        ScreenSession,
+        ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, RoutedSession,
+        ScreenNavigation,
     },
     render::{Alignment, Constraint, Frame, Layout, Line},
     screen::Router,
@@ -35,8 +35,7 @@ enum WidgetMessage {
 }
 struct App {
     ui: AppSession,
-    screens: ScreenSession,
-    router: Router<Page, Option<PaneId>>,
+    screens: RoutedSession<Page, Option<PaneId>>,
     settings: Settings,
     utility_context: Option<(Context, Theme, &'static str, actions::RowState)>,
     hints: Vec<Line<'static>>,
@@ -70,7 +69,7 @@ impl App {
         }
         let (ui, screens) = AppSession::start_with_router(
             runtime,
-            &router,
+            router,
             HELP,
             COMMANDS,
             |_, screen, has_path| actions::screen_setup(screen, has_path),
@@ -97,7 +96,6 @@ impl App {
         let mut app = Self {
             ui,
             screens,
-            router,
             settings,
             utility_context: None,
             hints: Vec::new(),
@@ -176,12 +174,13 @@ impl Reloadable for App {
     fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
         let settings = Settings::from_config(configuration)?;
 
+        let page = self.screens.current().route().clone();
         self.ui.reload_screen(
             &mut self.screens,
             configuration,
             actions::screen_setup,
             content::Widgets {
-                page: self.router.current().route(),
+                page: &page,
                 logs: &mut self.diagnostics.pane,
                 views: &mut self.views,
                 model: &self.model,
@@ -208,17 +207,14 @@ impl ConfiguredApplication for App {
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
-        self.ui.screen_controls(
-            &mut self.screens,
-            "Screen",
-            content::Widgets {
-                page: self.router.current().route(),
+        self.ui
+            .visit_controls(&mut self.screens, "Screen", |page, _| content::Widgets {
+                page,
                 logs: &mut self.diagnostics.pane,
                 views: &mut self.views,
                 model: &self.model,
                 history_seconds: self.settings.history_seconds as f64,
-            },
-        )
+            })
     }
 
     fn set_error(&mut self, error: Option<String>) {
@@ -237,7 +233,7 @@ impl ConfiguredApplication for App {
                 self.views.rank_processes(pane);
             }
             Action::Escape | Action::Parent | Action::Back
-                if self.ui.host.floating().is_none() && self.router.can_go_back() =>
+                if self.ui.host.floating().is_none() && self.screens.router().can_go_back() =>
             {
                 self.navigate(ScreenNavigation::Back);
             }
@@ -278,8 +274,11 @@ impl ConfiguredApplication for App {
             "myr monitor"
         };
         let mut title = theme.line(title, Role::Strong);
-        if self.router.current().route() != &Page::Monitor {
-            let path = theme.span(format!("  ›  {}", self.router.title(&Catalog)), Role::Text);
+        if self.screens.current().route() != &Page::Monitor {
+            let path = theme.span(
+                format!("  ›  {}", self.screens.router().title(&Catalog)),
+                Role::Text,
+            );
             if title.width() + path.width() <= usize::from(screen.header.width) {
                 title.spans.push(path);
             }

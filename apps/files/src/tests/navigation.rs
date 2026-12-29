@@ -1,7 +1,7 @@
 use super::*;
 
 fn selected(app: &App) -> &str {
-    &app.router.current().state.selected().unwrap().name
+    &app.screens.current().state.selected().unwrap().name
 }
 
 fn path_row(screen: &str) -> &str {
@@ -20,17 +20,17 @@ fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
     let demo = fs::demo().unwrap();
     let mut app = ready(App::demo(demo.path().to_owned(), None));
     settle(&mut app);
-    let first = app.router.current_id();
+    let first = app.screens.current_id();
     assert_eq!(path_row(&draw(&mut app, 120)), ".");
     press(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("notes".into()));
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Char('l'));
     settle(&mut app);
-    let notes = app.router.current_id();
+    let notes = app.screens.current_id();
     press(&mut app, KeyCode::Char('h'));
     settle(&mut app);
-    let second = app.router.current_id();
+    let second = app.screens.current_id();
     assert_ne!(second, first);
     let browser = draw_at(&mut app, 80, 24);
     assert_eq!(path_row(&browser), ".");
@@ -42,18 +42,18 @@ fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
     press(&mut app, KeyCode::Char('j'));
     press(&mut app, KeyCode::Enter);
     settle(&mut app);
-    assert_eq!(app.router.current_id(), first);
+    assert_eq!(app.screens.current_id(), first);
     assert_eq!(app.active(), FILES);
-    assert_eq!(app.router.history().count(), 3);
+    assert_eq!(app.screens.history().count(), 3);
     assert_eq!(selected(&app), "notes");
     let screen = draw(&mut app, 120);
     assert!(screen.contains("Filter: notes"));
     assert_eq!(path_row(&screen), ".");
     app.action(Action::Forward, 1);
     settle(&mut app);
-    assert_eq!(app.router.current_id(), notes);
+    assert_eq!(app.screens.current_id(), notes);
     app.action(Action::Forward, 1);
-    assert_eq!(app.router.current_id(), second);
+    assert_eq!(app.screens.current_id(), second);
     assert_eq!(app.active(), FILES);
     settle(&mut app);
     draw(&mut app, 120);
@@ -107,31 +107,37 @@ fn path_clicks_open_ancestors_and_respect_modal_input() {
     let mut app = ready(App::demo(demo.path().to_owned(), None));
     app.navigate(Directory(nested));
     settle(&mut app);
-    let visit = app.router.current_id();
+    let visit = app.screens.current_id();
     assert_eq!(path_row(&draw(&mut app, 120)), "./notes/山/project/src");
     press(&mut app, KeyCode::Char('/'));
     click(&mut app, 2, 2);
-    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.screens.current_id(), visit);
     press(&mut app, KeyCode::Esc);
     assert_eq!(path_row(&draw(&mut app, 22)), "./…/山/project/src");
     click(&mut app, 4, 2);
     click(&mut app, 18, 2);
-    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.screens.current_id(), visit);
     click(&mut app, 7, 2);
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, demo.path().join("notes/山"));
+    assert_eq!(
+        app.screens.current().route().0,
+        demo.path().join("notes/山")
+    );
     assert_eq!(selected(&app), "project");
     draw(&mut app, 120);
     click(&mut app, 2, 2);
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, demo.path());
+    assert_eq!(app.screens.current().route().0, demo.path());
     assert_eq!(selected(&app), "notes");
     press(&mut app, KeyCode::Esc);
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, demo.path().join("notes/山"));
+    assert_eq!(
+        app.screens.current().route().0,
+        demo.path().join("notes/山")
+    );
     press(&mut app, KeyCode::Esc);
     settle(&mut app);
-    assert_eq!(app.router.current_id(), visit);
+    assert_eq!(app.screens.current_id(), visit);
 }
 
 #[test]
@@ -142,10 +148,10 @@ fn compact_history_closes_without_navigating_and_escape_tracks_real_visits() {
     draw(&mut app, 44);
     app.open(demo.path().join("notes"));
     settle(&mut app);
-    let notes = app.router.current_id();
+    let notes = app.screens.current_id();
     app.navigate(Directory(demo.path().join("src")));
     settle(&mut app);
-    let src = app.router.current_id();
+    let src = app.screens.current_id();
     let screen = draw(&mut app, 44);
     assert_eq!(path_row(&screen), "./src");
     press(&mut app, KeyCode::Char(':'));
@@ -164,18 +170,18 @@ fn compact_history_closes_without_navigating_and_escape_tracks_real_visits() {
     assert_eq!(app.history.selected(), Some(&src));
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), FILES);
-    assert_eq!(app.router.current_id(), src);
+    assert_eq!(app.screens.current_id(), src);
     press(&mut app, KeyCode::Char('/'));
     assert_eq!(path_row(&draw(&mut app, 44)), "./src");
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current_id(), src);
+    assert_eq!(app.screens.current_id(), src);
     press(&mut app, KeyCode::Esc);
     settle(&mut app);
-    assert_eq!(app.router.current_id(), notes);
+    assert_eq!(app.screens.current_id(), notes);
     assert_eq!(path_row(&draw(&mut app, 44)), "./notes");
     press(&mut app, KeyCode::Esc);
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, demo.path());
+    assert_eq!(app.screens.current().route().0, demo.path());
     assert_eq!(path_row(&draw(&mut app, 44)), ".");
 }
 
@@ -188,7 +194,7 @@ fn path_is_relative_to_launch_even_after_visiting_parents_and_siblings() {
     stdfs::create_dir_all(&sibling).unwrap();
     let mut app = ready(App::new(start, None, None));
     settle(&mut app);
-    let launch = app.router.current_id();
+    let launch = app.screens.current_id();
     let wide = draw(&mut app, 120);
     assert_eq!(wide.lines().next().unwrap().trim_end(), "myr files");
     assert_eq!(path_row(&wide), ".");
@@ -199,7 +205,7 @@ fn path_is_relative_to_launch_even_after_visiting_parents_and_siblings() {
     }
     app.on_command(Action::Custom("cd"), "project-b/src".into());
     settle(&mut app);
-    assert_eq!(app.router.current().route().0, sibling);
+    assert_eq!(app.screens.current().route().0, sibling);
     for key in ['s', 'v'] {
         press(&mut app, KeyCode::Char(key));
         assert_eq!(path_row(&draw(&mut app, 42)), "../../project-b/src");
@@ -209,7 +215,7 @@ fn path_is_relative_to_launch_even_after_visiting_parents_and_siblings() {
     click(&mut app, 2, 2);
     settle(&mut app);
     assert_eq!(
-        app.router.current().route().0,
+        app.screens.current().route().0,
         root.path().join("project-a")
     );
     for expected in ["../../project-b/src", "../..", "..", ".", "./child", "."] {
@@ -217,9 +223,9 @@ fn path_is_relative_to_launch_even_after_visiting_parents_and_siblings() {
         settle(&mut app);
         assert_eq!(path_row(&draw(&mut app, 42)), expected);
     }
-    assert_eq!(app.router.current_id(), launch);
+    assert_eq!(app.screens.current_id(), launch);
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current_id(), launch);
+    assert_eq!(app.screens.current_id(), launch);
 }
 
 #[test]
@@ -253,7 +259,7 @@ fn file_controls_share_the_bottom_border_with_the_filter_editor() {
         border.chars().position(|c| c == 'S').unwrap() as u16,
         18,
     );
-    assert!(app.router.current().state.files.sort_is_open());
+    assert!(app.screens.current().state.files.sort_is_open());
     press(&mut app, KeyCode::Esc);
     assert_eq!(selected(&app), "notes");
 }
@@ -267,36 +273,36 @@ fn up_selects_the_child_and_escape_traverses_visits() {
     let mut app = ready(App::new(child.clone(), None, None));
     settle(&mut app);
     draw(&mut app, 120);
-    let first = app.router.current_id();
+    let first = app.screens.current_id();
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current_id(), first);
+    assert_eq!(app.screens.current_id(), first);
 
     press(&mut app, KeyCode::Char('h'));
     settle(&mut app);
     draw(&mut app, 120);
-    let parent = app.router.current_id();
-    assert_eq!(app.router.current().route().0, root.path());
+    let parent = app.screens.current_id();
+    assert_eq!(app.screens.current().route().0, root.path());
     assert_eq!(selected(&app), "second");
     for (key, pane) in [('H', FILES), ('L', PREVIEW), ('H', FILES)] {
         press(&mut app, KeyCode::Char(key));
         assert_eq!(app.active(), pane);
-        assert_eq!(app.router.current_id(), parent);
+        assert_eq!(app.screens.current_id(), parent);
         assert_eq!(selected(&app), "second");
     }
 
     press(&mut app, KeyCode::Char('l'));
     settle(&mut app);
     draw(&mut app, 120);
-    assert_eq!(app.router.current().route().0, child);
-    assert_ne!(app.router.current_id(), first);
+    assert_eq!(app.screens.current().route().0, child);
+    assert_ne!(app.screens.current_id(), first);
 
     press(&mut app, KeyCode::Esc);
     settle(&mut app);
     draw(&mut app, 120);
-    assert_eq!(app.router.current_id(), parent);
+    assert_eq!(app.screens.current_id(), parent);
     assert_eq!(selected(&app), "second");
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current_id(), first);
+    assert_eq!(app.screens.current_id(), first);
 }
 
 #[test]
@@ -311,7 +317,7 @@ fn enter_opens_files_but_lowercase_l_only_enters_directories() {
         if width == 120 {
             assert!(screen.contains("Enter open"), "{screen}");
         }
-        let visit = app.router.current_id();
+        let visit = app.screens.current_id();
         let file = selected(&app).to_owned();
         press(&mut app, KeyCode::Char('/'));
         press(&mut app, KeyCode::Enter);
@@ -325,7 +331,7 @@ fn enter_opens_files_but_lowercase_l_only_enters_directories() {
             }
             assert_eq!(app.active(), FILES, "{key:?} on {file} at {width} columns");
             assert!(app.ui.host.floating().is_none());
-            assert_eq!(app.router.current_id(), visit);
+            assert_eq!(app.screens.current_id(), visit);
             assert_eq!(selected(&app), file);
         }
         press(&mut app, KeyCode::Char('v'));
@@ -351,7 +357,7 @@ fn switching_to_hl_keeps_lowercase_directory_controls() {
     draw(&mut app, 120);
     assert_eq!(selected(&app), "folder");
     press(&mut app, KeyCode::Char('l'));
-    assert_eq!(app.router.current().route().0, child);
+    assert_eq!(app.screens.current().route().0, child);
 }
 
 #[test]
@@ -372,9 +378,9 @@ fn parent_command_reveals_a_hidden_child_and_escape_leaves_preview_first() {
     assert_eq!(app.active(), PREVIEW);
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), FILES);
-    assert_eq!(app.router.current().route().0, root.path());
+    assert_eq!(app.screens.current().route().0, root.path());
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current().route().0, child);
+    assert_eq!(app.screens.current().route().0, child);
 }
 
 #[test]
@@ -389,21 +395,21 @@ fn changing_directories_retires_both_reads_and_back_gets_fresh_content() {
     draw(&mut app, 120);
     press(&mut app, KeyCode::Char('j'));
     assert_eq!(selected(&app), "note.txt");
-    let origin = app.router.current_id();
+    let origin = app.screens.current_id();
     app.refresh();
     terminal::tick_configured(&mut app, Instant::now());
     app.navigate(Directory(empty));
-    let old = &app.router.screen_mut(origin).unwrap().state;
+    let old = &app.screens.state_mut(origin).unwrap();
     assert!(!old.listing.loading());
     assert!(!old.preview.loading());
     assert!(app.preview_worker.pending().is_none());
     settle(&mut app);
-    assert!(app.router.current().state.preview.value().is_none());
+    assert!(app.screens.current().state.preview.value().is_none());
 
     stdfs::write(file, "revised contents").unwrap();
     press(&mut app, KeyCode::Esc);
     settle(&mut app);
-    assert_eq!(app.router.current_id(), origin);
+    assert_eq!(app.screens.current_id(), origin);
     assert_eq!(selected(&app), "note.txt");
     assert!(draw(&mut app, 120).contains("revised contents"));
 }
@@ -417,7 +423,7 @@ fn demo_starts_with_a_preview_and_refresh_respects_the_new_selection() {
     if cfg!(feature = "kitty") && app.ui.runtime.session().graphics().is_enabled() {
         assert_eq!(selected(&app), "sunset.png");
         assert!(
-            app.router
+            app.screens
                 .current()
                 .state
                 .preview

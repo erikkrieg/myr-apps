@@ -214,7 +214,7 @@ impl App {
             }
             app.stage.frame_marker = Some(0);
         }
-        app.stage.perf = app.screens.screen.name() != "fullscreen";
+        app.stage.perf = app.screens.screen().name() != "fullscreen";
         if !options.perf && app.stage.perf {
             app.show_inspector(false)?;
         }

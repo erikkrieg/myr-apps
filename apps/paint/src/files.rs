@@ -395,7 +395,7 @@ impl App {
         let Some((request, result)) = browser.loader.poll() else {
             return false;
         };
-        if self.screens.screen.name() != "documents"
+        if self.screens.screen().name() != "documents"
             || (request.open && active != OPEN_FILE)
             || (!request.open && browser.selected().as_ref() != Some(&request.path))
         {

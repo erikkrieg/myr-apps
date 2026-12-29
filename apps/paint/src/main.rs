@@ -267,7 +267,7 @@ impl App {
             },
             browser_origin: CANVAS,
         };
-        if app.screens.screen.name() == "documents" {
+        if app.screens.screen().name() == "documents" {
             app.prepare_file_pane(OPEN_FILE);
         }
         Ok(app)
@@ -392,7 +392,7 @@ impl App {
             self.open_pane(self.last_content);
             return false;
         }
-        if id == OPEN_FILE && self.screens.screen.name() != "documents" {
+        if id == OPEN_FILE && self.screens.screen().name() != "documents" {
             self.focus_pane(OPEN_FILE);
             return false;
         }
@@ -511,7 +511,7 @@ impl ConfiguredApplication for App {
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
         self.update_availability();
         let preview_canvas =
-            self.screens.screen.name() == "documents" && self.active() == OPEN_FILE;
+            self.screens.screen().name() == "documents" && self.active() == OPEN_FILE;
         let mut widgets = self.widgets.panes(&self.canvas, &self.ink);
         widgets.preview_canvas = preview_canvas;
         self.ui.screen_controls(&mut self.screens, "Paint", widgets)
@@ -521,7 +521,7 @@ impl ConfiguredApplication for App {
         if !self.pane_available(id) {
             return;
         }
-        if id == OPEN_FILE && self.screens.screen.name() != "documents" {
+        if id == OPEN_FILE && self.screens.screen().name() != "documents" {
             self.browser_origin = self.last_content;
             match self.switch_screen("documents", OPEN_FILE) {
                 Ok(()) => self.prepare_file_pane(OPEN_FILE),
@@ -529,7 +529,7 @@ impl ConfiguredApplication for App {
             }
             return;
         }
-        if id == CANVAS && self.screens.screen.name() == "documents" {
+        if id == CANVAS && self.screens.screen().name() == "documents" {
             self.leave_browser(CANVAS);
             return;
         }
@@ -547,7 +547,7 @@ impl ConfiguredApplication for App {
         }
         if !ConfigSession::owns_pane(id)
             && !self.ui.utilities.owns(id)
-            && let Some(pane) = self.screens.screen.pane(id)
+            && let Some(pane) = self.screens.screen().pane(id)
         {
             let result =
                 pane.widget
@@ -588,7 +588,7 @@ impl ConfiguredApplication for App {
                 SAVE_FILE | OPEN_FILE | EXPORT_FILE => self.cancel_transition(),
                 _ => (),
             }
-            if active == OPEN_FILE && self.screens.screen.name() == "documents" {
+            if active == OPEN_FILE && self.screens.screen().name() == "documents" {
                 self.leave_browser(self.browser_origin);
                 return true;
             }

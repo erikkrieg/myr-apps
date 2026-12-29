@@ -72,7 +72,7 @@ fn focused_yanks_and_commands_deliver_original_text_and_selected_paths() {
     assert_eq!(copied(&mut app), "a file.txt");
     command(&mut app, "yankRelative");
     assert_eq!(copied(&mut app), "./a file.txt");
-    let rows = app.router.current_mut().state.files.rows_mut();
+    let rows = app.screens.current_state_mut().files.rows_mut();
     rows.mark(hidden.clone().into());
     rows.mark(path.clone().into());
     press(&mut app, KeyCode::Char('/'));
@@ -98,7 +98,7 @@ fn focused_yanks_and_commands_deliver_original_text_and_selected_paths() {
     press(&mut app, KeyCode::Char('d'));
     assert_eq!(app.active(), DETAILS);
     press(&mut app, KeyCode::Char('y'));
-    assert_eq!(copied(&mut app), app.router.current().state.details());
+    assert_eq!(copied(&mut app), app.screens.current().state.details());
     app.toggle_bookmark();
     press(&mut app, KeyCode::Char('b'));
     assert_eq!(app.active(), BOOKMARKS);

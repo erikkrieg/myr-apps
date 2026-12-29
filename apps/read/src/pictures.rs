@@ -304,7 +304,7 @@ impl App {
     }
 
     pub fn poll_pictures(&mut self) -> bool {
-        let visit = self.router.current_id();
+        let visit = self.screens.current_id();
         if let Some(job) = &self.loading {
             if !job.finished() {
                 return false;
@@ -325,12 +325,11 @@ impl App {
 
         if self.motion_visible()
             && let Some((target, request)) = self
-                .router
-                .current_mut()
-                .state
+                .screens
+                .current_state_mut()
                 .page_mut()
                 .and_then(|reader| reader.pictures.take_request())
-            && let Location::Document(source, _) = self.router.current().route()
+            && let Location::Document(source, _) = self.screens.current().route()
         {
             let source = source.clone();
             let root = self.library.root.clone();
@@ -340,7 +339,7 @@ impl App {
             {
                 Ok(task) => self.loading = Some(Loading::Animation(task)),
                 Err(error) => {
-                    if let Some(page) = self.router.current_mut().state.page_mut() {
+                    if let Some(page) = self.screens.current_state_mut().page_mut() {
                         page.pictures.stop();
                     }
                     self.set_error(Some(error.to_string()));
@@ -349,7 +348,7 @@ impl App {
             }
             return false;
         }
-        let current = self.router.current();
+        let current = self.screens.current();
         let Some(target) = current
             .state
             .page()
@@ -380,7 +379,7 @@ impl App {
     }
 
     fn finish_picture(&mut self, target: Target, result: Result<Picture, String>) -> bool {
-        if let Some(reader) = self.router.current_mut().state.page_mut()
+        if let Some(reader) = self.screens.current_state_mut().page_mut()
             && reader.pictures.receive(target, result)
         {
             reader.layout = None;

@@ -20,8 +20,8 @@ use myr::{
     focus::{Context, Mode, NavigationKeys},
     keys::Action,
     layout::{
-        ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
-        ScreenSession,
+        ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, RoutedSession,
+        ScreenNavigation,
     },
     render::{Frame, Line},
     screen::Router,
@@ -38,8 +38,7 @@ myr_app_picture::register_decoder!(DECODER);
 struct App {
     ui: AppSession,
     library: Library,
-    router: Router<Location, Visit>,
-    screens: ScreenSession,
+    screens: RoutedSession<Location, Visit>,
     watch: Option<reload::Watch>,
     #[cfg(feature = "kitty")]
     edition: edition::Edition,
@@ -66,10 +65,9 @@ impl App {
         let route = initial.map_or(Location::Library, |s| Location::Document(s, String::new()));
         let router = Router::new(route, &library)?;
         let (ui, screens) =
-            AppSession::start_with_router(runtime, &router, HELP, COMMANDS, config::screen_setup)?;
+            AppSession::start_with_router(runtime, router, HELP, COMMANDS, config::screen_setup)?;
         let mut app = Self {
             ui,
-            router,
             library,
             screens,
             watch: None,
@@ -84,37 +82,19 @@ impl App {
         Ok(app)
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Location>) {
-        let previous = self.router.current_id();
-        let result = match navigation {
-            ScreenNavigation::Goto(route) => self
-                .ui
-                .open_visit(
-                    &mut self.screens,
-                    &mut self.router,
-                    route,
-                    &self.library,
-                    config::screen_setup,
-                    |visit, settings| settings.configure(&mut visit.state),
-                )
-                .map(|()| true),
-            other => self.ui.navigate(
-                &mut self.screens,
-                &mut self.router,
-                other,
-                &self.library,
-                config::screen_setup,
-                |visit, settings| settings.configure(&mut visit.state),
-            ),
-        };
+        let previous = self.screens.current_id();
+        let result = self.ui.navigate(
+            &mut self.screens,
+            navigation,
+            &self.library,
+            config::screen_setup,
+            |_, state, settings| settings.configure(state),
+        );
         match result {
             Ok(true) => {
                 #[cfg(feature = "kitty")]
                 let mut book = None;
-                if let Some(reader) = self
-                    .router
-                    .screen_mut(previous)
-                    .and_then(|v| v.state.page_mut())
-                {
+                if let Some(reader) = self.screens.state_mut(previous).and_then(Visit::page_mut) {
                     #[cfg(feature = "kitty")]
                     {
                         book = reader
@@ -126,7 +106,7 @@ impl App {
                 }
                 #[cfg(feature = "kitty")]
                 if let Some((mut book, old)) = book
-                    && let Some(reader) = self.router.current_mut().state.page_mut()
+                    && let Some(reader) = self.screens.current_state_mut().page_mut()
                 {
                     book.follow(std::sync::Arc::ptr_eq(&old, &reader.document));
                     reader.book = Some(book);
@@ -140,7 +120,7 @@ impl App {
     }
     fn navigate(&mut self, route: Location) {
         self.set_error(None);
-        let visit = self.router.current();
+        let visit = self.screens.current();
         if let (Location::Document(from, _), Location::Document(to, fragment)) =
             (visit.route(), &route)
             && from == to
@@ -157,10 +137,10 @@ impl App {
         } else if visit.route() == &route {
             return;
         }
-        self.change_visit(ScreenNavigation::Goto(route));
+        self.change_visit(ScreenNavigation::Visit(route));
     }
     fn follow(&mut self, link: String) {
-        let Location::Document(source, _) = self.router.current().route() else {
+        let Location::Document(source, _) = self.screens.current().route() else {
             return;
         };
         match self.library.resolve(source, &link) {
@@ -169,12 +149,12 @@ impl App {
                 let play = matches!(s, Source::Preview(_))
                     && self.ui.runtime.session().graphics().is_enabled();
                 #[cfg(feature = "kitty")]
-                let previous = self.router.current_id();
+                let previous = self.screens.current_id();
                 self.navigate(Location::Document(s, f));
                 #[cfg(feature = "kitty")]
                 if play
-                    && previous != self.router.current_id()
-                    && let Some(reader) = self.router.current_mut().state.page_mut()
+                    && previous != self.screens.current_id()
+                    && let Some(reader) = self.screens.current_state_mut().page_mut()
                 {
                     reader.pictures.play_on_open = true;
                 }
@@ -199,7 +179,7 @@ impl App {
             return theme.line(message, Role::Negative);
         }
         let page = self
-            .router
+            .screens
             .current()
             .state
             .page()
@@ -253,12 +233,12 @@ impl App {
     }
 
     fn escape_goes_back(&self) -> bool {
-        if !self.router.can_go_back() || self.ui.host.floating().is_some() {
+        if !self.screens.router().can_go_back() || self.ui.host.floating().is_some() {
             return false;
         }
         match self.ui.runtime.configuration().app().navigation_keys.value {
             NavigationKeys::EscapeEnter => false,
-            NavigationKeys::ShiftHjkl => self.screens.screen.back_to_parent().value,
+            NavigationKeys::ShiftHjkl => self.screens.screen().back_to_parent().value,
             NavigationKeys::Hl => true,
         }
     }
@@ -286,7 +266,6 @@ impl Reloadable for App {
         }
         let has_config = self.ui.runtime.path().is_some();
         self.screens.refresh_visits(
-            &mut self.router,
             candidate,
             |route, screen| config::screen_setup(route, screen, has_config),
             Visit::prepare_settings,
@@ -302,11 +281,8 @@ impl ConfiguredApplication for App {
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
-        self.ui.screen_controls(
-            &mut self.screens,
-            "Document",
-            &mut self.router.current_mut().state,
-        )
+        self.ui
+            .visit_controls(&mut self.screens, "Document", |_, state| state)
     }
 
     fn on_action(&mut self, action: Action, count: usize) -> bool {
@@ -326,7 +302,7 @@ impl ConfiguredApplication for App {
             Action::Back => self.change_visit(ScreenNavigation::Back),
             Action::Forward => self.change_visit(ScreenNavigation::Forward),
             Action::Custom("nextPage" | "previousPage") => {
-                if let Some(reader) = self.router.current_mut().state.page_mut() {
+                if let Some(reader) = self.screens.current_state_mut().page_mut() {
                     reader.turn(action == Action::Custom("nextPage"), count);
                 }
             }
@@ -344,12 +320,19 @@ impl ConfiguredApplication for App {
             Message::Open(source) => self.navigate(Location::Document(source, String::new())),
             Message::Link(link) => self.follow(link),
             Message::Heading(i) => {
-                let visit = self.router.current();
-                let heading = visit.state.page().and_then(|r| r.document.headings.get(i));
+                let visit = self.screens.current();
+                let target = match visit.route() {
+                    Location::Document(source, _) => visit
+                        .state
+                        .page()
+                        .and_then(|r| r.document.headings.get(i))
+                        .map(|heading| Location::Document(source.clone(), heading.slug.clone())),
+                    _ => None,
+                };
                 self.ui.host.close(&mut self.screens.focus);
                 self.screens.input.reset();
-                if let (Location::Document(source, _), Some(heading)) = (visit.route(), heading) {
-                    self.navigate(Location::Document(source.clone(), heading.slug.clone()));
+                if let Some(target) = target {
+                    self.navigate(target);
                 }
             }
         }
@@ -361,7 +344,7 @@ impl ConfiguredApplication for App {
 
     fn render(&mut self, frame: &mut Frame) {
         #[cfg(feature = "kitty")]
-        if let Some(reader) = self.router.current_mut().state.page_mut() {
+        if let Some(reader) = self.screens.current_state_mut().page_mut() {
             let session = self.ui.runtime.session();
             let graphics = session.graphics().is_enabled();
             let arcane = graphics
@@ -376,8 +359,8 @@ impl ConfiguredApplication for App {
                 return;
             }
         }
-        let title = format!("myread / {}", self.router.title(&self.library));
-        let subtitle = match self.router.current().route() {
+        let title = format!("myread / {}", self.screens.router().title(&self.library));
+        let subtitle = match self.screens.current().route() {
             Location::Library => format!("{} documents", self.library.entries.len()),
             Location::Document(s, _) => s.label(),
         };
@@ -390,7 +373,7 @@ impl ConfiguredApplication for App {
     }
     #[cfg(feature = "kitty")]
     fn wake_at(&self) -> Option<Instant> {
-        let page = self.router.current().state.page();
+        let page = self.screens.current().state.page();
         let next = page
             .filter(|_| self.motion_visible())
             .and_then(|r| r.pictures.wake_at());
@@ -422,7 +405,7 @@ impl ConfiguredApplication for App {
             self.poll_pictures() || self.next_frame().is_some_and(|at| _now >= at) || changed;
         #[cfg(feature = "kitty")]
         if self.motion_visible()
-            && let Some(reader) = self.router.current_mut().state.page_mut()
+            && let Some(reader) = self.screens.current_state_mut().page_mut()
         {
             return reader.pictures.tick(_now).unwrap_or_else(|e| {
                 self.set_error(Some(e));
@@ -439,7 +422,7 @@ impl App {
         if !self.motion_visible() {
             return None;
         }
-        self.router
+        self.screens
             .current()
             .state
             .page()

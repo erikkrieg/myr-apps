@@ -118,7 +118,7 @@ fn watch(
 
 impl App {
     pub fn watch_document(&mut self) {
-        let visit = self.router.current();
+        let visit = self.screens.current();
         let Location::Document(Source::File(path), _) = visit.route() else {
             self.watch = None;
             return;
@@ -153,9 +153,9 @@ impl App {
         watch.error = None;
         let source = Source::File(watch.path.clone());
         self.library.remember(&source, &document);
-        for visit in self.router.screens_mut() {
-            if matches!(visit.route(), Location::Document(file, _) if file == &source) {
-                visit.state.reload(&document);
+        for (route, state) in self.screens.states_mut() {
+            if matches!(route, Location::Document(file, _) if file == &source) {
+                state.reload(&document);
             }
         }
         true

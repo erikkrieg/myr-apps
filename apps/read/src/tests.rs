@@ -1,5 +1,5 @@
 use super::*;
-use myr::event::{Event, KeyCode, KeyEvent, KeyModifiers, WidgetEvent};
+use myr::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 impl App {
     pub(super) fn ready(library: Library, initial: Option<Source>, path: Option<PathBuf>) -> Self {
         let mut app = Self::new(library, initial, path).unwrap();
@@ -19,28 +19,28 @@ fn linked_visits_preserve_reading_state_and_failed_links_leave_it_intact() {
         None,
     );
     terminal::dispatch(&mut app, Event::Resize(80, 24));
-    let reader = app.router.current_mut().state.page_mut().unwrap();
+    let reader = app.screens.current_state_mut().page_mut().unwrap();
     reader.reflow(40, 8);
     reader.turn(true, 1);
     let position = reader.anchor;
     assert_eq!(app.controls().context().mode, Mode::Normal);
     app.follow("field-guide.md#on-the-ridge".into());
     assert_eq!(
-        app.router.current().state.page().unwrap().document.title,
+        app.screens.current().state.page().unwrap().document.title,
         "The field guide"
     );
     terminal::dispatch(&mut app, Event::Resize(80, 24));
     assert_eq!(app.controls().context().mode, Mode::Normal);
-    let count = app.router.history().count();
+    let count = app.screens.history().count();
     app.follow("missing.md".into());
     assert!(app.ui.error().is_some());
-    assert_eq!(app.router.history().count(), count);
+    assert_eq!(app.screens.history().count(), count);
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current().state.page().unwrap().anchor, position);
+    assert_eq!(app.screens.current().state.page().unwrap().anchor, position);
     assert_eq!(app.controls().context().mode, Mode::Normal);
     app.action(Action::Forward, 1);
     assert_eq!(
-        app.router.current().state.page().unwrap().document.title,
+        app.screens.current().state.page().unwrap().document.title,
         "The field guide"
     );
 }
@@ -52,13 +52,12 @@ fn page_turns_and_escape_at_the_start_keep_the_opening_visit() {
         None,
     );
     terminal::dispatch(&mut app, Event::Resize(80, 24));
-    app.router
-        .current_mut()
-        .state
+    app.screens
+        .current_state_mut()
         .page_mut()
         .unwrap()
         .reflow(40, 8);
-    let opening = app.router.current_id();
+    let opening = app.screens.current_id();
     for (code, index) in [
         (KeyCode::Char('l'), 1),
         (KeyCode::Char('h'), 0),
@@ -66,19 +65,19 @@ fn page_turns_and_escape_at_the_start_keep_the_opening_visit() {
         (KeyCode::PageUp, 0),
     ] {
         key(&mut app, code);
-        assert_eq!(app.router.current().state.page().unwrap().page, index);
+        assert_eq!(app.screens.current().state.page().unwrap().page, index);
         assert_eq!(app.controls().context().mode, Mode::Normal);
     }
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current_id(), opening);
-    assert_eq!(app.router.history().count(), 1);
+    assert_eq!(app.screens.current_id(), opening);
+    assert_eq!(app.screens.history().count(), 1);
 
     key(&mut app, KeyCode::Char('b'));
-    assert_eq!(app.router.current().route(), &Location::Library);
+    assert_eq!(app.screens.current().route(), &Location::Library);
     terminal::dispatch(&mut app, Event::Resize(80, 24));
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current_id(), opening);
-    assert!(app.router.can_go_forward());
+    assert_eq!(app.screens.current_id(), opening);
+    assert!(app.screens.router().can_go_forward());
 }
 
 #[test]
@@ -88,10 +87,11 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
         layout::{Options, PaneCatalog, WidgetSettings, parse},
     };
     let mut app = App::ready(Library::demo(), None, None);
-    let library = app.router.current_id();
+    let library = app.screens.current_id();
     let book = Location::Document(Source::Demo("welcome.md".into()), String::new());
-    app.router.goto(book, &app.library).unwrap();
-    assert!(app.router.back());
+    app.navigate(book);
+    app.change_visit(ScreenNavigation::Back);
+    assert!(app.screens.router().can_go_forward());
     let theme = app.theme();
     let prefix = Action::Custom("libraryShortcut");
     app.screens.input.set_keymap(
@@ -102,23 +102,14 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
         )])
         .unwrap(),
     );
-    let Body::Library(table) = &mut app.router.current_mut().state.body else {
+    let Body::Library(table) = &mut app.screens.current_state_mut().body else {
         panic!("Expected library")
     };
     table.session.picker.query.set("welcome");
     table.session.picker.refresh();
     let options = table.options();
     let selected = table.rows().current().cloned();
-    app.screens
-        .input
-        .event(
-            &mut app.ui.host,
-            &mut app.screens.focus,
-            table.as_mut(),
-            WidgetEvent::Key(KeyCode::Char('z').into()),
-            Instant::now(),
-        )
-        .unwrap();
+    key(&mut app, KeyCode::Char('z'));
     let focus = app.screens.focus.context();
     assert_eq!(app.screens.input.pending_label(), "z");
 
@@ -137,10 +128,10 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
     let candidate = definition.resolve(&changes.overrides).unwrap();
     let error = app.apply_config(candidate).unwrap_err();
     assert!(error.contains("different Rust type"), "{error}");
-    assert_eq!(app.router.current_id(), library);
-    assert!(app.router.can_go_forward());
+    assert_eq!(app.screens.current_id(), library);
+    assert!(app.screens.router().can_go_forward());
     assert_eq!(app.screens.focus.context(), focus);
-    assert_ne!(app.screens.screen.title().value, "Changed");
+    assert_ne!(app.screens.screen().title().value, "Changed");
     assert_eq!(app.theme(), theme);
     assert_eq!(app.ui.runtime.configuration().theme(theme.color), theme);
     assert_eq!(app.screens.input.pending_label(), "z");
@@ -152,7 +143,7 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
             .bindings()
             .any(|binding| binding.action == prefix)
     );
-    let Body::Library(table) = &app.router.current().state.body else {
+    let Body::Library(table) = &app.screens.current().state.body else {
         panic!("Expected library")
     };
     assert_eq!(table.options(), options);
@@ -164,14 +155,14 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
         .resolve(&changes.overrides)
         .unwrap();
     app.apply_config(valid).unwrap();
-    assert_eq!(app.router.current_id(), library);
-    assert!(app.router.can_go_forward());
-    assert_eq!(app.screens.screen.title().value, "Changed");
+    assert_eq!(app.screens.current_id(), library);
+    assert!(app.screens.router().can_go_forward());
+    assert_eq!(app.screens.screen().title().value, "Changed");
     assert_eq!(
         app.theme().palette(),
         myr::theme::BuiltinTheme::Paper.palette()
     );
-    let Body::Library(table) = &app.router.current().state.body else {
+    let Body::Library(table) = &app.screens.current().state.body else {
         panic!("Expected library")
     };
     assert!(!table.options().filtering);
@@ -182,21 +173,20 @@ fn invalid_second_visit_preserves_library_input_focus_and_publication() {
 fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
     use myr::{layout, render::Surface};
     let mut app = App::ready(Library::demo(), None, None);
-    let library_visit = app.router.current_id();
+    let library_visit = app.screens.current_id();
     app.navigate(Location::Document(
         Source::Demo("welcome.md".into()),
         String::new(),
     ));
     let mut terminal = Surface::new(110, 32);
     terminal.draw(|frame| app.draw(frame));
-    app.router
-        .current_mut()
-        .state
+    app.screens
+        .current_state_mut()
         .page_mut()
         .unwrap()
         .turn(true, 1);
-    let anchor = app.router.current().state.page().unwrap().anchor;
-    let current = app.router.current_id();
+    let anchor = app.screens.current().state.page().unwrap().anchor;
+    let current = app.screens.current_id();
     let definition = config::definition().unwrap();
     let document = layout::parse(
         "test",
@@ -205,15 +195,15 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
     .unwrap();
     app.apply_config(definition.resolve(&document.overrides).unwrap())
         .unwrap();
-    assert_eq!(app.router.current_id(), current);
-    assert_eq!(app.router.current().state.page().unwrap().anchor, anchor);
-    let Body::Library(table) = &app.router.screen_mut(library_visit).unwrap().state.body else {
+    assert_eq!(app.screens.current_id(), current);
+    assert_eq!(app.screens.current().state.page().unwrap().anchor, anchor);
+    let Body::Library(table) = &app.screens.state_mut(library_visit).unwrap().body else {
         panic!("Expected library")
     };
     assert!(!table.options().sorting);
     terminal.draw(|frame| app.draw(frame));
     assert_eq!(
-        app.router
+        app.screens
             .current()
             .state
             .page()
@@ -230,7 +220,7 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
     ));
     terminal.draw(|frame| app.draw(frame));
     assert_eq!(
-        app.router
+        app.screens
             .current()
             .state
             .page()
@@ -242,10 +232,10 @@ fn settings_reach_new_and_retained_visits_without_resetting_reading_position() {
         40
     );
     app.action(Action::Back, 1);
-    assert_eq!(app.router.current().state.page().unwrap().anchor, anchor);
+    assert_eq!(app.screens.current().state.page().unwrap().anchor, anchor);
     terminal.draw(|frame| app.draw(frame));
     assert_eq!(
-        app.router
+        app.screens
             .current()
             .state
             .page()
@@ -269,8 +259,8 @@ fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
     let mut terminal = Surface::new(110, 32);
     terminal.draw(|f| terminal::draw(&mut app, f));
     assert_eq!(app.controls().context().mode, Mode::Normal);
-    let visit = app.router.current_id();
-    let page = app.router.current().state.page().unwrap().page;
+    let visit = app.screens.current_id();
+    let page = app.screens.current().state.page().unwrap().page;
     key(&mut app, KeyCode::Char('y'));
     let text = app
         .configuration()
@@ -300,8 +290,8 @@ fn yank_and_command_use_framework_defaults_without_changing_the_visit() {
         app.configuration().unwrap().input.clipboard().take_copy(),
         Some(text)
     );
-    assert_eq!(app.router.current_id(), visit);
-    assert_eq!(app.router.current().state.page().unwrap().page, page);
+    assert_eq!(app.screens.current_id(), visit);
+    assert_eq!(app.screens.current().state.page().unwrap().page, page);
     assert_eq!(app.controls().active(), PAGE);
     assert_eq!(app.controls().context().mode, Mode::Normal);
 }

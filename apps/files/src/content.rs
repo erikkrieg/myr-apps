@@ -8,7 +8,6 @@ use myr::{
     loading::LoadStatus,
     navigation::HistoryEntryId,
     pane::{Footer, Pane, PaneRender},
-    screen::Screen,
     table::TableWidget,
     theme::Role,
     widget::WidgetRef,
@@ -21,7 +20,8 @@ pub enum Message {
 }
 
 pub struct Widgets<'a> {
-    pub visit: &'a mut Screen<Directory, DirectoryView>,
+    pub directory: &'a Directory,
+    pub state: &'a mut DirectoryView,
     pub path_bar: &'a mut PathBar,
     pub graphics: bool,
     pub bookmarks: &'a mut TableWidget<PathBuf>,
@@ -62,7 +62,7 @@ impl PaneWidgets for Widgets<'_> {
     fn decorate<'a>(&mut self, render: PaneRender, mut pane: Pane<'a>) -> Pane<'a> {
         let PaneRender { id, presentation } = render;
         let theme = presentation.theme;
-        let state = &self.visit.state;
+        let state = &self.state;
         let status = match id {
             FILES => LoadStatus::for_resource(&state.listing),
             PREVIEW => LoadStatus::for_resource(&state.preview),
@@ -74,7 +74,7 @@ impl PaneWidgets for Widgets<'_> {
         match id {
             FILES => {
                 let row = pane.controls_area(presentation.area);
-                pane = pane.controls(self.path_bar.line(&self.visit.route().0, row, theme));
+                pane = pane.controls(self.path_bar.line(&self.directory.0, row, theme));
                 if let Some(error) = state.listing.error() {
                     pane = pane.footer(Footer::new(theme.line(error.to_owned(), Role::Negative)));
                 }
@@ -101,14 +101,10 @@ impl PaneWidgets for Widgets<'_> {
         match id {
             HISTORY => WidgetRef::new(&mut *self.history, Message::History),
             BOOKMARKS => WidgetRef::new(&mut *self.bookmarks, Message::Open),
-            FILES => WidgetRef::new(&mut self.visit.state.files, |path| {
+            FILES => WidgetRef::new(&mut self.state.files, |path| {
                 Message::Open(path.to_path_buf())
             }),
-            id => self
-                .visit
-                .state
-                .content(id, self.graphics)
-                .configure_on_select(),
+            id => self.state.content(id, self.graphics).configure_on_select(),
         }
     }
 }

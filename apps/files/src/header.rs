@@ -140,7 +140,7 @@ impl App {
         } else if context.mode == Mode::Normal
             && context.pane == HISTORY
             && let Some(&id) = self.history.selected()
-            && let Some(visit) = self.router.history().find(|v| v.id == id && !v.is_current)
+            && let Some(visit) = self.screens.history().find(|v| v.id == id && !v.is_current)
         {
             let mut hint = theme.hint_line(&[("Enter", "jump to ")]);
             let room = width.saturating_sub(hint.width());

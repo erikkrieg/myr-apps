@@ -1,8 +1,8 @@
 use crate::{fs, routes::Directory, views::DirectoryView};
 use myr::{
     history::{HistoryEntry, HistoryPane},
+    layout::RoutedSession,
     navigation::HistoryEntryId,
-    screen::Router,
 };
 use std::path::Path;
 
@@ -23,9 +23,11 @@ fn visit_label(path: &Path, current: &Path) -> String {
     }
 }
 
-pub fn entries(router: &Router<Directory, DirectoryView>) -> Vec<HistoryEntry<HistoryEntryId>> {
-    let here = &router.current().route().0;
-    let mut entries: Vec<_> = router
+pub fn entries(
+    screens: &RoutedSession<Directory, DirectoryView>,
+) -> Vec<HistoryEntry<HistoryEntryId>> {
+    let here = &screens.current().route().0;
+    let mut entries: Vec<_> = screens
         .history()
         .rev()
         .map(|visit| {

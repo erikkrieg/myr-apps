@@ -100,17 +100,16 @@ impl App {
 
     pub(super) fn navigate(&mut self, to: ScreenNavigation<Page>) {
         let origin = self.ui.host.floating();
-        self.router.current_mut().state = origin;
+        *self.screens.current_state_mut() = origin;
         self.ui.host.close(&mut self.screens.focus);
         let result = self.ui.navigate(
             &mut self.screens,
-            &mut self.router,
             to,
             &Catalog,
             |_, screen, has_path| actions::screen_setup(screen, has_path),
-            |visit, settings| {
+            |page, _, settings| {
                 settings.configure(content::Widgets {
-                    page: visit.route(),
+                    page,
                     logs: &mut self.diagnostics.pane,
                     views: &mut self.views,
                     model: &self.model,
@@ -126,7 +125,7 @@ impl App {
             Ok(false) => (),
             Err(error) => self.set_error(Some(error)),
         }
-        if let Some(pane) = self.router.current().state {
+        if let Some(pane) = self.screens.current().state {
             self.focus_pane(pane);
         }
     }
@@ -134,7 +133,7 @@ impl App {
     pub(super) fn refresh_processes(&mut self) {
         if self
             .screens
-            .screen
+            .screen()
             .layout()
             .panes()
             .iter()

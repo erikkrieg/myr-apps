@@ -22,7 +22,7 @@ fn filter_takes_text_keys_without_advertising_help_or_hiding_editor_errors() {
         press(&mut app, KeyCode::Char(c));
     }
     assert_eq!(app.active(), FILES);
-    let state = &app.router.current().state;
+    let state = &app.screens.current().state;
     assert_eq!(state.files.session.picker.query.value(), "?shlHL.");
     assert!(!state.show_hidden);
     let small = draw_at(&mut app, 22, 9);
@@ -130,7 +130,7 @@ fn loading_and_failed_listings_do_not_claim_an_empty_directory() {
     let failed = draw(&mut app, 120);
     assert!(failed.contains("Failed") && !failed.contains("0 entries"));
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.router.current().route().0, root.path().join("missing"));
+    assert_eq!(app.screens.current().route().0, root.path().join("missing"));
     press(&mut app, KeyCode::Char('h'));
     settle(&mut app);
     assert!(draw(&mut app, 120).contains("0 entries"));
@@ -142,7 +142,7 @@ fn loading_and_failed_listings_do_not_claim_an_empty_directory() {
     assert_eq!(app.active(), PREVIEW);
     press(&mut app, KeyCode::Char('H'));
     assert_eq!(app.active(), FILES);
-    assert!(!app.router.current().state.show_hidden);
+    assert!(!app.screens.current().state.show_hidden);
     press(&mut app, KeyCode::Char('.'));
     let revealed = draw(&mut app, 120);
     assert!(revealed.contains(".hidden"));

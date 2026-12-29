@@ -327,7 +327,7 @@ still browse directories and preview text files.
 | Myr owns | The app owns |
 | --- | --- |
 | `TableWidget`: filtering, sorting, selection, mouse interaction | Directory entries, metadata and table columns |
-| `Router`: typed destinations and retained visits | Directory identities and parent relationships |
+| `RoutedSession` keeps destinations, visits and focus together | Directory identities and parent relationships |
 | `LatestWorker` runs replaceable reads and drops obsolete replies | Bounded file reads, decoding and clipboard policy |
 | `Resource` tracks request IDs, loading and errors | Per-visit listings, previews and refresh policy |
 | `PaneHost`, `.myr`, `ConfigRuntime` | Widget storage and interpreting app actions |
@@ -335,14 +335,14 @@ still browse directories and preview text files.
 | `ConfigSession` manages the theme and pane pickers | Available application actions and directory navigation |
 | Terminal runner and scoped configuration editor | Bookmarks and explicit file-editor requests |
 
-Files implements `ConfiguredApplication`. `AppSession::screen_controls` borrows
+Files implements `ConfiguredApplication`. `AppSession::visit_controls` borrows
 the current directory and bookmarks through the [pane selector](src/content.rs).
 Both tables return a path. [Files](src/main.rs) decides what to open.
 `AppSession::navigate` checks the destination's widgets before changing history.
 Only a successful move starts a fresh directory read.
 The [path bar](src/header.rs) uses `Pane::controls_area` to position links.
 Only the file list opts into `TableWidget::with_controls_on_bottom_border()`.
-The [History pane](src/history.rs) uses Myr's `HistoryPane` with the router's
+The [History pane](src/history.rs) uses Myr's `HistoryPane` with retained
 visit IDs. `ScreenNavigation::Jump` restores the chosen visit even when two
 rows have the same directory name. `HistoryPane::reset` clears the last
 search while keeping the pane settings.
