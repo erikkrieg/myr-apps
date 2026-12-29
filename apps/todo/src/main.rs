@@ -113,7 +113,7 @@ impl App {
         })
     }
     fn active(&self) -> PaneId {
-        self.ui.host.focus(&self.screens.focus).context().pane
+        self.ui.active_pane(&self.screens)
     }
     fn update_availability(&mut self) {
         self.screens
@@ -291,11 +291,11 @@ impl ConfiguredApplication for App {
     }
 
     fn state(&mut self) -> (&mut AppSession, &mut ScreenSession<impl Sized>) {
+        self.update_availability();
         (&mut self.ui, &mut self.screens)
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
-        self.update_availability();
         self.ui
             .screen_controls(&mut self.screens, "Tasks", &mut self.widgets)
     }
@@ -309,8 +309,7 @@ impl ConfiguredApplication for App {
     }
 
     fn focus_pane(&mut self, id: PaneId) {
-        let result = self.controls().open(id);
-        if let Err(error) = result {
+        if let Err(error) = self.try_focus_pane(id) {
             self.set_error(Some(error));
         }
         self.remember_focus();

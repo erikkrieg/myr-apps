@@ -144,7 +144,7 @@ impl App {
         Ok(app)
     }
     fn active(&self) -> PaneId {
-        self.ui.host.focus(&self.screens.focus).context().pane
+        self.ui.active_pane(&self.screens)
     }
     fn refresh(&mut self) {
         let visit = self.screens.current_id();

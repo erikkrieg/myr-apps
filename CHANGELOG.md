@@ -32,6 +32,8 @@ to reproduce a build or update the locked Myr revision.
 
 ### Handling input with Myr
 
+- Todo and Paint update which panes can receive focus without constructing
+  widget views. They use the same focus check as the pane chooser.
 - All seven apps use `terminal::run` for startup and live reload.
   [Paint](apps/paint/src/main.rs) keeps shared draft forms configured even
   when a layout omits them. [Particles](apps/particles/src/main.rs) waits

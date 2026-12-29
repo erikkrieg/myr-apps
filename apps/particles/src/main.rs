@@ -428,7 +428,7 @@ impl ConfiguredApplication for App {
     }
 
     fn on_action(&mut self, action: Action, _: usize) -> bool {
-        if action == Action::Yank && self.controls().active() == view::SIM {
+        if action == Action::Yank && self.ui.active_pane(&self.screens) == view::SIM {
             if let Err(error) = self.yank_canvas() {
                 self.set_error(Some(match error.kind() {
                     io::ErrorKind::Unsupported => {
@@ -473,8 +473,7 @@ impl ConfiguredApplication for App {
         if id == view::CHOICES && self.ui.host.floating() != Some(id) {
             self.stage.picker = self.stage.controls.field.picker(self.lab.settings);
         }
-        let result = self.controls().open(id);
-        if let Err(error) = result {
+        if let Err(error) = self.try_focus_pane(id) {
             self.set_error(Some(error));
         }
     }

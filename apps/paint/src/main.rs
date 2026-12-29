@@ -270,7 +270,7 @@ impl App {
         Ok(app)
     }
     fn active(&self) -> PaneId {
-        self.ui.host.focus(&self.screens.focus).context().pane
+        self.ui.active_pane(&self.screens)
     }
 
     fn update_availability(&mut self) {
@@ -409,8 +409,7 @@ impl App {
         }
     }
     fn open_pane(&mut self, id: PaneId) {
-        let result = self.controls().open(id);
-        match result {
+        match self.try_focus_pane(id) {
             Ok(true) => self.remember_focus(),
             Ok(false) => (),
             Err(error) => self.set_error(Some(error)),
@@ -495,11 +494,11 @@ impl ConfiguredApplication for App {
     }
 
     fn state(&mut self) -> (&mut AppSession, &mut ScreenSession<impl Sized>) {
+        self.update_availability();
         (&mut self.ui, &mut self.screens)
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
-        self.update_availability();
         let preview_canvas =
             self.screens.screen().name() == "documents" && self.active() == OPEN_FILE;
         let mut widgets = self.widgets.panes(&self.canvas, &self.ink);
@@ -699,7 +698,6 @@ impl ConfiguredApplication for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        self.update_availability();
         self.reconcile_focus();
         let theme = self.theme();
         let header = [

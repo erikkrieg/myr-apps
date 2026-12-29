@@ -200,8 +200,8 @@ to expose just filtering and sorting. Todo picks the footer actions for
 each mode. `ActionCatalog::hint_line` resolves their current keys and fits
 whole hints into the available space.
 
-The pane controls use `Focus::set_available` to keep the editor out of the
-pane chooser until a draft exists. Myr's `UnsavedChanges<Intent>` holds
+Todo updates `Focus::set_available` in `state` so even a resize keeps
+the editor out of the pane chooser until a draft exists. Myr's `UnsavedChanges<Intent>` holds
 the requested action while the prompt is open. Todo validates and writes
 the draft before continuing on Save. Cancel returns to the previous pane.
 `Command::force_quit()` requires the complete name or alias.

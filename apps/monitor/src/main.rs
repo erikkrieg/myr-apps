@@ -217,7 +217,7 @@ impl ConfiguredApplication for App {
         match action {
             Action::Custom("processes") => self.navigate(ScreenNavigation::Goto(Page::Processes)),
             Action::Accept => {
-                let pane = self.controls().active();
+                let pane = self.ui.active_pane(&self.screens);
                 if !matches!(pane, CPU | MEMORY) {
                     return false;
                 }
