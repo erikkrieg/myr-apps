@@ -26,8 +26,12 @@ fn cell_work_can_overtake_animation_and_replaced_jobs_cannot_undo_input() {
     island.renderer.scenery = scenery;
 
     assert!(draw(&mut island, &game).is_none());
+    assert!(island.deadline().is_none());
+    assert!(!island.tick(Instant::now() + INTERVAL));
     let land = island.land.clone().unwrap();
     finish(layers.try_recv().unwrap(), &animated, &land, &game);
+    assert!(island.tick(Instant::now()));
+    assert!(!island.tick(Instant::now()));
     let initial = draw(&mut island, &game).unwrap();
     island.elapsed = INTERVAL;
     island.last = Some(Instant::now());
@@ -44,10 +48,11 @@ fn cell_work_can_overtake_animation_and_replaced_jobs_cannot_undo_input() {
     game.toggle_flag(0);
     island.cells_changed(&game);
     assert!(patches.try_recv().is_err());
-    assert!(!island.renderer.poll());
+    assert!(island.deadline().is_none());
+    assert!(!island.tick(Instant::now()));
 
     finish(first, &changed, &land, &game);
-    assert!(island.renderer.poll());
+    assert!(island.tick(Instant::now()));
     assert!(draw(&mut island, &game).unwrap() == initial);
     assert!(!island.cells_ready());
     let newest = patches.try_recv().unwrap();
@@ -59,7 +64,7 @@ fn cell_work_can_overtake_animation_and_replaced_jobs_cannot_undo_input() {
     finish(delayed, &animated, &land, &game);
     island.last = None;
     assert!(draw(&mut island, &game).unwrap() == current);
-    assert!(island.cells_ready() && island.deadline.is_none());
+    assert!(island.cells_ready() && island.deadline().is_none());
     assert!(game.cells()[1].flagged && game.flags() == 1);
 }
 
@@ -75,16 +80,21 @@ fn disconnected_worker_leaves_text_available_until_replay_retries() {
     island.renderer.scenery = scenery;
     assert!(draw(&mut island, &game).is_none());
     drop(done);
-    assert!(island.renderer.poll());
+    assert!(island.tick(now));
     assert!(draw(&mut island, &game).is_none());
-    assert!(island.deadline.is_none());
+    assert!(!island.renderer.scheduled());
+    assert!(!island.tick(now));
     assert!(island.renderer.tiles().is_some());
     assert!(!island.renderer.scenery.busy());
 
     assert!(island.control("replay", game.phase()));
     island.advance(&game, now + INTERVAL, true);
     assert!(draw(&mut island, &game).is_none());
-    assert!(island.deadline.is_some(), "replay retries a failed worker");
+    assert!(
+        island.renderer.scheduled(),
+        "replay retries a failed worker"
+    );
+    assert!(island.deadline().is_none());
 }
 
 #[test]
@@ -107,7 +117,7 @@ fn repeat_replay_does_not_discard_a_pending_first_frame() {
         assert!(draw(&mut island, &game).is_none());
     }
     finish(first, &animated, island.land.as_ref().unwrap(), &game);
-    assert!(island.renderer.poll());
+    assert!(island.tick(now));
     assert!(draw(&mut island, &game).is_some());
     assert!(island.cells_ready());
 }
@@ -244,7 +254,7 @@ fn expert_blast_patches_match_full_frames_across_waves_restarts_and_cleanup() {
             assert!(backdrop.region.is_none() && backdrop.blast.is_none());
         }
         finish(job, &changed, &land, &game);
-        assert!(renderer.poll());
+        assert!(renderer.tick(Instant::now()));
         renderer.advance(&land, game.width(), clock, Some(&effect), None, true);
         let shown = renderer.frame.as_ref().unwrap();
         let options = Default::default();

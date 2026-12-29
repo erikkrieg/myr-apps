@@ -42,7 +42,7 @@ pub struct BoardView {
     #[cfg(feature = "voxel")]
     pub island: crate::voxel::Island,
     #[cfg(feature = "voxel")]
-    island_visible: bool,
+    pub island_visible: bool,
     pub cursor: usize,
     pub grid: Grid,
     pub scale: Scale,

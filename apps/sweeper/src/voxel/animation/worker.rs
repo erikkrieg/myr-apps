@@ -2,7 +2,11 @@
 //! Only snapshots and completed pixels cross the thread boundary.
 use super::{Blast, Landscape, Picture, Snapshot};
 use crate::voxel::Ground;
-use myr::{graphics::Canvas, render::Rect, terminal::capture_background_unwind};
+use myr::{
+    graphics::Canvas,
+    render::Rect,
+    terminal::{WakeHandle, capture_background_unwind},
+};
 use std::{
     sync::{
         Arc,
@@ -85,10 +89,11 @@ impl Worker {
         let (tx, jobs) = mpsc::sync_channel::<Job>(1);
         let (done, rx) = mpsc::sync_channel(1);
         let land = Arc::clone(land);
+        let ui = WakeHandle::current();
         thread::Builder::new()
             .name(name.to_owned())
             .spawn(move || {
-                capture_background_unwind(move || {
+                let outcome = capture_background_unwind(|| {
                     let mut cache = None;
                     while let Ok(job) = jobs.recv() {
                         let state = job.state.clone();
@@ -96,8 +101,13 @@ impl Worker {
                         if done.send(Output { state, paint }).is_err() {
                             break;
                         }
+                        ui.wake();
                     }
                 });
+                if outcome.result.is_err() {
+                    drop(done);
+                    ui.wake();
+                }
             })
             .ok()?;
         Some((tx, rx))

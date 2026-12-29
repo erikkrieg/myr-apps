@@ -7,6 +7,7 @@ use myr::{
     event::{KeyCode, KeyEventKind, WidgetEvent},
     graphics::Image,
     input::TextInput,
+    terminal::{WakeHandle, capture_background_unwind},
 };
 use std::{
     error::Error,
@@ -72,7 +73,6 @@ enum Phase {
         rx: Receiver<Update>,
         size: [u32; 2],
         percent: usize,
-        poll: Instant,
     },
     Playing(Box<Player>),
     Ready,
@@ -118,28 +118,41 @@ impl Preview {
         );
         let (tx, rx) = mpsc::channel();
         let snapshot = lab.clone();
+        let ui = WakeHandle::current();
         thread::Builder::new()
             .name("particles-gif".into())
             .spawn(move || {
-                let result = animation
-                    .encode_preview(
-                        &snapshot,
-                        orbit,
-                        settings.resolution.is_none().then_some(export::FIT_BYTES),
-                        |size, percent| {
-                            tx.send(Update::Progress(size, percent))
-                                .map_err(|_| io::ErrorKind::Interrupted.into())
-                        },
-                    )
-                    .and_then(|file| Ok(Recording::new(file)?));
-                let _ = tx.send(Update::Finished(result.map_err(|e| e.to_string())));
+                let result = capture_background_unwind(|| {
+                    let limit = settings.resolution.is_none().then_some(export::FIT_BYTES);
+                    let mut reported = (size, 0);
+                    let progress = |size, percent| {
+                        // Every checkpoint detects cancellation, even between visible changes.
+                        tx.send(Update::Progress(size, percent))
+                            .map_err(|_| io::ErrorKind::Interrupted)?;
+                        if reported != (size, percent) {
+                            reported = (size, percent);
+                            ui.wake();
+                        }
+                        Ok(())
+                    };
+                    animation
+                        .encode_preview(&snapshot, orbit, limit, progress)
+                        .and_then(|file| Ok(Recording::new(file)?))
+                })
+                .result
+                .unwrap_or_else(|_| Err("GIF encoder stopped".into()));
+                if tx
+                    .send(Update::Finished(result.map_err(|e| e.to_string())))
+                    .is_ok()
+                {
+                    ui.wake();
+                }
             })?;
         Ok(Self {
             phase: Phase::Preparing {
                 rx,
                 size,
                 percent: 0,
-                poll: Instant::now(),
             },
             image,
             frames,
@@ -152,25 +165,16 @@ impl Preview {
 
     pub fn wake_at(&self) -> Option<Instant> {
         match &self.phase {
-            Phase::Preparing { poll, .. } => Some(*poll),
             Phase::Playing(player) if player.drawn => player.due,
             _ => None,
         }
     }
 
     pub fn tick(&mut self, now: Instant) -> Result<bool> {
-        if self.wake_at().is_none_or(|due| due > now) {
-            return Ok(false);
-        }
+        let frame_due = self.wake_at().is_some_and(|due| due <= now);
         match &mut self.phase {
-            Phase::Preparing {
-                rx,
-                size,
-                percent,
-                poll,
-            } => {
-                *poll = now + Duration::from_millis(50);
-                let before = *percent;
+            Phase::Preparing { rx, size, percent } => {
+                let before = (*size, *percent);
                 loop {
                     match rx.try_recv() {
                         Ok(Update::Progress(new_size, n)) => {
@@ -182,14 +186,14 @@ impl Preview {
                             self.play()?;
                             break;
                         }
-                        Err(mpsc::TryRecvError::Empty) => return Ok(*percent != before),
+                        Err(mpsc::TryRecvError::Empty) => return Ok((*size, *percent) != before),
                         Err(mpsc::TryRecvError::Disconnected) => {
                             return Err("GIF encoder stopped".into());
                         }
                     }
                 }
             }
-            Phase::Playing(player) => {
+            Phase::Playing(player) if frame_due => {
                 if !player.advance(&mut self.image)? {
                     self.phase = Phase::Ready;
                 }

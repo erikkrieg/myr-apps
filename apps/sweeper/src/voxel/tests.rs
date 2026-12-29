@@ -38,7 +38,7 @@ fn same_seed_reproduces_the_landscape_new_games_vary_and_wind_preserves_the_boar
     a.options.paused = true;
     a.advance(&game, Instant::now(), true);
     assert!(frozen == frame(&game, &mut a, 0));
-    assert_eq!(a.deadline, None);
+    assert_eq!(a.deadline(), None);
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn paused_loss_skips_motion_and_replay_rebuilds_the_same_craters_without_touchin
     let settled = island.blast.as_ref().unwrap().depth().to_vec();
     assert_eq!(settled[56], 2);
     assert_eq!(settled[66], 2);
-    assert!(island.deadline.is_none());
+    assert!(island.deadline().is_none());
     let final_image = frame(&game, &mut island, 56);
     assert!(island.control("replay", game.phase()));
     island.advance(&game, start, true);

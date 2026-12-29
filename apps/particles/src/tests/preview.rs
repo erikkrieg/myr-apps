@@ -26,8 +26,9 @@ fn wait_for_playback(app: &mut App) -> String {
             return text;
         }
         assert!(Instant::now() < deadline, "{text}");
+        assert!(app.wake_at().is_none(), "the encoder wakes the UI");
         std::thread::sleep(Duration::from_millis(5));
-        app.on_tick(app.wake_at().unwrap());
+        app.on_tick(Instant::now());
     }
 }
 

@@ -134,7 +134,6 @@ impl Ground {
 #[derive(Default)]
 pub struct Island {
     pub options: Options,
-    pub deadline: Option<Instant>,
     pub backgrounded: bool,
     controls: Vec<(Rect, &'static str)>,
     last: Option<Instant>,
@@ -237,19 +236,16 @@ impl Island {
         true
     }
 
+    pub fn deadline(&self) -> Option<Instant> {
+        self.renderer.deadline()
+    }
+
     pub fn tick(&mut self, now: Instant) -> bool {
-        if self.deadline.is_none_or(|deadline| deadline > now) {
-            return false;
-        }
-        if !self.renderer.poll() {
-            self.deadline = Some(now + Duration::from_millis(2));
-            return false;
-        }
-        true
+        self.renderer.tick(now)
     }
 
     pub fn idle(&mut self) {
-        self.deadline = None;
+        self.renderer.idle();
         self.last = None;
     }
 
@@ -314,7 +310,7 @@ impl Island {
             dimmed: self.options.cursor == cursor::Cursor::Spotlight && selected.is_some(),
             dots: self.options.dots,
         });
-        self.deadline = self.renderer.advance(
+        self.renderer.advance(
             land,
             game.width(),
             self.elapsed,
@@ -348,7 +344,7 @@ impl Island {
         if let Some(mut image) = self.render_image(game, world, tiles, selected, background) {
             image.clip(window);
             self.surface = Some(Surface { area, image });
-        } else if self.deadline.is_some() {
+        } else if self.renderer.scheduled() {
             // A missing placement deletes the old Kitty image. Reuse it until
             // the replacement is ready, without exposing the new text grid.
             self.visible = None;

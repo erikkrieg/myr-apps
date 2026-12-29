@@ -213,7 +213,7 @@ impl ConfiguredApplication for App {
         };
         #[cfg(feature = "voxel")]
         {
-            self.widgets.board.island.deadline = None;
+            self.widgets.board.island_visible = false;
         }
         self.widgets.show_perf = context.pane == BOARD
             && context.mode == Mode::Normal
@@ -227,7 +227,7 @@ impl ConfiguredApplication for App {
         }
         self.draw_widgets(frame, screen.panes);
         #[cfg(feature = "voxel")]
-        if self.widgets.board.island.deadline.is_none()
+        if !self.widgets.board.island_visible
             || context.pane != BOARD
             || context.mode != Mode::Normal
         {
@@ -282,7 +282,7 @@ impl ConfiguredApplication for App {
         #[cfg(feature = "voxel")]
         let next = next
             .into_iter()
-            .chain(self.widgets.board.island.deadline)
+            .chain(self.widgets.board.island.deadline())
             .min();
         next
     }

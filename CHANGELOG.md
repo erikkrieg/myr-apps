@@ -7,6 +7,8 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Myrsweeper and Particles use Myr's `WakeHandle` for voxel rendering and
+  GIF export. Both apps keep their own animation and playback timing.
 - Files and Paint use Myr's `LatestWorker` for previews. Moving quickly skips
   queued reads for earlier selections. The terminal wakes when a read finishes.
 - Set `MYR_PERF=1` or `MYR_PERF=json` for a timing report on standard error

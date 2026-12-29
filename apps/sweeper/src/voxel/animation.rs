@@ -14,7 +14,6 @@ use worker::{Job, Output, Paint, Worker};
 
 pub(super) const INTERVAL: Duration = Duration::from_millis(125);
 const BLAST_INTERVAL: Duration = Duration::from_micros(16_667);
-const POLL: Duration = Duration::from_millis(2);
 
 #[derive(PartialEq)]
 pub(super) struct Snapshot {
@@ -34,6 +33,7 @@ pub(super) struct Frame {
 enum Waiting {
     #[default]
     Idle,
+    Until(Instant),
     Edits,
     Scenery,
     Failed,
@@ -53,12 +53,34 @@ pub(super) struct Renderer {
 }
 
 impl Renderer {
-    pub fn poll(&mut self) -> bool {
+    pub fn deadline(&self) -> Option<Instant> {
         match self.waiting {
-            Waiting::Idle | Waiting::Failed => true,
+            Waiting::Until(at) => Some(at),
+            _ => None,
+        }
+    }
+
+    pub fn scheduled(&self) -> bool {
+        !matches!(self.waiting, Waiting::Idle | Waiting::Failed)
+    }
+
+    pub fn idle(&mut self) {
+        if self.scheduled() {
+            self.waiting = Waiting::Idle;
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant) -> bool {
+        let ready = match self.waiting {
+            Waiting::Idle | Waiting::Failed => false,
+            Waiting::Until(at) => now >= at,
             Waiting::Edits => self.edits.poll(),
             Waiting::Scenery => self.scenery.poll(),
+        };
+        if ready {
+            self.waiting = Waiting::Idle;
         }
+        ready
     }
 
     pub fn restart_blast(&mut self, elapsed: Duration) {
@@ -168,18 +190,17 @@ impl Renderer {
         self.waiting = Waiting::Failed;
     }
 
-    fn enqueue(&mut self, job: Job, land: &Arc<Landscape>, width: usize) -> Option<Instant> {
+    fn enqueue(&mut self, job: Job, land: &Arc<Landscape>, width: usize) {
         let (lane, worker) = if job.region.is_some() {
             (Waiting::Edits, &mut self.edits)
         } else {
             (Waiting::Scenery, &mut self.scenery)
         };
-        if !worker.submit(job, land, width) {
+        if worker.submit(job, land, width) {
+            self.waiting = lane;
+        } else {
             self.failed();
-            return None;
         }
-        self.waiting = lane;
-        Some(Instant::now() + POLL)
     }
 
     // An earlier frame can still be on the wire when the player edits a cell.
@@ -194,21 +215,22 @@ impl Renderer {
         }
     }
 
-    fn patch(&mut self, land: &Arc<Landscape>, width: usize) -> Option<Instant> {
+    fn patch(&mut self, land: &Arc<Landscape>, width: usize) {
         if !self.editing() {
-            return None;
+            return;
         }
-        let state = self.wanted.as_ref()?.clone();
-        let front = self.frame.as_mut()?;
+        let (Some(state), Some(front)) = (self.wanted.clone(), self.frame.as_mut()) else {
+            return;
+        };
         if front.state.dots != state.dots || front.state.dimmed != state.dimmed {
-            return None;
+            return;
         }
         let Some(region) = front
             .picture
             .damage(state.projection, &front.state.tiles, &state.tiles)
         else {
             front.state = state;
-            return None;
+            return;
         };
         let job = Job {
             state,
@@ -216,7 +238,7 @@ impl Renderer {
             region: Some(region),
             blast: None,
         };
-        self.enqueue(job, land, width)
+        self.enqueue(job, land, width);
     }
 
     fn blast_region(&self, blast: &Blast, land: &Landscape, state: &Snapshot) -> Option<Rect> {
@@ -277,7 +299,7 @@ impl Renderer {
         blast: Option<&Blast>,
         cursor: Option<usize>,
         running: bool,
-    ) -> Option<Instant> {
+    ) {
         let now = Instant::now();
         let exploding = blast.is_some_and(|blast| {
             blast.active(elapsed)
@@ -289,21 +311,21 @@ impl Renderer {
         let was_editing = self.editing();
         self.collect(running, exploding);
         if self.waiting == Waiting::Failed {
-            return None;
+            return;
         }
-        let state = self.wanted.as_ref()?.clone();
+        let Some(state) = self.wanted.clone() else {
+            return;
+        };
         if self.cursor != cursor || was_editing {
             self.cursor = cursor;
             self.moved = Some(now);
         }
         self.waiting = Waiting::Idle;
-        if blast.is_none()
-            && let Some(deadline) = self.patch(land, width)
-        {
-            return Some(deadline);
-        }
-        if self.waiting == Waiting::Failed {
-            return None;
+        if blast.is_none() {
+            self.patch(land, width);
+            if self.waiting != Waiting::Idle {
+                return;
+            }
         }
         if !self.editing()
             && !exploding
@@ -311,20 +333,24 @@ impl Renderer {
         {
             if !running {
                 front.picture.finish();
-                return None;
+                return;
             }
             if was_editing {
-                return Some(now + Duration::from_millis(16));
+                self.waiting = Waiting::Until(now + Duration::from_millis(16));
+                return;
             }
             let moving = self.moved.is_some_and(|when| {
                 now.saturating_duration_since(when) < Duration::from_millis(70)
             });
             if !front.picture.step(moving) {
-                return Some(now + Duration::from_millis(if moving { 18 } else { 11 }));
+                self.waiting =
+                    Waiting::Until(now + Duration::from_millis(if moving { 18 } else { 11 }));
+                return;
             }
             let remaining = INTERVAL.saturating_sub(elapsed.saturating_sub(front.picture.elapsed));
             if !remaining.is_zero() {
-                return Some(now + remaining);
+                self.waiting = Waiting::Until(now + remaining);
+                return;
             }
         }
         if !self.editing()
@@ -335,10 +361,11 @@ impl Renderer {
             let remaining =
                 BLAST_INTERVAL.saturating_sub(elapsed.saturating_sub(front.picture.elapsed));
             if !running {
-                return None;
+                return;
             }
             if !remaining.is_zero() {
-                return Some(now + remaining);
+                self.waiting = Waiting::Until(now + remaining);
+                return;
             }
         }
         let region = blast
@@ -353,6 +380,6 @@ impl Renderer {
             blast: blast.cloned(),
             region,
         };
-        self.enqueue(job, land, width)
+        self.enqueue(job, land, width);
     }
 }

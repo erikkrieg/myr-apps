@@ -397,7 +397,11 @@ fn board_toggle_respects_help_screen_and_command_input_and_keeps_the_game() {
         assert_eq!(mode(&app), Graphics::Graphics);
         assert_eq!(app.game.cells(), cells);
         assert_eq!(app.widgets.board.cursor, cursor);
-        assert!(app.next_tick().is_some());
+        assert!(!app.widgets.board.island.cells_ready());
+        assert!(
+            app.next_tick().is_none(),
+            "only the renderer can finish this frame"
+        );
         key(&mut app, KeyCode::Char('v'));
     }
     let screen = draw(&mut app, 100, 30);
@@ -456,11 +460,12 @@ fn status_focus_is_a_live_user_setting() {
 }
 
 #[cfg(feature = "voxel")]
-fn settle_paused_island(app: &mut App) {
+fn wait_for_island(app: &mut App) {
     let limit = Instant::now() + Duration::from_secs(5);
-    while let Some(deadline) = app.next_tick() {
-        assert!(Instant::now() < limit, "paused island did not settle");
-        if app.tick(deadline) {
+    while !app.widgets.board.island.cells_ready() {
+        assert!(app.next_tick().is_none(), "a pending render needs no timer");
+        assert!(Instant::now() < limit, "island frame did not arrive");
+        if app.tick(Instant::now()) {
             draw(app, 120, 38);
         }
         std::thread::sleep(Duration::from_millis(1));
@@ -478,7 +483,8 @@ fn changing_levels_ignores_stale_pointer_targets_and_accepts_keyboard_input() {
     key(&mut app, KeyCode::Char('v'));
     key(&mut app, KeyCode::Char('m'));
     draw(&mut app, 120, 38);
-    settle_paused_island(&mut app);
+    wait_for_island(&mut app);
+    assert!(app.next_tick().is_none());
 
     key(&mut app, KeyCode::Char('n'));
     draw(&mut app, 120, 38);
@@ -493,7 +499,8 @@ fn changing_levels_ignores_stale_pointer_targets_and_accepts_keyboard_input() {
     assert_eq!(app.game.flags(), 0);
     key(&mut app, KeyCode::Char('f'));
     draw(&mut app, 120, 38);
-    settle_paused_island(&mut app);
+    wait_for_island(&mut app);
+    assert!(app.next_tick().is_none());
     assert!(app.game.cells()[0].flagged);
     pointer(&mut app, flag, cell.x, cell.y);
     assert_eq!(app.game.flags(), 0);
@@ -508,13 +515,8 @@ fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
     }
     key(&mut app, KeyCode::Char('v'));
     assert!(draw(&mut app, 120, 38).contains("Voxel Island"));
-    let limit = Instant::now() + Duration::from_secs(5);
-    while !app.tick(app.next_tick().unwrap()) {
-        assert!(Instant::now() < limit, "first island frame did not arrive");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    draw(&mut app, 120, 38);
-    assert!(app.widgets.board.island.completed_time().is_some());
+    wait_for_island(&mut app);
+    assert!(app.next_tick().is_some(), "animate once the frame is ready");
     terminal::dispatch(&mut app, Event::FocusLost);
     draw(&mut app, 120, 38);
     assert_eq!(app.next_tick(), None);
@@ -532,7 +534,8 @@ fn island_motion_obeys_the_terminal_and_modal_focus_and_survives_a_new_game() {
     }
     assert!(app.game.cells()[1].flagged);
     draw(&mut app, 120, 38);
-    settle_paused_island(&mut app);
+    wait_for_island(&mut app);
+    assert!(app.next_tick().is_none());
     key(&mut app, KeyCode::Char('n'));
     draw(&mut app, 120, 38);
     key(&mut app, KeyCode::Enter);
