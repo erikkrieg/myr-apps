@@ -1,7 +1,7 @@
 use crate::{App, config};
 use myr::{
     layout::{self, ConfigRuntime, Options},
-    terminal::{ConfiguredApplication, Reloadable},
+    terminal::ConfiguredApplication,
     theme::Theme,
 };
 

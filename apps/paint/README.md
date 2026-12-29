@@ -299,9 +299,9 @@ or confirm an overwrite. A separate `Confirmation` handles file conflicts.
 `Command::force_quit()` requires the complete name or alias.
 
 The canvas and document browser share one set of forms. The [pane
-selector](src/main.rs) returns `WidgetScope::Catalog` from `settings_scope`
-so even a layout with only the canvas keeps draft forms configured.
-`Reloadable` ends an active stroke when a new layout takes effect.
+selector](src/main.rs) returns `true` from `configure_when_omitted` for
+all its widgets. A layout with only the canvas still keeps draft forms configured.
+Myr ends an active stroke when a new layout takes effect.
 Invalid widget settings leave the stroke and layout intact.
 
 Tool and palette widgets wrap Myr tables to apply selection immediately on click or

@@ -15,7 +15,7 @@ const EXAMPLE_LAYOUT: &str = include_str!("../examples/monitor.myr");
 
 pub(super) fn ready(demo: bool, path: Option<PathBuf>) -> App {
     let mut app = App::new(demo, path, false).unwrap();
-    app.apply_initial_config().unwrap();
+    app.initialize().unwrap();
     app
 }
 

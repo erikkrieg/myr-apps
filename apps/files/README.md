@@ -366,9 +366,10 @@ Myr's existing `FileBrowser` is a file-selection dialog. This app uses its gener
 `TableWidget` to support sortable metadata columns and independent preview/details
 panes without implementing another filtering or sorting interaction.
 
-Files checks the shared bookmarks table first. `ScreenSession::refresh_visits`
-then checks each directory before updating any of them. `Reloadable` publishes
-the accepted configuration.
+Files prepares settings for directories in Back and Forward history with
+`prepare_inactive`. Myr checks the active directory, bookmarks and history
+tables even when the layout omits them. If any check fails,
+every directory keeps its previous settings.
 
 Files keeps separate `LatestWorker` instances for directory listings, previews
 and [clipboard reads](src/yank.rs). Moving the cursor can cancel an image decode

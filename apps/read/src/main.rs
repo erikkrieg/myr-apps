@@ -21,11 +21,11 @@ use myr::{
     keys::Action,
     layout::{
         ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, RoutedSession,
-        ScreenNavigation,
+        ScreenNavigation, ScreenSession,
     },
     render::{Frame, Line},
     screen::Router,
-    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
     theme::Role,
 };
 use routes::Location;
@@ -243,41 +243,39 @@ impl App {
         }
     }
 }
-impl Reloadable for App {
-    #[cfg(feature = "kitty")]
-    fn config_result(&mut self, result: Result<Configuration, myr::layout::Error>) {
-        match result
-            .map_err(|error| error.to_string())
-            .and_then(|config| self.apply_config(config))
-        {
-            Ok(()) => {
-                self.set_error(None);
-                self.after_config_reload();
-            }
-            Err(error) => self.set_error(Some(error)),
-        }
-    }
-
-    fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
-        for name in ["library", "reader"] {
-            if candidate.screen(name).is_none() {
-                return Err(format!("Missing {name} screen"));
-            }
-        }
-        let has_config = self.ui.runtime.path().is_some();
-        self.screens.refresh_visits(
-            candidate,
-            |route, screen| config::screen_setup(route, screen, has_config),
-            Visit::prepare_settings,
-        )
-    }
-}
-
 impl ConfiguredApplication for App {
     type Message = Message;
 
     fn session(&self) -> &AppSession {
         &self.ui
+    }
+
+    fn state(&mut self) -> (&mut AppSession, &mut ScreenSession<impl Sized>) {
+        (&mut self.ui, &mut self.screens)
+    }
+
+    fn prepare_config(
+        &self,
+        candidate: &Configuration,
+    ) -> Result<impl FnOnce(&mut Self) + use<>, myr::layout::Error> {
+        for name in ["library", "reader"] {
+            if candidate.screen(name).is_none() {
+                return Err(myr::layout::Error::new(
+                    &candidate.app().start_screen.source,
+                    format!("Missing {name} screen"),
+                ));
+            }
+        }
+        let apply = self
+            .screens
+            .prepare_inactive(candidate, Visit::prepare_settings)?;
+        Ok(move |app: &mut Self| apply(&mut app.screens))
+    }
+
+    #[cfg(feature = "kitty")]
+    fn on_config_applied(&mut self) {
+        self.set_error(None);
+        self.after_config_reload();
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
@@ -487,6 +485,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if arcane {
         app.launch_arcane();
     }
-    terminal::run_configured(&mut app)?;
+    terminal::run(&mut app)?;
     Ok(())
 }

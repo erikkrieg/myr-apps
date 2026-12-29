@@ -187,7 +187,7 @@ fn arcane_launch_survives_only_the_initial_settings_snapshot() {
         opening
     );
     for expected in [opening, "paper"] {
-        app.config_result(Ok(saved.clone()));
+        app.apply_config(saved.clone()).unwrap();
         assert_eq!(
             app.ui.runtime.configuration().app().theme_name.value,
             expected
@@ -712,7 +712,7 @@ fn controls_follow_the_active_profile_and_contents_filter() {
     key(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("navigationKeys hl".into()));
     key(&mut app, KeyCode::Enter);
-    terminal::tick_configured(&mut app, Instant::now());
+    app.tick(Instant::now());
     let links = text(&draw(&mut app, 100, 30));
     assert!(links.contains("Enter follow") && !links.contains("Esc library"));
     let actions = app.current_actions();

@@ -343,7 +343,7 @@ fn footer_and_discovery_follow_filter_sort_help_and_navigation_profile() {
     assert!(render(&mut app, 140, 42).contains(" · Sort"));
     key(&mut app, KeyCode::Esc);
     command(&mut app, "navigationKeys escapeEnter");
-    assert!(terminal::tick_configured(&mut app, Instant::now()));
+    assert!(app.tick(Instant::now()));
     let screen = render(&mut app, 140, 42);
     assert!(screen.contains("SCREEN · NORMAL") && screen.contains("Enter focused pane"));
     assert!(

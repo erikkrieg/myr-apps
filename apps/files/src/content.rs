@@ -31,6 +31,10 @@ pub struct Widgets<'a> {
 impl PaneWidgets for Widgets<'_> {
     type Message = Message;
 
+    fn configure_when_omitted(&self, id: PaneId) -> bool {
+        matches!(id, FILES | BOOKMARKS | HISTORY)
+    }
+
     fn filter_actions(&self, context: Context, actions: &mut ActionCatalog) {
         actions.entries.retain_mut(|entry| {
             if context.pane == FILES

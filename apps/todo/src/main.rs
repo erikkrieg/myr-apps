@@ -11,9 +11,9 @@ use myr::{
     focus::{Context, Kind, Mode, PaneId},
     form::{self, SubmissionMode},
     keys::Action,
-    layout::{ConfigArgs, Configuration, PaneControls, PaneWidgets, ScreenSession},
+    layout::{ConfigArgs, PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Line},
-    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
     text::TextView,
     theme::Role,
     widget::WidgetRef,
@@ -283,22 +283,15 @@ impl App {
         }
     }
 }
-impl Reloadable for App {
-    fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
-        self.ui.reload_screen(
-            &mut self.screens,
-            configuration,
-            config::screen_setup,
-            &mut self.widgets,
-        )
-    }
-}
-
 impl ConfiguredApplication for App {
     type Message = Message;
 
     fn session(&self) -> &AppSession {
         &self.ui
+    }
+
+    fn state(&mut self) -> (&mut AppSession, &mut ScreenSession<impl Sized>) {
+        (&mut self.ui, &mut self.screens)
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
@@ -445,6 +438,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         Store::load(data.unwrap_or_else(|| dirs.data_dir().join("tasks.json")))?
     };
-    terminal::run_configured(&mut App::new(store, config.path)?)?;
+    terminal::run(&mut App::new(store, config.path)?)?;
     Ok(())
 }

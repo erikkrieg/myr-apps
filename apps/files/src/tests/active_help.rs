@@ -66,7 +66,7 @@ fn help_and_sort_follow_the_entered_pane_after_a_profile_switch() {
     press(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("navigationKeys escapeEnter".into()));
     press(&mut app, KeyCode::Enter);
-    assert!(terminal::tick_configured(&mut app, Instant::now()));
+    assert!(app.tick(Instant::now()));
     assert!(
         stdfs::read_to_string(config)
             .unwrap()

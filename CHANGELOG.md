@@ -32,7 +32,7 @@ to reproduce a build or update the locked Myr revision.
 
 ### Handling input with Myr
 
-- All seven apps use `terminal::run_configured` for startup and live reload.
+- All seven apps use `terminal::run` for startup and live reload.
   [Paint](apps/paint/src/main.rs) keeps shared draft forms configured even
   when a layout omits them. [Particles](apps/particles/src/main.rs) waits
   until GIF preview closes before applying layout changes.

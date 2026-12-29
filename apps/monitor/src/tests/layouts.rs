@@ -12,7 +12,8 @@ fn resolve(source: &str) -> Configuration {
 #[test]
 fn long_config_path_keeps_reload_reason_visible_and_location_in_logs() {
     let mut app = demo_app();
-    app.config_result(Ok(resolve("app { intervalMs: 1500 }")));
+    app.apply_config(resolve("app { intervalMs: 1500 }"))
+        .unwrap();
     let path = format!("{}/monitor.myr", "/synthetic/long-directory".repeat(10));
     let doc = layout::parse(&path, "app { intervalMs: 0 }").unwrap();
     let Err(error) = config::definition().unwrap().resolve(&doc.overrides) else {
@@ -20,7 +21,7 @@ fn long_config_path_keeps_reload_reason_visible_and_location_in_logs() {
     };
     let located = error.to_string();
     assert!(located.starts_with(&format!("{path}:1:")));
-    app.config_result(Err(error));
+    app.on_config_error(error);
     assert_eq!(app.settings.interval_ms, 1500);
     let reason = "intervalMs must be between 500 and 10000";
     for width in [80, 140] {
@@ -31,7 +32,8 @@ fn long_config_path_keeps_reload_reason_visible_and_location_in_logs() {
         );
         assert!(!frame.contains("/synthetic"));
     }
-    app.config_result(Ok(resolve("app { intervalMs: 1000 }")));
+    app.apply_config(resolve("app { intervalMs: 1000 }"))
+        .unwrap();
     assert!(!render(&mut app, 80, 34).contains(reason));
     assert!(
         app.diagnostics

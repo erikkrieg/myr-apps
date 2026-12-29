@@ -20,14 +20,14 @@ use myr::{
     keys::Action,
     layout::{
         ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, RoutedSession,
-        ScreenNavigation,
+        ScreenNavigation, ScreenSession,
     },
     navigation::HistoryEntryId,
     render::{Frame, Line},
     request::{LatestWorker, RequestId},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
-    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
     text::search,
 };
 use preview::Preview;
@@ -442,37 +442,26 @@ impl App {
         actions.hint_line(theme, width, &text, row)
     }
 }
-impl Reloadable for App {
-    fn reconfigure(&mut self, candidate: &Configuration) -> Result<(), String> {
-        let screen = candidate
-            .screen("browser")
-            .ok_or("Missing browser screen")?;
-        let bookmarks = *screen
-            .prepare_widget(BOOKMARKS, &self.bookmark_table)
-            .map_err(|error| error.to_string())?;
-        let history = *screen
-            .prepare_widget(HISTORY, &self.history)
-            .map_err(|error| error.to_string())?;
-        let has_config = self.ui.runtime.path().is_some();
-        self.screens.refresh_visits(
-            candidate,
-            |_, screen| config::screen_setup(screen, has_config),
-            |visit, screen| {
-                let files = *screen.prepare_widget(FILES, &visit.files)?;
-                Ok(move |directory: &mut DirectoryView| directory.files.configure(&files))
-            },
-        )?;
-        self.bookmark_table.configure(&bookmarks);
-        self.history.configure(&history);
-        Ok(())
-    }
-}
-
 impl ConfiguredApplication for App {
     type Message = content::Message;
 
     fn session(&self) -> &AppSession {
         &self.ui
+    }
+
+    fn state(&mut self) -> (&mut AppSession, &mut ScreenSession<impl Sized>) {
+        (&mut self.ui, &mut self.screens)
+    }
+
+    fn prepare_config(
+        &self,
+        candidate: &Configuration,
+    ) -> Result<impl FnOnce(&mut Self) + use<>, myr::layout::Error> {
+        let apply = self.screens.prepare_inactive(candidate, |visit, screen| {
+            let files = *screen.prepare_widget(FILES, &visit.files)?;
+            Ok(move |directory: &mut DirectoryView| directory.files.configure(&files))
+        })?;
+        Ok(move |app: &mut Self| apply(&mut app.screens))
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
@@ -702,6 +691,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         App::new(directory, config.path, bookmarks)?
     };
-    terminal::run_configured(&mut app)?;
+    terminal::run(&mut app)?;
     Ok(())
 }

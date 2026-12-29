@@ -21,7 +21,7 @@ fn key(app: &mut App, code: KeyCode) {
 }
 fn ready(difficulty: Difficulty) -> App {
     let mut app = App::new(difficulty, 42, None).unwrap();
-    app.apply_initial_config().unwrap();
+    app.initialize().unwrap();
     app
 }
 fn app() -> App {

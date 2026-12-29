@@ -19,7 +19,7 @@ const EXAMPLE_LAYOUT: &str = include_str!("../examples/files.myr");
 
 fn ready(result: Result<App, Box<dyn Error>>) -> App {
     let mut app = result.unwrap();
-    app.apply_initial_config().unwrap();
+    app.initialize().unwrap();
     app
 }
 
@@ -31,7 +31,7 @@ fn settle(app: &mut App) {
     while app.screens.current().state.listing.loading()
         || app.screens.current().state.preview.loading()
     {
-        terminal::tick_configured(app, Instant::now());
+        app.tick(Instant::now());
         assert!(Instant::now() < deadline, "Filesystem work did not finish");
         std::thread::sleep(Duration::from_millis(2));
     }

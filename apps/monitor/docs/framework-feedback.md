@@ -59,7 +59,7 @@ configure tables separately.
 | Chooser overlay, input adapters, placement and focus on acceptance | `ConfigSession` owns the pane chooser. `ConfiguredApplication::draw_widgets` draws it and `PaneControls` routes its input. |
 | Separate drawing code for metrics and logs | `PaneWidgets::select` supplies the widget for input and drawing. `decorate` adds the log filter when enabled. |
 | Hard-coded error overlay and special handling for quit | `LogPane` provides scrolling, filtering and standard fixed or floating placement. The app supplies a bounded session log. |
-| Startup loading, polling the watcher and editor, and tracking pending changes | `ConfigRuntime::watched` loads and watches the override. `Reloadable` publishes changes after Monitor validates its sampling interval and refreshes the screen. |
+| Startup loading, polling the watcher and editor, and tracking pending changes | `ConfigRuntime::watched` loads and watches the override. The runner checks the active widgets before publishing the new interval. |
 
 The monitor retains `TableWidget<String>` for processes, disks and network. Myr owns filter
 controls, input placement, sort choices, keyboard/mouse interaction and contextual
@@ -96,8 +96,9 @@ changes placement and appearance without replacing the retained command widget.
 - Handle pause, sampling changes and editor diagnostics.
 - Keep the full location of a configuration error in the log.
 
-`Reloadable` defers valid updates while editing. Monitor checks sampling
-settings and calls `AppSession::reload_screen` before adjusting the sampler.
+Myr defers valid updates while editing. Monitor's `prepare_config` reads
+sampling settings and returns a closure. Myr runs it after publication,
+so a rejected layout leaves the sampling interval alone.
 
 Myr handles quit, pane focus and restoring the original pane after a command.
 Monitor's `on_action` handles navigation, pause and configuration reload.

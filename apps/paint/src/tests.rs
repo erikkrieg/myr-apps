@@ -59,7 +59,7 @@ impl std::ops::DerefMut for TestApp {
 }
 fn ready(documents: PathBuf) -> App {
     let mut app = App::new(false, None, documents).unwrap();
-    app.apply_initial_config().unwrap();
+    app.initialize().unwrap();
     app
 }
 fn app() -> TestApp {
@@ -448,7 +448,7 @@ fn finish_read(app: &mut App) {
     let deadline = Instant::now() + std::time::Duration::from_secs(10);
     while app.widgets.open.loader.loading() {
         assert!(Instant::now() < deadline, "Document read did not finish");
-        terminal::tick_configured(app, Instant::now());
+        app.tick(Instant::now());
         std::thread::yield_now();
     }
 }

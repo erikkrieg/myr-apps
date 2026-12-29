@@ -14,11 +14,11 @@ use myr::{
     keys::Action,
     layout::{
         ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, RoutedSession,
-        ScreenNavigation,
+        ScreenNavigation, ScreenSession,
     },
     render::{Alignment, Constraint, Frame, Layout, Line},
     screen::Router,
-    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
     theme::{Role, Theme},
 };
 use routes::{Catalog, Page};
@@ -161,49 +161,41 @@ impl App {
     }
 }
 
-impl Reloadable for App {
-    fn config_result(&mut self, result: Result<Configuration, myr::layout::Error>) {
-        match result {
-            Ok(config) => {
-                let error = self.apply_config(config).err();
-                self.diagnostics.result("config", error);
-            }
-            Err(error) => self.diagnostics.config_error(error),
-        }
-    }
-    fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
-        let settings = Settings::from_config(configuration)?;
-
-        let page = self.screens.current().route().clone();
-        self.ui.reload_screen(
-            &mut self.screens,
-            configuration,
-            actions::screen_setup,
-            content::Widgets {
-                page: &page,
-                logs: &mut self.diagnostics.pane,
-                views: &mut self.views,
-                model: &self.model,
-                history_seconds: settings.history_seconds as f64,
-            },
-        )?;
-        self.utility_context = None;
-        self.refresh_processes();
-        self.settings = settings;
-        if let Some(sampler) = &self.sampler {
-            sampler.send(Control::Interval(Duration::from_millis(
-                settings.interval_ms,
-            )));
-        }
-        Ok(())
-    }
-}
-
 impl ConfiguredApplication for App {
     type Message = WidgetMessage;
 
     fn session(&self) -> &AppSession {
         &self.ui
+    }
+
+    fn state(&mut self) -> (&mut AppSession, &mut ScreenSession<impl Sized>) {
+        (&mut self.ui, &mut self.screens)
+    }
+
+    fn prepare_config(
+        &self,
+        candidate: &Configuration,
+    ) -> Result<impl FnOnce(&mut Self) + use<>, myr::layout::Error> {
+        let settings = Settings::from_config(candidate)
+            .map_err(|error| candidate.app().custom.values.error(error))?;
+        Ok(move |app: &mut Self| {
+            app.settings = settings;
+            app.utility_context = None;
+            app.refresh_processes();
+            if let Some(sampler) = &app.sampler {
+                sampler.send(Control::Interval(Duration::from_millis(
+                    settings.interval_ms,
+                )));
+            }
+        })
+    }
+
+    fn on_config_error(&mut self, error: myr::layout::Error) {
+        self.diagnostics.config_error(error);
+    }
+
+    fn on_config_applied(&mut self) {
+        self.diagnostics.result("config", None);
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
@@ -411,7 +403,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let mut app = App::new(demo, config.path, true)?;
-    terminal::run_configured(&mut app)?;
+    terminal::run(&mut app)?;
     Ok(())
 }
 

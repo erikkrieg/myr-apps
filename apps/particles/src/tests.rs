@@ -19,7 +19,7 @@ fn app() -> App {
     .unwrap()
     .unwrap();
     let mut app = App::new(options).unwrap();
-    app.apply_initial_config().unwrap();
+    app.initialize().unwrap();
     app
 }
 

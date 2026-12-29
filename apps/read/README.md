@@ -274,8 +274,12 @@ Following a link passes `ScreenNavigation::Visit` to `AppSession::navigate`.
 Two visits to the same heading can keep different reading positions.
 Following a link, Back and Forward all check the destination's widgets
 before changing history.
-During reload, `ScreenSession::refresh_visits` asks each visit to prepare
-its settings. A failure in forward history leaves the current view intact.
+
+On reload, myread uses `prepare_inactive` to check visits in Back and
+Forward history. Myr checks the current screen and applies the changes
+only when every visit accepts the new settings. A [visit](src/views.rs)
+uses `configure_when_omitted` for its own tables and page, so a custom
+layout can hide a widget without leaving its settings out of date.
 
 Markdown parsing uses [pulldown-cmark](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/).
 The [code renderer](src/document/code.rs) keeps syntax colors as Myr roles

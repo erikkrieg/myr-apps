@@ -190,9 +190,9 @@ available through `d` or `:panes`.
 
 [Todo](src/main.rs) implements `ConfiguredApplication` for one screen.
 A standalone `ScreenSession` keeps focus, bindings and layout together.
-[Todo's entry point](src/main.rs) calls `terminal::run_configured` to apply
-the initial settings and watch for changes. `Reloadable::reconfigure` checks
-widget settings before updating the screen. `on_quit` checks the draft and
+[Todo's entry point](src/main.rs) calls `terminal::run` to bind widgets and
+watch for changes. Myr reuses Todo's screen setup and selector to check
+each candidate. `on_quit` checks the draft and
 calls `AppSession::finish` only when Todo can exit.
 
 [The pane catalog](src/config.rs) uses `TableOptions::filter_sort_settings`

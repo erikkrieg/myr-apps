@@ -5,7 +5,7 @@ use myr::{
 };
 fn ready(store: Store, path: Option<PathBuf>) -> App {
     let mut app = App::new(store, path).unwrap();
-    app.apply_initial_config().unwrap();
+    app.initialize().unwrap();
     app
 }
 fn app() -> App {

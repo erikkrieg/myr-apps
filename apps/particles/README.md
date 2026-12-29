@@ -101,7 +101,7 @@ Press Enter to preview with these settings. The app remembers them for
 Use `r` in GIF settings to restore all defaults or Esc to discard edits.
 The live simulation waits while you configure or preview the GIF. It
 keeps its own speed and resolution. During preview the [app](src/main.rs)
-uses `Reloadable::ready_for_config` to defer layout changes until you return.
+uses `ConfiguredApplication::ready_for_config` to defer layout changes until you return.
 
 **Auto** uses the canvas proportions and scales down as needed to fit
 45 million total pixels and 16 MiB. A specific resolution preserves the

@@ -192,6 +192,15 @@ pub enum Message {
 }
 impl PaneWidgets for Visit {
     type Message = Message;
+
+    fn configure_when_omitted(&self, id: PaneId) -> bool {
+        id == CONTENTS
+            || matches!(
+                (&self.body, id),
+                (Body::Library(_), DOCUMENTS) | (Body::Reader(_), PAGE)
+            )
+    }
+
     #[cfg(feature = "kitty")]
     fn decorate<'a>(
         &mut self,

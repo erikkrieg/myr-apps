@@ -19,11 +19,11 @@ use myr::{
     event::WidgetEvent,
     focus::{Context, Mode},
     keys::Action,
-    layout::{Configuration, PaneControls, PaneWidgets, ScreenSession},
+    layout::{PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Line, Size},
     scroll::ScrollState,
     table::SelectionEvent,
-    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
     theme::Role,
 };
 use myrsweeper::{Difficulty, Game, Phase};
@@ -116,27 +116,15 @@ impl App {
         actions.hint_line(theme, width, mode, row)
     }
 }
-impl Reloadable for App {
-    fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
-        let view = self.view_state();
-        self.ui.reload_screen(
-            &mut self.screens,
-            configuration,
-            config::screen_setup,
-            GameWidgets {
-                widgets: &mut self.widgets,
-                game: &self.game,
-                view,
-            },
-        )
-    }
-}
-
 impl ConfiguredApplication for App {
     type Message = Message;
 
     fn session(&self) -> &AppSession {
         &self.ui
+    }
+
+    fn state(&mut self) -> (&mut AppSession, &mut ScreenSession<impl Sized>) {
+        (&mut self.ui, &mut self.screens)
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
@@ -310,6 +298,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = App::new(args.difficulty, args.seed, args.config.path)?;
     app.widgets.perf = args.perf.then(perf::Meter::default);
     app.prefer_voxel = args.voxel;
-    terminal::run_configured(&mut app)?;
+    terminal::run(&mut app)?;
     Ok(())
 }

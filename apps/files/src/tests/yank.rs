@@ -54,7 +54,7 @@ fn focused_yanks_and_commands_deliver_original_text_and_selected_paths() {
         let start = Instant::now();
         while matches!(app.yanks.feedback(), Some((_, Role::Muted))) {
             assert!(start.elapsed() < Duration::from_secs(3));
-            terminal::tick_configured(app, Instant::now());
+            app.tick(Instant::now());
             std::thread::sleep(Duration::from_millis(2));
         }
         let frame = draw(app, 120);

@@ -3,7 +3,7 @@ use myr::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 impl App {
     pub(super) fn ready(library: Library, initial: Option<Source>, path: Option<PathBuf>) -> Self {
         let mut app = Self::new(library, initial, path).unwrap();
-        app.apply_initial_config().unwrap();
+        app.initialize().unwrap();
         app
     }
 }

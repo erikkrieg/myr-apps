@@ -350,7 +350,7 @@ fn switching_to_hl_keeps_lowercase_directory_controls() {
     press(&mut app, KeyCode::Char(':'));
     terminal::dispatch(&mut app, Event::Paste("navigationKeys hl".into()));
     press(&mut app, KeyCode::Enter);
-    terminal::tick_configured(&mut app, Instant::now());
+    app.tick(Instant::now());
     draw(&mut app, 120);
     press(&mut app, KeyCode::Char('h'));
     settle(&mut app);
@@ -397,7 +397,7 @@ fn changing_directories_retires_both_reads_and_back_gets_fresh_content() {
     assert_eq!(selected(&app), "note.txt");
     let origin = app.screens.current_id();
     app.refresh();
-    terminal::tick_configured(&mut app, Instant::now());
+    app.tick(Instant::now());
     app.navigate(Directory(empty));
     let old = &app.screens.state_mut(origin).unwrap();
     assert!(!old.listing.loading());

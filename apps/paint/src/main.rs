@@ -16,12 +16,9 @@ use myr::{
     focus::{Context, Mode, PaneId},
     form,
     keys::Action,
-    layout::{
-        ConfigArgs, ConfigSession, Configuration, PaneControls, PaneWidgets, ScreenSession,
-        WidgetScope,
-    },
+    layout::{ConfigArgs, ConfigSession, PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Line, Size},
-    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
     theme::Role,
     widget::WidgetRef,
 };
@@ -164,8 +161,8 @@ struct PaintWidgets<'a> {
 impl PaneWidgets for PaintWidgets<'_> {
     type Message = Message;
 
-    fn settings_scope(&self) -> WidgetScope {
-        WidgetScope::Catalog
+    fn configure_when_omitted(&self, _id: PaneId) -> bool {
+        true
     }
 
     fn select(&mut self, id: PaneId) -> WidgetRef<'_, Message> {
@@ -490,22 +487,15 @@ impl App {
         }
     }
 }
-impl Reloadable for App {
-    fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
-        self.ui.reload_screen(
-            &mut self.screens,
-            configuration,
-            config::screen_setup,
-            self.widgets.panes(&self.canvas, &self.ink),
-        )
-    }
-}
-
 impl ConfiguredApplication for App {
     type Message = Message;
 
     fn session(&self) -> &AppSession {
         &self.ui
+    }
+
+    fn state(&mut self) -> (&mut AppSession, &mut ScreenSession<impl Sized>) {
+        (&mut self.ui, &mut self.screens)
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Self::Message>> {
@@ -804,6 +794,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(path) = document {
         app.load_document(path)?;
     }
-    terminal::run_configured(&mut app)?;
+    terminal::run(&mut app)?;
     Ok(())
 }

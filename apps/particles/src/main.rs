@@ -21,9 +21,9 @@ use myr::{
     event::WidgetEvent,
     focus::{Mode, PaneId},
     keys::Action,
-    layout::{Configuration, PaneControls, PaneWidgets, ScreenSession},
+    layout::{PaneControls, PaneWidgets, ScreenSession},
     render::{Frame, Rect, Size},
-    terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
+    terminal::{self, AppSession, Application, ConfiguredApplication},
     theme::Role,
 };
 use physarum::Colony;
@@ -401,29 +401,19 @@ impl App {
     }
 }
 
-impl Reloadable for App {
-    fn ready_for_config(&self) -> bool {
-        self.preview.is_none()
-    }
-
-    fn reconfigure(&mut self, configuration: &Configuration) -> Result<(), String> {
-        self.ui.reload_screen(
-            &mut self.screens,
-            configuration,
-            view::setup,
-            Panels {
-                lab: &self.lab,
-                stage: &mut self.stage,
-            },
-        )
-    }
-}
-
 impl ConfiguredApplication for App {
     type Message = Message;
 
     fn session(&self) -> &AppSession {
         &self.ui
+    }
+
+    fn state(&mut self) -> (&mut AppSession, &mut ScreenSession<impl Sized>) {
+        (&mut self.ui, &mut self.screens)
+    }
+
+    fn ready_for_config(&self) -> bool {
+        self.preview.is_none()
     }
 
     fn controls(&mut self) -> PaneControls<'_, impl PaneWidgets<Message = Message>> {
@@ -697,7 +687,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return clip.save(options.settings);
     }
     let mut app = App::new(options)?;
-    terminal::run_configured(&mut app)?;
+    terminal::run(&mut app)?;
     if let Some(report) = app.stage.meter.report() {
         let run = view::run_label(&app.lab, &app.stage);
         let inspector = if app.stage.perf { "on" } else { "off" };
