@@ -11,22 +11,21 @@ fn contents_preserve_complete_text_and_refuse_replacements_and_binary_data() {
     );
     stdfs::write(&file, &text).unwrap();
     let entry = || fs::list(dir.path()).unwrap().pop().unwrap();
+    let contents = |entry: &fs::Entry| preview::contents(entry, || Ok(()));
     let original = entry();
-    assert!(
-        matches!(preview::contents(&file, original.clone()), Ok(Content::Text(s)) if s == text)
-    );
+    assert!(matches!(contents(&original), Ok(Content::Text(s)) if s == text));
     stdfs::remove_file(&file).unwrap();
     stdfs::write(&file, b"replacement").unwrap();
-    assert!(preview::contents(&file, original).is_err());
+    assert!(contents(&original).is_err());
     for bytes in [b"a\0b".as_slice(), b"\xff"] {
         stdfs::write(&file, bytes).unwrap();
-        assert!(preview::contents(&file, entry()).is_err());
+        assert!(contents(&entry()).is_err());
     }
     stdfs::File::create(&file)
         .unwrap()
         .set_len(16 * 1024 * 1024 + 1)
         .unwrap();
-    assert!(preview::contents(&file, entry()).is_err());
+    assert!(contents(&entry()).is_err());
 }
 
 #[test]

@@ -1,13 +1,7 @@
-use crate::{
-    App,
-    fs::Entry,
-    header::PathBar,
-    preview,
-    views::*,
-    worker::{Job, Worker},
-};
+use crate::{App, fs::Entry, header::PathBar, preview, views::*};
 use myr::{
-    Widget, clipboard::Content, focus::PaneId, keys::Action, request::RequestSlot, theme::Role,
+    Widget, clipboard::Content, focus::PaneId, keys::Action, navigation::HistoryEntryId,
+    request::LatestWorker, theme::Role,
 };
 use std::{io, path::Path};
 
@@ -85,16 +79,14 @@ impl Target {
 }
 
 pub struct Yanks {
-    reader: Worker<Content, Entry>,
-    request: RequestSlot<(PaneId, Entry)>,
+    reader: LatestWorker<(HistoryEntryId, PaneId, Entry), Content>,
     result: Option<Result<&'static str, String>>,
 }
 
 impl Yanks {
     pub fn new() -> io::Result<Self> {
         Ok(Self {
-            reader: Worker::new("file-contents", preview::contents)?,
-            request: RequestSlot::default(),
+            reader: LatestWorker::new("file-contents")?,
             result: None,
         })
     }
@@ -104,7 +96,7 @@ impl Yanks {
     }
 
     pub fn feedback(&self) -> Option<(&str, Role)> {
-        if self.request.pending().is_some() {
+        if self.reader.pending().is_some() {
             return Some(("Copying contents…", Role::Muted));
         }
         Some(match self.result.as_ref()? {
@@ -116,7 +108,7 @@ impl Yanks {
 
 impl App {
     pub fn yank(&mut self, target: Target) {
-        self.yanks.request.cancel();
+        self.yanks.reader.cancel();
         self.yanks.dismiss();
         let pane = self.active();
         let state = &self.router.current().state;
@@ -126,15 +118,11 @@ impl App {
                 self.yanks.result = Some(Err("Select a file first.".into()));
                 return;
             };
-            let job = Job {
-                visit: self.router.current_id(),
-                request: self.yanks.request.begin((pane, entry.clone())),
-                path: entry.path.to_path_buf(),
-            };
-            if let Err(error) = self.yanks.reader.submit(job, entry.clone()) {
-                self.yanks.request.cancel();
-                self.yanks.result = Some(Err(error));
-            }
+            let origin = (self.router.current_id(), pane, entry.clone());
+            let entry = entry.clone();
+            self.yanks.reader.submit(origin, move |cancel| {
+                preview::contents(&entry, || cancel.check())
+            });
             return;
         }
         let text = if target == Target::Details {
@@ -152,20 +140,18 @@ impl App {
     }
 
     pub fn poll_yanks(&mut self) -> bool {
-        while let Ok(reply) = self.yanks.reader.replies.try_recv() {
-            let Some((pane, entry)) = self.yanks.request.finish(reply.job.request) else {
-                continue;
-            };
-            let state = &self.router.current().state;
-            if self.router.current_id() == reply.job.visit
-                && self.active() == pane
-                && state.selected() == Some(&entry)
-            {
-                self.finish_yank(pane, Target::Contents, reply.result);
-            }
-            return true;
+        let Some(((visit, pane, entry), result)) = self.yanks.reader.poll() else {
+            return false;
+        };
+        if self.router.current_id() == visit
+            && self.active() == pane
+            && self.router.current().state.selected() == Some(&entry)
+        {
+            let result =
+                result.map_err(|error| format!("{}: {error}", crate::fs::path_label(&entry.path)));
+            self.finish_yank(pane, Target::Contents, result);
         }
-        false
+        true
     }
 
     fn finish_yank(&mut self, pane: PaneId, target: Target, result: Result<Content, String>) {

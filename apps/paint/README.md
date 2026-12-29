@@ -72,7 +72,8 @@ on the canvas. Your working document and undo history stay intact until you pres
 pane used for quitting appears before the selected document opens.
 
 Paint reads previews in the background. When you move quickly, the last selection
-wins. Opening a file can reuse its preview if the file is still current. A failed
+wins. Pressing `Enter` during a preview uses the read already in progress.
+Paint can also reuse a finished preview if the file is still current. A failed
 open leaves the original document and its undo history intact. For the full path
 of an abbreviated folder, press `i`.
 
@@ -286,6 +287,10 @@ an interrupted stroke.
 Paint uses [`ConfiguredApplication`](src/main.rs) to share focus and
 command routing. Its `focus_pane` hook prepares editors and switches to
 the file browser. A click that switches screens stops there.
+
+The [preview loader](src/preview.rs) submits reads to Myr's `LatestWorker`.
+Pressing `Enter` for the same path updates the pending request with `pending_mut()`.
+Paint checks the file revision and handles unsaved edits before changing the canvas.
 
 New, Open and Quit share Myr's `UnsavedChanges<Intent>` prompt.
 After Save, [Paint](src/files.rs) holds the requested action until the

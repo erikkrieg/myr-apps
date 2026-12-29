@@ -9,7 +9,6 @@ mod routes;
 #[cfg(test)]
 mod tests;
 mod views;
-mod worker;
 mod yank;
 
 use myr::{
@@ -23,7 +22,9 @@ use myr::{
         ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, ScreenNavigation,
         ScreenSession,
     },
+    navigation::HistoryEntryId,
     render::{Frame, Line},
+    request::{LatestWorker, RequestId},
     screen::{Router, ScreenCatalog},
     table::TableWidget,
     terminal::{self, AppSession, Application, ConfiguredApplication, Reloadable},
@@ -43,14 +44,27 @@ enum EditorOwner {
     Configuration,
 }
 
+struct FileRequest {
+    visit: HistoryEntryId,
+    request: RequestId,
+    path: fs::FileId,
+}
+
+impl FileRequest {
+    fn result<T>(&self, result: std::io::Result<T>) -> Result<T, String> {
+        result.map_err(|error| format!("{}: {error}", fs::path_label(&self.path)))
+    }
+}
+
 struct App {
     ui: AppSession,
     screens: ScreenSession,
     router: Router<Directory, DirectoryView>,
     history: history::Visits,
     path_bar: header::PathBar,
-    directory_worker: worker::Worker<DirectoryUpdate, Option<Arc<Listing>>>,
-    preview_worker: worker::Worker<Preview, bool>,
+    directory_worker: LatestWorker<FileRequest, DirectoryUpdate>,
+    preview_worker: LatestWorker<FileRequest, Preview>,
+    reader: Arc<preview::Reader>,
     yanks: yank::Yanks,
     opener: desktop::Opener,
     bookmarks: fs::Bookmarks,
@@ -97,8 +111,9 @@ impl App {
             router,
             history,
             path_bar: header::PathBar::new(directory),
-            directory_worker: worker::Worker::new("directory-reader", DirectoryUpdate::read)?,
-            preview_worker: worker::Worker::new("file-preview", preview::reader(syntaxes))?,
+            directory_worker: LatestWorker::new("directory-reader")?,
+            preview_worker: LatestWorker::new("file-preview")?,
+            reader: Arc::new(preview::Reader::new(syntaxes)),
             yanks: yank::Yanks::new()?,
             opener: desktop::Opener::new(desktop::PROGRAM),
             bookmark_table: views::bookmarks(&bookmarks.paths),
@@ -134,20 +149,17 @@ impl App {
     }
     fn refresh(&mut self) {
         let visit = self.router.current_id();
-        let path = self.router.current().route().0.clone();
+        let path = fs::FileId::from(self.router.current().route().0.clone());
         let state = &mut self.router.current_mut().state;
-        let request = state.listing.begin();
-        let job = worker::Job {
+        let previous = state.listing.value().cloned();
+        let job = FileRequest {
             visit,
-            request,
-            path,
+            request: state.listing.begin(),
+            path: path.clone(),
         };
-        if let Err(error) = self
-            .directory_worker
-            .submit(job, state.listing.value().cloned())
-        {
-            state.listing.complete(request, Err(error));
-        }
+        self.directory_worker.submit(job, move |cancel| {
+            DirectoryUpdate::read(&path, previous, || cancel.check())
+        });
         state.previewed = None;
         self.sync_preview();
     }
@@ -168,15 +180,17 @@ impl App {
             return;
         }
         if let Some(path) = selected {
-            let request = state.preview.begin();
-            let job = worker::Job {
+            let reader = self.reader.clone();
+            let job = FileRequest {
                 visit,
-                request,
-                path: path.to_path_buf(),
+                request: state.preview.begin(),
+                path: path.clone(),
             };
-            if let Err(error) = self.preview_worker.submit(job, graphics) {
-                state.preview.complete(request, Err(error));
-            }
+            self.preview_worker.submit(job, move |cancel| {
+                reader.read(&path, graphics, || cancel.check())
+            });
+        } else {
+            self.preview_worker.cancel();
         }
     }
     fn close_navigation_panes(&mut self) {
@@ -225,10 +239,12 @@ impl App {
             },
         ) {
             Ok(true) => {
-                // Revisiting a directory always schedules a fresh preview.
+                // Revisiting a directory always schedules fresh reads.
                 if let Some(visit) = self.router.screen_mut(previous) {
+                    visit.state.listing.cancel();
                     visit.state.reset_preview();
                 }
+                self.preview_worker.cancel();
                 if let Some(child) = child {
                     self.router.current_mut().state.select_on_load = Some(child);
                 }
@@ -581,22 +597,21 @@ impl ConfiguredApplication for App {
     }
     fn on_tick(&mut self, _: Instant) -> bool {
         let mut changed = false;
-        while let Ok(reply) = self.directory_worker.replies.try_recv() {
-            if let Some(visit) = self.router.screen_mut(reply.job.visit)
-                && visit.state.complete(reply.job.request, reply.result)
-            {
-                changed = true;
-            }
-        }
-        while let Ok(reply) = self.preview_worker.replies.try_recv() {
-            if let Some(visit) = self.router.screen_mut(reply.job.visit) {
-                changed |= visit
-                    .state
-                    .preview
-                    .complete(reply.job.request, reply.result);
-            }
+        if let Some((job, result)) = self.directory_worker.poll()
+            && let Some(visit) = self.router.screen_mut(job.visit)
+        {
+            changed |= visit.state.complete(job.request, job.result(result));
         }
         self.sync_preview();
+        if let Some((job, result)) = self.preview_worker.poll()
+            && let Some(visit) = self.router.screen_mut(job.visit)
+        {
+            changed |= visit
+                .state
+                .preview
+                .complete(job.request, job.result(result));
+            self.sync_preview();
+        }
         changed |= self.poll_yanks();
         if let Some(error) = self.opener.poll_error() {
             self.hint = Some(error);

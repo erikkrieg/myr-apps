@@ -933,7 +933,7 @@ fn document_defaults_and_relative_names_use_the_document_folder() {
 }
 #[test]
 fn canvas_preview_preserves_isolated_pixels_when_shrunk() {
-    let mut browser = OpenBrowser::new();
+    let mut browser = OpenBrowser::new().unwrap();
     let path = PathBuf::from("sparse.myrpaint");
     browser.show_directory(
         PathBuf::from("."),

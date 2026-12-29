@@ -7,6 +7,8 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Files and Paint use Myr's `LatestWorker` for previews. Moving quickly skips
+  queued reads for earlier selections. The terminal wakes when a read finishes.
 - Set `MYR_PERF=1` or `MYR_PERF=json` for a timing report on standard error
   after quitting any of the seven apps. Particles uses Myr's timing summary
   for the mean and p95 frame times in its performance pane.

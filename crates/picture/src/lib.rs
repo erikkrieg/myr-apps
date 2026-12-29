@@ -25,6 +25,7 @@ pub use sandbox::{HELPER, run_helper};
 
 pub const PREVIEW_BYTES: usize = 64 * 1024;
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
+type Check<'a> = &'a dyn Fn() -> io::Result<()>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PreviewMode {
@@ -92,17 +93,28 @@ register_decoder!(DECODER);
 impl Decoder {
     /// Return the original prefix for non-images so callers can continue with a text preview.
     pub fn preview(self, file: File, graphics: bool) -> io::Result<Preview> {
+        self.preview_cancellable(file, graphics, || Ok(()))
+    }
+
+    /// Check for cancellation before decoding and while waiting for the sandbox.
+    /// Returning an error stops the helper and discards its output.
+    pub fn preview_cancellable(
+        self,
+        file: File,
+        graphics: bool,
+        check: impl Fn() -> io::Result<()>,
+    ) -> io::Result<Preview> {
         let mode = if graphics {
             PreviewMode::Thumbnail
         } else {
             PreviewMode::Metadata
         };
-        self.read(file, mode)
+        self.read(file, mode, &check)
     }
 
     /// Request a higher resolution for a single picture occupying the whole pane.
     pub fn large_preview(self, file: File) -> io::Result<Preview> {
-        self.read(file, PreviewMode::FullPane)
+        self.read(file, PreviewMode::FullPane, &|| Ok(()))
     }
 
     /// Decode a single pass in the isolated helper. Returning an error cancels playback.
@@ -116,18 +128,25 @@ impl Decoder {
         sandbox::animation(self, &bytes, emit)
     }
 
-    fn read(self, mut file: File, mode: PreviewMode) -> io::Result<Preview> {
+    fn read(self, mut file: File, mode: PreviewMode, check: Check<'_>) -> io::Result<Preview> {
+        check()?;
         let mut bytes = Vec::new();
         file.by_ref()
             .take(PREVIEW_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
         match picture::format(&bytes) {
-            Some((_, name)) => picture::read(self, file, bytes, name, mode).map(Preview::Picture),
+            Some((_, name)) => {
+                picture::read(self, file, bytes, name, mode, check).map(Preview::Picture)
+            }
             None => Ok(Preview::Other(bytes)),
         }
     }
 
-    pub fn contents(self, bytes: Vec<u8>) -> io::Result<Content> {
+    pub fn contents(
+        self,
+        bytes: Vec<u8>,
+        check: impl Fn() -> io::Result<()>,
+    ) -> io::Result<Content> {
         let unsupported = || io::Error::other("Unsupported clipboard image format.");
         let (format, name) = picture::format(&bytes).ok_or_else(unsupported)?;
         if bytes.len() as u64 > FILE_LIMIT {
@@ -135,7 +154,7 @@ impl Decoder {
         }
         // Validate the exact file in the sandbox before returning the original encoded bytes.
         let mode = PreviewMode::Thumbnail;
-        picture::from_reply(name, mode, sandbox::request(self, &bytes, mode)?)?;
+        picture::from_reply(name, mode, sandbox::request(self, &bytes, mode, &check)?)?;
         Ok(match format {
             image::ImageFormat::Jpeg => Content::Jpeg(bytes),
             image::ImageFormat::Png => Content::Png(bytes),

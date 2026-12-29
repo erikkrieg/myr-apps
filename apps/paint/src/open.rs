@@ -41,12 +41,12 @@ pub struct OpenBrowser {
     list_area: Rect,
 }
 impl OpenBrowser {
-    pub fn new() -> Self {
-        Self {
+    pub fn new() -> std::io::Result<Self> {
+        Ok(Self {
             editor: file_editor(OPEN_FILE, ""),
             directory: PathBuf::from("."),
             table: Self::table(Vec::new()),
-            loader: Loader::default(),
+            loader: Loader::new()?,
             loaded: None,
             preview: None,
             preview_error: None,
@@ -54,7 +54,7 @@ impl OpenBrowser {
             path_focused: false,
             path_area: Rect::default(),
             list_area: Rect::default(),
-        }
+        })
     }
     fn table(entries: Vec<(PathBuf, String)>) -> SelectionTable<PathBuf> {
         let items = entries

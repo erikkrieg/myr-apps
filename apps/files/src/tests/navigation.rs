@@ -378,6 +378,37 @@ fn parent_command_reveals_a_hidden_child_and_escape_leaves_preview_first() {
 }
 
 #[test]
+fn changing_directories_retires_both_reads_and_back_gets_fresh_content() {
+    let root = tempfile::tempdir().unwrap();
+    let empty = root.path().join("empty");
+    stdfs::create_dir(&empty).unwrap();
+    let file = root.path().join("note.txt");
+    stdfs::write(&file, "old contents").unwrap();
+    let mut app = ready(App::new(root.path().to_owned(), None, None));
+    settle(&mut app);
+    draw(&mut app, 120);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(selected(&app), "note.txt");
+    let origin = app.router.current_id();
+    app.refresh();
+    terminal::tick_configured(&mut app, Instant::now());
+    app.navigate(Directory(empty));
+    let old = &app.router.screen_mut(origin).unwrap().state;
+    assert!(!old.listing.loading());
+    assert!(!old.preview.loading());
+    assert!(app.preview_worker.pending().is_none());
+    settle(&mut app);
+    assert!(app.router.current().state.preview.value().is_none());
+
+    stdfs::write(file, "revised contents").unwrap();
+    press(&mut app, KeyCode::Esc);
+    settle(&mut app);
+    assert_eq!(app.router.current_id(), origin);
+    assert_eq!(selected(&app), "note.txt");
+    assert!(draw(&mut app, 120).contains("revised contents"));
+}
+
+#[test]
 fn demo_starts_with_a_preview_and_refresh_respects_the_new_selection() {
     let demo = fs::demo().unwrap();
     let mut app = ready(App::demo(demo.path().to_owned(), None));

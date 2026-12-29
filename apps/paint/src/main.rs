@@ -244,7 +244,7 @@ impl App {
                     SAVE_FILE,
                     &files.directory.join("untitled.myrpaint").to_string_lossy(),
                 ),
-                open: OpenBrowser::new(),
+                open: OpenBrowser::new()?,
                 export: files::file_editor(
                     EXPORT_FILE,
                     &files.directory.join("untitled.png").to_string_lossy(),

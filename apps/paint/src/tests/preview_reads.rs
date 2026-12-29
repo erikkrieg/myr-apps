@@ -8,6 +8,31 @@ fn drawing(path: &Path, width: usize) {
         .unwrap();
 }
 
+fn start_read(app: &mut App) {
+    let before = app.widgets.open.loader.reads();
+    assert!(!app.poll_document());
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while app.widgets.open.loader.reads() == before {
+        assert!(Instant::now() < deadline, "Document read did not start");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn enter_promotes_a_dispatched_preview_without_a_second_read() {
+    let mut app = app();
+    fs::create_dir_all(&app.files.directory).unwrap();
+    drawing(&app.files.directory.join("drawing.myrpaint"), 4);
+    keys(&mut app, "o");
+    draw(&mut app, 80, 20);
+    start_read(&mut app);
+    key(&mut app, KeyCode::Enter);
+    finish_read(&mut app);
+    assert_eq!(app.active(), CANVAS);
+    assert_eq!(app.canvas.width(), 4);
+    assert_eq!(app.widgets.open.loader.reads(), 1);
+}
+
 #[test]
 fn only_the_latest_preview_can_open_and_escape_cancels_reads() {
     let mut app = app();
@@ -18,13 +43,13 @@ fn only_the_latest_preview_can_open_and_escape_cancels_reads() {
     drawing(&dir.join("c.myrpaint"), 3);
     keys(&mut app, "o");
     draw(&mut app, 80, 20);
-    app.poll_document();
+    start_read(&mut app);
     keys(&mut app, "jj");
     key(&mut app, KeyCode::Enter);
     finish_read(&mut app);
     assert_eq!(app.canvas.width(), 3);
     assert_eq!(app.ink.custom, [[12, 34, 56]]);
-    assert_eq!(app.widgets.open.loader.reads, 2);
+    assert_eq!(app.widgets.open.loader.reads(), 2);
     assert_eq!(app.widgets.open.loader.dropped, 2);
     assert!(app.widgets.open.preview_error.is_none());
 
@@ -58,7 +83,7 @@ fn cached_open_preserves_revision_and_rechecks_after_confirmation() {
     finish_read(&mut app);
     assert_eq!(app.canvas.width(), 2);
     #[cfg(unix)]
-    assert_eq!(app.widgets.open.loader.reads, 1);
+    assert_eq!(app.widgets.open.loader.reads(), 1);
 
     keys(&mut app, "Pl");
     fs::write(&path, b"other writer").unwrap();
@@ -146,8 +171,8 @@ fn measure_preview_traversal() {
     finish_read(&mut app);
     assert!(app.widgets.open.preview_error.is_some());
     keys(&mut app, "k");
-    app.poll_document();
-    let previous_reads = app.widgets.open.loader.reads;
+    start_read(&mut app);
+    let previous_reads = app.widgets.open.loader.reads();
     for _ in 0..32 {
         keys(&mut app, "jk");
     }
@@ -155,7 +180,7 @@ fn measure_preview_traversal() {
     finish_read(&mut app);
     let latency = latest.elapsed();
     assert_eq!(app.widgets.open.preview.as_ref().unwrap().width(), 512);
-    let preview_reads = app.widgets.open.loader.reads;
+    let preview_reads = app.widgets.open.loader.reads();
     assert_eq!(preview_reads - previous_reads, 1);
     key(&mut app, KeyCode::Enter);
     finish_read(&mut app);
@@ -164,10 +189,10 @@ fn measure_preview_traversal() {
     eprintln!(
         "latest={latency:?} dropped={} reads_started={} reads_for_last_preview_and_open={}",
         loader.dropped,
-        loader.reads,
-        loader.reads - previous_reads
+        loader.reads(),
+        loader.reads() - previous_reads
     );
     assert!(loader.dropped >= 64);
     #[cfg(unix)]
-    assert_eq!(loader.reads, preview_reads);
+    assert_eq!(loader.reads(), preview_reads);
 }

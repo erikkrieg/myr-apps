@@ -55,7 +55,7 @@ fn refresh_reuses_unchanged_rows_and_keeps_filter_sort_cursor_and_marks() {
     assert!(aged.table.is_some());
     let stale = view.listing.begin();
     disk::write(root.join("item two"), "new and larger").unwrap();
-    let update = DirectoryUpdate::read(root, Some(snapshot)).unwrap();
+    let update = DirectoryUpdate::read(root, Some(snapshot), || Ok(())).unwrap();
     publish(&mut view, update);
     assert!(!view.complete(stale, Ok(aged)));
     view.toggle_hidden();
@@ -189,7 +189,8 @@ fn directory_refresh_costs() {
         });
         assert_eq!(view.selected().unwrap().name, "item-00001.txt");
         disk::write(dir.path().join("item-00001.txt"), "changed").unwrap();
-        let update = DirectoryUpdate::read(dir.path(), view.listing.value().cloned()).unwrap();
+        let update =
+            DirectoryUpdate::read(dir.path(), view.listing.value().cloned(), || Ok(())).unwrap();
         measure(count, "filtered publish to frame", || {
             publish(&mut view, update);
             paint(&mut view);

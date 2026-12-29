@@ -136,9 +136,15 @@ pub fn display(value: impl AsRef<str>) -> String {
 pub fn path_label(path: &Path) -> String {
     display(path.to_string_lossy())
 }
+#[cfg(test)]
 pub fn list(path: &Path) -> io::Result<Vec<Entry>> {
+    list_checked(path, || Ok(()))
+}
+
+pub fn list_checked(path: &Path, check: impl Fn() -> io::Result<()>) -> io::Result<Vec<Entry>> {
     let mut entries = fs::read_dir(path)?
         .map(|item| {
+            check()?;
             let item = item?;
             let path = item.path();
             let meta = fs::symlink_metadata(&path)?;

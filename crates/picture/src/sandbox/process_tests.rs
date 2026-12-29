@@ -1,4 +1,4 @@
-use super::{DEADLINE, run};
+use super::DEADLINE;
 use crate::{DECODER, Preview, PreviewMode};
 use image::{ImageEncoder, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage, codecs::jpeg::JpegEncoder};
 use std::{
@@ -11,6 +11,30 @@ use std::{
 
 fn read(path: &Path, graphics: bool) -> io::Result<Preview> {
     DECODER.preview(fs::File::open(path)?, graphics)
+}
+
+fn run(decoder: crate::Decoder, input: &[u8], mode: u8, timeout: Duration) -> io::Result<Vec<u8>> {
+    super::run(decoder, input, mode, timeout, &|| Ok(()))
+}
+
+#[test]
+fn cancelling_a_stalled_preview_releases_the_helper() {
+    let cancelled = std::cell::Cell::new(false);
+    let check = || {
+        if cancelled.get() {
+            Err(io::ErrorKind::Interrupted.into())
+        } else {
+            Ok(())
+        }
+    };
+    let mut helper = super::start(DECODER, &[], b'S', DEADLINE, &check).unwrap();
+    cancelled.set(true);
+    assert_eq!(
+        helper.receive(1).unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+    drop(helper);
+    assert_eq!(run(DECODER, &[], b'P', DEADLINE).unwrap(), [1, 1, 1]);
 }
 
 #[test]
@@ -54,7 +78,7 @@ fn photo_contents_are_the_encoded_file_even_when_preview_is_scaled() {
     RgbImage::new(1600, 900)
         .save_with_format(&file, ImageFormat::Jpeg)
         .unwrap();
-    let contents = || DECODER.contents(fs::read(&file).unwrap());
+    let contents = || DECODER.contents(fs::read(&file).unwrap(), || Ok(()));
     let myr::clipboard::Content::Jpeg(bytes) = contents().unwrap() else {
         panic!("expected JPEG");
     };
@@ -235,7 +259,7 @@ fn stalled_failed_and_oversized_helpers_leave_the_next_preview_working() {
         .write_to(&mut image, ImageFormat::Png)
         .unwrap();
     assert!(
-        super::request(DECODER, image.get_ref(), PreviewMode::Thumbnail)
+        super::request(DECODER, image.get_ref(), PreviewMode::Thumbnail, &|| Ok(()))
             .unwrap()
             .len()
             > 8

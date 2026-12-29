@@ -170,8 +170,13 @@ pub struct DirectoryUpdate {
     table: Option<Table<FileId>>,
 }
 impl DirectoryUpdate {
-    pub fn read(path: &Path, previous: Option<Arc<Listing>>) -> std::io::Result<Self> {
-        let entries = fs::list(path)?;
+    pub fn read(
+        path: &Path,
+        previous: Option<Arc<Listing>>,
+        check: impl Fn() -> std::io::Result<()>,
+    ) -> std::io::Result<Self> {
+        let entries = fs::list_checked(path, &check)?;
+        check()?;
         Ok(Self::prepare(entries, SystemTime::now(), previous))
     }
     fn prepare(entries: Vec<Entry>, observed: SystemTime, previous: Option<Arc<Listing>>) -> Self {

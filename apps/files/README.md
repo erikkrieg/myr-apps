@@ -328,7 +328,8 @@ still browse directories and preview text files.
 | --- | --- |
 | `TableWidget`: filtering, sorting, selection, mouse interaction | Directory entries, metadata and table columns |
 | `Router`: typed destinations and retained visits | Directory identities and parent relationships |
-| `Resource`: request relevance and loading/error state | Filesystem workers, bounded reads and refresh policy |
+| `LatestWorker` runs replaceable reads and drops obsolete replies | Bounded file reads, decoding and clipboard policy |
+| `Resource` tracks request IDs, loading and errors | Per-visit listings, previews and refresh policy |
 | `PaneHost`, `.myr`, `ConfigRuntime` | Widget storage and interpreting app actions |
 | `PaneControls` routes clicks, focus changes, Help and Commands | `PaneWidgets` selects the current visit's widgets and returns paths |
 | `ConfigSession` manages the theme and pane pickers | Available application actions and directory navigation |
@@ -367,5 +368,9 @@ panes without implementing another filtering or sorting interaction.
 
 Files checks the shared bookmarks table first. `ScreenSession::refresh_visits`
 then checks each directory before updating any of them. `Reloadable` publishes
-the accepted configuration. Files owns the directory, preview and
-[clipboard workers](src/yank.rs).
+the accepted configuration.
+
+Files keeps separate `LatestWorker` instances for directory listings, previews
+and [clipboard reads](src/yank.rs). Moving the cursor can cancel an image decode
+without interrupting a directory refresh. Before writing to the clipboard, Files
+checks that the visit, pane and selected file still match the copy request.

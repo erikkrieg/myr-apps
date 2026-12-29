@@ -1,10 +1,10 @@
 use crate::fs::{Entry, Kind, display, open_regular, path_label};
 use myr::{clipboard::Content, text::SemanticLine, theme::Role};
 use std::{
-    cell::OnceCell,
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 mod syntax;
@@ -50,63 +50,72 @@ pub fn notice_lines(text: &str) -> Vec<SemanticLine> {
         .collect()
 }
 
-pub fn reader(syntaxes: Option<PathBuf>) -> impl Fn(&Path, bool) -> io::Result<Preview> {
-    let highlighter = OnceCell::new();
-    move |path, graphics| {
-        read(path, graphics, |text| {
-            highlighter
-                .get_or_init(|| syntax::load(syntaxes.as_deref()))
+pub struct Reader {
+    syntaxes: Option<PathBuf>,
+    highlighter: OnceLock<myr_app_syntax::Highlighter>,
+}
+
+impl Reader {
+    pub fn new(syntaxes: Option<PathBuf>) -> Self {
+        Self {
+            syntaxes,
+            highlighter: OnceLock::new(),
+        }
+    }
+
+    pub fn read(
+        &self,
+        path: &Path,
+        _graphics: bool,
+        check: impl Fn() -> io::Result<()>,
+    ) -> io::Result<Preview> {
+        let meta = fs::symlink_metadata(path)?;
+        if meta.is_symlink() {
+            return Ok(Preview::plain(&format!(
+                "Symbolic link → {}\n\nLinks are not followed by the preview.",
+                path_label(&fs::read_link(path)?)
+            )));
+        }
+        if meta.is_dir() {
+            return Ok(Preview::plain(
+                "Directory\n\nPress l or Enter in Files to open it.",
+            ));
+        }
+        if !meta.is_file() {
+            return Ok(Preview::plain(
+                "Special file\n\nOnly regular files are read for preview.",
+            ));
+        }
+        let file = open_regular(path)?;
+        #[cfg(feature = "kitty")]
+        let bytes = match crate::DECODER.preview_cancellable(file, _graphics, &check)? {
+            myr_app_picture::Preview::Picture(picture) => return Ok(Preview::Image(picture)),
+            myr_app_picture::Preview::Other(bytes) => bytes,
+        };
+        #[cfg(not(feature = "kitty"))]
+        let bytes = {
+            let mut bytes = Vec::new();
+            file.take((PREVIEW_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)?;
+            bytes
+        };
+        check()?;
+        Ok(text(bytes, |text| {
+            self.highlighter
+                .get_or_init(|| syntax::load(self.syntaxes.as_deref()))
                 .lines(path, text)
-        })
+        }))
     }
 }
 
-fn read(
-    path: &Path,
-    _graphics: bool,
-    highlight: impl FnOnce(&str) -> Vec<SemanticLine>,
-) -> io::Result<Preview> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_symlink() {
-        return Ok(Preview::plain(&format!(
-            "Symbolic link → {}\n\nLinks are not followed by the preview.",
-            path_label(&fs::read_link(path)?)
-        )));
-    }
-    if meta.is_dir() {
-        return Ok(Preview::plain(
-            "Directory\n\nPress l or Enter in Files to open it.",
-        ));
-    }
-    if !meta.is_file() {
-        return Ok(Preview::plain(
-            "Special file\n\nOnly regular files are read for preview.",
-        ));
-    }
-    let file = open_regular(path)?;
-    #[cfg(feature = "kitty")]
-    let bytes = match crate::DECODER.preview(file, _graphics)? {
-        myr_app_picture::Preview::Picture(picture) => return Ok(Preview::Image(picture)),
-        myr_app_picture::Preview::Other(bytes) => bytes,
-    };
-    #[cfg(not(feature = "kitty"))]
-    let bytes = {
-        let mut bytes = Vec::new();
-        file.take((PREVIEW_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        bytes
-    };
-    Ok(text(bytes, highlight))
-}
-
-pub fn contents(path: &Path, entry: Entry) -> io::Result<Content> {
+pub fn contents(entry: &Entry, check: impl Fn() -> io::Result<()>) -> io::Result<Content> {
     if entry.kind != Kind::File {
         return Err(io::Error::other(
             "Only regular files have copyable contents.",
         ));
     }
-    entry.verify_file(&fs::symlink_metadata(path)?)?;
-    let mut file = open_regular(path)?;
+    entry.verify_listed_file()?;
+    let mut file = open_regular(&entry.path)?;
     let meta = file.metadata()?;
     entry.verify_file(&meta)?;
     let too_large = || io::Error::other("File exceeds the 16 MiB clipboard limit.");
@@ -115,6 +124,7 @@ pub fn contents(path: &Path, entry: Entry) -> io::Result<Content> {
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     file.by_ref().take(FILE_LIMIT + 1).read_to_end(&mut bytes)?;
+    check()?;
     if bytes.len() as u64 > FILE_LIMIT {
         return Err(too_large());
     }
@@ -124,7 +134,7 @@ pub fn contents(path: &Path, entry: Entry) -> io::Result<Content> {
     }
     #[cfg(feature = "kitty")]
     if myr_app_picture::is_picture(&bytes) {
-        return crate::DECODER.contents(bytes);
+        return crate::DECODER.contents(bytes, check);
     }
     let binary = || io::Error::other("Cannot copy binary data or non-UTF-8 text.");
     if bytes.contains(&0) {

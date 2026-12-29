@@ -1,5 +1,5 @@
 use super::{
-    Decoder, FILE_LIMIT, PreviewMode,
+    Check, Decoder, FILE_LIMIT, PreviewMode,
     picture::{self, HEADER_LEN},
 };
 use std::{
@@ -109,12 +109,24 @@ fn command(decoder: Decoder) -> io::Result<Command> {
     Ok(command)
 }
 
-pub(super) fn request(decoder: Decoder, bytes: &[u8], mode: PreviewMode) -> io::Result<Vec<u8>> {
-    run(decoder, bytes, mode as u8, DEADLINE)
+pub(super) fn request(
+    decoder: Decoder,
+    bytes: &[u8],
+    mode: PreviewMode,
+    check: Check<'_>,
+) -> io::Result<Vec<u8>> {
+    run(decoder, bytes, mode as u8, DEADLINE, check)
 }
 
-fn start(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Result<Helper> {
-    let mut helper = Helper::spawn(decoder, timeout)?;
+fn start<'a>(
+    decoder: Decoder,
+    bytes: &[u8],
+    mode: u8,
+    timeout: Duration,
+    check: Check<'a>,
+) -> io::Result<Helper<'a>> {
+    check()?;
+    let mut helper = Helper::spawn(decoder, timeout, check)?;
 
     // Do not release any image data until the child has installed its policy.
     let mut ready = [0];
@@ -133,7 +145,7 @@ pub(super) fn animation(
     bytes: &[u8],
     emit: impl FnMut(crate::AnimationFrame) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut helper = start(decoder, bytes, ANIMATION, DEADLINE)?;
+    let mut helper = start(decoder, bytes, ANIMATION, DEADLINE, &|| Ok(()))?;
     let result = animation::receive(&mut helper, emit);
     if let Err(e) = &result
         && e.kind() != io::ErrorKind::UnexpectedEof
@@ -148,8 +160,14 @@ pub(super) fn animation(
     }
 }
 
-fn run(decoder: Decoder, bytes: &[u8], mode: u8, timeout: Duration) -> io::Result<Vec<u8>> {
-    let mut helper = start(decoder, bytes, mode, timeout)?;
+fn run(
+    decoder: Decoder,
+    bytes: &[u8],
+    mode: u8,
+    timeout: Duration,
+    check: Check<'_>,
+) -> io::Result<Vec<u8>> {
+    let mut helper = start(decoder, bytes, mode, timeout, check)?;
 
     let edge = preview_mode(mode).map_or(0, PreviewMode::edge) as usize;
     let limit = HEADER_LEN + 3 * edge.pow(2);
@@ -180,14 +198,15 @@ fn helper_error(status: ExitStatus) -> io::Error {
     }
 }
 
-struct Helper {
+struct Helper<'a> {
     child: Child,
     socket: UnixStream,
     deadline: Instant,
+    check_cancelled: Check<'a>,
 }
 
-impl Helper {
-    fn spawn(decoder: Decoder, timeout: Duration) -> io::Result<Self> {
+impl<'a> Helper<'a> {
+    fn spawn(decoder: Decoder, timeout: Duration, check_cancelled: Check<'a>) -> io::Result<Self> {
         let deadline = Instant::now() + timeout;
         let (socket, peer) = UnixStream::pair()?;
         socket.set_write_timeout(Some(CHECK_INTERVAL))?;
@@ -202,10 +221,12 @@ impl Helper {
             child,
             socket,
             deadline,
+            check_cancelled,
         })
     }
 
     fn check(&mut self) -> io::Result<()> {
+        (self.check_cancelled)()?;
         if Instant::now() >= self.deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -275,13 +296,13 @@ impl Helper {
     }
 }
 
-impl Read for Helper {
+impl Read for Helper<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.transfer(|socket| socket.read(buffer))
     }
 }
 
-impl Drop for Helper {
+impl Drop for Helper<'_> {
     fn drop(&mut self) {
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
             let _ = self.child.kill();

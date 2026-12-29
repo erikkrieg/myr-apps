@@ -43,11 +43,13 @@ pub(super) fn read(
     mut bytes: Vec<u8>,
     name: &str,
     mode: PreviewMode,
+    check: crate::Check<'_>,
 ) -> io::Result<Picture> {
     if mode != PreviewMode::Metadata {
+        check()?;
         read_remaining(file, &mut bytes)?;
     }
-    let reply = sandbox::request(decoder, &bytes, mode)?;
+    let reply = sandbox::request(decoder, &bytes, mode, check)?;
     from_reply(name, mode, reply)
 }
 
