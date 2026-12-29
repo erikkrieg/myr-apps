@@ -564,7 +564,9 @@ impl App {
                 self.cancel_transition();
                 self.return_from_prompt();
             }
-            OverwriteDecision::Cancel if self.last_content == pane => self.open_pane(pane),
+            OverwriteDecision::Cancel if self.screens.focus.origin(OVERWRITE) == Some(pane) => {
+                self.ui.dismiss_pane(&mut self.screens, OVERWRITE);
+            }
             OverwriteDecision::Cancel => self.return_to_file(pane, &path),
         }
     }

@@ -35,7 +35,7 @@ enum WidgetMessage {
 }
 struct App {
     ui: AppSession,
-    screens: RoutedSession<Page, Option<PaneId>>,
+    screens: RoutedSession<Page, ()>,
     settings: Settings,
     utility_context: Option<(Context, Theme, &'static str, actions::RowState)>,
     hints: Vec<Line<'static>>,
@@ -67,13 +67,17 @@ impl App {
         {
             router.visit(Page::Processes, &Catalog)?;
         }
-        let (ui, screens) = AppSession::start_with_router(
+        let (mut ui, screens) = AppSession::start_with_router(
             runtime,
             router,
             HELP,
             COMMANDS,
             |_, screen, has_path| actions::screen_setup(screen, has_path),
         )?;
+        ui.set_pane_navigation(
+            [CPU, MEMORY, NETWORK, DISKS, PROCESSES, DETAILS, LOGS],
+            terminal::PaneNavigation::Restore,
+        );
         let settings = Settings::from_config(ui.runtime.configuration())?;
         let mut model = Model::default();
         if demo {

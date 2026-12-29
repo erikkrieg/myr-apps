@@ -29,8 +29,7 @@ pub struct Catalog;
 
 impl ScreenCatalog for Catalog {
     type Route = Page;
-    // A narrow window can put the originating table in a floating pane.
-    type State = Option<PaneId>;
+    type State = ();
 
     fn definitions(&self) -> &[ScreenDefinition] {
         &[
@@ -56,7 +55,7 @@ impl ScreenCatalog for Catalog {
     }
 
     fn load(&self, _: &Page) -> Result<Self::State, String> {
-        Ok(None)
+        Ok(())
     }
 
     fn title(&self, page: &Page, _: &Self::State) -> String {
@@ -99,9 +98,6 @@ impl App {
     }
 
     pub(super) fn navigate(&mut self, to: ScreenNavigation<Page>) {
-        let origin = self.ui.host.floating();
-        *self.screens.current_state_mut() = origin;
-        self.ui.host.close(&mut self.screens.focus);
         let result = self.ui.navigate(
             &mut self.screens,
             to,
@@ -124,9 +120,6 @@ impl App {
             }
             Ok(false) => (),
             Err(error) => self.set_error(Some(error)),
-        }
-        if let Some(pane) = self.screens.current().state {
-            self.focus_pane(pane);
         }
     }
 

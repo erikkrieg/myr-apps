@@ -7,6 +7,10 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Monitor returns to the pane that opened a drill-down, even across a
+  resize. Files and myread keep the picker open if navigation fails.
+  Todo and Paint restore draft and confirmation focus through Myr.
+
 - Files shares unchanged directory listings between visits. Back and Forward
   keep each visit's filter, sort, selection, marks, scroll position and
   dotfile setting. Returning still checks the directory for changes.

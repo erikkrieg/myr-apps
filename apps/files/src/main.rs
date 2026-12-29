@@ -85,13 +85,18 @@ impl App {
             .map(|path| path.with_file_name("syntaxes"));
         let runtime = ConfigRuntime::watched(config::definition()?, config_path)?;
         let router = Router::new(Directory(directory.clone()), &Catalog)?;
-        let (ui, mut screens) = AppSession::start_with_router(
+        let (mut ui, mut screens) = AppSession::start_with_router(
             runtime,
             router,
             HELP,
             COMMANDS,
             |_, screen, has_path| config::screen_setup(screen, has_path),
         )?;
+        ui.set_pane_navigation(
+            [FILES, PREVIEW, DETAILS, BOOKMARKS],
+            terminal::PaneNavigation::Dismiss,
+        );
+        ui.set_pane_navigation([HISTORY], terminal::PaneNavigation::DismissTo(FILES));
         let history =
             history::Visits::new(history::entries(&screens), ui.runtime.session().theme())?;
         screens
@@ -198,12 +203,6 @@ impl App {
             self.preview_worker.cancel();
         }
     }
-    fn close_navigation_panes(&mut self) {
-        self.ui.host.close(&mut self.screens.focus);
-        if self.active() == HISTORY && self.screens.focus.areas().any(|(id, _)| id == FILES) {
-            self.focus_pane(FILES);
-        }
-    }
     fn reset_history_pane(&mut self) {
         self.history
             .reset(history::entries(&self.screens), self.theme())
@@ -215,7 +214,6 @@ impl App {
         }
     }
     fn change_visit(&mut self, navigation: ScreenNavigation<Directory>) {
-        self.close_navigation_panes();
         let graphics = self.ui.runtime.session().graphics().is_enabled();
         let previous = self.screens.current_id();
         let current = &self.screens.current().route().0;
@@ -492,7 +490,7 @@ impl ConfiguredApplication for App {
             {
                 self.change_visit(ScreenNavigation::Jump(id));
             }
-            content::Message::History(_) => self.close_navigation_panes(),
+            content::Message::History(_) => self.ui.dismiss_pane(&mut self.screens, HISTORY),
         }
     }
 

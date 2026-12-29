@@ -215,6 +215,34 @@ fn unsaved_quit_cancel_and_discard_preserve_saved_records() {
     assert_eq!(app.store.tasks, before);
 }
 #[test]
+fn cancelling_a_draft_prompt_preserves_the_editor_and_its_original_row() {
+    for origin in [TASKS, DETAILS] {
+        let mut app = app();
+        app.widgets.tasks.content.rows_mut().select(&2);
+        draw(&mut app, 120, 35);
+        app.focus_pane(origin);
+        app.request(Intent::Edit(vec![2]));
+        app.widgets
+            .editor
+            .session
+            .form
+            .set_value(TITLE, "Keep this")
+            .unwrap();
+        app.request(Intent::Close);
+        assert_eq!(app.active(), UNSAVED);
+        draw(&mut app, 50, 22);
+        app.input(WidgetEvent::Key(KeyCode::Esc.into()));
+        assert_eq!(app.active(), EDITOR);
+        assert!(app.dirty_draft());
+        app.request(Intent::Close);
+        app.input(WidgetEvent::Key(KeyCode::Char('j').into()));
+        app.input(WidgetEvent::Key(KeyCode::Enter.into()));
+        assert_eq!(app.active(), origin);
+        assert_eq!(app.widgets.tasks.content.rows().current(), Some(&2));
+    }
+}
+
+#[test]
 fn partial_force_quit_preserves_the_draft_until_the_name_is_completed() {
     let mut app = app();
     draw(&mut app, 100, 30);

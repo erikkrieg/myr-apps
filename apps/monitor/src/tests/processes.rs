@@ -95,6 +95,23 @@ fn cpu_and_memory_open_ranked_processes_and_back_restores_the_origin() {
 }
 
 #[test]
+fn back_resolves_memory_in_the_current_layout() {
+    for (start, end) in [(50, 160), (160, 50), (50, 50)] {
+        let mut app = demo_app();
+        render(&mut app, start, 40);
+        press(&mut app, 'm');
+        assert_eq!(app.ui.host.floating(), (start == 50).then_some(MEMORY));
+        key(&mut app, KeyCode::Enter);
+        render(&mut app, end, 40);
+        assert_eq!(app.controls().active(), PROCESSES);
+        key(&mut app, KeyCode::Esc);
+        render(&mut app, end, 40);
+        assert_eq!(app.controls().active(), MEMORY);
+        assert_eq!(app.ui.host.floating(), (end == 50).then_some(MEMORY));
+    }
+}
+
+#[test]
 fn process_filters_sorts_and_marks_survive_samples_and_detail_visits() {
     let mut app = demo_app();
     render(&mut app, 90, 34);

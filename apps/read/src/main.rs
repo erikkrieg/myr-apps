@@ -64,8 +64,10 @@ impl App {
         });
         let route = initial.map_or(Location::Library, |s| Location::Document(s, String::new()));
         let router = Router::new(route, &library)?;
-        let (ui, screens) =
+        let (mut ui, screens) =
             AppSession::start_with_router(runtime, router, HELP, COMMANDS, config::screen_setup)?;
+        ui.set_pane_navigation([CONTENTS], terminal::PaneNavigation::DismissTo(PAGE));
+        ui.set_pane_navigation([DOCUMENTS, PAGE], terminal::PaneNavigation::Dismiss);
         let mut app = Self {
             ui,
             library,
@@ -127,7 +129,12 @@ impl App {
             && let Some(reader) = visit.state.page()
         {
             match reader.document.anchor(fragment) {
-                Ok(anchor) if reader.at(anchor) => return,
+                Ok(anchor) if reader.at(anchor) => {
+                    if self.ui.active_pane(&self.screens) == CONTENTS {
+                        self.ui.dismiss_pane(&mut self.screens, CONTENTS);
+                    }
+                    return;
+                }
                 Ok(_) => (),
                 Err(error) => {
                     self.set_error(Some(error));
@@ -327,8 +334,6 @@ impl ConfiguredApplication for App {
                         .map(|heading| Location::Document(source.clone(), heading.slug.clone())),
                     _ => None,
                 };
-                self.ui.host.close(&mut self.screens.focus);
-                self.screens.input.reset();
                 if let Some(target) = target {
                     self.navigate(target);
                 }

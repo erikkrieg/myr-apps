@@ -79,20 +79,18 @@ struct App {
     screens: ScreenSession,
     widgets: Widgets,
     store: Store,
-    last_content: PaneId,
-    editor_origin: PaneId,
     detail_id: Option<u64>,
 }
 impl App {
     fn new(store: Store, path: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
-        let (ui, screens) = AppSession::start(
+        let (ui, mut screens) = AppSession::start(
             config::definition()?,
             path,
             HELP,
             COMMANDS,
             config::screen_setup,
         )?;
-        let initial = screens.focus.context().pane;
+        screens.focus.set_temporary_panes([EDITOR, UNSAVED]);
         let mut editor = Editor::new(&[]);
         editor.active = false;
         let widgets = Widgets {
@@ -111,8 +109,6 @@ impl App {
             screens,
             widgets,
             store,
-            last_content: initial,
-            editor_origin: TASKS,
             detail_id: None,
         })
     }
@@ -191,12 +187,15 @@ impl App {
     fn dirty_draft(&self) -> bool {
         self.widgets.editor.active && self.widgets.editor.session.is_dirty()
     }
-    fn remember_focus(&mut self) {
+    fn cancel_stale_prompt(&mut self) {
         let active = self.active();
         if matches!(active, TASKS | DETAILS | EDITOR) {
             self.widgets.unsaved.cancel();
-            self.last_content = active;
         }
+    }
+    fn cancel_prompt(&mut self) {
+        self.widgets.unsaved.cancel();
+        self.ui.dismiss_pane(&mut self.screens, UNSAVED);
     }
     fn request(&mut self, intent: Intent) {
         if self.dirty_draft() {
@@ -212,12 +211,9 @@ impl App {
             Intent::Quit => self.ui.finish(),
             Intent::Close => {
                 self.widgets.editor.active = false;
-                self.focus_pane(self.editor_origin);
+                self.ui.dismiss_pane(&mut self.screens, EDITOR);
             }
             Intent::New | Intent::Edit(_) => {
-                if matches!(self.last_content, TASKS | DETAILS) {
-                    self.editor_origin = self.last_content;
-                }
                 let tasks = match intent {
                     Intent::Edit(ids) => self.store.tasks_for_edit(&ids),
                     _ => vec![],
@@ -309,21 +305,21 @@ impl ConfiguredApplication for App {
     }
 
     fn input_handled(&mut self) {
-        self.remember_focus();
+        self.cancel_stale_prompt();
     }
 
     fn focus_pane(&mut self, id: PaneId) {
         if let Err(error) = self.try_focus_pane(id) {
             self.set_error(Some(error));
         }
-        self.remember_focus();
+        self.cancel_stale_prompt();
     }
 
     fn on_action(&mut self, action: Action, _: usize) -> bool {
         match action {
             Action::FORCE_QUIT => self.ui.finish(),
             Action::Escape | Action::Parent if self.active() == UNSAVED => {
-                self.focus_pane(self.last_content);
+                self.cancel_prompt();
             }
             Action::Escape if self.active() == EDITOR => self.request(Intent::Close),
             Action::Custom("newTask") => self.request(Intent::New),
@@ -368,7 +364,7 @@ impl ConfiguredApplication for App {
                         }
                     }
                     UnsavedDecision::Discard(intent) => self.finish(intent),
-                    UnsavedDecision::Cancel => self.focus_pane(self.last_content),
+                    UnsavedDecision::Cancel => self.cancel_prompt(),
                 }
             }
         }
@@ -406,7 +402,7 @@ impl ConfiguredApplication for App {
             ),
         ];
         self.draw_screen(frame, &header, Self::footer);
-        self.remember_focus();
+        self.cancel_stale_prompt();
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {

@@ -211,19 +211,19 @@ struct App {
     canvas: Canvas,
     ink: Ink,
     files: FileState,
-    last_content: PaneId,
-    browser_origin: PaneId,
 }
 impl App {
     fn new(demo: bool, path: Option<PathBuf>, documents: PathBuf) -> Result<Self, Box<dyn Error>> {
-        let (ui, screens) = AppSession::start(
+        let (ui, mut screens) = AppSession::start(
             config::definition()?,
             path,
             HELP,
             COMMANDS,
             config::screen_setup,
         )?;
-        let initial = screens.focus.context().pane;
+        screens
+            .focus
+            .set_temporary_panes([OPEN_FILE, UNSAVED, OVERWRITE]);
         let canvas = if demo {
             Canvas::demo()
         } else {
@@ -264,12 +264,6 @@ impl App {
             canvas,
             files,
             ink,
-            last_content: if matches!(initial, UNSAVED | OVERWRITE) {
-                CANVAS
-            } else {
-                initial
-            },
-            browser_origin: CANVAS,
         };
         if app.screens.screen().name() == "documents" {
             app.prepare_file_pane(OPEN_FILE);
@@ -376,31 +370,30 @@ impl App {
             |screen, has_config| Ok(config::screen_setup(screen, has_config)?.focus(initial)),
             self.widgets.panes(&self.canvas, &self.ink),
         )?;
-        self.remember_focus();
+        self.sync_file_actions();
         Ok(())
     }
-    fn remember_focus(&mut self) {
+    fn sync_file_actions(&mut self) {
         let id = self.active();
         if id != OPEN_FILE {
             self.widgets.open.loader.cancel_open();
         }
         if !ConfigSession::owns_pane(id) && !matches!(id, HELP | COMMANDS | UNSAVED | OVERWRITE) {
             self.enter_content(id);
-            self.last_content = id;
         }
     }
     fn reconcile_focus(&mut self) -> bool {
         // The framework chooser can move the host without dispatching FocusPane.
         let id = self.active();
         if !self.pane_available(id) {
-            self.open_pane(self.last_content);
+            self.ui.dismiss_pane(&mut self.screens, id);
             return false;
         }
         if id == OPEN_FILE && self.screens.screen().name() != "documents" {
             self.focus_pane(OPEN_FILE);
             return false;
         }
-        self.remember_focus();
+        self.sync_file_actions();
         true
     }
     fn leave_browser(&mut self, pane: PaneId) {
@@ -408,16 +401,20 @@ impl App {
         let error = self.switch_screen("paint", pane).err();
         self.set_error(error);
     }
+    fn close_browser(&mut self) {
+        self.leave_browser(self.screens.focus.origin(OPEN_FILE).unwrap_or(CANVAS));
+    }
     fn return_from_prompt(&mut self) {
-        if self.last_content == OPEN_FILE {
-            self.leave_browser(self.browser_origin);
+        let prompt = self.active();
+        if self.screens.screen().name() == "documents" {
+            self.close_browser();
         } else {
-            self.open_pane(self.last_content);
+            self.ui.dismiss_pane(&mut self.screens, prompt);
         }
     }
     fn open_pane(&mut self, id: PaneId) {
         match self.try_focus_pane(id) {
-            Ok(true) => self.remember_focus(),
+            Ok(true) => self.sync_file_actions(),
             Ok(false) => (),
             Err(error) => self.set_error(Some(error)),
         }
@@ -518,7 +515,6 @@ impl ConfiguredApplication for App {
             return;
         }
         if id == OPEN_FILE && self.screens.screen().name() != "documents" {
-            self.browser_origin = self.last_content;
             match self.switch_screen("documents", OPEN_FILE) {
                 Ok(()) => self.prepare_file_pane(OPEN_FILE),
                 Err(error) => self.set_error(Some(error)),
@@ -585,7 +581,7 @@ impl ConfiguredApplication for App {
                 _ => (),
             }
             if active == OPEN_FILE && self.screens.screen().name() == "documents" {
-                self.leave_browser(self.browser_origin);
+                self.close_browser();
                 return true;
             }
         }
