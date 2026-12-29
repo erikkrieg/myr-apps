@@ -12,6 +12,7 @@ use myr::{
     theme::{Role, Theme, ThemeColor},
     widget::{Event, Outcome, View},
 };
+use std::fmt::Write as _;
 
 mod details;
 mod history;
@@ -40,6 +41,14 @@ pub const PANES: myr::pane_hotkeys::PaneSet<7> = myr::pane_set![
     (LOGS, "logs"),
 ];
 pub fn bytes(value: f64) -> String {
+    format_bytes(value, "")
+}
+fn speed(value: Option<f64>) -> String {
+    value
+        .map(|v| format_bytes(v, "/s"))
+        .unwrap_or_else(|| "—".into())
+}
+fn format_bytes(value: f64, suffix: &str) -> String {
     let units = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = value.max(0.0);
     let mut unit = 0;
@@ -47,16 +56,10 @@ pub fn bytes(value: f64) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    if unit == 0 {
-        format!("{value:.0} {}", units[unit])
-    } else {
-        format!("{value:.1} {}", units[unit])
-    }
-}
-fn speed(value: Option<f64>) -> String {
-    value
-        .map(|v| format!("{}/s", bytes(v)))
-        .unwrap_or_else(|| "—".into())
+    let decimals = usize::from(unit != 0);
+    let mut label = String::with_capacity(16);
+    write!(label, "{value:.decimals$} {}{suffix}", units[unit]).unwrap();
+    label
 }
 fn line(frame: &mut Frame, area: Rect, content: impl Into<Line<'static>>) {
     frame.render_widget(Paragraph::new(content.into()), area);

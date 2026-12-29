@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
@@ -60,9 +60,9 @@ pub struct Model {
     pub sample: Sample,
     pub cpu_history: VecDeque<(f64, f64)>,
     pub memory_history: VecDeque<(f64, f64)>,
-    pub network_history: BTreeMap<String, RateHistory>,
-    pub disk_history: BTreeMap<String, RateHistory>,
-    pub process_history: BTreeMap<String, VecDeque<ProcessPoint>>,
+    pub network_history: HashMap<String, RateHistory>,
+    pub disk_history: HashMap<String, RateHistory>,
+    pub process_history: HashMap<String, VecDeque<ProcessPoint>>,
     pub samples: usize,
 }
 impl Model {
@@ -118,7 +118,7 @@ impl Model {
     }
 }
 
-fn history_for<'a, T>(all: &'a mut BTreeMap<String, VecDeque<T>>, id: &str) -> &'a mut VecDeque<T> {
+fn history_for<'a, T>(all: &'a mut HashMap<String, VecDeque<T>>, id: &str) -> &'a mut VecDeque<T> {
     if all.contains_key(id) {
         all.get_mut(id).unwrap()
     } else {
@@ -127,7 +127,7 @@ fn history_for<'a, T>(all: &'a mut BTreeMap<String, VecDeque<T>>, id: &str) -> &
 }
 
 fn record_rates<'a>(
-    histories: &mut BTreeMap<String, RateHistory>,
+    histories: &mut HashMap<String, RateHistory>,
     devices: impl ExactSizeIterator<Item = (&'a String, Option<f64>, Option<f64>)> + Clone,
     elapsed: f64,
     cutoff: f64,
