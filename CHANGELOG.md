@@ -7,6 +7,12 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Files shares unchanged directory listings between visits. Back and Forward
+  keep each visit's filter, sort, selection, marks, scroll position and
+  dotfile setting. Returning still checks the directory for changes.
+- All seven apps use Myr's `TableModel` to build the display and search
+  index together. Monitor keeps its index when only measurements change.
+
 - Layouts can omit optional tools without leaving dead shortcuts.
   Todo and Paint report missing save dialogs and keep a working layout.
   myread checks which widgets each screen supports before you visit it.

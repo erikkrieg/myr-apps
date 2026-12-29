@@ -7,7 +7,7 @@ use myr::{
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
     picker::Item,
     render::{Color, Frame, Line, Paragraph, Position, Rect, Span, Style},
-    table::{Column, SelectionEvent, SelectionTable, Table, TableOptions, TableWidget},
+    table::{Column, SelectionEvent, SelectionTable, TableModel, TableOptions},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -380,19 +380,16 @@ pub struct Choices {
 }
 impl Choices {
     pub fn new(lines: Vec<Line<'static>>, hint: &'static str) -> Self {
-        let items = lines
-            .iter()
-            .enumerate()
-            .map(|(i, l)| Item::new(i, l.to_string(), ""))
-            .collect();
-        let table = Table::new(
+        let mut table = TableModel::new(
             vec![Column::text("", |l: &Line<'static>| l.clone()).unsortable()],
-            lines.into_iter().enumerate().collect(),
-            None,
+            lines
+                .into_iter()
+                .enumerate()
+                .map(|(i, line)| (Item::new(i, line.to_string(), ""), line)),
         )
-        .unwrap()
-        .without_header();
-        let mut table = TableWidget::from_items(table, items).expect("Unique choice indices");
+        .expect("Unique choice indices")
+        .without_header()
+        .widget();
         table.configure(&TableOptions {
             multi_select: false,
             filtering: false,

@@ -8,7 +8,7 @@ use myr::{
     keys::{Action, Binding, CommandScope, Key},
     picker::Item,
     render::{Frame, Line, Paragraph, Position, Rect, Span},
-    table::{Column, Direction, Table, TableOptions, TableWidget},
+    table::{Column, Direction, Table, TableModel, TableOptions, TableWidget},
     theme::{Role, Theme, ThemeColor},
     widget::{Event, Outcome, View},
 };
@@ -139,11 +139,11 @@ impl Views {
                 .collect(),
             sampling_failed: false,
             core_offset: 0,
-            disks: TableWidget::from_items(disk_table(sample), disk_items(sample))
-                .expect("Unique volumes")
+            disks: disk_model(sample)
+                .widget()
                 .with_empty_message("No mounted volumes reported"),
-            network: TableWidget::from_items(network_table(sample), network_items(sample))
-                .expect("Unique interfaces")
+            network: network_model(sample)
+                .widget()
                 .with_empty_message("No non-loopback interfaces reported"),
             processes: processes::list(),
         }
@@ -155,12 +155,12 @@ impl Views {
                 .iter()
                 .map(|v| (&v.mount, &v.filesystem))
                 .eq(sample.disks.iter().map(|v| (&v.mount, &v.filesystem)));
-            self.disks
-                .refresh(
-                    disk_table(sample),
-                    (!same_devices).then(|| disk_items(sample)),
-                )
-                .expect("Stable disk columns and unique volumes");
+            if same_devices {
+                self.disks.refresh(disk_table(sample), None)
+            } else {
+                self.disks.replace_model(&disk_model(sample))
+            }
+            .expect("Stable disk columns and unique volumes");
         }
         let same_interfaces = previous
             .network
@@ -174,12 +174,12 @@ impl Views {
                 .zip(&sample.network)
                 .any(|(old, new)| (old.down, old.up) != (new.down, new.up))
         {
-            self.network
-                .refresh(
-                    network_table(sample),
-                    (!same_interfaces).then(|| network_items(sample)),
-                )
-                .expect("Stable network columns and unique interfaces");
+            if same_interfaces {
+                self.network.refresh(network_table(sample), None)
+            } else {
+                self.network.replace_model(&network_model(sample))
+            }
+            .expect("Stable network columns and unique interfaces");
         }
     }
     pub fn show_history(&self, id: PaneId) -> bool {
@@ -257,69 +257,81 @@ impl Views {
         }
     }
 }
-fn disk_items(sample: &Sample) -> Vec<Item<String>> {
-    sample
-        .disks
-        .iter()
-        .map(|v| Item::new(v.mount.clone(), &v.mount, &v.filesystem))
-        .collect()
+fn disk_model(sample: &Sample) -> TableModel<String> {
+    TableModel::new(
+        disk_columns(),
+        sample
+            .disks
+            .iter()
+            .map(|v| (Item::new(v.mount.clone(), &v.mount, &v.filesystem), v)),
+    )
+    .expect("Unique volumes")
 }
-fn network_items(sample: &Sample) -> Vec<Item<String>> {
-    sample
-        .network
-        .iter()
-        .map(|v| Item::new(v.name.clone(), &v.name, "Network interface"))
-        .collect()
+fn disk_columns<'a>() -> Vec<Column<'a, &'a Volume>> {
+    vec![
+        Column::text("Volume", |v: &&Volume| v.mount.clone().into())
+            .role(Role::Text)
+            .sort_by(|v| v.mount.clone())
+            .default_sort(Direction::Ascending),
+        Column::value("Used", |v: &&Volume| {
+            format!(
+                "{:.0}%",
+                percent(v.total.saturating_sub(v.available), v.total)
+            )
+            .into()
+        })
+        .role(Role::Strong)
+        .sort_by(|v| (percent(v.total.saturating_sub(v.available), v.total) * 100.0) as u64),
+        Column::value("Free", |v: &&Volume| bytes(v.available as f64).into())
+            .role(Role::Text)
+            .sort_by(|v| v.available)
+            .optional(),
+        Column::value("Read/s", |v: &&Volume| speed(v.read).into())
+            .role(Role::Accent)
+            .sort_by(|v| v.read.unwrap_or(0.0) as u64)
+            .optional(),
+        Column::value("Write/s", |v: &&Volume| speed(v.write).into())
+            .role(Role::Warning)
+            .sort_by(|v| v.write.unwrap_or(0.0) as u64)
+            .optional(),
+    ]
 }
 fn disk_table(sample: &Sample) -> Table<String> {
     Table::new(
-        vec![
-            Column::text("Volume", |v: &&Volume| v.mount.clone().into())
-                .role(Role::Text)
-                .sort_by(|v| v.mount.clone())
-                .default_sort(Direction::Ascending),
-            Column::value("Used", |v: &&Volume| {
-                format!(
-                    "{:.0}%",
-                    percent(v.total.saturating_sub(v.available), v.total)
-                )
-                .into()
-            })
-            .role(Role::Strong)
-            .sort_by(|v| (percent(v.total.saturating_sub(v.available), v.total) * 100.0) as u64),
-            Column::value("Free", |v: &&Volume| bytes(v.available as f64).into())
-                .role(Role::Text)
-                .sort_by(|v| v.available)
-                .optional(),
-            Column::value("Read/s", |v: &&Volume| speed(v.read).into())
-                .role(Role::Accent)
-                .sort_by(|v| v.read.unwrap_or(0.0) as u64)
-                .optional(),
-            Column::value("Write/s", |v: &&Volume| speed(v.write).into())
-                .role(Role::Warning)
-                .sort_by(|v| v.write.unwrap_or(0.0) as u64)
-                .optional(),
-        ],
+        disk_columns(),
         sample.disks.iter().map(|v| (v.mount.clone(), v)).collect(),
         None,
     )
     .unwrap()
 }
+fn network_model(sample: &Sample) -> TableModel<String> {
+    TableModel::new(
+        network_columns(),
+        sample.network.iter().map(|v| (network_item(v), v)),
+    )
+    .expect("Unique interfaces")
+}
+fn network_item(v: &Interface) -> Item<String> {
+    Item::new(v.name.clone(), &v.name, "Network interface")
+}
+fn network_columns<'a>() -> Vec<Column<'a, &'a Interface>> {
+    vec![
+        Column::text("Interface", |v: &&Interface| v.name.clone().into())
+            .role(Role::Text)
+            .sort_by(|v| v.name.clone()),
+        Column::value("Down", |v: &&Interface| speed(v.down).into())
+            .role(Role::Accent)
+            .sort_by(|v| v.down.unwrap_or(0.0) as u64)
+            .default_sort(Direction::Descending),
+        Column::value("Up", |v: &&Interface| speed(v.up).into())
+            .role(Role::Accent2)
+            .sort_by(|v| v.up.unwrap_or(0.0) as u64)
+            .optional(),
+    ]
+}
 fn network_table(sample: &Sample) -> Table<String> {
     Table::new(
-        vec![
-            Column::text("Interface", |v: &&Interface| v.name.clone().into())
-                .role(Role::Text)
-                .sort_by(|v| v.name.clone()),
-            Column::value("Down", |v: &&Interface| speed(v.down).into())
-                .role(Role::Accent)
-                .sort_by(|v| v.down.unwrap_or(0.0) as u64)
-                .default_sort(Direction::Descending),
-            Column::value("Up", |v: &&Interface| speed(v.up).into())
-                .role(Role::Accent2)
-                .sort_by(|v| v.up.unwrap_or(0.0) as u64)
-                .optional(),
-        ],
+        network_columns(),
         sample.network.iter().map(|v| (v.name.clone(), v)).collect(),
         None,
     )

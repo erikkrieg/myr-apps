@@ -7,7 +7,7 @@ use myr::{
     keys::{Action, Binding, Key},
     picker::Item,
     render::{Frame, Line, Paragraph, Rect, Wrap},
-    table::{Column, Direction, Table, TableWidget},
+    table::{Column, Direction, TableModel, TableWidget},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -32,13 +32,13 @@ pub const PANES: myr::pane_hotkeys::PaneSet<6> = myr::pane_set![
     (HELP, "help"),
     (COMMANDS, "commands"),
 ];
-pub fn table(tasks: &[Task]) -> Table<u64> {
-    Table::new(
+pub fn task_model(tasks: &[Task]) -> TableModel<u64> {
+    TableModel::new(
         vec![
-            Column::text("Task", |t: &Task| t.title.clone().into())
+            Column::text("Task", |t: &&Task| t.title.clone().into())
                 .sort_by(|t| t.title.to_lowercase())
                 .default_sort(Direction::Ascending),
-            Column::content("Status", |t: &Task| t.status.clone().into())
+            Column::content("Status", |t: &&Task| t.status.clone().into())
                 .role_by(|t| match t.status.as_str() {
                     "done" => Role::Positive,
                     "doing" => Role::Accent2,
@@ -49,7 +49,7 @@ pub fn table(tasks: &[Task]) -> Table<u64> {
                     "doing" => 1,
                     _ => 2,
                 }),
-            Column::content("Priority", |t: &Task| t.priority.clone().into())
+            Column::content("Priority", |t: &&Task| t.priority.clone().into())
                 .role_by(|t| {
                     if t.priority == "high" {
                         Role::Warning
@@ -62,7 +62,7 @@ pub fn table(tasks: &[Task]) -> Table<u64> {
                     "normal" => 1,
                     _ => 2,
                 }),
-            Column::content("Project", |t: &Task| {
+            Column::content("Project", |t: &&Task| {
                 if t.project.is_empty() {
                     "—".into()
                 } else {
@@ -73,29 +73,17 @@ pub fn table(tasks: &[Task]) -> Table<u64> {
             .sort_by(|t| t.project.clone())
             .optional(),
         ],
-        tasks.iter().map(|t| (t.id, t.clone())).collect(),
-        None,
+        tasks.iter().map(|t| {
+            let detail = format!("{} {} {} {}", t.status, t.priority, t.project, t.notes);
+            (Item::new(t.id, &t.title, detail), t)
+        }),
     )
-    .unwrap()
-}
-pub fn items(tasks: &[Task]) -> Vec<Item<u64>> {
-    tasks
-        .iter()
-        .map(|t| {
-            Item::new(
-                t.id,
-                &t.title,
-                format!("{} {} {} {}", t.status, t.priority, t.project, t.notes),
-            )
-        })
-        .collect()
+    .expect("One row per task ID")
 }
 pub type TaskList = ActionPanel<TableWidget<u64>>;
 pub fn task_list(tasks: &[Task]) -> TaskList {
     ActionPanel::new(
-        TableWidget::from_items(table(tasks), items(tasks))
-            .expect("One row per task ID")
-            .with_empty_message("No tasks."),
+        task_model(tasks).widget().with_empty_message("No tasks."),
         vec![
             ActionButton::new("new", Action::Custom("newTask")).shortcut(Key::char('n')),
             ActionButton::new("edit selected", Action::Custom("editTasks"))

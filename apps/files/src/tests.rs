@@ -111,10 +111,7 @@ fn listings_sort_by_values_and_preserve_non_utf8_identities() {
             entries.push(entry);
         }
     }
-    let mut table = views::table_widget(
-        views::file_table(&entries, std::time::SystemTime::now()),
-        views::items(&entries, true),
-    );
+    let mut table = views::table_widget(&views::file_table(&entries, std::time::SystemTime::now()));
     table
         .session
         .set_sort(myr::table::Sort {

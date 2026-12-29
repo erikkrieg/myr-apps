@@ -1,4 +1,4 @@
-use super::{Interface, Sample, network_items, network_table, speed};
+use super::{Interface, Sample, network_item, network_table, speed};
 use crate::{App, terminal};
 use myr::{
     event::{Event, KeyCode, KeyEvent, KeyModifiers},
@@ -78,7 +78,9 @@ fn changing_device_snapshots() {
             }
         });
         let table = measure("table with typed ranks", || network_table(&sample));
-        let mut picker = measure("index", || Picker::new(network_items(&sample)).unwrap());
+        let mut picker = measure("index", || {
+            Picker::new(sample.network.iter().map(network_item).collect()).unwrap()
+        });
         measure("apply ranks", || {
             table.sort(&mut picker.rows, None).unwrap()
         });

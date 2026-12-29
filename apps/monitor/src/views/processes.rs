@@ -5,7 +5,7 @@ use myr::{
     picker::Item,
     render::{Frame, Line},
     selection::Motion,
-    table::{Column, Direction, Sort, Table, TableWidget, Width},
+    table::{Column, Direction, Sort, Table, TableModel, TableWidget, Width},
     theme::Role,
     widget::View,
 };
@@ -31,54 +31,58 @@ pub(super) fn duration(seconds: u64) -> String {
 }
 
 pub(super) fn list() -> TableWidget<String> {
-    TableWidget::from_items(table(&Sample::default()), Vec::new())
-        .expect("Empty process list")
+    model(&Sample::default())
+        .widget()
         .with_empty_message("No processes reported")
 }
 
-fn table(sample: &Sample) -> Table<String> {
-    Table::new(
-        vec![
-            Column::text("Name", |p: &&Process| p.name.clone().into())
-                .role(Role::Strong)
-                .sort_by(|p| p.name.to_lowercase())
-                .width(Width::Flexible { min: 4 }),
-            Column::value("PID", |p: &&Process| p.pid.to_string().into())
-                .role(Role::Text)
-                .sort_by(|p| p.pid)
-                .optional(),
-            Column::value("CPU", |p: &&Process| cpu_label(p.cpu).into())
-                .role(Role::Accent)
-                .sort_by(|p| p.cpu.map(|usage| (usage * 10.0).round() as u32))
-                .default_sort(Direction::Descending),
-            Column::value("Memory", |p: &&Process| bytes(p.resident as f64).into())
-                .role(Role::Accent2)
-                .sort_by(|p| p.resident),
-            Column::value("State", |p: &&Process| p.status.clone().into())
-                .role(Role::Text)
-                .sort_by(|p| p.status.clone())
-                .optional(),
-            Column::value("Elapsed", |p: &&Process| duration(p.seconds).into())
-                .role(Role::Muted)
-                .sort_by(|p| p.seconds)
-                .optional(),
-            Column::value("Read", |p: &&Process| bytes(p.read as f64).into())
-                .role(Role::Text)
-                .sort_by(|p| p.read)
-                .optional(),
-            Column::value("Written", |p: &&Process| bytes(p.written as f64).into())
-                .role(Role::Text)
-                .sort_by(|p| p.written)
-                .optional(),
-        ],
-        sample
-            .processes
-            .iter()
-            .map(|(id, p)| (id.clone(), p))
-            .collect(),
-        None,
+fn model(sample: &Sample) -> TableModel<String> {
+    TableModel::new(
+        columns(),
+        sample.processes.iter().map(|(id, p)| {
+            (
+                Item::new(id.clone(), &p.name, "").search_terms(p.pid.to_string()),
+                p,
+            )
+        }),
     )
     .expect("Unique processes")
+}
+
+fn columns<'a>() -> Vec<Column<'a, &'a Process>> {
+    vec![
+        Column::text("Name", |p: &&Process| p.name.clone().into())
+            .role(Role::Strong)
+            .sort_by(|p| p.name.to_lowercase())
+            .width(Width::Flexible { min: 4 }),
+        Column::value("PID", |p: &&Process| p.pid.to_string().into())
+            .role(Role::Text)
+            .sort_by(|p| p.pid)
+            .optional(),
+        Column::value("CPU", |p: &&Process| cpu_label(p.cpu).into())
+            .role(Role::Accent)
+            .sort_by(|p| p.cpu.map(|usage| (usage * 10.0).round() as u32))
+            .default_sort(Direction::Descending),
+        Column::value("Memory", |p: &&Process| bytes(p.resident as f64).into())
+            .role(Role::Accent2)
+            .sort_by(|p| p.resident),
+        Column::value("State", |p: &&Process| p.status.clone().into())
+            .role(Role::Text)
+            .sort_by(|p| p.status.clone())
+            .optional(),
+        Column::value("Elapsed", |p: &&Process| duration(p.seconds).into())
+            .role(Role::Muted)
+            .sort_by(|p| p.seconds)
+            .optional(),
+        Column::value("Read", |p: &&Process| bytes(p.read as f64).into())
+            .role(Role::Text)
+            .sort_by(|p| p.read)
+            .optional(),
+        Column::value("Written", |p: &&Process| bytes(p.written as f64).into())
+            .role(Role::Text)
+            .sort_by(|p| p.written)
+            .optional(),
+    ]
 }
 
 impl Views {
@@ -99,16 +103,18 @@ impl Views {
             .current()
             .is_some_and(|id| !sample.processes.contains_key(id));
         let rank = rows.cursor();
-        let items = (!same_processes).then(|| {
-            sample
+        if same_processes {
+            let rows = sample
                 .processes
                 .iter()
-                .map(|(id, p)| Item::new(id.clone(), &p.name, "").search_terms(p.pid.to_string()))
-                .collect()
-        });
-        self.processes
-            .refresh(table(sample), items)
-            .expect("Stable process columns and unique IDs");
+                .map(|(id, p)| (id.clone(), p))
+                .collect();
+            let table = Table::new(columns(), rows, None).expect("Unique processes");
+            self.processes.refresh(table, None)
+        } else {
+            self.processes.replace_model(&model(sample))
+        }
+        .expect("Stable process columns and unique IDs");
         if departed {
             self.processes
                 .rows_mut()

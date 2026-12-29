@@ -13,7 +13,7 @@ use myr::{
     picker::Item,
     render::{Frame, Line},
     scroll::ScrollState,
-    table::{Column, SelectionTable, Table, TableWidget},
+    table::{Column, SelectionTable, TableModel},
     text::TextView,
     theme::Role,
     widget::{Event, Outcome, View, WidgetRef},
@@ -192,7 +192,7 @@ impl Widget for Status<'_> {
 }
 
 pub fn difficulties() -> SelectionTable<Difficulty> {
-    let table = Table::new(
+    TableModel::new(
         vec![
             Column::content("Difficulty", |d: &Difficulty| d.label().into()).unsortable(),
             Column::content("Board", |d: &Difficulty| {
@@ -207,16 +207,12 @@ pub fn difficulties() -> SelectionTable<Difficulty> {
             .unsortable()
             .optional(),
         ],
-        Difficulty::ALL.into_iter().map(|d| (d, d)).collect(),
-        None,
+        Difficulty::ALL
+            .into_iter()
+            .map(|d| (Item::new(d, d.label(), "Start a new board"), d)),
     )
-    .unwrap();
-    let items = Difficulty::ALL
-        .into_iter()
-        .map(|d| Item::new(d, d.label(), "Start a new board"))
-        .collect();
-    TableWidget::from_items(table, items)
-        .expect("One row per difficulty")
-        .with_selection_events()
-        .with_click_activation(true)
+    .expect("One row per difficulty")
+    .widget()
+    .with_selection_events()
+    .with_click_activation(true)
 }

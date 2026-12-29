@@ -5,11 +5,11 @@ use myr::{
     event::{MouseButton, MouseEventKind},
     focus::{Context, PaneId},
     keys::Binding,
-    picker::{Item, Picker},
+    picker::Item,
     render::{Frame, Position},
     scroll::wheel_delta,
     selection::{Motion, Rows},
-    table::{Column, Table, Width},
+    table::{Column, Table, TableModel, Width},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -100,12 +100,10 @@ pub(super) fn dialog(current: Scene) -> ChoiceDialog<usize> {
         ));
     }
     items.sort_by_key(|item| Group::path(Scene::ALL[item.id]));
-    let mut picker = Picker::new(items).expect("unique scene indices");
     let current = Scene::ALL
         .iter()
         .position(|scene| scene.same_kind(current))
         .expect("known scene");
-    picker.rows.select(&current);
     let columns = vec![
         Column::text("Scene", |entry: &Entry| entry.label.clone().into())
             .role_by(|entry| entry.role)
@@ -117,7 +115,10 @@ pub(super) fn dialog(current: Scene) -> ChoiceDialog<usize> {
             .optional(),
     ];
     let table = Table::new(columns, entries, None).expect("unique scene and group rows");
-    ChoiceDialog::new(CHOICES, "Scene", picker, table)
+    let model = TableModel::from_items(table, items).expect("Every selectable scene has a row");
+    let mut dialog = ChoiceDialog::from_model(CHOICES, "Scene", &model);
+    dialog.picker.rows.select(&current);
+    dialog
 }
 
 pub struct SceneChoices<'a> {

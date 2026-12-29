@@ -8,7 +8,7 @@ use myr::{
     picker::Item,
     request::{RequestId, Resource},
     scroll::ScrollState,
-    table::{Column, Direction, Table, TableOptions, TableWidget},
+    table::{Column, Direction, TableModel, TableOptions, TableState, TableWidget},
     text::{SemanticLine, TextView},
     theme::Role,
     widget::{WidgetRef, no_message},
@@ -114,23 +114,17 @@ fn file_columns<'a>(now: SystemTime) -> Vec<Column<'a, &'a Entry>> {
             .optional(),
     ]
 }
-pub fn file_table(entries: &[Entry], now: SystemTime) -> Table<FileId> {
-    Table::new(
-        file_columns(now),
-        entries.iter().map(|e| (e.path.clone(), e)).collect(),
-        None,
-    )
-    .unwrap()
+fn file_item(entry: &Entry) -> Item<FileId> {
+    Item::new(entry.path.clone(), &entry.name, entry.kind.label())
 }
-pub fn items(entries: &[Entry], show_hidden: bool) -> Vec<Item<FileId>> {
-    entries
-        .iter()
-        .filter(|e| show_hidden || !e.hidden)
-        .map(|e| Item::new(e.path.clone(), &e.name, e.kind.label()))
-        .collect()
+
+pub fn file_table(entries: &[Entry], now: SystemTime) -> TableModel<FileId> {
+    TableModel::new(file_columns(now), entries.iter().map(|e| (file_item(e), e)))
+        .expect("Unique row per path")
 }
-pub fn table_widget<Id: Ord + Clone>(table: Table<Id>, items: Vec<Item<Id>>) -> TableWidget<Id> {
-    let mut widget = TableWidget::from_items(table, items).expect("Unique row per path");
+
+pub fn table_widget<Id: Ord + Clone>(model: &TableModel<Id>) -> TableWidget<Id> {
+    let mut widget = model.widget();
     widget.configure(&TableOptions {
         activate: true,
         ..Default::default()
@@ -138,69 +132,87 @@ pub fn table_widget<Id: Ord + Clone>(table: Table<Id>, items: Vec<Item<Id>>) -> 
     widget
 }
 pub fn bookmarks(paths: &[PathBuf]) -> TableWidget<PathBuf> {
-    let (table, items) = bookmark_rows(paths);
-    table_widget(table, items).with_empty_message("No bookmarks shown.")
+    table_widget(&bookmark_rows(paths)).with_empty_message("No bookmarks shown.")
 }
 
-pub fn bookmark_rows(paths: &[PathBuf]) -> (Table<PathBuf>, Vec<Item<PathBuf>>) {
-    (
-        Table::new(
-            vec![
-                Column::text("Directory", |p: &PathBuf| fs::path_label(p).into())
-                    .role(Role::Accent)
-                    .sort_by(|p| p.clone())
-                    .default_sort(Direction::Ascending),
-            ],
-            paths.iter().map(|p| (p.clone(), p.clone())).collect(),
-            None,
-        )
-        .unwrap(),
-        paths
-            .iter()
-            .map(|p| Item::new(p.clone(), fs::path_label(p), "Bookmarked directory"))
-            .collect(),
+pub fn bookmark_rows(paths: &[PathBuf]) -> TableModel<PathBuf> {
+    TableModel::new(
+        vec![
+            Column::text("Directory", |p: &&PathBuf| fs::path_label(p).into())
+                .role(Role::Accent)
+                .sort_by(|p| (*p).clone())
+                .default_sort(Direction::Ascending),
+        ],
+        paths.iter().map(|p| {
+            (
+                Item::new(p.clone(), fs::path_label(p), "Bookmarked directory"),
+                p,
+            )
+        }),
     )
+    .expect("Unique bookmark paths")
 }
+
 pub struct Listing {
     pub entries: Vec<Entry>,
-    observed: SystemTime,
+    pub observed: SystemTime,
+    all: TableModel<FileId>,
+    visible: Option<TableModel<FileId>>,
 }
-pub struct DirectoryUpdate {
-    listing: Arc<Listing>,
-    table: Option<Table<FileId>>,
-}
-impl DirectoryUpdate {
+impl Listing {
+    fn model(&self, show_hidden: bool) -> &TableModel<FileId> {
+        if show_hidden {
+            &self.all
+        } else {
+            self.visible.as_ref().unwrap_or(&self.all)
+        }
+    }
+
     pub fn read(
         path: &Path,
         previous: Option<Arc<Listing>>,
         check: impl Fn() -> std::io::Result<()>,
-    ) -> std::io::Result<Self> {
+    ) -> std::io::Result<Arc<Self>> {
         let entries = fs::list_checked(path, &check)?;
         check()?;
         Ok(Self::prepare(entries, SystemTime::now(), previous))
     }
-    fn prepare(entries: Vec<Entry>, observed: SystemTime, previous: Option<Arc<Listing>>) -> Self {
+    fn prepare(
+        entries: Vec<Entry>,
+        observed: SystemTime,
+        previous: Option<Arc<Listing>>,
+    ) -> Arc<Self> {
         if let Some(listing) = previous
             && entries == listing.entries
             && entries.iter().all(|entry| {
                 age_bucket(entry.modified, listing.observed) == age_bucket(entry.modified, observed)
             })
         {
-            return Self {
-                listing,
-                table: None,
-            };
+            return listing;
         }
-        Self {
-            table: Some(file_table(&entries, observed)),
-            listing: Arc::new(Listing { entries, observed }),
-        }
+        let all = file_table(&entries, observed);
+        let visible = entries.iter().any(|entry| entry.hidden).then(|| {
+            let items = entries
+                .iter()
+                .filter(|entry| !entry.hidden)
+                .map(file_item)
+                .collect();
+            TableModel::from_items(all.table().clone(), items)
+                .expect("Visible entries belong to the directory")
+        });
+        Arc::new(Self {
+            entries,
+            observed,
+            all,
+            visible,
+        })
     }
 }
 
 pub struct DirectoryView {
     pub listing: Resource<Arc<Listing>>,
     pub files: TableWidget<FileId>,
+    inactive: Option<TableState<FileId>>,
     pub preview: Resource<Preview>,
     notice: SemanticLine,
     pub previewed: Option<FileId>,
@@ -214,7 +226,8 @@ impl Default for DirectoryView {
     fn default() -> Self {
         Self {
             listing: Resource::default(),
-            files: table_widget(file_table(&[], SystemTime::now()), vec![])
+            inactive: None,
+            files: table_widget(&file_table(&[], SystemTime::now()))
                 .with_controls_on_bottom_border()
                 .with_empty_message("No files shown."),
             preview: Resource::default(),
@@ -229,6 +242,20 @@ impl Default for DirectoryView {
     }
 }
 impl DirectoryView {
+    pub fn leave(&mut self) {
+        self.listing.cancel();
+        self.reset_preview();
+        self.inactive = self.files.take_state();
+    }
+
+    pub fn resume(&mut self) {
+        if let Some(saved) = self.inactive.take() {
+            self.files
+                .restore_state(&saved)
+                .expect("Same directory columns");
+        }
+    }
+
     pub fn selected(&self) -> Option<&Entry> {
         self.entry(self.files.rows().current()?)
     }
@@ -239,19 +266,19 @@ impl DirectoryView {
             .ok()?;
         entries.get(index)
     }
-    pub fn complete(
-        &mut self,
-        request: RequestId,
-        result: Result<DirectoryUpdate, String>,
-    ) -> bool {
+    pub fn complete(&mut self, request: RequestId, result: Result<Arc<Listing>, String>) -> bool {
         let update = match result {
             Ok(update) => update,
             Err(error) => return self.listing.complete(request, Err(error)),
         };
-        if !self.listing.complete(request, Ok(update.listing)) {
+        let unchanged = self
+            .listing
+            .value()
+            .is_some_and(|old| Arc::ptr_eq(old, &update));
+        if !self.listing.complete(request, Ok(update)) {
             return false;
         }
-        if let Some(table) = update.table {
+        if !unchanged || self.select_on_load.is_some() {
             let initial = self.select_on_load.take();
             if let Some(path) = &initial
                 && self.entry(path).is_some_and(|entry| entry.hidden)
@@ -260,7 +287,7 @@ impl DirectoryView {
             }
             let listing = self.listing.value().expect("Loaded directory");
             self.files
-                .replace_items(table, items(&listing.entries, self.show_hidden))
+                .replace_model(listing.model(self.show_hidden))
                 .expect("File paths are unique");
             if let Some(path) = initial {
                 self.files.rows_mut().select(&path);
@@ -273,7 +300,7 @@ impl DirectoryView {
         self.show_hidden = !self.show_hidden;
         if let Some(listing) = self.listing.value() {
             self.files
-                .replace_search_items(items(&listing.entries, self.show_hidden))
+                .replace_model(listing.model(self.show_hidden))
                 .expect("File paths are unique");
         }
     }

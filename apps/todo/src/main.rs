@@ -277,7 +277,7 @@ impl App {
                 self.widgets
                     .tasks
                     .content
-                    .replace_items(table(&self.store.tasks), items(&self.store.tasks))
+                    .replace_model(&task_model(&self.store.tasks))
                     .unwrap();
                 if close {
                     self.finish(Intent::Close);

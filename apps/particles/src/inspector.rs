@@ -14,9 +14,9 @@ use myr::{
     input::TextInput,
     keys::{Action, Binding},
     pane,
-    picker::{Item, Picker},
+    picker::Item,
     render::{Frame, Rect},
-    table::{Column, Table, Width},
+    table::{Column, TableModel, Width},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -161,27 +161,23 @@ impl Field {
             return scenes::dialog(s.scene);
         }
         let values = self.values(s);
-        let items: Vec<_> = values
-            .iter()
-            .enumerate()
-            .map(|(id, &v)| (id, self.value(v)))
-            .collect();
-        let mut picker = Picker::new(
-            items
-                .iter()
-                .map(|(id, label)| Item::new(*id, label, "").search_terms(label.replace(',', "")))
-                .collect(),
-        )
-        .expect("enumerated choices");
-        if let Some(index) = values.iter().position(|v| *v == s) {
-            picker.rows.select(&index);
-        }
+        let choices = values.iter().enumerate().map(|(id, &value)| {
+            let label = self.value(value);
+            (
+                Item::new(id, &label, "").search_terms(label.replace(',', "")),
+                label,
+            )
+        });
         let column = Column::text(self.label(), |value: &String| value.clone().into())
             .role(Role::Text)
             .unsortable()
             .width(Width::Flexible { min: 6 });
-        let table = Table::new(vec![column], items, None).expect("enumerated choices");
-        ChoiceDialog::new(view::CHOICES, self.label(), picker, table)
+        let model = TableModel::new(vec![column], choices).expect("enumerated choices");
+        let mut dialog = ChoiceDialog::from_model(view::CHOICES, self.label(), &model);
+        if let Some(index) = values.iter().position(|v| *v == s) {
+            dialog.picker.rows.select(&index);
+        }
+        dialog
     }
 }
 

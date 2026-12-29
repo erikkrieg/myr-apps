@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn publish(view: &mut DirectoryView, update: DirectoryUpdate) {
+fn publish(view: &mut DirectoryView, update: Arc<Listing>) {
     let request = view.listing.begin();
     assert!(view.complete(request, Ok(update)));
 }
@@ -30,7 +30,7 @@ fn refresh_reuses_unchanged_rows_and_keeps_filter_sort_cursor_and_marks() {
     let entries = fs::list(root).unwrap();
     let now = entries.iter().filter_map(|e| e.modified).max().unwrap();
     let mut view = DirectoryView::default();
-    publish(&mut view, DirectoryUpdate::prepare(entries, now, None));
+    publish(&mut view, Listing::prepare(entries, now, None));
     let sort = Sort {
         column: 2,
         direction: Direction::Descending,
@@ -43,19 +43,19 @@ fn refresh_reuses_unchanged_rows_and_keeps_filter_sort_cursor_and_marks() {
     view.files
         .event(Event::Paste("item".into()), Instant::now());
     let snapshot = view.listing.value().unwrap().clone();
-    let same = DirectoryUpdate::prepare(fs::list(root).unwrap(), now, Some(snapshot.clone()));
-    assert!(same.table.is_none());
+    let same = Listing::prepare(fs::list(root).unwrap(), now, Some(snapshot.clone()));
+    assert!(Arc::ptr_eq(&snapshot, &same));
     publish(&mut view, same);
     assert!(Arc::ptr_eq(view.listing.value().unwrap(), &snapshot));
-    let aged = DirectoryUpdate::prepare(
+    let aged = Listing::prepare(
         fs::list(root).unwrap(),
         now + Duration::from_secs(60),
         Some(snapshot.clone()),
     );
-    assert!(aged.table.is_some());
+    assert!(!Arc::ptr_eq(&snapshot, &aged));
     let stale = view.listing.begin();
     disk::write(root.join("item two"), "new and larger").unwrap();
-    let update = DirectoryUpdate::read(root, Some(snapshot), || Ok(())).unwrap();
+    let update = Listing::read(root, Some(snapshot), || Ok(())).unwrap();
     publish(&mut view, update);
     assert!(!view.complete(stale, Ok(aged)));
     view.toggle_hidden();
@@ -147,13 +147,11 @@ fn directory_refresh_costs() {
             order.sort_by_key(|e| e.modified);
             black_box(order);
         });
-        let update = measure(count, "table cells + ranks", || {
-            DirectoryUpdate::prepare(entries, now, None)
+        let update = measure(count, "table + ranks + search", || {
+            Listing::prepare(entries, now, None)
         });
         let mut view = DirectoryView::default();
-        measure(count, "publish + picker + sort", || {
-            publish(&mut view, update)
-        });
+        measure(count, "publish + sort", || publish(&mut view, update));
         measure(count, "ranked size sort", || {
             view.files.session.set_sort(Sort::ascending(2)).unwrap();
         });
@@ -189,8 +187,7 @@ fn directory_refresh_costs() {
         });
         assert_eq!(view.selected().unwrap().name, "item-00001.txt");
         disk::write(dir.path().join("item-00001.txt"), "changed").unwrap();
-        let update =
-            DirectoryUpdate::read(dir.path(), view.listing.value().cloned(), || Ok(())).unwrap();
+        let update = Listing::read(dir.path(), view.listing.value().cloned(), || Ok(())).unwrap();
         measure(count, "filtered publish to frame", || {
             publish(&mut view, update);
             paint(&mut view);

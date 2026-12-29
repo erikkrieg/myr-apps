@@ -61,7 +61,7 @@ struct App {
     screens: RoutedSession<Directory, DirectoryView>,
     history: history::Visits,
     path_bar: header::PathBar,
-    directory_worker: LatestWorker<FileRequest, DirectoryUpdate>,
+    directory_worker: LatestWorker<FileRequest, Arc<Listing>>,
     preview_worker: LatestWorker<FileRequest, Preview>,
     reader: Arc<preview::Reader>,
     yanks: yank::Yanks,
@@ -149,15 +149,21 @@ impl App {
     fn refresh(&mut self) {
         let visit = self.screens.current_id();
         let path = fs::FileId::from(self.screens.current().route().0.clone());
+        let previous = self
+            .screens
+            .history()
+            .filter(|visit| visit.screen.route().0 == path.as_ref())
+            .filter_map(|visit| visit.screen.state.listing.value())
+            .max_by_key(|listing| listing.observed)
+            .cloned();
         let state = self.screens.current_state_mut();
-        let previous = state.listing.value().cloned();
         let job = FileRequest {
             visit,
             request: state.listing.begin(),
             path: path.clone(),
         };
         self.directory_worker.submit(job, move |cancel| {
-            DirectoryUpdate::read(&path, previous, || cancel.check())
+            Listing::read(&path, previous, || cancel.check())
         });
         state.previewed = None;
         self.sync_preview();
@@ -240,9 +246,9 @@ impl App {
             Ok(true) => {
                 // Revisiting a directory always schedules fresh reads.
                 if let Some(visit) = self.screens.state_mut(previous) {
-                    visit.listing.cancel();
-                    visit.reset_preview();
+                    visit.leave();
                 }
+                self.screens.current_state_mut().resume();
                 self.preview_worker.cancel();
                 if let Some(child) = child {
                     self.screens.current_state_mut().select_on_load = Some(child);
@@ -348,9 +354,8 @@ impl App {
             self.set_error(Some(format!("Cannot save bookmarks: {e}")));
             return;
         }
-        let (table, items) = views::bookmark_rows(&next.paths);
         self.bookmark_table
-            .replace_items(table, items)
+            .replace_model(&views::bookmark_rows(&next.paths))
             .expect("Unique bookmark paths");
         self.bookmarks = next;
     }

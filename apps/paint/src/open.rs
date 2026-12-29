@@ -11,7 +11,7 @@ use myr::{
     keys::{Action, Binding, CommandScope, Key},
     picker::Item,
     render::{Color, Frame, Paragraph, Position, Rect, Style, Wrap},
-    table::{Column, SelectionEvent, SelectionTable, Table, TableOptions, TableWidget},
+    table::{Column, SelectionEvent, SelectionTable, TableModel, TableOptions},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -57,18 +57,15 @@ impl OpenBrowser {
         })
     }
     fn table(entries: Vec<(PathBuf, String)>) -> SelectionTable<PathBuf> {
-        let items = entries
-            .iter()
-            .map(|(path, name)| Item::new(path.clone(), name, ""))
-            .collect();
-        let table = Table::new(
+        let mut table = TableModel::new(
             vec![Column::text("documents", |name: &String| name.clone().into()).unsortable()],
-            entries,
-            None,
+            entries
+                .into_iter()
+                .map(|(path, name)| (Item::new(path, &name, ""), name)),
         )
-        .unwrap()
-        .without_header();
-        let mut table = TableWidget::from_items(table, items).expect("Unique document paths");
+        .expect("Unique document paths")
+        .without_header()
+        .widget();
         table.configure(&TableOptions {
             multi_select: false,
             filtering: true,

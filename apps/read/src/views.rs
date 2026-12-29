@@ -9,7 +9,7 @@ use myr::{
     layout::PaneWidgets,
     picker::Item,
     render::{Frame, Paragraph, Wrap},
-    table::{Column, Direction, Table, TableOptions, TableWidget},
+    table::{Column, Direction, TableModel, TableOptions, TableWidget},
     theme::Role,
     widget::{View, WidgetRef, no_message},
 };
@@ -30,27 +30,24 @@ pub struct Visit {
 }
 impl Visit {
     pub fn library(entries: &[Entry]) -> Self {
-        let table = Table::new(
+        let model = TableModel::new(
             vec![
-                Column::text("Document", |e: &Entry| e.label.clone().into())
+                Column::text("Document", |e: &&Entry| e.label.clone().into())
                     .sort_by(|e| e.label.to_lowercase())
                     .default_sort(Direction::Ascending),
             ],
-            entries
-                .iter()
-                .map(|e| (e.source.clone(), e.clone()))
-                .collect(),
-            None,
+            entries.iter().map(|e| {
+                (
+                    Item::new(e.source.clone(), &e.label, "Markdown document"),
+                    e,
+                )
+            }),
         )
-        .unwrap();
-        let items = entries
-            .iter()
-            .map(|e| Item::new(e.source.clone(), e.label.clone(), "Markdown document"))
-            .collect();
+        .expect("Unique document sources");
         Self {
             body: Body::Library(Box::new(
-                TableWidget::from_items(table, items)
-                    .expect("Unique document sources")
+                model
+                    .widget()
                     .with_empty_message("No Markdown documents in this directory."),
             )),
             contents: contents(&[]),
@@ -70,9 +67,8 @@ impl Visit {
             return;
         }
         if reader.document.headings != document.headings {
-            let (table, items) = heading_rows(&document.headings);
             self.contents
-                .replace_items(table, items)
+                .replace_model(&heading_rows(&document.headings))
                 .expect("Each heading has a unique index and a matching row");
         }
         reader.reload(document.clone());
@@ -122,28 +118,19 @@ impl Visit {
         }
     }
 }
-fn heading_rows(headings: &[Heading]) -> (Table<usize>, Vec<Item<usize>>) {
-    let table = Table::new(
-        vec![Column::text("Heading", |s: &String| s.clone().into()).unsortable()],
+fn heading_rows(headings: &[Heading]) -> TableModel<usize> {
+    TableModel::new(
+        vec![Column::text("Heading", |h: &&Heading| h.title.clone().into()).unsortable()],
         headings
             .iter()
             .enumerate()
-            .map(|(i, h)| (i, h.title.clone()))
-            .collect(),
-        None,
+            .map(|(i, h)| (Item::new(i, &h.title, "Jump to heading"), h)),
     )
-    .unwrap();
-    let items = headings
-        .iter()
-        .enumerate()
-        .map(|(i, h)| Item::new(i, h.title.clone(), "Jump to heading"))
-        .collect();
-    (table, items)
+    .expect("Unique heading indices")
 }
 fn contents(headings: &[Heading]) -> TableWidget<usize> {
-    let (table, items) = heading_rows(headings);
-    let mut widget = TableWidget::from_items(table, items)
-        .expect("Unique heading indices")
+    let mut widget = heading_rows(headings)
+        .widget()
         .with_empty_message("This document has no headings.");
     widget.configure(&TableOptions {
         filtering: true,

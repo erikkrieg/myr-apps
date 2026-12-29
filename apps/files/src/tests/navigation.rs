@@ -70,6 +70,75 @@ fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
 }
 
 #[test]
+fn visits_share_unchanged_files_and_restore_independent_views_even_after_a_failed_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("files");
+    let moved = temp.path().join("moved");
+    let child = root.join("child");
+    stdfs::create_dir_all(&child).unwrap();
+    stdfs::write(root.join("first"), "one").unwrap();
+    stdfs::write(root.join("second"), "two").unwrap();
+    let mut app = ready(App::new(root.clone(), None, None));
+    settle(&mut app);
+    draw(&mut app, 120);
+    let first = app.screens.current_id();
+    let snapshot = app.screens.current().state.listing.value().unwrap().clone();
+    press(&mut app, KeyCode::Char('/'));
+    terminal::dispatch(&mut app, Event::Paste("first".into()));
+    press(&mut app, KeyCode::Enter);
+    app.navigate(Directory(child));
+    settle(&mut app);
+    assert!(
+        app.screens
+            .state_mut(first)
+            .unwrap()
+            .files
+            .rows()
+            .ids()
+            .is_empty()
+    );
+    app.navigate(Directory(root.clone()));
+    settle(&mut app);
+    let second = app.screens.current_id();
+    assert!(Arc::ptr_eq(
+        &snapshot,
+        app.screens.current().state.listing.value().unwrap()
+    ));
+    press(&mut app, KeyCode::Char('/'));
+    terminal::dispatch(&mut app, Event::Paste("second".into()));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(selected(&app), "second");
+
+    stdfs::rename(&root, &moved).unwrap();
+    app.change_visit(ScreenNavigation::Jump(first));
+    settle(&mut app);
+    assert!(app.screens.current().state.listing.error().is_some());
+    assert_eq!(selected(&app), "first");
+    assert!(draw(&mut app, 120).contains("Filter: first"));
+
+    stdfs::rename(&moved, &root).unwrap();
+    stdfs::remove_file(root.join("first")).unwrap();
+    app.refresh();
+    settle(&mut app);
+    assert!(app.screens.current().state.selected().is_none());
+    app.change_visit(ScreenNavigation::Jump(second));
+    settle(&mut app);
+    assert_eq!(selected(&app), "second");
+    assert!(draw(&mut app, 120).contains("Filter: second"));
+    assert_eq!(
+        app.screens
+            .current()
+            .state
+            .listing
+            .value()
+            .unwrap()
+            .entries
+            .len(),
+        2
+    );
+}
+
+#[test]
 fn path_is_independent_of_back_and_forward_visits() {
     let demo = fs::demo().unwrap();
     let mut app = ready(App::demo(demo.path().to_owned(), None));
