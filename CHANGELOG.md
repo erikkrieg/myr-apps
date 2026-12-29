@@ -7,6 +7,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Set `MYR_PERF=1` or `MYR_PERF=json` for a timing report on standard error
+  after quitting any of the seven apps. Particles uses Myr's timing summary
+  for the mean and p95 frame times in its performance pane.
 - Each app now has its own Cargo workspace and lockfile. Monitor moved to
   [apps/monitor](apps/monitor). Replace root `cargo run -p myr-monitor` with
   `(cd apps/monitor && cargo run --locked)`, or keep using

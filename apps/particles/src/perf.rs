@@ -37,30 +37,28 @@ fn ms(t: Duration) -> f64 {
 
 impl Summary {
     fn from_samples<'a>(samples: impl Iterator<Item = &'a Sample>, elapsed: Duration) -> Self {
+        if elapsed.is_zero() {
+            return Self::default();
+        }
         let mut frames = Vec::new();
         let mut bytes = 0;
         let mut sent = 0;
         let mut max_gap = Duration::ZERO;
         let mut step = 0.;
         let mut raster = 0.;
-        let mut total = 0.;
         for sample in samples {
             let frame = sample.output;
-            let dt = frame.finished.duration_since(frame.started);
-            frames.push(dt);
-            total += ms(dt);
+            frames.push(frame.finished.duration_since(frame.started));
             bytes += frame.graphics_bytes;
             sent += usize::from(sample.sent);
             max_gap = max_gap.max(sample.gap);
             step += ms(sample.step);
             raster += ms(sample.raster);
         }
-        if frames.is_empty() || elapsed.is_zero() {
+        let Some(times) = myr::perf::Summary::of(frames) else {
             return Self::default();
-        }
-        let n = frames.len();
-        let percentile = (n * 95).div_ceil(100) - 1;
-        let p95 = ms(*frames.select_nth_unstable(percentile).1);
+        };
+        let n = times.samples;
         Self {
             sent_per_sec: sent as f64 / elapsed.as_secs_f64(),
             max_gap,
@@ -68,8 +66,8 @@ impl Summary {
             kib_per_frame: bytes as f64 / 1024. / n as f64,
             step: step / n as f64,
             raster: raster / n as f64,
-            frame: total / n as f64,
-            p95,
+            frame: ms(times.mean),
+            p95: ms(times.p95),
         }
     }
 }
