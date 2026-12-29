@@ -1,4 +1,4 @@
-use super::{Pictures, Target};
+use super::{Pictures, Target, WakeHandle};
 use myr::graphics::Image;
 use myr_app_picture::AnimationFrame;
 use std::{
@@ -15,13 +15,15 @@ enum Update {
 pub(super) struct Request(Sender<Update>);
 
 impl Request {
-    pub(super) fn run(self, file: Result<std::fs::File, String>) {
+    pub(super) fn run(self, file: Result<std::fs::File, String>, ui: &WakeHandle) {
         let result = file.and_then(|file| {
             crate::DECODER
                 .animation(file, |frame| {
                     self.0
                         .send(Update::Frame(frame))
-                        .map_err(|_| io::ErrorKind::Interrupted.into())
+                        .map_err(|_| io::Error::from(io::ErrorKind::Interrupted))?;
+                    ui.wake();
+                    Ok(())
                 })
                 .map_err(|e| e.to_string())
         });
@@ -31,6 +33,7 @@ impl Request {
 
 enum Clock {
     Playing(Instant),
+    Waiting,
     Paused(Duration),
     Ended,
 }
@@ -65,12 +68,11 @@ impl Playback {
     }
 
     fn advance(&mut self, now: Instant) -> Result<bool, String> {
-        let Clock::Playing(at) = self.clock else {
-            return Ok(false);
+        let at = match self.clock {
+            Clock::Playing(at) if now >= at => at,
+            Clock::Waiting => now,
+            _ => return Ok(false),
         };
-        if now < at {
-            return Ok(false);
-        }
         match self.queue.try_recv() {
             Ok(Update::Frame(frame)) => {
                 self.image = Some(frame.image);
@@ -86,7 +88,7 @@ impl Playback {
                 self.clock = Clock::Ended;
             }
             Err(TryRecvError::Empty) => {
-                self.clock = Clock::Playing(now + Duration::from_millis(12));
+                self.clock = Clock::Waiting;
                 return Ok(false);
             }
             Err(TryRecvError::Disconnected) => return Err("Animation stopped".into()),
@@ -109,7 +111,7 @@ impl Pictures {
             .map(|p| &p.clock)
         {
             None => "play",
-            Some(Clock::Playing(_)) => "pause",
+            Some(Clock::Playing(_) | Clock::Waiting) => "pause",
             Some(Clock::Paused(_)) => "resume",
             Some(Clock::Ended) => "replay",
         }
@@ -120,6 +122,10 @@ impl Pictures {
             match active.clock {
                 Clock::Playing(at) => {
                     active.clock = Clock::Paused(at.saturating_duration_since(now));
+                    return;
+                }
+                Clock::Waiting => {
+                    active.clock = Clock::Paused(Duration::ZERO);
                     return;
                 }
                 Clock::Paused(remaining) => {
@@ -134,6 +140,10 @@ impl Pictures {
 
     pub fn stop(&mut self) {
         self.playback = None;
+    }
+
+    pub fn has_request(&self) -> bool {
+        self.playback.as_ref().is_some_and(|p| p.request.is_some())
     }
 
     pub(super) fn take_request(&mut self) -> Option<(Target, Request)> {
@@ -206,6 +216,40 @@ mod tests {
                 .unwrap();
             pictures
         }
+    }
+
+    #[test]
+    fn empty_animation_queue_waits_for_delivery_and_respects_pause() {
+        let mut pictures = Pictures::default();
+        let target = Target::Linked;
+        let now = Instant::now();
+        pictures.toggle(target.clone(), None, now);
+        let (_, request) = pictures.take_request().unwrap();
+        assert!(!pictures.tick(now).unwrap());
+        assert_eq!(pictures.wake_at(), None);
+        assert_eq!(pictures.play_hint(&target, None), "pause");
+        pictures.toggle(target.clone(), None, now);
+        let duration = Duration::from_millis(80);
+        request
+            .0
+            .send(Update::Frame(AnimationFrame {
+                image: Image::rgb(1, 1, vec![5, 0, 0]).unwrap(),
+                duration,
+            }))
+            .unwrap();
+        let later = now + Duration::from_secs(1);
+        assert!(!pictures.tick(later).unwrap());
+        pictures.toggle(target.clone(), None, later);
+        assert!(pictures.tick(later).unwrap());
+        assert_eq!(pictures.wake_at(), Some(later + duration));
+        assert!(!pictures.tick(later + duration).unwrap());
+        assert_eq!(pictures.wake_at(), None);
+        drop(request);
+        assert_eq!(
+            pictures.tick(later + duration).unwrap_err(),
+            "Animation stopped"
+        );
+        assert_eq!(pictures.play_hint(&target, None), "play");
     }
 
     #[test]

@@ -110,6 +110,40 @@ fn opening_an_animation_plays_it_once_and_history_shows_the_still() {
 }
 
 #[test]
+fn waiting_for_a_poster_needs_no_timer_and_stale_results_are_discarded() {
+    use std::time::Instant;
+
+    let source = Source::Demo("welcome.md".into());
+    let mut app = App::ready(Library::demo(), Some(source.clone()), None);
+    let target = Target::Inline("sky.png".into());
+    let show = |app: &mut App| {
+        let page = app.screens.current_state_mut().page_mut().unwrap();
+        page.pictures = graphics();
+        page.pictures.show(std::iter::once(&target));
+    };
+    show(&mut app);
+    assert!(app.wake_at().unwrap() <= Instant::now());
+    let (send, task) = mpsc::channel();
+    app.loading = Some(Loading::Poster {
+        visit: app.screens.current_id(),
+        target: target.clone(),
+        task,
+    });
+    assert!(!app.poll_pictures());
+    assert!(app.wake_at().is_none());
+    app.navigate(Location::Library);
+    app.navigate(Location::Document(source, String::new()));
+    show(&mut app);
+    assert!(send.send(Ok(image())).is_ok());
+    assert!(!app.poll_pictures());
+    let page = app.screens.current().state.page().unwrap();
+    assert!(page.pictures.pixels(&target).is_none());
+    assert!(
+        matches!(app.loading, Some(Loading::Poster { visit, .. }) if visit == app.screens.current_id())
+    );
+}
+
+#[test]
 fn hidden_tabs_finish_the_still_but_do_not_start_or_advance_motion() {
     use myr::terminal::ConfiguredApplication;
     use std::time::Instant;

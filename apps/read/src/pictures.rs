@@ -11,9 +11,16 @@ use {
         library::{BookRoot, Source, open_file},
         routes::Location,
     },
-    myr::{navigation::HistoryEntryId, terminal::ConfiguredApplication},
+    myr::{
+        navigation::HistoryEntryId,
+        terminal::{ConfiguredApplication, WakeHandle, capture_background_unwind},
+    },
     myr_app_picture::{Picture, Preview},
-    std::thread::{self, JoinHandle},
+    std::{
+        panic::UnwindSafe,
+        sync::mpsc::{self, Receiver, TryRecvError},
+        thread,
+    },
 };
 
 #[cfg(all(test, feature = "kitty"))]
@@ -282,19 +289,27 @@ pub enum Loading {
     Poster {
         visit: HistoryEntryId,
         target: Target,
-        task: JoinHandle<Result<Picture, String>>,
+        task: Receiver<Result<Picture, String>>,
     },
-    Animation(JoinHandle<()>),
+    Animation(Receiver<()>),
 }
 
 #[cfg(feature = "kitty")]
-impl Loading {
-    fn finished(&self) -> bool {
-        match self {
-            Self::Poster { task, .. } => task.is_finished(),
-            Self::Animation(task) => task.is_finished(),
+fn decode<T: Send + 'static>(
+    name: &str,
+    work: impl FnOnce(&WakeHandle) -> T + Send + UnwindSafe + 'static,
+) -> std::io::Result<Receiver<T>> {
+    let ui = WakeHandle::current();
+    let (send, result) = mpsc::channel();
+    thread::Builder::new().name(name.into()).spawn(move || {
+        if let Ok(value) = capture_background_unwind(|| work(&ui)).result {
+            let _ = send.send(value);
         }
-    }
+        // A panicking decoder must disconnect before the UI checks the result.
+        drop(send);
+        ui.wake();
+    })?;
+    Ok(result)
 }
 
 #[cfg(feature = "kitty")]
@@ -306,21 +321,29 @@ impl App {
     pub fn poll_pictures(&mut self) -> bool {
         let visit = self.screens.current_id();
         if let Some(job) = &self.loading {
-            if !job.finished() {
-                return false;
+            match job {
+                Loading::Poster {
+                    visit: owner,
+                    target,
+                    task,
+                } => {
+                    let result = match task.try_recv() {
+                        Ok(result) => result,
+                        Err(TryRecvError::Empty) => return false,
+                        Err(TryRecvError::Disconnected) => Err("Preview stopped".into()),
+                    };
+                    if *owner == visit {
+                        let target = target.clone();
+                        self.loading = None;
+                        return self.finish_picture(target, result);
+                    }
+                }
+                Loading::Animation(task) if matches!(task.try_recv(), Err(TryRecvError::Empty)) => {
+                    return false;
+                }
+                Loading::Animation(_) => (),
             }
-            if let Some(Loading::Poster {
-                visit: owner,
-                target,
-                task,
-            }) = self.loading.take()
-                && owner == visit
-            {
-                let result = task
-                    .join()
-                    .unwrap_or_else(|_| Err("Preview stopped".into()));
-                return self.finish_picture(target, result);
-            }
+            self.loading = None;
         }
 
         if self.motion_visible()
@@ -333,10 +356,9 @@ impl App {
         {
             let source = source.clone();
             let root = self.library.root.clone();
-            match thread::Builder::new()
-                .name("reader-animation".into())
-                .spawn(move || request.run(target.open(&root, &source)))
-            {
+            match decode("reader-animation", move |ui| {
+                request.run(target.open(&root, &source), ui)
+            }) {
                 Ok(task) => self.loading = Some(Loading::Animation(task)),
                 Err(error) => {
                     if let Some(page) = self.screens.current_state_mut().page_mut() {
@@ -362,9 +384,7 @@ impl App {
         let source = source.clone();
         let root = self.library.root.clone();
         let request = target.clone();
-        let task = thread::Builder::new()
-            .name("reader-image".into())
-            .spawn(move || request.load(&root, &source));
+        let task = decode("reader-image", move |_| request.load(&root, &source));
         match task {
             Ok(task) => {
                 self.loading = Some(Loading::Poster {

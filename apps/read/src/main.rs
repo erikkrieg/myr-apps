@@ -379,10 +379,13 @@ impl ConfiguredApplication for App {
         let next = page
             .filter(|_| self.motion_visible())
             .and_then(|r| r.pictures.wake_at());
-        let pending =
-            self.loading.is_some() || page.is_some_and(|r| r.pictures.pending().is_some());
+        let pending = self.loading.is_none()
+            && page.is_some_and(|r| {
+                r.pictures.pending().is_some()
+                    || (self.motion_visible() && r.pictures.has_request())
+            });
         pending
-            .then(|| Instant::now() + std::time::Duration::from_millis(20))
+            .then(Instant::now)
             .into_iter()
             .chain(next)
             .chain(self.next_frame())

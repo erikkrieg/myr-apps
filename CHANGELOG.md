@@ -7,6 +7,10 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Monitor wakes the UI when a sample arrives. myread does the same
+  for document reloads, still images and GIF frames. Playback keeps the
+  image’s frame timing and waits without a retry timer when decoding stalls.
+
 - Monitor returns to the pane that opened a drill-down, even across a
   resize. Files and myread keep the picker open if navigation fails.
   Todo and Paint restore draft and confirmation focus through Myr.

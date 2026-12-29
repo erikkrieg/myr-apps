@@ -271,6 +271,11 @@ impl Sampler {
         let (tx, rx) = mpsc::channel();
         let latest = Arc::new(Mutex::new(None));
         let output = latest.clone();
+        let ui = myr::terminal::WakeHandle::current();
+        let publish = move |result| {
+            *output.lock().unwrap_or_else(|p| p.into_inner()) = Some(result);
+            ui.wake();
+        };
         let handle = thread::Builder::new()
             .name("monitor-sampling".into())
             .spawn(move || {
@@ -287,7 +292,7 @@ impl Sampler {
                             } else {
                                 synthetic(step, elapsed)
                             };
-                            *output.lock().unwrap_or_else(|p| p.into_inner()) = Some(Ok(sample));
+                            publish(Ok(sample));
                             step += 1;
                             elapsed += interval.as_secs_f64();
                         }
@@ -311,7 +316,7 @@ impl Sampler {
                     }
                 });
                 if run.result.is_err() {
-                    *output.lock().unwrap_or_else(|p| p.into_inner()) = Some(Err(format!(
+                    publish(Err(format!(
                         "Metric sampler failed: {}",
                         run.panics.join("; ")
                     )));

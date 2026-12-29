@@ -3,7 +3,7 @@ use crate::{
     document::Document,
     library::{Source, read_markdown},
 };
-use myr::terminal::ConfiguredApplication;
+use myr::terminal::{ConfiguredApplication, WakeHandle};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -28,9 +28,10 @@ impl Watch {
         let (send, changes) = mpsc::sync_channel(1);
         let (stop, cancelled) = mpsc::channel();
         let file = path.to_owned();
+        let ui = WakeHandle::current();
         thread::Builder::new()
             .name("myread-markdown".into())
-            .spawn(move || watch(&file, document, send, cancelled))?;
+            .spawn(move || watch(&file, document, send, cancelled, ui))?;
         Ok(Self {
             path: path.to_owned(),
             changes,
@@ -69,6 +70,7 @@ fn watch(
     mut current: Arc<Document>,
     send: mpsc::SyncSender<Update>,
     cancelled: mpsc::Receiver<()>,
+    ui: WakeHandle,
 ) {
     // Editors often rename a replacement over the original. Wait for two matching path samples.
     let mut observed = revision(path);
@@ -113,6 +115,7 @@ fn watch(
         if send.send(update).is_err() {
             return;
         }
+        ui.wake();
     }
 }
 
