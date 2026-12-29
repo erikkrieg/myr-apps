@@ -296,7 +296,7 @@ impl App {
         self.ui.switch_screen(
             &mut self.screens,
             name,
-            view::setup,
+            None,
             Panels {
                 lab: &self.lab,
                 stage: &mut self.stage,

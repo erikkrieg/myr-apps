@@ -89,7 +89,6 @@ impl App {
             &mut self.screens,
             navigation,
             &self.library,
-            config::screen_setup,
             |_, state, settings| settings.configure(state),
         );
         match result {

@@ -229,7 +229,6 @@ impl App {
             &mut self.screens,
             navigation,
             &Catalog,
-            |_, screen, has_path| config::screen_setup(screen, has_path),
             |directory, state, settings| {
                 settings.configure(content::Widgets {
                     directory,

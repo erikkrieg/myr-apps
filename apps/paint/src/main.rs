@@ -367,7 +367,7 @@ impl App {
         self.ui.switch_screen(
             &mut self.screens,
             name,
-            |screen, has_config| Ok(config::screen_setup(screen, has_config)?.focus(initial)),
+            Some(initial),
             self.widgets.panes(&self.canvas, &self.ink),
         )?;
         self.sync_file_actions();

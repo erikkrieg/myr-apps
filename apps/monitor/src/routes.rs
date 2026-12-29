@@ -1,4 +1,4 @@
-use crate::{App, actions, content, views::*};
+use crate::{App, content, views::*};
 use myr::{
     focus::PaneId,
     layout::ScreenNavigation,
@@ -98,12 +98,9 @@ impl App {
     }
 
     pub(super) fn navigate(&mut self, to: ScreenNavigation<Page>) {
-        let result = self.ui.navigate(
-            &mut self.screens,
-            to,
-            &Catalog,
-            |_, screen, has_path| actions::screen_setup(screen, has_path),
-            |page, _, settings| {
+        let result = self
+            .ui
+            .navigate(&mut self.screens, to, &Catalog, |page, _, settings| {
                 settings.configure(content::Widgets {
                     page,
                     logs: &mut self.diagnostics.pane,
@@ -111,8 +108,7 @@ impl App {
                     model: &self.model,
                     history_seconds: self.settings.history_seconds as f64,
                 })
-            },
-        );
+            });
         match result {
             Ok(true) => {
                 self.utility_context = None;
