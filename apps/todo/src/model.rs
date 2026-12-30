@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, File, OpenOptions, TryLockError},
-    io::{ErrorKind, Read, Write},
+    io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -381,31 +381,23 @@ impl Store {
         if let (Some(path), Some(lock)) = (&self.path, lock) {
             let mut bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
             bytes.push(b'\n');
-            let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())
+            let staged = myr::persistence::StagedFile::write(path, |file| file.write_all(&bytes))
                 .map_err(|e| e.to_string())?;
-            file.write_all(&bytes)
-                .and_then(|()| file.as_file().sync_all())
-                .map_err(|e| e.to_string())?;
-            let stamp = FileStamp::of(file.as_file())?;
+            let stamp = FileStamp::checked(staged.metadata().clone())?;
             #[cfg(test)]
             if let Some(intervene) = self.before_commit.take() {
                 intervene(path);
             }
             lock.check()?;
-            if let Some(expected) = latest.as_ref().or(self.baseline.as_ref()) {
-                if Revision::read(path)?.as_ref() != Some(expected) {
-                    return Err(CONFLICT.into());
-                }
-                file.persist(path).map_err(|e| e.to_string())?;
-            } else {
-                file.persist_noclobber(path).map_err(|e| {
-                    if e.error.kind() == ErrorKind::AlreadyExists {
-                        CONFLICT.into()
-                    } else {
-                        e.to_string()
-                    }
+            let expected = latest.as_ref().or(self.baseline.as_ref());
+            staged
+                .commit(expected, |path| {
+                    Revision::read(path).map_err(io::Error::other)
+                })
+                .map_err(|error| match error.kind() {
+                    ErrorKind::AlreadyExists => CONFLICT.to_owned(),
+                    _ => error.to_string(),
                 })?;
-            }
             self.baseline = Some(Revision { stamp, bytes });
             self.last_poll = Some((stamp, None));
         }

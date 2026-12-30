@@ -168,29 +168,21 @@ fn atomic_write(
     expected: Option<&Revision>,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<Metadata> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    write(temporary.as_file_mut())?;
-    temporary.as_file_mut().sync_all()?;
-    let metadata = temporary.as_file().metadata()?;
-    if let Some(expected) = expected {
-        // Lock a stable directory across the check and rename. The file inode changes on save.
-        #[cfg(unix)]
-        let directory = File::open(parent)?;
-        #[cfg(unix)]
+    let staged = myr::persistence::StagedFile::write(path, write)?;
+    // Keep the lock on a stable inode while the destination is replaced.
+    #[cfg(unix)]
+    let _directory = if expected.is_some() {
+        let directory = File::open(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )?;
         directory.lock()?;
-        if Revision::destination(path)?.as_ref() != Some(expected) {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
-        temporary.persist(path)
+        Some(directory)
     } else {
-        temporary.persist_noclobber(path)
-    }
-    .map_err(|error| error.error)?;
-    Ok(metadata)
+        None
+    };
+    staged.commit(expected, Revision::destination)
 }
 pub fn export(canvas: &Canvas, path: &Path, replace: bool) -> io::Result<()> {
     let expected = if replace {
