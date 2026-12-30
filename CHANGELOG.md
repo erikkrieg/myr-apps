@@ -7,6 +7,9 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Follow the keystrokes in the [README tour](README.md) to rearrange Monitor,
+  switch to Kitty graphics and set off a chain reaction in Myrsweeper.
+
 - Monitor wakes the UI when a sample arrives. myread does the same
   for document reloads, still images and GIF frames. Playback keeps the
   image’s frame timing and waits without a retry timer when decoding stalls.

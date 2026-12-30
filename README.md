@@ -4,6 +4,8 @@ Rust examples built with [Myr](https://github.com/erikkrieg/myr). Each app
 has its own Cargo workspace, lockfile and guide. You can build and run one
 without compiling the others.
 
+![A 55-second tour with on-screen keystrokes. Edit layouts and themes in Neovim, switch between text and Kitty graphics, then watch Particles and Myrsweeper in motion.](docs/demos/chapters.gif)
+
 ## Run
 
 Use a terminal, Git and Rust 1.90 or later. With Nix flakes, you can use
