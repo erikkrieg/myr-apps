@@ -26,18 +26,15 @@ Bookmark useful locations and open files in their default app or your editor.
 ## Run
 
 Use [Rust or the Nix shell](../../README.md#run). From the repository root,
-enter the Files workspace and open a directory.
+enter the Files workspace and try a disposable directory.
 
 ```sh
 cd apps/files
-cargo run --locked -- /path/to/directory
-```
-
-Omit the path to browse the current directory. To try disposable sample files:
-
-```sh
 cargo run --locked -- --demo --no-config
 ```
+
+To browse your own files, run `cargo run --locked` in the current
+directory or pass a path, for example `cargo run --locked -- src`.
 
 The demo starts on `sunset.png` when graphics are enabled, including in
 Rex and Kitty by default. In text mode it starts on `README.md`.
@@ -103,12 +100,13 @@ that starts with a space, use a relative path such as `:cd ./ notes`. For names
 that cannot be typed as UTF-8, select the row and press Enter. Display labels can
 coincide. Selection, directory history and bookmarks retain the native paths.
 
-Bookmarks are saved in `~/.config/myr-files/bookmarks.json`; `$XDG_CONFIG_HOME`
-replaces `~/.config`. Demo bookmarks last only for that run. `--no-config` disables
-saved configuration and bookmarks. You can provide separate paths explicitly:
+Bookmarks live in `~/.config/myr-files/bookmarks.json`. `$XDG_CONFIG_HOME`
+replaces `~/.config`. Demo bookmarks last one run. `--no-config` disables
+saved configuration and bookmarks. To try both with temporary settings, use
 
 ```sh
-cargo run --locked -- . --config /tmp/files.myr --bookmarks /tmp/bookmarks.json
+settings=$(mktemp -d) &&
+  cargo run --locked -- . --config "$settings/ui.myr" --bookmarks "$settings/bookmarks.json"
 ```
 
 UTF-8 bookmarks remain JSON strings. Other names use a platform-tagged native
@@ -171,18 +169,15 @@ started Files. Click a path component to open that folder. The bottom
 border shows Filter and Sort. Press `/` to edit the filter there or `s` to
 choose a sort order.
 
-In the demo, try the following from the starting directory, `aster`.
+In the demo, start in `aster/` and try this route.
 
-| Action | Path in Files |
-| --- | --- |
-| Start Files | `.` |
-| Open `notes/` with `l` | `./notes` |
-| Press `Esc` to go back | `.` |
-| Press `h` to go up to `projects/` | `..` |
-| Open `birch/` with `l` | `../birch` |
-
-Press `Esc` twice to retrace the last two visits and return to `aster/`.
-When you go up with `h`, Files selects the folder you just left.
+| Keys | What happens | Path in Files |
+| --- | --- | --- |
+| `gg`, then `l` | Select the first row and enter `notes/` | `./notes` |
+| `Esc` | Return to `aster/` with `notes/` selected | `.` |
+| `h` | Go up to `projects/` with `aster/` selected | `..` |
+| `j`, then `l` | Select and enter `birch/` | `../birch` |
+| `Esc`, then `Esc` | Retrace both visits and return to `aster/` | `.` |
 
 Press `o` or run `:history` to browse all visits, newest first. History
 starts on **Back** when available. Use `j` and `k` to preview a path or
@@ -195,34 +190,18 @@ forward visits. History lasts until you quit.
 
 ## Configure
 
-The optional user layout lives at `~/.config/myr-files/ui.myr`, respecting
-`$XDG_CONFIG_HOME`. Changes reload live; invalid edits retain the previous layout.
-The `:theme` picker saves the accepted theme there.
+User [settings](../../README.md#configuration) for `myr-files` override
+the [embedded layout](src/app.myr). Save a change to see it immediately.
+An invalid edit leaves the last working layout in place.
 
 ```myr
-app { theme: 'catppuccin-mocha' }
-pane files { filtering: true, sorting: true }
 pane bookmarks { sorting: false }
 pane preview { wrap: false }
-
-screen browser { floating: ['history', 'help', 'commands'] } [
-  bookmarks files files preview preview
-  bookmarks files files details details
-] cols < 80 || rows < 20 [
-  files
-] cols < 110 [
-  bookmarks files preview
-  bookmarks files details
-]
 ```
 
-The [embedded defaults](src/app.myr) define the responsive layout. Layouts use equal
-cells, repeated names for spans, and terminal-size conditions. Files and bookmarks
-expose `filtering` and `sorting`; preview and details expose `wrap`. Columns remain
-app-defined. `help`, `commands`, and Myr's `themes` and `panes` panes can also be placed and configured.
-
-Use `:editConfig`, `:editScreenConfig` or `:editPaneConfig` to edit settings
-at different scopes.
+Files and Bookmarks accept `filtering` and `sorting`. Preview and Details
+accept `wrap`. Files defines the columns. Use `:editConfig`,
+`:editScreenConfig` or `:editPaneConfig` to edit the corresponding scope.
 
 ## Try a layout
 
@@ -237,9 +216,8 @@ sample_config=$(mktemp -d) &&
 ```
 
 Press `b` for bookmarks, `v` for preview and `o` for floating history.
-Try filtering Files or Bookmarks.
-Only the files table supports sorting in this layout. Narrow the terminal
-and open `:panes` to reach omitted views.
+Both Files and Bookmarks support filtering. Only Files supports sorting
+in this layout. Narrow the terminal and open `:panes` to reach hidden views.
 
 ## Syntax highlighting
 
@@ -284,94 +262,63 @@ Files recognizes PNG, JPEG, GIF and WebP by their contents. Images fit inside
 the pane and respect the photo's orientation. Transparent areas show a
 checkerboard. Animated files show their first frame.
 
-Myr detects Rex and Kitty automatically. Set `app { graphics: 'text' }` in
-`ui.myr` to start in text mode. Use `MYR_KITTY=1` to opt in on another
-compatible terminal or `MYR_KITTY=0` to disable graphics. To build without
-the decoder, run `cargo run --locked --no-default-features`.
+For [text mode](../../README.md#text-and-kitty-graphics), set
+`app { graphics: 'text' }` in `ui.myr`. Use
+`cargo run --locked --no-default-features` to omit the decoder and native clipboard.
 
-Files starts a fresh sandboxed process for each image preview, including
-text summaries. The browser checks the file signature and sends bytes over
-a private socket after the helper installs its restrictions. The helper
-gets no file path. It can return dimensions and RGB pixels. Files supplies
-all labels and error text.
+| Resource | Limit |
+| --- | --- |
+| Text preview | 64 KiB. Lines over 4,096 bytes disable highlighting. |
+| Image source | 16 MiB and 16,384 px per side |
+| Source pixels | 64 megapixels for JPEG, 24 for PNG, GIF and WebP |
+| Decoded pixel buffer | 96 MiB |
+| Thumbnail | 1,280 px on the longest side. The title uses the original, oriented dimensions. |
 
-The helper has **4 seconds of CPU time** and **6 seconds total**. Linux
-limits its address space to **384 MiB**. On macOS, the helper can map
-**384 MiB** beyond its startup mappings and Files also monitors its memory
-footprint against the same budget. A failed or timed-out preview leaves
-the browser running.
+Large JPEGs use [reduced-resolution decoding](https://docs.rs/zune-jpeg/latest/zune_jpeg/struct.JpegDecoder.html#method.decode_scaled_into).
+Progressive scans can require extra working memory. Files displays control
+characters as text and skips symlinks and special files. Press `r` to retry
+a failed read.
 
-Image previews use Seatbelt on macOS and seccomp on 64-bit x86 and ARM
-Linux. If the sandbox is unavailable, Files skips image decoding. You can
-still browse directories and preview text files.
+<details>
+<summary>How Files isolates image decoding</summary>
 
-- Background workers read files and discard obsolete results when the selection changes.
-- The preview fits within **1,280 px** on its longest side. The pane title
-  shows the original dimensions, adjusted for orientation.
-- Files decodes large JPEGs at reduced resolution with
-  [`zune-jpeg`](https://docs.rs/zune-jpeg/latest/zune_jpeg/struct.JpegDecoder.html#method.decode_scaled_into).
-  The source limit is **64 megapixels** for JPEG and **24 megapixels**
-  for PNG, GIF and WebP.
-- Graphical previews have a **16 MiB** file limit, a **16,384 px** limit per side
-  and a **96 MiB** limit on decoded pixel buffers. Progressive JPEGs can
-  use additional working memory while the decoder combines scans.
-- UTF-8 previews show up to **64 KiB**. Unknown formats and previews with
-  a line longer than 4,096 bytes use plain text.
-- Empty, binary, non-UTF-8, symlink, and special files have explicit preview states.
-- Symlinks are displayed, but the preview does not follow them. Special files are not read.
-- Control characters are displayed as text, so file content cannot emit terminal commands.
-- A refresh failure appears in its pane. `r` retries; parent and history navigation remain available.
+For each preview, including a dimensions-only summary, Files checks the
+signature and starts a [sandboxed helper](../../crates/picture/src/sandbox.rs).
+After applying its restrictions, the helper receives bytes over a private
+socket. The [decoder](../../crates/picture/src/sandbox/decoder.rs) returns
+dimensions and optional RGB pixels. Files supplies labels and error text.
+
+The helper has 4 seconds of CPU time and 6 seconds total. Linux limits its
+address space to 384 MiB. On macOS it can map 384 MiB beyond its startup
+mappings and Files monitors its footprint against the same budget.
+
+Files uses Seatbelt on macOS and seccomp on 64-bit x86 and ARM Linux.
+If the sandbox is unavailable, Files skips image decoding. You can still
+browse directories and preview text.
+
+</details>
 
 ## Framework integration
 
-| Myr owns | The app owns |
-| --- | --- |
-| `TableWidget`: filtering, sorting, selection, mouse interaction | Directory entries, metadata and table columns |
-| `RoutedSession` keeps destinations, visits and focus together | Directory identities and parent relationships |
-| `LatestWorker` runs replaceable reads and drops obsolete replies | Bounded file reads, decoding and clipboard policy |
-| `Resource` tracks request IDs, loading and errors | Per-visit listings, previews and refresh policy |
-| `PaneHost`, `.myr`, `ConfigRuntime` | Widget storage and interpreting app actions |
-| `PaneControls` routes clicks, focus changes, Help and Commands | `PaneWidgets` selects the current visit's widgets and returns paths |
-| `ConfigSession` manages the theme and pane pickers | Available application actions and directory navigation |
-| Terminal runner and scoped configuration editor | Bookmarks and explicit file-editor requests |
+Follow a [directory visit](#directory-history) from one pane to the next.
 
-Files implements `ConfiguredApplication`. `AppSession::visit_controls` borrows
-the current directory and bookmarks through the [pane selector](src/content.rs).
-Both tables return a path. [Files](src/main.rs) decides what to open.
-`AppSession::navigate` checks the destination's widgets before changing history.
-Only a successful move starts a fresh directory read.
-The [path bar](src/header.rs) uses `Pane::controls_area` to position links.
-Only the file list opts into `TableWidget::with_controls_on_bottom_border()`.
-The [History pane](src/history.rs) uses Myr's `HistoryPane` with retained
-visit IDs. `ScreenNavigation::Jump` restores the chosen visit even when two
-rows have the same directory name. `HistoryPane::reset` clears the last
-search while keeping the pane settings.
-For `:cd directory notes`, Myr restores focus and passes the entire argument
-to Files. Files resolves the path and creates a visit. Opening and closing
-Help leaves directory history alone.
+1. [Files](src/main.rs) asks `AppSession::navigate` to check a destination
+   before it leaves the current directory. A successful move starts a fresh
+   listing. The [path bar](src/header.rs) and the [history picker](src/history.rs)
+   can both request navigation. History jumps use visit IDs so two visits to
+   the same path remain distinct.
+2. [Listings](src/views.rs) share a `TableModel` when entries and displayed
+   ages are unchanged. Each visit saves its own `TableState` for filters,
+   sort, cursor, marks and scrolling. On a layout reload, `prepare_inactive`
+   checks the other visits before settings change.
+3. The [pane selector](src/content.rs) pairs a visit's scroll state with
+   `TextView::semantic`. Search can cross the [syntax spans](../../crates/syntax/src/lib.rs)
+   prepared by the [preview worker](src/preview.rs). Files and
+   [myread](../read/README.md#view-images) share image decoding.
+   [`PictureView`](../../crates/picture/src/picture.rs) provides the
+   thumbnail and text fallback.
 
-Each [directory visit](src/views.rs) keeps a `ScrollState` for its preview.
-Myr's `TextView::semantic` uses it for scrolling and search. The
-[preview worker](src/preview.rs) maps [syntax scopes](../../crates/syntax/src/lib.rs)
-to Myr roles once per text preview. The widget highlights matches across
-syntax spans and skips messages marked with `SemanticLine::without_search`.
-The worker requests pixels only for a visible graphical preview.
-Files and [myread](../read/README.md#view-images) share the image helper.
-The [sandbox supervisor](../../crates/picture/src/sandbox.rs) enforces the deadline
-and bounds replies from the [decoder](../../crates/picture/src/sandbox/decoder.rs).
-[`PictureView`](../../crates/picture/src/picture.rs) pairs the thumbnail with a text fallback
-using `myr::graphics::Graphic`. Myr handles placement, overlays and cleanup.
-
-Myr's existing `FileBrowser` is a file-selection dialog. This app uses its generic
-`TableWidget` to support sortable metadata columns and independent preview/details
-panes without implementing another filtering or sorting interaction.
-
-Files prepares settings for directories in Back and Forward history with
-`prepare_inactive`. Myr checks the active directory, bookmarks and history
-tables even when the layout omits them. If any check fails,
-every directory keeps its previous settings.
-
-Files keeps separate `LatestWorker` instances for directory listings, previews
-and [clipboard reads](src/yank.rs). Moving the cursor can cancel an image decode
-without interrupting a directory refresh. Before writing to the clipboard, Files
-checks that the visit, pane and selected file still match the copy request.
+Separate `LatestWorker` instances handle directories, previews and
+[clipboard reads](src/yank.rs). Moving the cursor can cancel an image
+decode without interrupting a listing. Before copying, Files checks the
+visit, pane and selected file again.

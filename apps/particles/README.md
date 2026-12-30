@@ -1,5 +1,7 @@
 # myr-particles
 
+[All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
+
 Grow Physarum trails, collide galaxies or form planets in a terminal.
 Vary particle count, image size and upload strategy to measure how quickly
 Myr draws and flushes each frame. [Export a GIF](#export-a-gif) to share
@@ -19,6 +21,7 @@ a short animation without the terminal controls.
 - [Read the performance pane](#read-the-performance-pane)
 - [Count frames in a recording](#count-frames-in-a-recording)
 - [How the scenes work](#how-the-scenes-work)
+  - [From simulation to display](#from-simulation-to-display)
 
 </details>
 
@@ -30,9 +33,11 @@ with `--no-perf`.
 
 ## Run
 
-From this folder, use a release build in Rex or Kitty.
+From the repository root, use [Rust or the Nix shell](../../README.md#run).
+For the graphics comparison, run a release build in Rex or Kitty.
 
 ```sh
+cd apps/particles
 cargo run --release --locked -- --no-config
 ```
 
@@ -42,16 +47,11 @@ Drag through the trails, then press `v` to see the galaxies. Press `?`
 for help and `q` to quit. From the repository root, you can also run
 `nix run .#myr-particles -- --no-config --scene galaxies`.
 
-If the header says **Text**, the app is shading terminal cells. Use
-`:graphics` to switch when Kitty graphics are available. For another
-compatible terminal, try `MYR_KITTY=1` before the command. Set
-`MYR_KITTY=0` to test the text fallback.
-
-The [built-in layout](src/app.myr) puts the controls and performance
-pane beside the canvas. Below 69 columns or 22 rows, press `e` to open
-the settings over the canvas. A compact meter fits in the header.
-Omit `--no-config` to load `~/.config/myr-particles/ui.myr` or use
-`--config PATH`. If set, `$XDG_CONFIG_HOME` replaces `~/.config`.
+Use `:graphics` to [switch between text and Kitty](../../README.md#text-and-kitty-graphics).
+The [default layout](src/app.myr) puts controls and performance beside
+the canvas. Below 69 columns or 22 rows, press `e` to edit settings over
+the canvas. A compact meter fits in the header. Omit `--no-config` to
+load [saved settings](../../README.md#configuration) for `myr-particles`.
 
 In Controls, select **Scene** and press Enter. Under **Space**, choose
 **Galaxy → Collide**, **Stars & planets** or **Black Hole**.
@@ -100,8 +100,7 @@ Press Enter to preview with these settings. The app remembers them for
 `g` until you quit. Type `auto` to reset just the frame rate or resolution.
 Use `r` in GIF settings to restore all defaults or Esc to discard edits.
 The live simulation waits while you configure or preview the GIF. It
-keeps its own speed and resolution. During preview the [app](src/main.rs)
-uses `ConfiguredApplication::ready_for_config` to defer layout changes until you return.
+keeps its own speed and resolution. Layout changes wait until you return.
 
 **Auto** uses the canvas proportions and scales down as needed to fit
 45 million total pixels and 16 MiB. A specific resolution preserves the
@@ -127,7 +126,7 @@ cargo run --release --locked -- --scene supernova --preset shell --seed 42 \
 
 The first frame doubles as a still. Here it shows step 5, followed by
 steps 8, 11 and so on. The GIF contains only the canvas and plays once.
-A reader can hold the first frame until someone presses play.
+[myread](../read/README.md#view-images) holds the first frame until you press Space.
 The exporter leaves existing files untouched.
 
 Use these settings to reproduce four short clips. The default aspect
@@ -414,7 +413,13 @@ to eight streams. A ninth launch replaces the oldest.
   bending and Doppler brightness. The binary follows a prescribed orbit
   that shrinks over 215 steps when a merger starts.
 
+### From simulation to display
+
 The [renderer](src/raster.rs) draws each scene into a `Canvas` using
-Myr's camera for 3D. The [pane](src/view.rs) places
-the images, and the [meter](src/perf.rs) pairs simulation and raster
-timings with Myr's completed `FrameStats`.
+Myr's camera for 3D. The [pane](src/view.rs) places the images.
+The [meter](src/perf.rs) combines simulation and raster timings with
+Myr's completed `FrameStats`.
+
+The [GIF worker](src/preview.rs) encodes a snapshot and uses `WakeHandle`
+to report progress and completion. During preview the [app](src/main.rs)
+uses `ready_for_config` to defer layout changes until playback closes.

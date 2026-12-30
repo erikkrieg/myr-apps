@@ -2,7 +2,8 @@
 
 [All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
 
-Draw pixel art with a mouse or keyboard. Myr Paint is a small canvas app that uses Myr for modal input, configurable panes, themes and pointer capture.
+Draw pixel art with a mouse or keyboard. Save an editable drawing or
+export it as an image.
 
 <details>
 <summary>Table of contents</summary>
@@ -44,8 +45,9 @@ art=$(mktemp -d) &&
 
 Drag to draw or press `P` then `l` to paint one cell to the right.
 Press `u` to undo. Use Ctrl-S to save an editable `.myrpaint` file, or
-press `q` and choose **Discard changes**. Saved files stay in the
-temporary directory after you quit.
+press `q`, `j`, then Enter to choose **Discard changes**. The sample
+starts with an unsaved drawing, so this prompt also appears after undo.
+Saved files stay in the temporary directory after you quit.
 
 ## Save, open and export
 
@@ -65,22 +67,16 @@ Paint stores new drawings in **Pictures/Myr Paint** under your user account
 from the source checkout does not make it the save location. Use
 `--documents-dir PATH` to choose a different default folder.
 
-Open starts in that folder, or the current document's folder. Its file list sits
-beside the **canvas pane**. Hover a file or move with `j`/`k` to display that drawing
-on the canvas. Your working document and undo history stay intact until you press
-`Enter`. If it has unsaved changes, the same **Save work / Discard changes / Cancel**
-pane used for quitting appears before the selected document opens.
+**Open** starts in the current document's folder or the default folder.
+Hover over a file or move with `j/k` to preview it on the canvas. Only the
+latest selection matters. Enter opens it, reusing a current or pending
+preview. Paint asks about unsaved changes first. A failed open leaves
+your drawing and undo history intact.
 
-Paint reads previews in the background. When you move quickly, the last selection
-wins. Pressing `Enter` during a preview uses the read already in progress.
-Paint can also reuse a finished preview if the file is still current. A failed
-open leaves the original document and its undo history intact. For the full path
-of an abbreviated folder, press `i`.
-
-Use `/` to filter names, `Backspace` to go up a folder, and `Ctrl-r` to refresh.
-`i` lets you enter another file or folder path. After leaving input mode, `Esc`
-returns from the path form to the list; another `Esc` restores your working canvas.
-On narrow terminals the file list sits below the canvas.
+Use `/` to filter, Backspace to go up, Ctrl-R to refresh and `i` to edit
+the full path. After editing, Esc returns to the list and another Esc
+restores the canvas. The list moves below the canvas in narrow terminals.
+Below 19 rows, only the list fits.
 
 ![A focused file displayed on the main canvas beside the document list.](docs/paint-open.png)
 
@@ -248,66 +244,44 @@ work with `NO_COLOR`, which uses symbols in place of colored cells.
 
 ## Configure
 
-Optional UI overrides live in `~/.config/myr-paint/ui.myr`, or
-`$XDG_CONFIG_HOME/myr-paint/ui.myr`. Use `--config PATH` for a different file or
-`--no-config` for a session without saved UI settings.
+To move the tools to the left, put this in your
+[Paint configuration](../../README.md#configuration) (`myr-paint/ui.myr`).
+The [default layout](src/app.myr) also defines the document browser.
 
 ```myr
 app { theme: 'catppuccin-latte' }
 pane canvas { title: 'drawing' }
 
-screen paint { floating: ['saveFile', 'openFile', 'exportFile', 'unsaved', 'overwrite', 'brush', 'resize', 'newColor', 'palettes', 'help', 'commands'] } [
+screen paint {
+  floating: ['saveFile', 'openFile', 'exportFile', 'unsaved', 'overwrite',
+             'brush', 'resize', 'newColor', 'palettes', 'help', 'commands']
+} [
   tools canvas canvas canvas palette
 ] cols < 100 [
   canvas
 ]
 ```
 
-Layouts and themes reload without resetting pixels, undo history or tool selection.
-Drawing colors are fixed RGB values independent of the UI theme. Invalid UI settings
-leave the last valid configuration active and show an error in the footer.
-
-Use `:editConfig`, `:editScreenConfig` or `:editPaneConfig` to edit effective settings
-in `$EDITOR`. Accepting a theme saves the UI theme to your user configuration.
+Use `:editConfig`, `:editScreenConfig` or `:editPaneConfig` to edit settings
+in `$EDITOR`. Reloads preserve pixels, undo history and tool selection.
+Invalid edits leave the last working layout in place and show a footer error.
 
 ## Inside the sample
 
-| App owns | Myr provides |
-| --- | --- |
-| Documents, image export, dirty tracking, pixels and undo/redo | Terminal lifecycle, drag reporting and pointer capture |
-| Canvas hit-testing, cursor and viewport | Focus, modal input and configurable fixed/floating panes |
-| Immediate tool/color selection | Table navigation, contextual help and commands |
-| RGB/HSV color selection, drawing palettes and resize validation | Forms, UI themes, theme picker and live configuration reload |
-
-The [canvas model](src/lib.rs) has no Myr imports. The [canvas widget](src/views.rs)
-borrows the document and emits edit messages. It opts into left-button
-capture. Myr routes cancellation back to the canvas so Paint can finish
-an interrupted stroke.
-
-Paint uses [`ConfiguredApplication`](src/main.rs) to share focus and
-command routing. Its `focus_pane` hook prepares editors and switches to
-the file browser. A click that switches screens stops there.
-
-The [preview loader](src/preview.rs) submits reads to Myr's `LatestWorker`.
-Pressing `Enter` for the same path updates the pending request with `pending_mut()`.
-Paint checks the file revision and handles unsaved edits before changing the canvas.
-
-New, Open and Quit share Myr's `UnsavedChanges<Intent>` prompt.
-After Save, [Paint](src/files.rs) holds the requested action until the
-document write succeeds, even if the user needs to choose a filename
-or confirm an overwrite. A separate `Confirmation` handles file conflicts.
-`Command::force_quit()` requires the complete name or alias.
-
-The canvas and document browser share one set of forms. The [pane
-selector](src/main.rs) returns `true` from `configure_when_omitted` for
-all its widgets. A layout with only the canvas still keeps draft forms configured.
-Myr ends an active stroke when a new layout takes effect.
-Invalid widget settings leave the stroke and layout intact.
-
-Tool and palette widgets wrap Myr tables to apply selection immediately on click or
-cursor movement. The form adapter
-in [editors.rs](src/editors.rs) translates the host pane's dispatched actions to
-`FormSession`'s field-focused keymap; form data and validation remain in Paint.
+- **Drawing.** The [canvas widget](src/views.rs) borrows the
+  [document](src/lib.rs) and emits edit messages. It captures the left
+  mouse button so Myr can deliver the rest of the stroke, including
+  cancellation if a new layout takes effect.
+- **Opening.** The [preview loader](src/preview.rs) uses `LatestWorker`.
+  Enter on a pending preview upgrades that request through `pending_mut()`.
+  Paint checks the file revision before replacing the canvas.
+- **Saving.** New, Open and Quit use `UnsavedChanges<Intent>`.
+  [Paint](src/files.rs) keeps the pending action through filename and
+  overwrite prompts, then continues after a successful write. File
+  conflicts have a separate `Confirmation`.
+- **Sharing forms.** The [pane selector](src/main.rs) retains one set of
+  [editors](src/editors.rs) for both screens. Its `configure_when_omitted`
+  hook keeps them configured even in a canvas-only layout.
 
 ## Checks
 

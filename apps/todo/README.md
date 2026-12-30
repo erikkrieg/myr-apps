@@ -3,8 +3,6 @@
 [All apps](../../README.md#choose-an-app) · [Source](src/main.rs)
 
 Create tasks, mark a selection, and edit shared fields in one floating form.
-This sample exercises Myr's modal forms, mixed values, JSON editing, table
-selection, and configurable navigation. Task data and saving stay in the app.
 
 <details>
 <summary>Table of contents</summary>
@@ -32,7 +30,7 @@ cargo run --locked -- --demo --no-config
 ```
 
 The demo contains six synthetic tasks. Edits stay in memory. To keep your own tasks,
-omit `--demo`:
+run without `--demo`.
 
 ```sh
 cargo run --locked
@@ -154,9 +152,8 @@ save even after a successful rename.
 
 ## Configure
 
-User overrides live at `~/.config/myr-todo/ui.myr`, or
-`$XDG_CONFIG_HOME/myr-todo/ui.myr`. Use `--config PATH` for an isolated configuration.
-Theme selection persists there; `--no-config` keeps theme changes session-only.
+Try these [UI settings](../../README.md#configuration) in `myr-todo/ui.myr`
+or a file supplied with `--config PATH`.
 
 ```myr
 app { theme: 'catppuccin-latte', navigationKeys: 'escapeEnter' }
@@ -165,11 +162,9 @@ pane editor { editor: { enabled: true, open: 'editor', mode: 'auto' } }
 pane tasks { sorting: true, filtering: true }
 ```
 
-Use `:navigationKeys escapeEnter` to select a pane before entering it with
-Enter or Space. Escape leaves the pane. Use `:navigationKeys hl` for parent
-and open, or `:navigationKeys shiftHjkl` for the default. The choice is saved in
-your user configuration; `--no-config` makes it session-only. The same setting can
-be edited live. A change waits for an active text field or floating editor to finish.
+With this [navigation profile](../../README.md#try-myr-interactions),
+Enter or Space enters a pane and Esc leaves it. Live navigation changes
+wait for an active text field or floating editor to finish.
 
 `open: 'editor'` goes directly to JSON when a task form opens. Set
 `editor.enabled: false` to disable editor integration. `:editPaneConfig` edits the
@@ -179,44 +174,24 @@ available through `d` or `:panes`.
 
 ## Framework integration
 
-| App owns | Myr provides |
-| --- | --- |
-| Task fields, IDs, validation and JSON storage | Table display, filtering, sorting, marks and visual ranges |
-| Capturing the IDs targeted by a draft | Form navigation, field drafts, mixed values and changed-field patches |
-| Deciding which task fields are batch-editable | JSON editor handoff and form commands |
-| Save, discard and cancel decisions | Confirmation widget and floating panes |
-| When the editor and confirmation are available | `PaneControls` routes focus, clicks, Help and Commands |
-| Details content | `TextView` handles scrolling, search, match navigation and copying. Each new selection starts with a fresh `ScrollState`. |
+Follow the [batch edit](#try-a-batch-edit) through three files.
 
-[Todo](src/main.rs) implements `ConfiguredApplication` for one screen.
-A standalone `ScreenSession` keeps focus, bindings and layout together.
-[Todo's entry point](src/main.rs) calls `terminal::run` to bind widgets and
-watch for changes. Myr reuses Todo's screen setup and selector to check
-each candidate. `on_quit` checks the draft and
-calls `AppSession::finish` only when Todo can exit.
+1. [The task table](src/views.rs) projects tasks into a `TableModel`.
+   Todo captures the selected IDs when it opens the draft, including
+   marks hidden by the filter. `Field::mixed()` represents a field the
+   tasks disagree on.
+2. [The save handler](src/main.rs) calls `prepare_submission` with
+   `SubmissionMode::Changes` for edits. Unchanged fields are omitted,
+   while an explicit empty string can clear a value. New tasks use
+   `SubmissionMode::All` to include defaults.
+3. [The task store](src/model.rs) validates and saves the patch. If a
+   close or quit triggered the save, Todo resumes the action from
+   `UnsavedChanges<Intent>` only on success. Cancel returns to the draft.
 
-[The pane catalog](src/config.rs) uses `TableOptions::filter_sort_settings`
-to expose just filtering and sorting. Todo picks the footer actions for
-each mode. `ActionCatalog::hint_line` resolves their current keys and fits
-whole hints into the available space. `PaneWidgets::action_availability`
-blocks editing when the list has no selection. A marked task still counts
-even if the filter hides it.
-
-Todo updates `Focus::set_available` in `state` so even a resize keeps
-the editor out of the pane chooser until a draft exists.
-Myr's `UnsavedChanges<Intent>` holds the requested action while the prompt
-is open. Todo validates and writes
-the draft before continuing on Save. Cancel returns to the previous pane.
-`Command::force_quit()` requires the complete name or alias.
-The [editor](src/views.rs) handles
-`:` locally so its form commands take precedence over the app palette.
-
-See [app save policy](src/main.rs) and
-[task storage](src/model.rs). The task model does not depend on Myr. A batch draft
-uses `Field::mixed()` and `FormSession::prepare_submission(SubmissionMode::Changes)`.
-New tasks use `SubmissionMode::All` to include unchanged defaults. Every save path
-uses the same readiness check; task validation and atomic persistence stay in Todo.
-Untouched batch fields are omitted, while explicit empty strings clear a value.
+[Screen setup](src/config.rs) supplies the actions and bindings.
+`AppSession::start` registers that setup once. Todo marks the editor and
+confirmation as temporary panes and updates their availability in `state`
+so the pane chooser only offers them when needed.
 
 ## Checks
 

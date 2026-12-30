@@ -1,31 +1,37 @@
 # Edit Monitor and Files settings together
 
-From a checkout with access to [Myr](https://github.com/erikkrieg/myr),
-export the compiled defaults once per app. Choose a directory you control
-and new output names. These commands exit before loading saved settings,
-sampling metrics or browsing files.
+With [Myr's Neovim runtime and language server](https://github.com/erikkrieg/myr/blob/main/docs/neovim.md)
+installed, give each buffer its own app's completions. From the repository
+root, export both catalogs into a new directory. Each app writes its compiled
+defaults and exits before reading personal settings, files or metrics.
 
 ```sh
-cargo run --locked --manifest-path apps/monitor/Cargo.toml -- --export-catalog /work/catalogs/monitor.json
-cargo run --locked --manifest-path apps/files/Cargo.toml -- --export-catalog /work/catalogs/files.json
+catalogs=$(mktemp -d) &&
+  cargo run --locked --manifest-path apps/monitor/Cargo.toml -- --export-catalog "$catalogs/monitor.json" &&
+  cargo run --locked --manifest-path apps/files/Cargo.toml -- --export-catalog "$catalogs/files.json"
 ```
 
-With `myr-lsp` on PATH and the [Neovim runtime](https://github.com/erikkrieg/myr/tree/main/editors/neovim)
-installed, put this map in your own Neovim setup. Replace the paths with
-the absolute paths to your files.
+In the same shell, create a session-only setup and open both examples.
+The paths use the repository root as Neovim's working directory.
 
-```lua
+```sh
+cat > "$catalogs/setup.lua" <<'LUA'
+local root = vim.fn.getcwd() .. '/apps/'
+local dir = vim.env.MYR_CATALOGS
 require('myr').setup({
   catalogs = {
-    ['/work/myr-apps/apps/monitor/examples/monitor.myr'] = '/work/catalogs/monitor.json',
-    ['/work/myr-apps/apps/files/examples/files.myr'] = '/work/catalogs/files.json',
+    [root .. 'monitor/examples/monitor.myr'] = dir .. '/monitor.json',
+    [root .. 'files/examples/files.myr'] = dir .. '/files.json',
   },
 })
+LUA
+MYR_CATALOGS="$catalogs" nvim -c 'luafile $MYR_CATALOGS/setup.lua' \
+  -O apps/monitor/examples/monitor.myr apps/files/examples/files.myr
 ```
 
-In [Monitor](../apps/monitor/examples/monitor.myr), hover over the value of `intervalMs`.
-In [Files](../apps/files/examples/files.myr), try completion inside `pane preview` and
-hover over `false` for `wrap`. Other buffers keep syntax checks. The editor
-never starts either app. After changing compiled defaults, export to a new
-file, replace the old snapshot and run `:lua require('myr').restart()` in
-the affected buffer.
+In [Monitor](../apps/monitor/examples/monitor.myr), hover over `1000` for
+the sampling interval and its allowed range. In [Files](../apps/files/examples/files.myr),
+try completion inside `pane preview` and hover over `false` for **Wrap long lines**.
+
+Unmapped buffers keep syntax checks. Neovim takes a snapshot of each catalog.
+After replacing one, run `:lua require('myr').restart()` in the affected buffer.

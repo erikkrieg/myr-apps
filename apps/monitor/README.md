@@ -34,16 +34,15 @@ cargo run --locked -- --demo --no-config
 1. Look for **myr monitor · demo** and press `n` to focus **network**.
    At 80 columns the table opens in a floating pane.
 2. Type `/en1` and press Enter. The filter stays active as samples arrive.
-3. Press `s` to see sort choices and Esc to cancel. If the pane is
-   floating, Esc closes it. Press `q` to quit.
+3. Press `s` to see sort choices and Esc to cancel. Press Esc again to
+   close a floating pane. Press `q` to quit.
 
 To sample this computer, run `cargo run --locked` from `apps/monitor`.
 Readings update once a second. CPU and throughput need a second sample.
 
-Rex and Kitty start with shaded line graphs for CPU, memory, download and
-upload history. Other terminals get text graphs. To compare the same readings,
-type `:pause`, then `:graphics` and press Enter. Repeat `:graphics` to
-switch back and `:pause` to resume.
+In Rex or Kitty, run `:pause` to freeze the readings. Run `:graphics` to
+compare shaded line graphs with text charts for the same samples. Repeat
+`:graphics` to switch back and `:pause` to resume.
 
 ## Inspect a reading
 
@@ -86,10 +85,7 @@ history. Esc returns to the same pane, even when it was floating.
 | `:logs` (or `:errors`) | Filter and scroll errors from this session |
 | `q`, `:q!`, or `Ctrl-c` | Quit |
 
-The table describes the default navigation profile. Use `:navigationKeys escapeEnter`
-to select panes with the arrow keys and enter them with `Enter`. The footer
-distinguishes screen navigation from interaction inside the pane.
-`:navigationKeys shiftHjkl` restores the default.
+These keys use the [default navigation profile](../../README.md#try-myr-interactions).
 
 Click a pane to focus it. On smaller terminals, use its letter or `:panes` to
 open a pane omitted by the current size variant. Switching focus by mouse,
@@ -98,31 +94,18 @@ and press `Esc` to restore the previous query, surviving cursor and marks
 against the latest sample, or `Enter` to keep the draft. Escape cancels an
 active filter or sort before closing a floating pane.
 
-During a live range selection the starting device and cursor follow their IDs.
-The range includes the rows between them in the current sort order. If either
-endpoint disappears, the range ends and surviving explicit marks remain.
-`Space` commits a range to marks. In bordered tables `*` marks rows beside
-the cursor indicator. The footer counts explicit marks, including hidden ones.
-Copy includes all columns, with visible selections in display order followed
-by hidden marks in ID order. Only visible copied cells flash. With no selection
-and no current row, the clipboard stays unchanged.
-
-`:theme` lists Myr's built-in and configured custom themes. Use `j`/`k`, arrows,
-or a row click to preview; `/` filters the list. Enter saves `app.theme` in your
-user configuration for the next launch; Esc restores the opening theme without
-saving. While filtering, Enter or Esc first finishes or cancels the filter.
-Compare the built-in colors in Myr's [palette reference](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/reference/palettes.md).
-
-Sampling, history, selection, and table filters
-continue unchanged. Previewing does not write your configuration. A save error stays
-in the picker so you can retry or cancel. `--no-config` keeps choices for the session.
+A range follows its starting row and cursor as devices reorder. If either
+disappears, the range ends and surviving marks remain. Space commits a
+range to marks. The footer includes hidden marks in its count. Copy puts
+visible selections first and hidden marks in ID order. Only visible cells
+flash. [Table selection](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/reference/tables.md#use-stable-row-identities)
+explains how Myr tracks each row.
 
 ## Configure
 
-Myr reads overrides from `~/.config/myr-monitor/ui.myr`, or
-`$XDG_CONFIG_HOME/myr-monitor/ui.myr` when set. The file is optional. Changes reload
-while the monitor runs. Invalid changes leave the previous configuration active.
-The footer shows the validation reason before the sampling interval and history.
+Save [user settings](../../README.md#configuration) in
+`~/.config/myr-monitor/ui.myr`. If a change fails validation, Monitor
+keeps the previous settings and shows the reason in the footer.
 
 Use `:logs` to read the full message with its file path, line and column.
 The logs pane keeps up to 100 errors in memory for the current session, newest
@@ -147,12 +130,11 @@ screen monitor [
 ]
 ```
 
-Grids use equal cells and repeated pane names for spans. Supplying a screen layout replaces its built-in layout and size variants. Pane settings alone inherit the layout.
-The first focusable pane supplies initial focus, so `screen monitor [ network ]`
-also works. Conditions use the whole terminal. Allow three rows for the header
-and footer. Both the built-in and sample layouts start at 30×12.
-The sample with logs stacks CPU and memory from 21 rows and shows all five
-panes at 90×30. Narrow tables hide optional columns first.
+A new grid replaces the built-in grid and **all** its size variants.
+Settings alone preserve them. Conditions use the whole terminal.
+Allow three rows for the header and footer. The built-in layout fits
+30 columns by 12 rows. Focus starts on the first focusable pane, so
+`screen monitor [network]` works too.
 
 | Defaults in `app` | Accepted values |
 | --- | --- |
@@ -161,13 +143,8 @@ panes at 90×30. Narrow tables hide optional columns first.
 | `intervalMs: 1000` | `500` to `10000` milliseconds between samples |
 | `historySeconds: 60` | `10` to `300` seconds of history |
 
-The built-in themes are `terminal`, `lavender`, `slate`, `paper`,
-`catppuccin-mocha`, `catppuccin-latte` and `dracula`.
-
-Set `app { graphics: 'text' }` to start with text and keep the toggle.
-For another terminal that supports the Kitty graphics protocol, try
-`MYR_KITTY=1`. With `MYR_KITTY=0` or `NO_COLOR` set, Monitor uses text
-and omits the command.
+See [text and Kitty graphics](../../README.md#text-and-kitty-graphics)
+for terminal detection and overrides.
 
 | Pane defaults | Effect |
 | --- | --- |
@@ -178,23 +155,16 @@ and omits the command.
 Myr's `title`, `border` and `floating` settings control pane presentation.
 See the [built-in configuration](src/app.myr) for each pane's defaults.
 
-Custom palettes and reusable JSON5 theme files use Myr's
-[theme configuration](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/recipes/themes.md).
-Changes to the selected theme file reload live. Invalid edits keep the last good
-palette; an unavailable theme in the picker shows an error without changing the
-preview. A valid configuration reload reapplies the configured theme. `NO_COLOR`
-disables palette colors.
-
-`:editConfig`, `:editScreenConfig`, and `:editPaneConfig` use Myr's scoped configuration editor and `$EDITOR`. For a temporary configuration file:
-
-```sh
-cargo run --locked -- --config /tmp/monitor.myr
-```
+Use `:editConfig`, `:editScreenConfig` or `:editPaneConfig` with `$EDITOR`
+to edit all settings, the screen or the current pane. Try this on the temporary
+copy below.
 
 ## Try a layout
 
 [monitor.myr](examples/monitor.myr) uses Catppuccin Mocha, keeps two
-minutes of history and puts the logs beside the disk and network tables.
+minutes of history and puts logs beside disks and network at 90 columns
+by 30 rows. In smaller windows it shows CPU and memory, or just CPU
+below 21 rows.
 
 ```sh
 sample_config=$(mktemp -d) &&
@@ -209,42 +179,29 @@ on the next reload.
 
 ## Metric meanings
 
-- **CPU:** average usage across logical cores, individual core gauges, and 1/5/15-minute load averages. History uses elapsed seconds, not sample counts.
-- **Memory:** used and available RAM, total RAM, and swap usage, as reported by the operating system.
-- **Processes** show CPU relative to one logical core. A process using two
-  full cores reads 200%. The system graph above the table averages all cores.
-  Memory is resident RAM. Read and Written are cumulative disk I/O reported
-  by the OS for that process. Available processes and counters depend on OS
-  permissions. Monitor requests no command arguments or environment variables.
-- **Disks:** mounted volume capacity and read/write throughput where the OS exposes it. The bar represents used space. Volumes can share storage—particularly APFS volumes—so their capacities are not added together.
-- **Network:** receive/transmit rates for the selected non-loopback interface, plus cumulative interface counters when space permits. Down and Up histories use separate labeled plots with a shared time window and rate ceiling. Values are bytes per second, with binary units. Interfaces can overlap, such as a VPN and its physical interface, so there is no aggregate traffic total.
+| View | How to read it |
+| --- | --- |
+| CPU | Average across logical cores, individual gauges and 1, 5 and 15 minute load averages. History uses elapsed seconds. |
+| Memory | Used, available and total RAM, plus swap usage reported by the OS. |
+| Processes | CPU per logical core, resident RAM and cumulative disk reads and writes. Two busy cores can give one process 200% CPU. |
+| Disks | Capacity, used space and throughput per mounted volume. Volumes can share storage, so adding their capacities could count the same space twice. |
+| Network | Receive and transmit rates in bytes per second with a shared scale. A VPN and its physical interface can count the same traffic. |
 
-An em dash means a rate is not yet available, including the first sample or a counter reset. Pause stops collection and freezes the display. Resume establishes fresh counter baselines before calculating rates again.
+An em dash means the rate is unavailable, for example after a counter reset.
+Pause stops collection. Resume takes a fresh sample before computing rates.
 
-The process list follows the selected PID and start time as rows reorder.
-When a process exits, its history is dropped. An open detail view reports
-the exit even if a new process receives the same PID.
+The process table tracks PID and start time. An open detail reports when
+a process exits, even if a new process reuses its PID. OS permissions
+affect available counters. Monitor doesn't request command arguments or
+environment variables.
 
 ## Development
 
-Start with [main.rs](src/main.rs), then follow a sample from
-[metrics.rs](src/metrics.rs) to the [network table](src/views.rs).
-The [history widget](src/views/history.rs) pairs a Braille chart with a
-[pixel renderer](src/views/history/pixels.rs) using Myr’s `Graphic`.
-Both use the same time window and scale. Build with
-`cargo build --locked --no-default-features` for a text-only binary.
-
-Monitor implements `ConfiguredApplication`.
-Its [pane selector](src/content.rs) borrows the latest sample and
-retained widgets while Myr routes input. The [framework assessment](docs/framework-feedback.md)
-explains how the app uses Myr for focus, tables and configuration.
-
-Follow a [process sample](src/metrics/process.rs) through the
-[process table](src/views/processes.rs) and its [detail view](src/views/details.rs).
-The [screen routes](src/routes.rs) keep selections independent of row positions.
-`AppSession::navigate` checks a detail view before switching to it. The
-[monitor](src/main.rs) collects samples on each tick while Myr watches
-for configuration changes.
+[Follow a sample through Monitor](docs/framework-feedback.md) to see how
+`WakeHandle` signals new data, tables retain selection and Myr restores
+focus after a drill-down. The [history widget](src/views/history.rs) pairs
+a Braille chart with a [pixel renderer](src/views/history/pixels.rs).
+Build with `cargo build --locked --no-default-features` for text only.
 
 ```sh
 cargo test --locked

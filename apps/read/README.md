@@ -32,8 +32,8 @@ cargo run --locked -- --demo --no-config
 ```
 
 1. In **documents**, type `/welcome` and press Enter to apply the filter.
-2. Press Enter to open the document. Press `l` to turn the page and `h` to return.
-3. Press `n` to select the observatory link and Enter to follow it.
+2. Open `welcome.md` with Enter. If it spans several pages, try `l` then `h`.
+3. Use `n` to select **observatory** and press Enter to follow the link.
 4. Press Esc to return to the same link. Press Esc again to see the filtered library.
 
 ## Read the Arcane edition
@@ -45,7 +45,7 @@ from `apps/read` with the following command.
 cargo run --release --locked -- --arcane --no-config
 ```
 
-Lunaris shows two facing pages in a wide window. Press `n` or `N` to move
+Arcane shows two facing pages in a wide window. Press `n` or `N` to move
 between links. The focused link pulses with a soft blue glow. Press Enter
 to follow it.
 
@@ -55,15 +55,13 @@ to follow it.
   Press Esc to return to the link.
 - Open **the keeper’s letter** to see the writing fade into the text
   of another file. Press Esc to return.
-  The [local file rules](#open-your-documents)
-  apply to both editions.
+  The [local file rules](#open-your-documents) apply to both editions.
 
 Use `--arcane path/to/book.md` to read your own book. In `:theme`,
 choose `arcane` for the book or any other theme for the standard reader.
 The picker saves your choice when you use a configuration file.
 The `:arcane` shortcut switches themes for this session only.
-The ordinary reader takes over in small
-windows, when Kitty graphics are unavailable, or when the book fonts
+The standard reader takes over in small windows, when Kitty graphics are unavailable, or when the book fonts
 cannot display the document’s characters.
 
 ## Read and follow links
@@ -110,11 +108,12 @@ all headings, including those inside collapsed sections, press `c`.
 
 ## Open your documents
 
-Pass a Markdown file to read it directly, or a directory to browse its documents:
+From `apps/read`, try this guide as a multi-page document or browse the
+bundled Markdown files as a directory.
 
 ```sh
-cargo run --locked -- /path/to/book.md
-cargo run --locked -- /path/to/library
+cargo run --locked -- README.md --no-config
+cargo run --locked -- demo --no-config
 ```
 
 Opening a directory lists Markdown files recursively. Discovery skips dotfiles,
@@ -183,13 +182,7 @@ library. Documents and linked text previews are read-only and limited to
 
 ## View images
 
-Open this guide in Rex or Kitty to see the screenshot near the top.
-
-```sh
-cargo run --locked -- README.md --no-config
-```
-
-Press `n` until a thin border appears around the screenshot. The border
+[Open this guide](#open-your-documents) in Rex or Kitty. Press `n` until a thin border appears around the screenshot. The border
 matches the highlight on selected text. Press Enter to view the picture
 in the full pane, then Esc to return. You can also click the picture.
 
@@ -205,9 +198,8 @@ Esc returns to the still on the page.
 
 Type `:graphics` to switch to alt text and back. To start in text mode,
 set `app { graphics: 'text' }` in [your configuration](#configuration).
-Use `MYR_KITTY=1` for another compatible terminal or `MYR_KITTY=0` to
-disable detection. Build with `cargo build --locked --no-default-features`
-to omit the image helper.
+See [terminal detection](../../README.md#text-and-kitty-graphics).
+Build with `cargo build --locked --no-default-features` to omit the image helper.
 
 myread loads local PNG, JPEG, GIF and WebP images within the same library
 boundary as links. The [Files preview limits](../files/README.md#preview-behavior)
@@ -228,67 +220,40 @@ off and back on to load it.
 
 ## Configuration
 
-User settings live at `~/.config/myread/ui.myr`, or
-`$XDG_CONFIG_HOME/myread/ui.myr`. Use `--config PATH` for another file, or
-`--no-config` for session-only preferences.
+The [embedded layout](src/app.myr) starts in the library with the
+`catppuccin-mocha` theme. To use Arcane by default, add this to your
+[configuration](../../README.md#configuration) for `myread`.
 
 ```myr
 app { theme: 'arcane', navigationKeys: 'shiftHjkl' }
 pane page { maxWidth: 80 }
 ```
 
-The `arcane` theme needs Kitty graphics to draw the book.
-It defaults to `false`. The app includes the [book typefaces](../../THIRD_PARTY.md)
-in its Kitty build and reads them offline.
+The Kitty build includes the [book typefaces](../../THIRD_PARTY.md) for
+offline reading. In the standard reader, `maxWidth` sets a limit of 20–240
+columns (default 92). Narrow panes wrap sooner.
 
-`maxWidth` controls the reading measure in terminal columns (20–240; default 92).
-Smaller terminals still wrap to the available width. Layout and theme edits reload
-live without reopening the document.
-
-With `:navigationKeys escapeEnter`, press Enter to use the page, Esc to
-leave it, then Esc again to go back. You can turn pages with `h/l` in
-either mode. In the `:navigationKeys hl` profile, the page also keeps
-`h/l` for page turns. Use `:navigationKeys shiftHjkl` to restore the default.
-
-Use `:editConfig`, `:editScreenConfig` or `:editPaneConfig` to open a
-configuration draft in your editor.
+With [two-step navigation](../../README.md#try-myr-interactions), press Enter
+to use the page, Esc to leave it, then Esc to go back. The reader reserves
+`h/l` for page turns, including in the `hl` profile.
 
 ## Framework integration
 
-| Myr owns | myread owns |
-| --- | --- |
-| Panes, themes, configuration and live reload | Markdown loading and interpretation |
-| Table filtering, sorting and activation | Library discovery and link resolution |
-| Screen visits and retained history | Reading positions and pagination |
-| Input dispatch, contextual help and commands | Page-turn and link-selection actions |
-| Floating panes and focus | Contents derived from document headings |
-
-[Each visit](src/views.rs) implements `PaneWidgets`. The reader's
-[`ConfiguredApplication` implementation](src/main.rs) uses
-`AppSession::visit_controls` to borrow widgets from the current visit.
-The app binds page turns to the page pane.
-The reader widget handles link selection. Both contribute shortcuts to the
-same Help pane.
-
-Following a link passes `ScreenNavigation::Visit` to `AppSession::navigate`.
-Two visits to the same heading can keep different reading positions.
-Following a link, Back and Forward all check the destination's widgets
-before changing history.
-
-On reload, myread uses `prepare_inactive` to check visits in Back and
-Forward history. Myr checks the current screen and applies the changes
-only when every visit accepts the new settings. A [visit](src/views.rs)
-uses `configure_when_omitted` for its own tables and page, so a custom
-layout can hide a widget without leaving its settings out of date.
-
-Markdown parsing uses [pulldown-cmark](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/).
-The [code renderer](src/document/code.rs) keeps syntax colors as Myr roles
-so changing the theme or reading width reuses the same tokens.
-The [image loader](src/pictures.rs) sends visible pictures through the
-[shared sandbox](../../crates/picture/src/lib.rs) one at a time. The
-[page layout](src/document/figures.rs) keeps each image together and
-Myr handles placement and cleanup. The app shares parsed documents between
-visits and drops inactive pagination caches. It does not add a framework-owned document model.
+- **Visits.** [myread](src/main.rs) opens a link with
+  `ScreenNavigation::Visit`. Each [visit](src/views.rs) keeps its own
+  position and selection. Visits can share a parsed document. Leaving
+  a page releases its layout cache.
+- **Two kinds of reload.** The [Markdown watcher](src/reload.rs) waits
+  for a stable file revision and calls `WakeHandle::wake` after publishing
+  a result. For a `.myr` edit, `prepare_inactive` checks Back and Forward
+  visits alongside Myr's active-screen check before settings change.
+- **Rendering.** [pulldown-cmark](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/)
+  parses Markdown. The [code renderer](src/document/code.rs) keeps tokens as
+  Myr color roles so theme changes and reflow can reuse them. The
+  [picture loader](src/pictures.rs) sends visible images through the
+  [shared sandbox](../../crates/picture/src/lib.rs) and wakes the UI for
+  completed images and GIF frames. [Pagination](src/document/figures.rs)
+  keeps each image together.
 
 ## Development
 

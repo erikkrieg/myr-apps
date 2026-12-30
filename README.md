@@ -6,11 +6,29 @@ without compiling the others.
 
 ![A 55-second tour with on-screen keystrokes. Edit layouts and themes in Neovim, switch between text and Kitty graphics, then watch Particles and Myrsweeper in motion.](docs/demos/chapters.gif)
 
+<details>
+<summary>Table of contents</summary>
+
+- [Run](#run)
+- [Choose an app](#choose-an-app)
+- [Try Myr interactions](#try-myr-interactions)
+- [Configuration](#configuration)
+- [Text and Kitty graphics](#text-and-kitty-graphics)
+- [Development](#development)
+- [License](#license)
+
+</details>
+
 ## Run
 
-Use a terminal, Git and Rust 1.90 or later. With Nix flakes, you can use
-`nix develop` in the checkout for the pinned Rust toolchain. Cargo fetches
-Myr over HTTPS on the first build.
+With Nix flakes, try Monitor with fictional readings. No checkout required.
+
+```sh
+nix run 'git+https://github.com/erikkrieg/myr-apps.git?ref=main#myr-monitor' -- --demo --no-config
+```
+
+Or use Git and Rust 1.90+ to run the same demo from source. With Nix,
+`nix develop` in the checkout provides the pinned toolchain.
 
 ```sh
 git clone https://github.com/erikkrieg/myr-apps.git
@@ -18,29 +36,8 @@ cd myr-apps
 cargo run --locked --manifest-path apps/monitor/Cargo.toml -- --demo --no-config
 ```
 
-Press `?` for help and `q` to quit in normal mode. The demo uses fictional
-readings. To work inside an app, change to its folder under `apps/` and
-omit `--manifest-path`. Each guide uses that app's folder for Cargo commands.
-
-With Nix flakes, run an app from the repository root. Pass arguments after `--`.
-
-```sh
-nix run .#myrsweeper
-nix run .#myr-files -- --demo --no-config
-nix run .#myr-particles -- --no-config
-```
-
-With [direnv](https://direnv.net/) hooked into your shell and Nix flakes
-enabled, run `direnv allow` once in the checkout. The shell loads Rust and
-`just` automatically. Use `just list`, `just` or `just run` to see the available
-apps. To launch one, pass its name and any options after `just run`.
-
-```sh
-just list
-just run myrsweeper
-just run myr-monitor --demo --no-config
-just run myread README.md
-```
+Press `n` to focus the network table. Type `/en1` and press Enter to
+watch one interface. Press `?` for help or `q` to quit.
 
 ## Choose an app
 
@@ -51,47 +48,59 @@ just run myread README.md
 | [Todo](apps/todo/README.md) | Edit several tasks in one form | [main.rs](apps/todo/src/main.rs) |
 | [myread](apps/read/README.md) | Follow Markdown links and return to your reading position | [main.rs](apps/read/src/main.rs) |
 | [Paint](apps/paint/README.md) | Draw pixel art and export a picture | [main.rs](apps/paint/src/main.rs) |
-| [Particles](apps/particles/README.md) | Compare Kitty frame times across nine simulations, including [stars and planets](apps/particles/README.md#stars-and-planets) and [black holes](apps/particles/README.md#black-hole-scenes), or [export a GIF](apps/particles/README.md#export-a-gif) | [main.rs](apps/particles/src/main.rs) |
-| [myrsweeper](apps/sweeper/README.md) | Play the same board in text, with Kitty tiles or on a voxel island | [main.rs](apps/sweeper/src/main.rs) |
+| [Particles](apps/particles/README.md) | Run a galaxy collision or [export a simulation as a GIF](apps/particles/README.md#export-a-gif) | [main.rs](apps/particles/src/main.rs) |
+| [Myrsweeper](apps/sweeper/README.md) | Play the same board in text, with Kitty tiles or on a voxel island | [main.rs](apps/sweeper/src/main.rs) |
 
-`--no-config` skips saved UI settings. Use the guides' demo commands to
-keep personal files and live readings out of the examples.
+Each guide runs Cargo inside its app directory. From the repository root,
+Nix also accepts the package names in [the app list](tools/apps.json).
 
-For custom drawing, start with [Myr’s rendering guide](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/ui-styling.md#draw-in-terminal-cells).
-[Monitor](apps/monitor/src/views/history.rs) pairs `myr::chart` with Kitty
-graphics for the same history data.
-[Myrsweeper](apps/sweeper/src/perf.rs) uses `myr::render::Readout`
-to fit performance readings around the board.
+```sh
+nix run .#myrsweeper
+nix run .#myr-files -- --demo --no-config
+nix run .#myr-particles -- --no-config
+```
 
 ## Try Myr interactions
 
 - Shift+H/J/K/L moves between panes. Enter activates the current item.
   Esc cancels an interaction or goes back.
-- Type `:` to browse commands. Try `:panes` to reach a pane hidden by a
-  resize, or `:theme` to preview a color scheme.
-- Try `:navigationKeys escapeEnter` for separate screen and pane modes or
-  `:navigationKeys hl` for parent and open. Use `:navigationKeys shiftHjkl`
-  to restore the default.
+- Type `:` to browse commands. Try `:panes` to reach a pane hidden by a resize.
+- Use `:navigationKeys escapeEnter` to select a pane before entering it,
+  or `:navigationKeys hl` for parent and open. Apps can reserve lowercase
+  `h/l` for local actions such as page turns. Restore the default with
+  `:navigationKeys shiftHjkl`.
 
 ## Configuration
 
-Settings live in `~/.config/<package>/ui.myr`. Use the package name from
-`just list`, such as `myr-monitor`. If set, `$XDG_CONFIG_HOME` replaces `~/.config`.
-Try the [Files](apps/files/README.md#try-a-layout) or
-[Monitor](apps/monitor/README.md#try-a-layout) layout on a temporary copy.
-See [editor catalogs](docs/catalogs.md) to get completions for both apps.
+Try `:theme`, move with `j/k` to preview a palette, then press Enter to keep
+it or Esc to cancel. See [Myr’s palettes](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/reference/palettes.md)
+and [custom themes](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/recipes/themes.md).
+
+- Myr saves theme and navigation choices in `~/.config/<package>/ui.myr`,
+  for example `~/.config/myr-monitor/ui.myr`. `$XDG_CONFIG_HOME` overrides
+  `~/.config`.
+- Use `--config PATH` to try a different file. Change a
+  [Files](apps/files/README.md#try-a-layout) or
+  [Monitor](apps/monitor/README.md#try-a-layout) layout while the app runs.
+  [Editor catalogs](docs/catalogs.md) provide completions for both.
+- With `--no-config`, choices last only for the session. To avoid live
+  readings or personal files, use the app guide's demo command as well.
+
+## Text and Kitty graphics
+
+Monitor, Files, myread, Particles and Myrsweeper detect Rex and Kitty in
+their default builds. On a compatible terminal, run `:graphics` to switch
+between images and text. To enable detection for another compatible
+terminal, set `MYR_KITTY=1`. Use `MYR_KITTY=0` to disable it. Myr uses
+text with `NO_COLOR`, a dumb terminal, GNU Screen or tmux. See [graphics support](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/ui-styling.md#optional-kitty-graphics).
 
 ## Development
 
-Each app's `src/main.rs` shows how to handle events and draw panes. The
-adjacent `app.myr` defines the default layout. From the repository root,
-try the [Monitor workspace](apps/monitor/Cargo.toml).
-
-```sh
-cd apps/monitor
-cargo test --locked
-cargo clippy --locked --all-targets --all-features -- -D warnings
-```
+Start with an app's `src/main.rs` and its default layout in `src/app.myr`.
+For [custom drawing](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/ui-styling.md#draw-in-terminal-cells),
+see how [Monitor](apps/monitor/src/views/history.rs) draws the same history in
+text and pixels, or how [Myrsweeper](apps/sweeper/src/perf.rs) fits performance
+readings around the board.
 
 The apps share a build cache in `target/`. Files and myread use two local
 libraries in the [shared library workspace](crates/Cargo.toml). Each

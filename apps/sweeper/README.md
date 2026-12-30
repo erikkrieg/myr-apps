@@ -15,6 +15,7 @@ Myr draws each view, [follow a cell through the example](#inside-the-sample).
 - [Performance display](#performance-display)
 - [Configure](#configure)
 - [Inside the sample](#inside-the-sample)
+  - [Update the board without blocking input](#update-the-board-without-blocking-input)
 - [Checks](#checks)
 
 </details>
@@ -39,9 +40,8 @@ cargo run --locked -- --seed 42 --no-config
 ```
 
 Press Enter to reveal the first cell. Move with the arrow keys or `hjkl`
-and press `f` to flag a covered cell. The same seed and first reveal reproduce
-the board. The first reveal and its neighboring cells contain no mines. Numbers count mines
-in the eight adjacent cells. You win when you reveal every safe cell. Flags
+and press `f` to flag a covered cell. The first cell and its neighbors
+contain no mines. Numbers count mines in the eight adjacent cells. You win when you reveal every safe cell. Flags
 are optional reminders. The timer starts on the first reveal and stops on
 win or loss. It keeps running while help or another pane is open.
 
@@ -51,8 +51,8 @@ win or loss. It keeps running while help or another pane is open.
 | Intermediate | 16 × 16 | 40 |
 | Expert | 30 × 16 | 99 |
 
-The seed and first revealed position determine the initial board. Later games use
-new seeds. Games are kept in memory for the current session.
+To reproduce a board, use the same difficulty, seed and first reveal.
+Each new game gets a new seed. Games last for the current session.
 
 ## Controls
 
@@ -104,19 +104,16 @@ follows the cursor. Scrolling from **Fit** resumes manual zoom at that size.
 
 ## Optional graphics
 
-The default build uses text. Build with the `kitty` feature for pixel tiles
-in Rex or Kitty.
+The [default build](Cargo.toml) includes text, Kitty tiles and Voxel Island.
+It starts with pixel tiles in Rex and Kitty and text elsewhere. Use a
+release build for animation. To start on **Voxel Island**, run
 
 ```sh
-cargo run --locked --features kitty -- --seed 42
+cargo run --release --locked -- --voxel --seed 42 --no-config
 ```
 
-For all three views, enable `voxel`. Use a release build for smooth animation.
-Pass `--voxel` to start on **Voxel Island** or omit it to start with pixel tiles.
-
-```sh
-cargo run --release --locked --features voxel -- --voxel --seed 42 --no-config
-```
+To build only text, use `cargo run --locked --no-default-features`.
+Add `--features kitty` to that command for text and tiles without the island.
 
 | Kitty tiles | Voxel Island |
 | --- | --- |
@@ -125,13 +122,10 @@ cargo run --release --locked --features voxel -- --voxel --seed 42 --no-config
 To reproduce the board above with seed 42, press `f` to flag the first cell,
 move right once, then press `Enter`.
 
-Press `v` on the board to cycle through pixel tiles, Voxel Island and text.
-The `kitty` build cycles between tiles and text. Switching views preserves
-your cursor, flags, opened cells and clock. Press `n`, then `Enter` to play
-on a new island with the same view. Each seed shapes the ridges, shoreline
-and groves. Some islands are dry. Others have a stream that follows the bank,
-crosses the board, ends in a pond or spills over the edge. Stream tiles play
-like grass tiles. A small bridge keeps a clue readable over moving water.
+Press `v` on the board to cycle through the available views without
+changing the game. Press `n` then Enter for a new board in the same view.
+On the island, the seed shapes the ridges, groves and streams. Water tiles
+play like grass tiles. A small bridge keeps clues readable.
 
 | Voxel Island control | Action |
 | --- | --- |
@@ -167,22 +161,10 @@ back resumes motion unless you paused it with `m`. During a game, the
 clock keeps time while you are away. A terminal that opens a tab in the
 background may send no initial focus event, so motion can start there too.
 
-[Myrsweeper's app settings](src/app.myr) prefer Kitty when the terminal
-supports it and fall back to text elsewhere. To start in text even on a
-compatible terminal, add this setting to your [configuration](#configure).
-
-```myr
-app { graphics: 'text' }
-```
-
-From any ordinary pane, `:graphics` switches between text and the current
-graphical view. Use `:graphics text` or `:graphics kitty` to select the
-backend for this session. These commands leave your settings file alone.
-
-Myr recognizes Rex and Kitty from the terminal environment. For another terminal
-with compatible graphics, set `MYR_KITTY=1` for the command above. Set
-`MYR_KITTY=0` to hide the toggle. Without the feature or in `NO_COLOR`, dumb,
-screen or tmux sessions, the board stays in text.
+To start in [text mode](../../README.md#text-and-kitty-graphics), set
+`app { graphics: 'text' }` in your [configuration](#configure).
+Use `:graphics text` or `:graphics kitty` to switch for this session.
+`:graphics` toggles between text and the current artwork.
 
 ## Performance display
 
@@ -212,7 +194,7 @@ To compare explosions on the same board, start this release build in a
 graphics-capable terminal.
 
 ```sh
-cargo run --release --locked --features voxel -- \
+cargo run --release --locked -- \
   --voxel --perf --difficulty expert --seed 42 --no-config
 ```
 
@@ -222,9 +204,9 @@ board. Keep the window size and zoom fixed while comparing runs.
 
 ## Configure
 
-Myr reads optional overrides from `~/.config/myrsweeper/ui.myr` (or
-`$XDG_CONFIG_HOME/myrsweeper/ui.myr`). `--config PATH` chooses another file.
-`--no-config` skips user overrides and keeps theme choices session-only.
+By [default](src/app.myr) the board fills the window. Press `t` for
+status. To dock status below the board, add this layout to the
+[configuration](../../README.md#configuration) for `myrsweeper`.
 
 ```myr
 app { theme: 'dracula' }
@@ -239,18 +221,13 @@ screen game { floating: ['newGame', 'help', 'commands'] } [
 ]
 ```
 
-Changes reload without resetting the board, flags, cursor, or clock. Invalid
-configuration leaves the previous layout active and shows the error in the footer.
-Use `:editConfig`, `:editScreenConfig`, or `:editPaneConfig` to edit effective
-settings in `$EDITOR`. Accepting a theme saves it to the user configuration.
+Remove `focusable: false` to focus and scroll the docked pane. To keep
+difficulty choices visible, move `newGame` into the grid and remove it
+from `floating`. Only accepting a choice starts a new game.
 
-By default the board uses the full width. The status, new game, help and
-command panes float over it on demand. The example above docks status below
-the board and sets `focusable: false` to skip it during focus navigation.
-Remove that setting to focus and scroll through the docked pane.
-Myr's `themes` and `panes` widgets are also available.
-For example, move `newGame` into the grid and remove it from the `floating` list to
-keep difficulty choices visible. A selection starts a new game only when accepted.
+Use `:editConfig`, `:editScreenConfig` or `:editPaneConfig` to try changes
+in `$EDITOR`. Reloads preserve the game. Invalid edits leave the previous
+layout active and show the error in the footer.
 
 ## Inside the sample
 
@@ -270,22 +247,13 @@ graphics. You can follow one cell without reading the 3D renderer.
    mode to the views compiled into the game. The board owns `v`. Myr
    provides `:graphics` and handles terminal support.
 
-[`GameWidgets`](src/views.rs) implements `PaneWidgets` so the board and
-status pane read the same game. The [layout](src/app.myr) and
-[pane catalog](src/config.rs) describe where those widgets appear.
-The [app](src/main.rs) implements `ConfiguredApplication` and wraps
-`widget_event` in `on_input` to measure input latency. Myr updates the
-bindings and widgets on reload while the current game stays in progress.
+[`GameWidgets`](src/views.rs) shares the game between board and status.
+The [pane catalog](src/config.rs) defines the available widgets.
+[Input timing](src/main.rs) starts in `on_input` and ends when Myr reports
+the completed frame. [The meter](src/perf.rs) uses `render::Readout`
+for the floating panel and compact heading.
 
-| App owns | Myr provides |
-| --- | --- |
-| Mine generation, flags, flood fill, adjacent-cell clearing, win/loss and clock | Terminal lifecycle and event delivery |
-| Board coordinate mapping, cursor and viewport | Widget input composition and modal pane navigation |
-| [Tile artwork](src/graphics.rs) and visible cell state | `Graphic` pairs each text cell with an optional image and handles placement and cleanup |
-| [Voxel Island](src/voxel.rs), its scenery, animations and hit-testing | A depth-tested `Scene`, a `Canvas` for overlays, compressed Kitty frames and a wake-up deadline |
-| [Frame timing, cursor latency and panel placement](src/perf.rs) | `render::Readout` draws a themed panel or fits the same data into the heading |
-| New-game semantics | Table selection, contextual help and commands |
-| Game state shared by board and status widgets | Responsive layouts, floating panes, themes and live configuration |
+### Update the board without blocking input
 
 At fractional zoom a tile edge can fall inside a terminal cell. The game
 then combines the same cached tiles into a continuous image, reading
@@ -303,20 +271,16 @@ The game divides fractional tile grids and voxel islands into
 [patches](src/graphics/patches.rs) that meet at terminal cell boundaries.
 When you move the cursor, the game restores the patches at the old position
 and draws the cursor at the new one. Kitty reuses the unchanged images.
-Each upload stays within 4,096,000 pixels.
 
-The game loop owns the board and applies input in order. In graphical
-terminals the app opts into `ConfiguredApplication::use_background_output`. Myr sends
-one frame at a time through a background writer. While it encodes and
-flushes images, the game can keep accepting input and updating the board.
+The game loop applies input in order. In graphics mode,
+`ConfiguredApplication::use_background_output` lets Myr encode and
+flush one frame while the game accepts input.
 
-The island keeps terrain in memory as you pan. Its
-[renderer](src/voxel/animation.rs) gives cell edits and landscape animation
-separate [workers](src/voxel/animation/worker.rs). Each worker caches its
-terrain and accepts one job at a time. A flag or reveal redraws the affected
-region without waiting for the next wind or water update. Workers read
-snapshots. The game discards stale results so an older frame can't undo
-a move. Clues, cursors and mouse targets follow the visible tile surfaces.
+The [island renderer](src/voxel/animation.rs) gives cell edits and scenery
+separate [workers](src/voxel/animation/worker.rs). A flag can update before
+the next wind or water frame. Workers read snapshots, cache terrain and
+call `WakeHandle::wake` when results arrive. The game discards stale
+results so an old frame cannot undo a move.
 
 Revealing all mines or changing a stream's course can require a full
 render. During a [chain reaction](src/voxel/blast.rs), the cell worker
@@ -333,8 +297,8 @@ Run the Rust tests for the build you're changing.
 
 ```sh
 cargo test --locked
-cargo test --locked --features kitty
-cargo test --locked --features voxel
+cargo test --locked --no-default-features --features kitty
+cargo test --locked --no-default-features
 ```
 
 For a visual comparison, start the [seeded island](#optional-graphics)

@@ -7,6 +7,12 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- The [Myrsweeper guide](apps/sweeper/README.md#optional-graphics) now
+  distinguishes the default three-view build from the smaller feature sets.
+- Try Monitor [without a checkout](README.md#run), follow a sample from its
+  [worker to the dashboard](apps/monitor/docs/framework-feedback.md) or
+  [edit two app layouts in Neovim](docs/catalogs.md).
+
 - Follow the keystrokes in the [README tour](README.md) to rearrange Monitor,
   switch to Kitty graphics and set off a chain reaction in Myrsweeper.
 

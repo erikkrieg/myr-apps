@@ -29,10 +29,22 @@ the Git dependency. Avoid path overrides and imports from a sibling checkout.
 Test the [Cargo and Nix locks together](docs/release-policy.md#update-the-myr-dependency)
 when adopting a new revision.
 
+## Run from the checkout
+
+Enter `nix develop` at the repository root or use `direnv allow` with
+[direnv](https://direnv.net/) and Nix flakes enabled. The shell provides
+Rust and `just`. Run one Cargo command at a time with at most two jobs.
+
+```sh
+just list
+just run myr-monitor --demo --no-config
+just run myread README.md
+```
+
 ## Check a change
 
-1. From the checkout root, enter `nix develop` once. The shell uses local
-   Cargo caches and targets. Run commands serially with at most two Cargo jobs.
+1. In the development shell, lint the affected app, for example
+   `(cd apps/todo && cargo clippy --locked --all-targets --all-features -- -D warnings)`.
 2. Test the affected workspace, for example `(cd apps/todo && cargo test --locked)`.
    If the change is visual, try the demo from the [app guide](README.md#choose-an-app).
    See [project checks](docs/ci.md) for the full repository.
