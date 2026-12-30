@@ -128,16 +128,23 @@ links, including dangling links, at the task file and its sibling `.lock` file.
 On macOS and Linux it also refuses files with multiple hard links. Parent
 directories are resolved normally. The JSON contains plain-text task data.
 
-Todo holds the sibling lock until exit. Leave that file in place. A second
-Todo using the same lock cannot edit concurrently. After validating a change,
-Todo writes and syncs a temporary sibling. A first save cannot overwrite a file
-that appeared in the meantime. For an existing file, Todo checks its bytes
-and, on Unix, file identity again just before atomic replacement. Other writers
-can ignore the lock and race the final check and rename. Avoid editing the file
-in another program while Todo is open.
+Two Todo windows can use the same task file. Each checks for changes every
+half second and keeps the selected task in view. While you select a range,
+refresh waits so the set of tasks under your selection stays put.
 
-If saving fails, the editor keeps the draft and the saved task list stays
-unchanged. Before quitting, copy the changed fields and target IDs or titles
+- Save different tasks in either window. Todo rereads the file and keeps both
+  edits. New tasks receive distinct IDs.
+- If the same task changes, a clean editor follows the change. An active edit
+  or dirty draft stays open. If you try to save a conflicting draft, copy your
+  changes, reopen the task and apply them to the latest version.
+
+Leave the sibling lock file in place. Todo locks briefly at startup and when
+saving. If another window holds the lock too long, retry the save. Todo checks
+the previous file again before atomically replacing it with a synced temporary
+file. Another program can bypass the lock and race that last check. Avoid
+editing the JSON directly while Todo is saving.
+
+If saving fails, the editor keeps the draft. Before quitting, copy the changed fields and target IDs or titles
 somewhere safe. With JSON editing enabled, press `e` and save a separate copy
 from your editor. Reopen the current task file and reapply the changes you want
 to keep. Batch JSON contains shared fields, so record the selected tasks too.

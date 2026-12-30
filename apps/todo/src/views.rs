@@ -2,7 +2,7 @@ use crate::model::Task;
 use myr::{
     Widget,
     button::{ActionButton, ActionPanel, Button},
-    focus::{Context, PaneId},
+    focus::{Context, Mode, PaneId},
     form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption},
     keys::{Action, Binding, Key},
     picker::Item,
@@ -97,10 +97,24 @@ pub struct Editor {
     pub targets: Vec<u64>,
     pub error: Option<String>,
     pub notice: Option<String>,
+    pub refresh_pending: bool,
     pub active: bool,
 }
 impl Editor {
     pub fn new(tasks: &[&Task]) -> Self {
+        Self {
+            session: FormSession::new(Self::form(tasks), SAVE, 's').unwrap(),
+            targets: tasks.iter().map(|t| t.id).collect(),
+            error: None,
+            notice: None,
+            refresh_pending: false,
+            active: true,
+        }
+    }
+    pub fn can_refresh(&self) -> bool {
+        !self.session.is_dirty() && self.session.mode() == Mode::Normal
+    }
+    pub fn form(tasks: &[&Task]) -> Form {
         let blank = Task::blank(0);
         let first = tasks.first().copied().unwrap_or(&blank);
         let batch = tasks.len() > 1;
@@ -152,17 +166,10 @@ impl Editor {
         if !batch {
             fields.push(Field::textarea(NOTES, "notes", &first.notes, 3));
         }
-        let form = Form::new(fields)
+        Form::new(fields)
             .unwrap()
             .with_submit(Button::new(SAVE, "save changes", 's').unwrap())
-            .unwrap();
-        Self {
-            session: FormSession::new(form, SAVE, 's').unwrap(),
-            targets: tasks.iter().map(|t| t.id).collect(),
-            error: None,
-            notice: None,
-            active: true,
-        }
+            .unwrap()
     }
     fn expire_notice_on_change(&mut self) {
         if self.notice.is_some() && self.session.is_dirty() {

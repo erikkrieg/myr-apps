@@ -561,6 +561,169 @@ fn failed_save_keeps_the_prepared_draft_dirty_for_retry() {
     assert_eq!(store.tasks[0].notes, "First\n\nSecond");
 }
 
+fn shared_tasks() -> (tempfile::TempDir, App, Store) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("tasks.json");
+    let mut other = Store::load(path.clone()).unwrap();
+    for title in ["First", "Second"] {
+        other
+            .save(&[], &Patch::from([("title".into(), title.into())]))
+            .unwrap();
+    }
+    let mut app = ready(Store::load(path).unwrap(), None);
+    draw(&mut app, 120, 40);
+    (folder, app, other)
+}
+
+#[test]
+fn a_remote_reorder_waits_until_the_visual_range_is_committed() {
+    let (_folder, mut app, mut other) = shared_tasks();
+    other
+        .save(&[], &Patch::from([("title".into(), "Third".into())]))
+        .unwrap();
+    assert!(app.on_tick(app.next_refresh));
+    let rows = app.widgets.tasks.content.rows_mut();
+    rows.begin_visual();
+    rows.select(&2);
+    assert_eq!(rows.action_targets(), [1, 2]);
+    other
+        .save(&[1], &Patch::from([("title".into(), "Z".into())]))
+        .unwrap();
+    assert!(!app.on_tick(app.next_refresh));
+    app.action(Action::Custom("editTasks"), 1);
+    assert!(app.on_tick(app.next_refresh));
+    assert_eq!(app.store.tasks[0].title, "Z");
+    assert_eq!(app.widgets.editor.targets, [1, 2]);
+    assert_eq!(app.widgets.tasks.content.rows().action_targets(), [1, 2]);
+}
+
+#[test]
+fn leaving_insert_or_resetting_a_draft_applies_the_deferred_revision() {
+    for dirty in [false, true] {
+        let (_folder, mut app, mut other) = shared_tasks();
+        app.request(Intent::Edit(vec![1]));
+        if dirty {
+            app.widgets
+                .editor
+                .session
+                .form
+                .set_value(TITLE, "Draft")
+                .unwrap();
+        } else {
+            app.input(WidgetEvent::Key(KeyCode::Char('i').into()));
+        }
+        other
+            .save(&[1], &Patch::from([("title".into(), "Revised".into())]))
+            .unwrap();
+        let now = app.next_refresh;
+        assert!(app.on_tick(now));
+        assert_eq!(
+            app.widgets.editor.session.form.value(TITLE),
+            Some(if dirty { "Draft" } else { "First" })
+        );
+        if dirty {
+            assert!(!app.save(false));
+            assert!(app.widgets.editor.session.form.reset_field(TITLE));
+        } else {
+            app.input(WidgetEvent::Key(KeyCode::Esc.into()));
+        }
+        assert!(app.on_tick(now));
+        assert_eq!(
+            app.widgets.editor.session.form.value(TITLE),
+            Some("Revised")
+        );
+        assert!(app.widgets.editor.error.is_none());
+        assert!(!app.dirty_draft());
+        assert!(!app.on_tick(app.next_refresh));
+    }
+}
+
+#[test]
+fn refresh_follows_ids_and_preserves_a_draft_on_an_unrelated_edit() {
+    let (_folder, mut app, mut other) = shared_tasks();
+    let rows = app.widgets.tasks.content.rows_mut();
+    rows.select(&2);
+    rows.mark(1);
+    app.request(Intent::Edit(vec![2]));
+    other
+        .save(&[2], &Patch::from([("title".into(), "Ahead".into())]))
+        .unwrap();
+    assert!(app.on_tick(app.next_refresh));
+    let rows = app.widgets.tasks.content.rows();
+    assert_eq!(rows.current(), Some(&2));
+    assert!(rows.marked().contains(&1));
+    assert_eq!(app.widgets.editor.session.form.value(TITLE), Some("Ahead"));
+    assert!(!app.dirty_draft());
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(NOTES, "Draft")
+        .unwrap();
+    other
+        .save(&[1], &Patch::from([("priority".into(), "high".into())]))
+        .unwrap();
+    assert!(app.on_tick(app.next_refresh));
+    assert_eq!(app.store.tasks[0].priority, "high");
+    assert!(app.dirty_draft());
+    assert!(app.save(false));
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(NOTES, "Revised")
+        .unwrap();
+    assert!(app.save(true));
+    assert!(other.refresh().unwrap());
+    assert_eq!(other.tasks[0].priority, "high");
+    assert_eq!(other.tasks[1].notes, "Revised");
+}
+
+#[test]
+fn refresh_during_confirmation_never_rebases_a_dirty_batch() {
+    let (_folder, mut app, mut other) = shared_tasks();
+    app.request(Intent::Edit(vec![1, 2]));
+    app.widgets
+        .editor
+        .session
+        .form
+        .set_value(PROJECT, "Draft")
+        .unwrap();
+    app.request(Intent::Quit);
+    other
+        .save(&[2], &Patch::from([("notes".into(), "Changed".into())]))
+        .unwrap();
+    assert!(app.on_tick(app.next_refresh));
+    assert_eq!(app.active(), UNSAVED);
+    app.input(WidgetEvent::Key(KeyCode::Enter.into()));
+    assert!(!app.finished());
+    assert_eq!(app.active(), EDITOR);
+    assert!(app.dirty_draft());
+    assert_eq!(
+        app.widgets.editor.session.form.value(PROJECT),
+        Some("Draft")
+    );
+    assert_eq!(app.widgets.editor.error.as_deref(), Some(TASK_CONFLICT));
+    assert!(!app.save(true));
+    assert!(!other.refresh().unwrap());
+    assert_eq!(app.store.tasks, other.tasks);
+}
+
+#[test]
+fn refresh_reports_bad_data_until_the_file_recovers() {
+    let (folder, mut app, other) = shared_tasks();
+    let path = folder.path().join("tasks.json");
+    let valid = std::fs::read(&path).unwrap();
+    std::fs::write(&path, "broken").unwrap();
+    assert!(app.on_tick(app.next_refresh));
+    assert!(draw(&mut app, 100, 30).contains("Cannot read tasks"));
+    assert_eq!(app.store.tasks, other.tasks);
+    assert!(!app.on_tick(app.next_refresh));
+    std::fs::write(&path, valid).unwrap();
+    assert!(app.on_tick(app.next_refresh));
+    assert!(!draw(&mut app, 100, 30).contains("Cannot read tasks"));
+}
+
 #[test]
 fn intervening_writer_wins_first_and_existing_saves_and_draft_can_retry() {
     use std::fs;

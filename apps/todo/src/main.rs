@@ -3,7 +3,7 @@ mod model;
 #[cfg(test)]
 mod tests;
 mod views;
-use model::{Patch, Store};
+use model::{Patch, Store, TASK_CONFLICT, Task};
 use myr::{
     actions::{ActionCatalog, Availability, Hint, hints},
     button::ActionPanelMessage,
@@ -18,7 +18,11 @@ use myr::{
     theme::Role,
     widget::{WidgetRef, no_message},
 };
-use std::{error::Error, path::PathBuf};
+use std::{
+    error::Error,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use views::*;
 enum Message {
     List(ActionPanelMessage<u64>),
@@ -79,6 +83,9 @@ struct App {
     screens: ScreenSession,
     widgets: Widgets,
     store: Store,
+    edit_base: Vec<Task>,
+    next_refresh: Instant,
+    refresh_error: Option<String>,
     detail_id: Option<u64>,
 }
 impl App {
@@ -109,6 +116,9 @@ impl App {
             screens,
             widgets,
             store,
+            edit_base: vec![],
+            next_refresh: Instant::now(),
+            refresh_error: None,
             detail_id: None,
         })
     }
@@ -211,14 +221,24 @@ impl App {
             Intent::Quit => self.ui.finish(),
             Intent::Close => {
                 self.widgets.editor.active = false;
+                self.edit_base.clear();
                 self.ui.dismiss_pane(&mut self.screens, EDITOR);
             }
             Intent::New | Intent::Edit(_) => {
                 let tasks = match intent {
-                    Intent::Edit(ids) => self.store.tasks_for_edit(&ids),
+                    Intent::Edit(ids) => {
+                        let tasks = self.store.tasks_for_edit(&ids);
+                        if tasks.len() != ids.len() {
+                            self.cancel_prompt();
+                            self.set_error(Some("A selected task no longer exists".into()));
+                            return;
+                        }
+                        tasks
+                    }
                     _ => vec![],
                 };
                 self.widgets.editor = Editor::new(&tasks);
+                self.edit_base = tasks.into_iter().cloned().collect();
                 if let Some(settings) = self.screens.screen().pane(EDITOR)
                     && let Err(e) = settings.widget.configure(&mut self.widgets.editor)
                 {
@@ -228,6 +248,34 @@ impl App {
                 self.focus_pane(EDITOR);
                 self.widgets.editor.session.open();
             }
+        }
+    }
+    fn refresh_list(&mut self) {
+        self.widgets
+            .tasks
+            .content
+            .replace_model(&task_model(&self.store.tasks))
+            .unwrap();
+    }
+    fn refresh_editor(&mut self) {
+        let editor = &mut self.widgets.editor;
+        editor.refresh_pending = false;
+        if !editor.active || editor.targets.is_empty() {
+            return;
+        }
+        let tasks = self.store.tasks_for_edit(&editor.targets);
+        if self.edit_base.iter().eq(tasks.iter().copied()) {
+            if editor.error.as_deref() == Some(TASK_CONFLICT) {
+                editor.error = None;
+            }
+        } else if tasks.len() != editor.targets.len() || !editor.can_refresh() {
+            editor.refresh_pending = tasks.len() == editor.targets.len();
+            editor.error = Some(TASK_CONFLICT.into());
+        } else {
+            editor.session.form = Editor::form(&tasks);
+            self.edit_base = tasks.into_iter().cloned().collect();
+            editor.error = None;
+            editor.notice = Some("Updated from disk".into());
         }
     }
     fn save(&mut self, close: bool) -> bool {
@@ -259,6 +307,15 @@ impl App {
             }
             return true;
         }
+        if self
+            .edit_base
+            .iter()
+            .ne(self.store.tasks_for_edit(&editor.targets))
+        {
+            editor.error = Some(TASK_CONFLICT.into());
+            self.focus_pane(EDITOR);
+            return false;
+        }
         match self.store.save(&editor.targets, &patch) {
             Err(error) => {
                 editor.error = Some(error);
@@ -266,15 +323,18 @@ impl App {
                 false
             }
             Ok(ids) => {
+                self.edit_base = self
+                    .store
+                    .tasks_for_edit(&ids)
+                    .into_iter()
+                    .cloned()
+                    .collect();
                 editor.targets = ids;
                 editor.session.form.mark_saved();
                 editor.error = None;
                 editor.notice = Some(format!("Saved {} task(s)", editor.targets.len()));
-                self.widgets
-                    .tasks
-                    .content
-                    .replace_model(&task_model(&self.store.tasks))
-                    .unwrap();
+                self.refresh_error = None;
+                self.refresh_list();
                 if close {
                     self.finish(Intent::Close);
                 }
@@ -302,6 +362,34 @@ impl ConfiguredApplication for App {
 
     fn on_quit(&mut self) {
         self.request(Intent::Quit);
+    }
+
+    fn on_tick(&mut self, now: Instant) -> bool {
+        if self.widgets.editor.refresh_pending && self.widgets.editor.can_refresh() {
+            self.refresh_editor();
+            return true;
+        }
+        if self.store.path.is_none()
+            || now < self.next_refresh
+            || self.widgets.tasks.content.rows().is_visual()
+        {
+            return false;
+        }
+        self.next_refresh = now + Duration::from_millis(500);
+        match self.store.refresh() {
+            Ok(changed) => {
+                if changed {
+                    self.refresh_list();
+                    self.refresh_editor();
+                }
+                self.refresh_error.take().is_some() || changed
+            }
+            Err(error) => {
+                let changed = self.refresh_error.as_ref() != Some(&error);
+                self.refresh_error = Some(error);
+                changed
+            }
+        }
     }
 
     fn input_handled(&mut self) {
@@ -392,14 +480,13 @@ impl ConfiguredApplication for App {
                 ),
                 Role::Strong,
             ),
-            theme.line(
-                if self.store.path.is_some() {
-                    "Changes save to your task file"
-                } else {
-                    "Demo · changes stay in memory"
-                },
-                Role::Muted,
-            ),
+            match &self.refresh_error {
+                Some(error) => theme.line(error.clone(), Role::Negative),
+                None if self.store.path.is_some() => {
+                    theme.line("Changes save to your task file", Role::Muted)
+                }
+                None => theme.line("Demo · changes stay in memory", Role::Muted),
+            },
         ];
         self.draw_screen(frame, &header, Self::footer);
         self.cancel_stale_prompt();
