@@ -7,6 +7,12 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- All seven apps support [checking an override and exporting a catalog](docs/catalogs.md)
+  without entering the terminal. Re-export existing catalogs in format 7.
+- Set a shared theme and navigation keys in [Myr preferences](README.md#configuration).
+- [Todo](apps/todo/README.md) can share a task file between windows. Edits to
+  different tasks merge on save. A conflict keeps the local draft open.
+
 - The [Myrsweeper guide](apps/sweeper/README.md#optional-graphics) now
   distinguishes the default three-view build from the smaller feature sets.
 - Try Monitor [without a checkout](README.md#run), follow a sample from its

@@ -1,4 +1,18 @@
-# Edit Monitor and Files settings together
+# Check settings and edit two apps together
+
+All seven apps can check an override against the compiled defaults and the
+same Rust decoders they use at startup. Run either configuration flag on its
+own, without `--demo` or `--config`. Neither reads your shared preferences.
+
+```sh
+cargo run --locked --manifest-path apps/monitor/Cargo.toml -- \
+  --check-config apps/monitor/examples/monitor.myr
+```
+
+Export a catalog for completions, constraints and hover explanations. Use
+`--check-config` for any extra validation your application performs in Rust.
+
+## Edit Monitor and Files settings together
 
 With [Myr's Neovim runtime and language server](https://github.com/erikkrieg/myr/blob/main/docs/neovim.md)
 installed, give each buffer its own app's completions. From the repository

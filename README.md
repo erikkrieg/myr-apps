@@ -79,11 +79,15 @@ and [custom themes](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/r
 
 - Myr saves theme and navigation choices in `~/.config/<package>/ui.myr`,
   for example `~/.config/myr-monitor/ui.myr`. `$XDG_CONFIG_HOME` overrides
-  `~/.config`.
+  `~/.config`. To set defaults for all seven apps, put a line such as
+  `app { theme: 'paper', navigationKeys: 'shiftHjkl' }` in
+  `~/.config/myr/preferences.myr`. Per-app settings take precedence.
 - Use `--config PATH` to try a different file. Change a
   [Files](apps/files/README.md#try-a-layout) or
   [Monitor](apps/monitor/README.md#try-a-layout) layout while the app runs.
-  [Editor catalogs](docs/catalogs.md) provide completions for both.
+- Check an override with `--check-config PATH` or write a new
+  [editor catalog](docs/catalogs.md) with `--export-catalog PATH`. Both work
+  in all seven apps without starting the TUI.
 - With `--no-config`, choices last only for the session. To avoid live
   readings or personal files, use the app guide's demo command as well.
 

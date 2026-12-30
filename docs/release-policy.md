@@ -46,7 +46,7 @@ pair explicitly. Avoid global Git URL rewrites.
 - Use the [Myr](https://github.com/erikkrieg/myr) tools and Neovim runtime
   matching the locked framework revision. The server installs separately.
   Neovim's LSP setup and health checks require 0.11 or later. If using
-  catalogs, re-export format 6 with the matching app. Optional Myr
+  catalogs, re-export format 7 with the matching app. Optional Myr
   configuration recovery uses version 2 metadata. Neither format applies
   to task files or paintings.
 
