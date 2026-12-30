@@ -36,10 +36,6 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
     layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
 
-pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>> {
-    Ok(definition()?.tooling_catalog("Myr Files")?)
-}
-
 pub fn screen_setup(
     screen: &layout::ResolvedScreen,
     has_config_path: bool,

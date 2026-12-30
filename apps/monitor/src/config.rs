@@ -60,7 +60,7 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
     )?;
     Ok(layout::parse("app.myr", include_str!("app.myr"))?
         .application(&panes)?
-        .with_app_settings(app_settings()))
+        .with_app_settings(app_settings()?))
 }
 
 fn history_descriptor() -> Setting {
@@ -106,47 +106,37 @@ fn table_settings() -> WidgetSettings {
     .with_catalog_settings(TableOptions::filter_sort_descriptors())
 }
 
-fn app_settings() -> SettingsContract {
-    SettingsContract::new(
-        Options::object([
-            (
-                "intervalMs",
-                Options::new(layout::Value::Number("1000".into())),
-            ),
-            (
-                "historySeconds",
-                Options::new(layout::Value::Number("60".into())),
-            ),
-        ]),
-        |options| {
-            let settings: Settings = options.decode()?;
-            if !(500..=10_000).contains(&settings.interval_ms) {
-                return Err(options
-                    .get("intervalMs")?
-                    .error("intervalMs must be between 500 and 10000"));
-            }
-            if !(10..=300).contains(&settings.history_seconds) {
-                return Err(options
-                    .get("historySeconds")?
-                    .error("historySeconds must be between 10 and 300"));
-            }
-            Ok(settings)
-        },
-    )
-    .with_catalog_settings([
-        Setting::new(
+fn app_settings() -> Result<SettingsContract, layout::Error> {
+    SettingsContract::typed::<Settings>(Options::default())
+        .with_integer(
             "intervalMs",
-            SettingKind::Number,
-            "Sampling interval in milliseconds (500 to 10000)",
-        ),
-        Setting::new(
-            "historySeconds",
-            SettingKind::Number,
-            "History length in seconds (10 to 300)",
-        ),
-    ])
+            1000,
+            500..=10_000,
+            "Sampling interval in milliseconds",
+        )?
+        .with_integer("historySeconds", 60, 10..=300, "History length in seconds")
 }
 
-pub fn catalog() -> Result<layout::catalog::Catalog, Box<dyn std::error::Error>> {
-    Ok(definition()?.tooling_catalog("Myr Monitor")?)
+#[test]
+fn catalog_and_runtime_share_sampling_defaults_and_limits() {
+    let app = definition().unwrap();
+    let catalog = app.tooling_catalog("Myr Monitor").unwrap();
+    let empty = layout::parse("ui.myr", "").unwrap();
+    let runtime = app.resolve(&empty.overrides).unwrap();
+    let settings = Settings::from_config(&runtime).unwrap();
+    assert_eq!((settings.interval_ms, settings.history_seconds), (1000, 60));
+    assert_eq!(
+        catalog.resolve(&empty).unwrap().app().custom,
+        runtime.app().custom.values
+    );
+    for input in [
+        "app { intervalMs: 499 }",
+        "app { intervalMs: 10001 }",
+        "app { historySeconds: 9 }",
+        "app { historySeconds: 301 }",
+    ] {
+        let document = layout::parse("ui.myr", input).unwrap();
+        assert!(app.resolve(&document.overrides).is_err(), "{input}");
+        assert!(catalog.resolve(&document).is_err(), "{input}");
+    }
 }

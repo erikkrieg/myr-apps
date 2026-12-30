@@ -11,6 +11,15 @@ pub struct Options {
 }
 
 pub fn parse() -> Result<Option<Options>, Box<dyn Error>> {
+    let mut args = std::env::args_os().skip(1).peekable();
+    if ConfigArgs::screen_tools(
+        &mut args,
+        "Myrsweeper",
+        crate::config::definition,
+        crate::config::screen_setup,
+    )? {
+        return Ok(None);
+    }
     let mut options = Options {
         difficulty: Difficulty::Beginner,
         seed: fastrand::u64(..),
@@ -18,7 +27,6 @@ pub fn parse() -> Result<Option<Options>, Box<dyn Error>> {
         perf: false,
         voxel: false,
     };
-    let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         if options.config.consume(&arg, &mut args)? {
             continue;
@@ -75,4 +83,5 @@ Configuration lives in $XDG_CONFIG_HOME/myrsweeper/ui.myr or ~/.config/myrsweepe
         "Use --voxel to start in Voxel Island. Press v to cycle tiles, voxel and text.
 In Voxel Island, m pauses motion, d changes clues, u cycles cursors and r replays a loss."
     );
+    println!("\n{}", ConfigArgs::tools_help(env!("CARGO_PKG_NAME")));
 }

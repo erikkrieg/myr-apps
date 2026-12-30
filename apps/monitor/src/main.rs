@@ -381,7 +381,7 @@ impl ConfiguredApplication for App {
 }
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
-    if ConfigArgs::export_catalog(&mut args, config::catalog)? {
+    if ConfigArgs::tools(&mut args, "Myr Monitor", config::definition)? {
         return Ok(());
     }
     let mut demo = false;
@@ -394,8 +394,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--demo" => demo = true,
             "--help" | "-h" => {
                 println!(
-                    "myr-monitor [--demo] [--config PATH | --no-config]\nmyr-monitor --export-catalog PATH (create a new file and exit)\n\nCPU, memory, disk and network monitor built with Myr.\nDefault: live read-only metrics; --demo uses synthetic data.\nUser configuration: $XDG_CONFIG_HOME/myr-monitor/ui.myr or ~/.config/myr-monitor/ui.myr\nPress ? for help; q quits."
+                    "myr-monitor [--demo] [--config PATH | --no-config]\n\
+                     CPU, memory, disk and network monitor built with Myr.\nDefault: live read-only metrics; --demo uses synthetic data.\nUser configuration: $XDG_CONFIG_HOME/myr-monitor/ui.myr or ~/.config/myr-monitor/ui.myr\nPress ? for help; q quits."
                 );
+                println!("\n{}", ConfigArgs::tools_help(env!("CARGO_PKG_NAME")));
                 return Ok(());
             }
             flag => return Err(format!("Unknown argument: {flag}").into()),

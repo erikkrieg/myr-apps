@@ -22,6 +22,12 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
         };
         PaneSpec::new(id, Kind::Rows, LIST_MIN).with_settings(options.filter_sort_settings())
     };
+    let page = WidgetSettings::for_widget::<reader::Reader>(Options::default()).with_integer(
+        "maxWidth",
+        reader::Settings::default().max_width,
+        20..=240,
+        "Maximum page width in columns",
+    )?;
     let guide = WidgetSettings::new(Options::default(), |_| Ok(()));
     let panes = PaneCatalog::with_utilities(
         HELP,
@@ -29,7 +35,7 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
         [
             list(DOCUMENTS),
             list(CONTENTS),
-            PaneSpec::new(PAGE, Kind::Display, PAGE_MIN).with_settings(page_settings()),
+            PaneSpec::new(PAGE, Kind::Display, PAGE_MIN).with_settings(page),
             PaneSpec::new(GUIDE, Kind::Display, Size::new(20, 5)).with_settings(guide),
         ],
     )?
@@ -41,20 +47,6 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
     layout::parse("app.myr", include_str!("app.myr"))?.application(&panes)
 }
 
-fn page_settings() -> WidgetSettings {
-    let width = reader::Settings::default().max_width;
-    let defaults = Options::object([(
-        "maxWidth",
-        Options::new(layout::Value::Number(width.to_string())),
-    )]);
-    WidgetSettings::new(defaults, |options| {
-        let settings: reader::Settings = options.decode()?;
-        if !(20..=240).contains(&settings.max_width) {
-            return Err(options.error("maxWidth must be between 20 and 240"));
-        }
-        Ok(settings)
-    })
-}
 fn actions(reader: bool, has_config: bool) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
     actions.define(ActionDefinition::from(
@@ -130,4 +122,22 @@ pub fn screen_setup(
         Default::default(),
         [DefaultBindings::ScreenNavigation],
     )
+}
+
+#[test]
+fn catalog_explains_page_width_without_opening_a_document() {
+    let app = definition().unwrap();
+    let catalog = app.tooling_catalog("myread").unwrap();
+    let empty = layout::parse("ui.myr", "").unwrap();
+    let width = catalog
+        .explain(&empty, "reader", "page", &["maxWidth".into()])
+        .unwrap();
+    assert_eq!(width.value, "92");
+    assert!(width.description.is_some());
+    for width in ["19", "241", "20.5", "'wide'"] {
+        let input = format!("pane page {{ maxWidth: {width} }}");
+        let invalid = layout::parse("ui.myr", &input).unwrap();
+        assert!(app.resolve(&invalid.overrides).is_err(), "{input}");
+        assert!(catalog.resolve(&invalid).is_err(), "{input}");
+    }
 }

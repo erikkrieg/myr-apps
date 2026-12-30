@@ -751,11 +751,19 @@ impl ConfiguredApplication for App {
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args_os().skip(1).peekable();
+    if ConfigArgs::screen_tools(
+        &mut args,
+        "Myr Paint",
+        config::definition,
+        config::screen_setup,
+    )? {
+        return Ok(());
+    }
     let mut demo = false;
     let mut document = None;
     let mut documents = None;
     let mut config = ConfigArgs::new("myr-paint");
-    let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         if config.consume(&arg, &mut args)? {
             continue;
@@ -769,8 +777,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             Some("--demo") => demo = true,
             Some("--help" | "-h") => {
                 println!(
-                    "myr-paint [DOCUMENT.myrpaint] [--demo] [--documents-dir PATH] [--config PATH | --no-config]\n\nDrag to draw. hjkl moves. P then hjkl paints while moving. Shift+H/J/K/L changes panes.\nd pencil · e eraser · u undo · Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\n:new starts a blank drawing; Ctrl-s / :w saves an editable .myrpaint document; :openFile loads one; :export writes PNG/JPEG/SVG.\nDefault documents: Pictures/Myr Paint in your user folders. Relative file-pane paths use that folder or the current document folder.\nq asks about unsaved work; :q! discards and exits."
+                    "myr-paint [DOCUMENT.myrpaint] [--demo] [--documents-dir PATH] [--config PATH | --no-config]\n\
+                     Drag to draw. hjkl moves. P then hjkl paints while moving. Shift+H/J/K/L changes panes.\nd pencil · e eraser · u undo · Ctrl-r redo.\nc canvas; t tools; a palette; b brush; r resize; n new color; ? help; :theme; q quits.\nUser configuration: $XDG_CONFIG_HOME/myr-paint/ui.myr or ~/.config/myr-paint/ui.myr\n:new starts a blank drawing; Ctrl-s / :w saves an editable .myrpaint document; :openFile loads one; :export writes PNG/JPEG/SVG.\nDefault documents: Pictures/Myr Paint in your user folders. Relative file-pane paths use that folder or the current document folder.\nq asks about unsaved work; :q! discards and exits."
                 );
+                println!("\n{}", ConfigArgs::tools_help(env!("CARGO_PKG_NAME")));
                 return Ok(());
             }
             Some(flag) if flag.starts_with('-') => {

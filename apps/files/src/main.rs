@@ -607,7 +607,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if args.peek().is_some_and(|arg| arg == preview::HELPER) {
         preview::run_helper();
     }
-    if ConfigArgs::export_catalog(&mut args, config::catalog)? {
+    if ConfigArgs::tools(&mut args, "Myr Files", config::definition)? {
         return Ok(());
     }
     let mut directory = None;
@@ -631,8 +631,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "myr-files [DIRECTORY] [--demo] [--config PATH | --no-config] [--bookmarks PATH]\nmyr-files --export-catalog PATH (create a new file and exit)\n\nPress Enter to enter a directory or open a file with its default app.\nUse l for directories only and e to edit a regular file in $EDITOR.\n--demo creates a disposable workspace; --no-config disables saved settings/bookmarks.\nUser files: $XDG_CONFIG_HOME/myr-files/ or ~/.config/myr-files/\nPress ? for help; q quits."
+                    "myr-files [DIRECTORY] [--demo] [--config PATH | --no-config] [--bookmarks PATH]\n\
+                     Press Enter to enter a directory or open a file with its default app.\nUse l for directories only and e to edit a regular file in $EDITOR.\n--demo creates a disposable workspace; --no-config disables saved settings/bookmarks.\nUser files: $XDG_CONFIG_HOME/myr-files/ or ~/.config/myr-files/\nPress ? for help; q quits."
                 );
+                println!("\n{}", ConfigArgs::tools_help(env!("CARGO_PKG_NAME")));
                 return Ok(());
             }
             Some(flag) if flag.starts_with('-') => {

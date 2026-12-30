@@ -86,3 +86,21 @@ fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     actions.add_standard_commands(has_config);
     actions
 }
+
+#[test]
+fn catalog_checks_editor_options_on_every_form() {
+    let catalog = definition().unwrap().tooling_catalog("Myr Paint").unwrap();
+    catalog.validate().unwrap();
+    for pane in [
+        BRUSH,
+        RESIZE,
+        COLOR_PICKER,
+        SAVE_FILE,
+        OPEN_FILE,
+        EXPORT_FILE,
+    ] {
+        let input = format!("pane {} {{ editor: {{ open: 'unknown' }} }}", pane.0);
+        let document = layout::parse("ui.myr", &input).unwrap();
+        assert!(catalog.resolve(&document).is_err(), "{input}");
+    }
+}

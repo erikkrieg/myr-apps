@@ -436,18 +436,21 @@ impl App {
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args_os().skip(1).peekable();
     #[cfg(feature = "kitty")]
-    if std::env::args_os()
-        .nth(1)
+    if args
+        .peek()
         .is_some_and(|arg| arg == myr_app_picture::HELPER)
     {
         myr_app_picture::run_helper();
+    }
+    if ConfigArgs::tools(&mut args, "myread", config::definition)? {
+        return Ok(());
     }
     let mut path = None;
     let mut demo = false;
     let mut arcane = false;
     let mut config = ConfigArgs::new("myread");
-    let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         if config.consume(&arg, &mut args)? {
             continue;
@@ -457,7 +460,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Some("--arcane") => arcane = true,
             Some("--help" | "-h") => {
                 println!(
-                    "myread [PATH | --demo] [--arcane] [--config PATH | --no-config]\n\n\
+                    "myread [PATH | --demo] [--arcane] [--config PATH | --no-config]\n\
                      --arcane · Start with the arcane theme in a Kitty-compatible terminal\n\
                      Read a local Markdown file or browse a directory. Run without a path for the demo.\n\
                      h/l previous/next page · n/N next/previous link, image or summary · Enter open\n\
@@ -465,6 +468,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                      Shift+H/J/K/L switch panes · ? help · :navigationKeys · :theme · q quit\n\
                      Config: ~/.config/myread/ui.myr (or XDG_CONFIG_HOME/myread/ui.myr)"
                 );
+                println!("\n{}", ConfigArgs::tools_help(env!("CARGO_PKG_NAME")));
                 return Ok(());
             }
             Some(s) if s.starts_with('-') => return Err(format!("Unknown argument: {s}").into()),

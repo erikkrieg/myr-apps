@@ -66,6 +66,7 @@ pub struct Options {
 
 const HELP: &str = "myr-particles [options]
 
+Options
   --scene NAME    physarum (default), galaxies, tidal, lensing, photons, disk, binary,
                   supernova, planets
   --preset NAME   Initial preset for this scene (see the Inspector for choices)
@@ -96,7 +97,16 @@ Press ? for help or q to quit.
 Click or drag to use the selected tool. Right-drag to orbit a 3D scene.
 Use :graphics to switch Kitty and text.";
 
-pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>, Box<dyn Error>> {
+pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Option<Options>, Box<dyn Error>> {
+    let mut args = args.peekable();
+    if ConfigArgs::screen_tools(
+        &mut args,
+        "Myr Particles",
+        crate::view::definition,
+        crate::view::setup,
+    )? {
+        return Ok(None);
+    }
     let mut config = ConfigArgs::new("myr-particles");
     let mut settings = Settings::default();
     let mut perf = true;
@@ -127,7 +137,10 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>
         };
         match flag {
             "--help" | "-h" => {
-                println!("{HELP}");
+                println!(
+                    "{HELP}\n\n{}",
+                    ConfigArgs::tools_help(env!("CARGO_PKG_NAME"))
+                );
                 return Ok(None);
             }
             "--scene" => {
@@ -215,6 +228,29 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Options>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_tools_exit_before_starting_a_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |flag: &str, path: &std::path::Path| {
+            parse([OsString::from(flag), path.as_os_str().to_owned()].into_iter())
+        };
+        let path = dir.path().join("particles.json");
+        assert!(run("--export-catalog", &path).unwrap().is_none());
+        let catalog = myr::layout::catalog::Catalog::read(path).unwrap();
+        assert_eq!(catalog.application, "Myr Particles");
+
+        let config = dir.path().join("ui.myr");
+        std::fs::write(&config, "pane choices { filter: { location: 'screen' } }").unwrap();
+        assert!(run("--check-config", &config).unwrap().is_none());
+        std::fs::write(&config, "pane choices { filter: { location: 'outside' } }").unwrap();
+        assert!(run("--check-config", &config).is_err());
+        assert!(
+            catalog
+                .resolve(&myr::layout::read(&config).unwrap())
+                .is_err()
+        );
+    }
 
     #[test]
     fn clip_defaults_and_options_are_separate_from_benchmarks() {

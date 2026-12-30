@@ -69,3 +69,17 @@ pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatal
     actions.add_standard_commands(has_config);
     actions
 }
+
+#[test]
+fn catalog_checks_task_list_details_and_editor_settings() {
+    let catalog = definition().unwrap().tooling_catalog("Myr Todo").unwrap();
+    catalog.validate().unwrap();
+    for input in [
+        "pane tasks { sorting: 1 }",
+        "pane details { wrap: 'yes' }",
+        "pane editor { editor: { mode: 'unknown' } }",
+    ] {
+        let document = layout::parse("ui.myr", input).unwrap();
+        assert!(catalog.resolve(&document).is_err(), "{input}");
+    }
+}

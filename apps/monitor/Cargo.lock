@@ -397,7 +397,7 @@ dependencies = [
 [[package]]
 name = "myr"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#7e3d6479c0b48630deec31c18c445f1af0e7d528"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#8094e298bb9b20dbfcdd6177a968c1be92916d61"
 dependencies = [
  "base64",
  "crossterm",
@@ -420,7 +420,7 @@ dependencies = [
 [[package]]
 name = "myr-language"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#7e3d6479c0b48630deec31c18c445f1af0e7d528"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#8094e298bb9b20dbfcdd6177a968c1be92916d61"
 dependencies = [
  "json5",
  "myr-layout",
@@ -432,7 +432,7 @@ dependencies = [
 [[package]]
 name = "myr-layout"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#7e3d6479c0b48630deec31c18c445f1af0e7d528"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#8094e298bb9b20dbfcdd6177a968c1be92916d61"
 dependencies = [
  "json5",
  "serde",
@@ -450,7 +450,7 @@ dependencies = [
 [[package]]
 name = "myr-neovim"
 version = "0.1.0"
-source = "git+https://github.com/erikkrieg/myr.git?branch=main#7e3d6479c0b48630deec31c18c445f1af0e7d528"
+source = "git+https://github.com/erikkrieg/myr.git?branch=main#8094e298bb9b20dbfcdd6177a968c1be92916d61"
 
 [[package]]
 name = "ntapi"
