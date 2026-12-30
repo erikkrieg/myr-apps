@@ -17,7 +17,8 @@ disallows. The macOS `terminal` check runs the shared library's subprocess
 tests on the host. Run them in the development shell with this command.
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture sandbox::process_tests::
+cargo test --manifest-path crates/Cargo.toml --locked -p myr-app-picture \
+  sandbox::process_tests::
 ```
 
 ## Build all apps

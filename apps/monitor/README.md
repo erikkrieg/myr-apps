@@ -211,7 +211,9 @@ To profile changing synthetic network snapshots, run the ignored measurement
 separately in the release test binary.
 
 ```sh
-cargo test --locked --release --bin myr-monitor views::refresh::changing_device_snapshots -- --exact --ignored --nocapture --test-threads=1
+cargo test --locked --release --bin myr-monitor \
+  views::refresh::changing_device_snapshots -- \
+  --exact --ignored --nocapture --test-threads=1
 ```
 
 It reports elapsed times and allocation requests on the test thread, including

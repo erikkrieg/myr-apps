@@ -24,7 +24,8 @@ without compiling the others.
 With Nix flakes, try Monitor with fictional readings. No checkout required.
 
 ```sh
-nix run 'git+https://github.com/erikkrieg/myr-apps.git?ref=main#myr-monitor' -- --demo --no-config
+nix run 'git+https://github.com/erikkrieg/myr-apps.git?ref=main#myr-monitor' -- \
+  --demo --no-config
 ```
 
 Or use Git and Rust 1.90+ to run the same demo from source. With Nix,

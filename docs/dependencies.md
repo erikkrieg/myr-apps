@@ -38,7 +38,8 @@ appears in the apps' runtime dependencies.
 
 ```sh
 for manifest in apps/*/Cargo.toml; do
-  tree=$(cargo tree --manifest-path "$manifest" --locked --no-default-features -e normal --prefix none --color never) || exit 1
+  tree=$(cargo tree --manifest-path "$manifest" --locked --no-default-features \
+    -e normal --prefix none --color never) || exit 1
   if printf '%s\n' "$tree" | grep -E '^(myr-period|chrono) '; then exit 1; fi
 done
 ```

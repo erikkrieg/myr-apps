@@ -106,7 +106,8 @@ saved configuration and bookmarks. To try both with temporary settings, use
 
 ```sh
 settings=$(mktemp -d) &&
-  cargo run --locked -- . --config "$settings/ui.myr" --bookmarks "$settings/bookmarks.json"
+  cargo run --locked -- . --config "$settings/ui.myr" \
+    --bookmarks "$settings/bookmarks.json"
 ```
 
 UTF-8 bookmarks remain JSON strings. Other names use a platform-tagged native

@@ -7,8 +7,10 @@ defaults and exits before reading personal settings, files or metrics.
 
 ```sh
 catalogs=$(mktemp -d) &&
-  cargo run --locked --manifest-path apps/monitor/Cargo.toml -- --export-catalog "$catalogs/monitor.json" &&
-  cargo run --locked --manifest-path apps/files/Cargo.toml -- --export-catalog "$catalogs/files.json"
+  cargo run --locked --manifest-path apps/monitor/Cargo.toml -- \
+    --export-catalog "$catalogs/monitor.json" &&
+  cargo run --locked --manifest-path apps/files/Cargo.toml -- \
+    --export-catalog "$catalogs/files.json"
 ```
 
 In the same shell, create a session-only setup and open both examples.
