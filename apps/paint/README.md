@@ -76,8 +76,9 @@ your drawing and undo history intact.
 Use `/` to filter, `Backspace` to go up and `Ctrl-r` to refresh. Press `Tab`
 to focus the path in NORMAL or `i` to start typing after the folder name.
 `Esc` leaves INSERT, then returns to the list, then to the canvas.
-Pressing `i` again from the list resumes the draft. On narrow terminals
-the list moves below the canvas. Below 19 rows, only the list fits.
+Pressing `i` from the list or the **select document** button resumes the draft.
+On narrow terminals the list moves below the canvas. Below 19 rows,
+only the list fits.
 
 ![Editing the path to Sunset.myrpaint above the document list, with the drawing preview on the left.](docs/paint-open.png)
 

@@ -144,24 +144,28 @@ impl Widget for OpenBrowser {
         } else {
             self.table.bindings(pane)
         };
+        let command = |key, action, label: &'static str| {
+            Binding::new(vec![key], Action::Custom(action), label)
+                .command(action)
+                .pane(pane)
+                .command_scope(CommandScope::Pane)
+        };
+        let on_input = self.path_focused && self.editor.session.focus.is_focused(PATH);
+        if !on_input {
+            bindings.push(command(
+                Key::char('i'),
+                "editPath",
+                "Enter a file or folder path",
+            ));
+        }
         if !self.path_focused {
-            for (key, action, label) in [
-                (Key::char('i'), "editPath", "Enter a file or folder path"),
-                (
+            bindings.extend([
+                command(
                     Key::code(KeyCode::Backspace),
                     "parentFolder",
                     "Browse parent folder",
                 ),
-                (Key::ctrl('r'), "refreshFolder", "Refresh folder"),
-            ] {
-                bindings.push(
-                    Binding::new(vec![key], Action::Custom(action), label)
-                        .command(action)
-                        .pane(pane)
-                        .command_scope(CommandScope::Pane),
-                );
-            }
-            bindings.push(
+                command(Key::ctrl('r'), "refreshFolder", "Refresh folder"),
                 Binding::new(
                     vec![Key::code(KeyCode::Tab)],
                     Action::Custom("focusPath"),
@@ -169,7 +173,7 @@ impl Widget for OpenBrowser {
                 )
                 .pane(pane)
                 .command_scope(CommandScope::Pane),
-            );
+            ]);
         }
         bindings
     }

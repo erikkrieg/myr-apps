@@ -255,6 +255,12 @@ fn path_input_is_visible_and_reopens_on_the_retained_value_after_tabbing_to_subm
         open.directory.join("SampleFile2").to_string_lossy()
     );
     assert!(draw(&mut app, 132, 42).contains("SampleFile2"));
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Esc);
+    assert!(draw(&mut app, 132, 42).contains("i path"));
+    keys(&mut app, "i3");
+    assert_eq!(app.widgets.open.editor.session.mode(), Mode::Insert);
+    assert!(draw(&mut app, 132, 42).contains("SampleFile23"));
 }
 
 #[test]

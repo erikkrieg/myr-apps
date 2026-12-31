@@ -324,7 +324,11 @@ impl App {
             } else {
                 "cancel"
             };
-            let local = [(Escape, back), (form::EDIT, "edit JSON")];
+            let local = [
+                (Escape, back),
+                (Custom("editPath"), "path"),
+                (form::EDIT, "edit JSON"),
+            ];
             let extra = if context.mode == Mode::Normal {
                 &local[..]
             } else {
