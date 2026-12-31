@@ -8,6 +8,7 @@ use std::{
 };
 
 pub type Patch = BTreeMap<String, String>;
+pub const INVALID_TITLE: &str = "Title must contain 1–200 characters";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Task {
@@ -42,9 +43,12 @@ impl Task {
         }
         self.validate()
     }
+    pub fn valid_title(title: &str) -> bool {
+        !title.trim().is_empty() && title.chars().count() <= 200
+    }
     fn validate(&self) -> Result<(), String> {
-        if self.title.trim().is_empty() || self.title.chars().count() > 200 {
-            return Err("Title must contain 1–200 characters".into());
+        if !Self::valid_title(&self.title) {
+            return Err(INVALID_TITLE.into());
         }
         if !["todo", "doing", "done"].contains(&self.status.as_str()) {
             return Err("Choose todo, doing or done".into());

@@ -1,6 +1,6 @@
 use super::*;
 use myr::{
-    event::{KeyCode, WidgetEvent},
+    event::{KeyCode, KeyEvent, KeyModifiers, WidgetEvent},
     render::Surface,
 };
 fn ready(store: Store, path: Option<PathBuf>) -> App {
@@ -16,6 +16,168 @@ fn draw(app: &mut App, width: u16, height: u16) -> String {
     terminal.draw(|f| app.draw(f));
     terminal.text()
 }
+
+fn press(app: &mut App, keys: impl IntoIterator<Item = KeyCode>) {
+    for code in keys {
+        let key = match code {
+            KeyCode::BackTab => KeyEvent::new(code, KeyModifiers::SHIFT),
+            _ => code.into(),
+        };
+        app.input(WidgetEvent::Key(key));
+    }
+}
+
+#[test]
+fn insert_flows_through_the_form_and_selects_the_saved_task() {
+    use KeyCode::{BackTab, Char, Enter, Tab};
+    let mut app = app();
+    let list = draw(&mut app, 100, 38);
+    assert!(list.contains("o insert"), "{list}");
+    press(&mut app, [Char('o'), Char('t'), Char('d'), Tab, Char('j')]);
+    assert!(draw(&mut app, 100, 38).contains("current todo → doing"));
+    assert_eq!(app.widgets.editor.session.form.value(STATUS), Some("todo"));
+    press(
+        &mut app,
+        [
+            Tab,
+            Char('j'),
+            Tab,
+            Char('p'),
+            Tab,
+            Char('a'),
+            Enter,
+            Char('b'),
+            Tab,
+        ],
+    );
+    assert!(app.widgets.editor.session.focus.is_focused(SAVE));
+    assert_eq!(app.controls().context().mode, Mode::Insert);
+    press(&mut app, [Char('s'), BackTab, Tab, Tab, BackTab]);
+    assert_eq!(app.controls().context().mode, Mode::Insert);
+    assert_eq!(app.store.tasks.len(), 6);
+    press(&mut app, [Enter]);
+    assert_eq!(app.active(), TASKS);
+    let task = app.store.tasks.last().unwrap();
+    assert_eq!(app.store.tasks.len(), 7);
+    assert_eq!(task.title, "td");
+    assert_eq!(task.status, "doing");
+    assert_eq!(task.priority, "high");
+    assert_eq!(task.project, "p");
+    assert_eq!(task.notes, "a\nb");
+    assert_eq!(app.widgets.tasks.content.rows().current(), Some(&task.id));
+}
+
+#[test]
+fn review_stays_in_normal_and_save_requires_activation() {
+    use KeyCode::{BackTab, Char, Enter, Esc, Tab};
+    let mut app = app();
+    draw(&mut app, 100, 38);
+    press(
+        &mut app,
+        [
+            Char('e'),
+            Tab,
+            BackTab,
+            BackTab,
+            BackTab,
+            Char('t'),
+            Char('d'),
+        ],
+    );
+    assert_eq!(app.active(), EDITOR);
+    assert_eq!(app.controls().context().mode, Mode::Normal);
+    assert!(app.widgets.editor.session.focus.is_focused(NOTES));
+    press(&mut app, [Char('i'), Char('z'), Esc]);
+    let original = app.store.tasks.clone();
+    app.focus_pane(TASKS);
+    assert!(draw(&mut app, 100, 38).contains("e to resume editing"));
+    press(&mut app, [Char('e')]);
+    assert!(app.widgets.editor.session.focus.is_focused(NOTES));
+    press(&mut app, [Char('s'), Char('i')]);
+    assert!(app.widgets.editor.session.focus.is_focused(SAVE));
+    assert_eq!(app.store.tasks, original);
+    press(&mut app, [Enter]);
+    assert_eq!(app.active(), TASKS);
+    assert_ne!(app.store.tasks, original);
+}
+
+#[test]
+fn form_commands_save_in_place_and_close_the_same_task() {
+    use KeyCode::{Char, Enter};
+    let mut app = app();
+    draw(&mut app, 100, 38);
+    let command = |app: &mut App, command: &str| {
+        press(app, command.chars().map(Char));
+        press(app, [Enter]);
+    };
+    command(&mut app, ":new");
+    assert_eq!(app.controls().context().mode, Mode::Insert);
+    press(&mut app, [Char('A'), Enter]);
+    command(&mut app, ":w");
+    assert_eq!(app.active(), EDITOR);
+    assert_eq!(app.store.tasks.last().unwrap().title, "A");
+    assert!(!app.dirty_draft());
+    press(&mut app, [Char('i'), Char('B'), Enter]);
+    command(&mut app, ":wq");
+    assert_eq!(app.active(), TASKS);
+    assert_eq!(app.store.tasks.len(), 7);
+    assert_eq!(app.store.tasks.last().unwrap().title, "AB");
+}
+
+#[test]
+fn an_invalid_new_title_gets_focus_until_corrected() {
+    use KeyCode::{Char, Enter, Esc};
+    let mut app = app();
+    draw(&mut app, 80, 24);
+    press(&mut app, [Char('n'), Esc, Char('s'), Enter, Char(' ')]);
+    assert!(draw(&mut app, 80, 24).contains("Title must contain"));
+    assert!(app.widgets.editor.session.focus.is_focused(TITLE));
+    assert_eq!(app.controls().context().mode, Mode::Insert);
+    press(&mut app, [Char('B')]);
+    assert!(!draw(&mut app, 80, 24).contains("Title must contain"));
+}
+
+#[test]
+fn short_forms_keep_the_active_input_and_submit_visible() {
+    let mut app = app();
+    draw(&mut app, 100, 38);
+    press(&mut app, [KeyCode::Char('o')]);
+    app.input(WidgetEvent::Paste("Pack lunch".into()));
+    for (width, height) in [(40, 14), (30, 12), (80, 24)] {
+        let screen = draw(&mut app, width, height);
+        assert!(screen.contains("Pack lunch"), "{screen}");
+        assert!(screen.contains("save changes"), "{screen}");
+    }
+}
+
+#[test]
+fn button_graphics_can_change_in_the_middle_of_a_draft() {
+    let mut app = app();
+    let initial = app.ui.runtime.session().graphics();
+    assert_eq!(
+        draw(&mut app, 100, 38).contains("Ctrl-g"),
+        initial.is_available()
+    );
+    press(&mut app, [KeyCode::Char('o')]);
+    app.input(WidgetEvent::Paste("Ferry".into()));
+    if initial.is_available() {
+        assert!(draw(&mut app, 30, 12).contains("Kitty Ctrl-g"));
+        app.input(WidgetEvent::Key(KeyEvent::new(
+            KeyCode::Char('g'),
+            KeyModifiers::CONTROL,
+        )));
+        assert_eq!(app.controls().context().mode, Mode::Insert);
+        assert!(draw(&mut app, 30, 12).contains("Text Ctrl-g"));
+        press(&mut app, [KeyCode::Esc]);
+        press(&mut app, ":graphics".chars().map(KeyCode::Char));
+        assert_eq!(app.active(), COMMANDS);
+        press(&mut app, [KeyCode::Enter]);
+        assert!(draw(&mut app, 100, 38).contains("Kitty buttons"));
+    }
+    assert_eq!(app.active(), EDITOR);
+    assert_eq!(app.widgets.editor.session.form.value(TITLE), Some("Ferry"));
+}
+
 #[test]
 fn removing_the_unsaved_prompt_rejects_the_layout() {
     let definition = config::definition().unwrap();
@@ -428,10 +590,14 @@ fn visual_selection_can_open_batch_editor_and_form_commands_win() {
     assert_eq!(app.widgets.editor.targets.len(), 2);
     assert!(!app.widgets.tasks.content.rows().is_visual());
     app.input(WidgetEvent::Action(Action::Commands, 1));
-    assert_eq!(app.active(), EDITOR);
-    assert_eq!(app.controls().context().mode, myr::focus::Mode::Command);
+    assert_eq!(app.active(), COMMANDS);
+    app.input(WidgetEvent::Paste("edit".into()));
+    let picker = draw(&mut app, 120, 40);
+    assert!(picker.contains("Edit form as JSON"), "{picker}");
+    assert!(!picker.contains("Edit selected tasks"));
     app.input(WidgetEvent::Action(Action::Escape, 1));
     assert_eq!(app.active(), EDITOR);
+    assert_eq!(app.widgets.editor.targets.len(), 2);
     assert_eq!(app.controls().context().mode, myr::focus::Mode::Normal);
     let actions = app.current_actions();
     assert!(actions.entries.iter().any(|a| a.action == form::EDIT));

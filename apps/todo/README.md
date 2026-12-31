@@ -17,7 +17,7 @@ Create tasks, mark a selection, and edit shared fields in one floating form.
 
 </details>
 
-![Batch-editing two tasks: status is shared, priority has mixed values, and project is empty.](docs/todo.png)
+![Two tasks share high priority. Status and project have mixed values.](docs/todo.png)
 
 ## Run
 
@@ -29,8 +29,11 @@ cd apps/todo
 cargo run --locked -- --demo --no-config
 ```
 
-The demo contains six synthetic tasks. Edits stay in memory. To keep your own tasks,
-run without `--demo`.
+The demo contains six synthetic tasks. Press `o`, type a title and press Tab.
+Use `j/k` to preview a status, then Tab to accept it and continue. Press
+Escape, `s`, Enter to save the task. Demo edits stay in memory.
+
+To keep your own tasks, run without `--demo`.
 
 ```sh
 cargo run --locked
@@ -41,10 +44,10 @@ With `--no-config` alone, Todo still opens your task file.
 ## Try a batch edit
 
 1. In the tasks pane, press `V`, `j`, and `e` to edit two tasks.
-2. The editor shows the number of selected tasks. Shared values appear in their
-   inputs; different values show **Mixed values — unchanged**.
-3. Press `i` on status, choose with `j/k`, and press Enter.
-4. Press `s` to save and close. Only the changed fields apply to both tasks.
+2. Check the shared priority. Status and project show **Mixed values — unchanged**.
+3. Press `i` on status, choose **doing** with `j/k`, and press Enter.
+4. Press `s` to focus **save changes**, then Enter to save and close.
+   Both tasks now have the same status and keep their original projects.
 
 Batch editing exposes **status, priority, and project**. Titles and notes are edited
 one task at a time. Space marks individual rows; marks hidden by a filter still
@@ -59,13 +62,13 @@ focus it. Input modes such as **PANE · INSERT** keep text editing local.
 | --- | --- |
 | Shift+H/J/K/L | Move focus left, down, up or right |
 | Escape | Cancel the current interaction. A changed draft opens a confirmation. |
-| `t` / `d` | From anywhere in Normal mode, focus tasks with `t` or details with `d` |
+| `t` / `d` | Focus Tasks or Details in Normal mode outside the editor |
 
 | Input | Tasks pane |
 | --- | --- |
-| `n` or `:new` | Create a task |
-| Enter | Edit the current task |
-| `e` or `:edit` | Edit marked tasks or the visual range. With no selection, edit the current task. |
+| `o`, `n` or `:new` | Create a task in Insert mode on the title |
+| Enter | Review the current task in Normal mode |
+| `e` or `:edit` | Resume an open draft or edit the marked tasks, visual range or current task in Normal mode |
 | Space | Toggle a mark |
 | `V` | Start a range |
 | `/` | Filter tasks |
@@ -79,15 +82,18 @@ focus it. Input modes such as **PANE · INSERT** keep text editing local.
 
 | Input | Task form |
 | --- | --- |
-| `j/k`, Tab or Shift-Tab | Move between fields |
-| `i` or Enter | Edit the field. Use `j/k` to move through choices. |
-| `:` | Open form commands at the bottom of the pane |
+| Tab / Shift-Tab | Move forward or back, keeping your mode even through Save. An open list accepts its highlighted choice. |
+| `j/k` | In Normal mode, move between fields. In an open list, preview a choice. **Leave unchanged** preserves mixed values. |
+| `i` or Enter | Start editing the focused field |
+| Enter while editing | Finish in place or accept the highlighted choice. In notes, add a line. |
+| `:` | Open the command palette in Normal mode |
 | `:clear` | Clear the current field |
 | `:resetField` | Restore the value the field had when the form opened |
-| `s` or `:wq` | Save and close |
+| `s` | Focus **save changes** in Normal mode |
+| Enter on Save, click Save or `:wq` | Save and close |
 | `:w` | Save and keep the form open |
 | `e` or `:edit` | Edit the same draft as JSON in `$EDITOR` |
-| Escape | Leave Insert mode, then close the form. Todo prompts you about unsaved edits. |
+| Escape | Return to Normal, keeping text and cancelling a pending choice. Press again to close, with a prompt for unsaved edits. |
 
 | Input | Outside forms |
 | --- | --- |
@@ -99,6 +105,7 @@ focus it. Input modes such as **PANE · INSERT** keep text editing local.
 
 | Input | General controls |
 | --- | --- |
+| Ctrl-g or `:graphics` | Switch text and Kitty buttons in a compatible terminal. Ctrl-g works while typing. |
 | `?` | Show contextual help. In Details use `F1` instead. |
 | `q` or `Ctrl-c` | Quit from any pane with a prompt for unsaved drafts |
 | `y` or `:yank` | In Normal or Visual mode, copy selected rows or the focused row. Other panes copy their content. |
@@ -184,6 +191,8 @@ available through `d` or `:panes`.
 Follow the [batch edit](#try-a-batch-edit) through three files.
 
 1. [The task table](src/views.rs) projects tasks into a `TableModel`.
+   `FormSession::open_new()` starts a new draft in Insert mode.
+   `open()` starts existing tasks in Normal mode.
    Todo captures the selected IDs when it opens the draft, including
    marks hidden by the filter. `Field::mixed()` represents a field the
    tasks disagree on.
@@ -204,6 +213,7 @@ so the pane chooser only offers them when needed.
 
 ```sh
 cargo test --locked
+cargo test --locked --no-default-features
 ```
 
 Use the [batch edit demo](#try-a-batch-edit) to try the form without

@@ -1,7 +1,7 @@
-use crate::model::Task;
+use crate::model::{INVALID_TITLE, Task};
 use myr::{
     Widget,
-    button::{ActionButton, ActionPanel, Button},
+    button::{ActionButton, ActionPanel, Button, ButtonIcon},
     focus::{Context, Mode, PaneId},
     form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption},
     keys::{Action, Binding, Key},
@@ -23,7 +23,7 @@ pub const STATUS: PaneId = PaneId("status");
 pub const PRIORITY: PaneId = PaneId("priority");
 pub const PROJECT: PaneId = PaneId("project");
 pub const NOTES: PaneId = PaneId("notes");
-const SAVE: PaneId = PaneId("save");
+pub const SAVE: PaneId = PaneId("save");
 pub const PANES: myr::pane_hotkeys::PaneSet<6> = myr::pane_set![
     (TASKS, "tasks", 't'),
     (DETAILS, "details", 'd'),
@@ -85,9 +85,12 @@ pub fn task_list(tasks: &[Task]) -> TaskList {
     ActionPanel::new(
         task_model(tasks).widget().with_empty_message("No tasks."),
         vec![
-            ActionButton::new("new", Action::Custom("newTask")).shortcut(Key::char('n')),
-            ActionButton::new("edit selected", Action::Custom("editTasks"))
+            ActionButton::new("Insert", Action::Custom("newTask"))
+                .shortcut(Key::char('o'))
+                .icon(ButtonIcon::Add),
+            ActionButton::new("Edit selected", Action::Custom("editTasks"))
                 .shortcut(Key::char('e'))
+                .icon(ButtonIcon::Edit)
                 .editable(),
         ],
     )
@@ -103,7 +106,9 @@ pub struct Editor {
 impl Editor {
     pub fn new(tasks: &[&Task]) -> Self {
         Self {
-            session: FormSession::new(Self::form(tasks), SAVE, 's').unwrap(),
+            session: FormSession::new(Self::form(tasks), SAVE, 's')
+                .unwrap()
+                .with_host_commands(),
             targets: tasks.iter().map(|t| t.id).collect(),
             error: None,
             notice: None,
@@ -168,12 +173,38 @@ impl Editor {
         }
         Form::new(fields)
             .unwrap()
-            .with_submit(Button::new(SAVE, "save changes", 's').unwrap())
+            .with_submit(
+                Button::new(SAVE, "save changes", 's')
+                    .unwrap()
+                    .focus_on_shortcut(),
+            )
             .unwrap()
     }
-    fn expire_notice_on_change(&mut self) {
+    fn tip(&self) -> &'static str {
+        match (self.session.mode(), self.session.focus.context().pane) {
+            (Mode::Insert, STATUS | PRIORITY) => {
+                "j/k to choose. Tab accepts and moves on. Enter accepts in place."
+            }
+            (Mode::Insert, SAVE) => "Enter saves. Tab continues editing. Esc returns to Normal.",
+            (Mode::Insert, NOTES) => "Enter adds a line. Tab moves to Save without submitting.",
+            (Mode::Insert, _) => "Tab continues. Enter or Esc returns to Normal.",
+            (Mode::Normal, SAVE) => "Enter saves and closes. Press k to return to the fields.",
+            (Mode::Normal, _) => "Tab or j/k moves between fields. Press i or Enter to edit.",
+            _ => "",
+        }
+    }
+    fn refresh_feedback(&mut self) {
         if self.notice.is_some() && self.session.is_dirty() {
             self.notice = None;
+        }
+        if self.error.as_deref() == Some(INVALID_TITLE)
+            && self
+                .session
+                .form
+                .value(TITLE)
+                .is_some_and(Task::valid_title)
+        {
+            self.error = None;
         }
     }
 }
@@ -205,7 +236,7 @@ impl Widget for Editor {
     }
     fn editor_finished(&mut self, r: std::io::Result<std::process::ExitStatus>) -> Outcome<Action> {
         let outcome = self.session.editor_finished(r);
-        self.expire_notice_on_change();
+        self.refresh_feedback();
         outcome
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Action> {
@@ -214,7 +245,7 @@ impl Widget for Editor {
         }
         let leave = matches!(event, Event::Action(Action::Escape | Action::Parent, _));
         let outcome = self.session.event(event, now);
-        self.expire_notice_on_change();
+        self.refresh_feedback();
         match outcome {
             Outcome::Ignored if leave => Outcome::Message(Action::Escape),
             outcome => outcome,
@@ -223,7 +254,7 @@ impl Widget for Editor {
     fn render(&mut self, frame: &mut Frame, view: View) {
         if !self.active {
             frame.render_widget(
-                Paragraph::new("Select tasks and press e, or n to create a task."),
+                Paragraph::new("Press o to insert a task or e to edit selected tasks."),
                 view.area,
             );
             return;
@@ -238,12 +269,33 @@ impl Widget for Editor {
                 if count == 1 { "" } else { "s" }
             )
         };
-        let mut header = vec![view.theme.line(heading, Role::Strong)];
+        let mut title = view.theme.line(heading, Role::Strong);
+        if view.focused {
+            title.push_span(view.theme.span("   ·   ", Role::Muted));
+            title
+                .spans
+                .extend(self.session.status_line(view.theme).spans);
+        }
+        let mut header = vec![title];
         if count > 1 {
             header.push(view.theme.line("Only changed fields apply.", Role::Muted));
         }
+        // Keep a three-row field and the compact submit button visible.
+        let spare = view.area.height.saturating_sub(5);
+        let (message, role) = match (&self.error, &self.notice) {
+            (Some(error), _) => (error.as_str(), Role::Negative),
+            (_, Some(notice)) => (notice.as_str(), Role::Positive),
+            _ if view.focused && spare >= 3 => (self.tip(), Role::Muted),
+            _ => ("", Role::Muted),
+        };
+        let footer = Paragraph::new(view.theme.line(message, role)).wrap(Wrap { trim: false });
+        let bottom = if message.is_empty() {
+            0
+        } else {
+            (footer.line_count(view.area.width) as u16).min(spare)
+        };
         let header = Paragraph::new(header).wrap(Wrap { trim: false });
-        let height = (header.line_count(view.area.width) as u16).min(view.area.height);
+        let height = (header.line_count(view.area.width) as u16).min(spare - bottom);
         frame.render_widget(
             header,
             Rect {
@@ -251,23 +303,6 @@ impl Widget for Editor {
                 ..view.area
             },
         );
-        let message = self
-            .error
-            .as_deref()
-            .or(self.notice.as_deref())
-            .unwrap_or("");
-        let footer = Paragraph::new(view.theme.line(
-            message,
-            if self.error.is_some() {
-                Role::Negative
-            } else {
-                Role::Positive
-            },
-        ))
-        .wrap(Wrap { trim: false });
-        let bottom = (footer.line_count(view.area.width) as u16)
-            .max(1)
-            .min(view.area.height.saturating_sub(height));
         let body = Rect::new(
             view.area.x,
             view.area.y + height,

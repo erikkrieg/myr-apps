@@ -46,6 +46,17 @@ pub fn screen_setup(
 pub fn actions(has_config: bool, screen: &layout::ResolvedScreen) -> ActionCatalog {
     let mut actions = ActionCatalog::default();
     actions.define(Command::force_quit().into());
+    if myr::graphics::Mode::detect().is_available() {
+        actions.define(
+            Binding::new(
+                vec![Key::ctrl('g')],
+                Action::Custom("graphics"),
+                "Switch text and Kitty buttons",
+            )
+            .modes(&[Mode::Normal, Mode::Insert, Mode::Visual, Mode::Pane])
+            .into(),
+        );
+    }
     for (key, action, command, label, modes) in [
         ('n', "newTask", "new", "Create a task", vec![Mode::Normal]),
         (

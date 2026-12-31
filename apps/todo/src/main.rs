@@ -55,7 +55,11 @@ impl PaneWidgets for Widgets {
         let rows = self.tasks.content.rows();
         let empty = rows.current().is_none();
         let any_marked = !rows.marked().is_empty();
+        let can_resume = self.editor.active;
         move |context, action| {
+            if context.pane == EDITOR && matches!(action, Action::FocusPane(TASKS | DETAILS)) {
+                return Availability::Unavailable;
+            }
             if context.pane != TASKS || !empty {
                 return Availability::Available;
             }
@@ -65,7 +69,9 @@ impl PaneWidgets for Widgets {
                 {
                     Availability::Unavailable
                 }
-                Action::Custom("editTasks") if !any_marked => Availability::Unavailable,
+                Action::Custom("editTasks") if !any_marked && !can_resume => {
+                    Availability::Unavailable
+                }
                 _ => Availability::Available,
             }
         }
@@ -141,10 +147,6 @@ impl App {
             return line;
         }
         let row: &[Hint<'_>] = match (context.mode, context.pane) {
-            (Mode::Insert, _) => &[
-                (Action::Escape, "leave input"),
-                (Action::FocusNext, "next field"),
-            ],
             (Mode::Visual, TASKS) => &[
                 (Action::Toggle, "mark range"),
                 (Action::Custom("editTasks"), "edit selected"),
@@ -158,9 +160,16 @@ impl App {
                 (Action::FocusNext, "task list"),
             ],
             (Mode::Normal, TASKS) => &[
+                (Action::Custom("newTask"), "insert"),
+                (
+                    Action::Custom("editTasks"),
+                    if self.widgets.editor.active {
+                        "resume draft"
+                    } else {
+                        "edit"
+                    },
+                ),
                 (Action::Toggle, "mark"),
-                (Action::Custom("editTasks"), "edit selected"),
-                (Action::Custom("newTask"), "new"),
                 hints::FILTER,
                 hints::SORT,
                 hints::HELP,
@@ -179,14 +188,20 @@ impl App {
                 (form::DISCARD_EDIT, "discard editor draft"),
                 hints::CLOSE,
             ],
-            (Mode::Normal, EDITOR) => &[
-                (Action::Insert, "edit field"),
-                (form::SUBMIT, "save and close"),
-                (Action::Save, "save"),
-                hints::CLOSE,
-                (form::CLEAR_FIELD, "clear field"),
-                (form::RESET_FIELD, "restore field"),
-            ],
+            (Mode::Normal | Mode::Insert, EDITOR) => {
+                let form = &self.widgets.editor.session;
+                let local = [
+                    hints::CLOSE,
+                    (form::CLEAR_FIELD, "clear field"),
+                    (form::RESET_FIELD, "restore field"),
+                ];
+                let extra = if context.mode == Mode::Normal {
+                    &local[..]
+                } else {
+                    &[]
+                };
+                return actions.hint_groups(theme, width, mode, &[form.hints(), extra]);
+            }
             (Mode::Normal, UNSAVED) => {
                 &[(Action::Accept, "choose"), (Action::Escape, "keep editing")]
             }
@@ -246,7 +261,11 @@ impl App {
                     return;
                 }
                 self.focus_pane(EDITOR);
-                self.widgets.editor.session.open();
+                if self.edit_base.is_empty() {
+                    self.widgets.editor.session.open_new();
+                } else {
+                    self.widgets.editor.session.open();
+                }
             }
         }
     }
@@ -318,6 +337,9 @@ impl App {
         }
         match self.store.save(&editor.targets, &patch) {
             Err(error) => {
+                if error == model::INVALID_TITLE && editor.session.focus.focus(TITLE) {
+                    editor.session.action(Action::Insert, 1);
+                }
                 editor.error = Some(error);
                 self.focus_pane(EDITOR);
                 false
@@ -335,6 +357,9 @@ impl App {
                 editor.notice = Some(format!("Saved {} task(s)", editor.targets.len()));
                 self.refresh_error = None;
                 self.refresh_list();
+                if let [id] = self.widgets.editor.targets.as_slice() {
+                    self.widgets.tasks.content.rows_mut().select(id);
+                }
                 if close {
                     self.finish(Intent::Close);
                 }
@@ -411,6 +436,7 @@ impl ConfiguredApplication for App {
             }
             Action::Escape if self.active() == EDITOR => self.request(Intent::Close),
             Action::Custom("newTask") => self.request(Intent::New),
+            Action::Custom("editTasks") if self.widgets.editor.active => self.focus_pane(EDITOR),
             Action::Custom("editTasks") => {
                 let rows = self.widgets.tasks.content.rows_mut();
                 let ids = rows.action_targets();
@@ -470,7 +496,8 @@ impl ConfiguredApplication for App {
             selected.and_then(|id| self.store.tasks.iter().find(|t| t.id == id)),
             theme,
         );
-        let header = [
+        let active = self.active();
+        let mut header = [
             theme.line(
                 format!(
                     "myr todo · {} tasks · {} marked ({} hidden)",
@@ -482,12 +509,42 @@ impl ConfiguredApplication for App {
             ),
             match &self.refresh_error {
                 Some(error) => theme.line(error.clone(), Role::Negative),
+                None if self.widgets.editor.active && matches!(active, TASKS | DETAILS) => {
+                    let keys = if active == DETAILS { "t then e" } else { "e" };
+                    theme.line(
+                        format!("Draft open · {keys} to resume editing"),
+                        Role::Warning,
+                    )
+                }
                 None if self.store.path.is_some() => {
                     theme.line("Changes save to your task file", Role::Muted)
                 }
                 None => theme.line("Demo · changes stay in memory", Role::Muted),
             },
         ];
+        let graphics = self.ui.runtime.session().graphics();
+        if graphics.is_available() {
+            let style = if graphics.is_enabled() {
+                "Kitty"
+            } else {
+                "Text"
+            };
+            let toggle = theme.span("Ctrl-g", Role::Keybind);
+            let label = format!("  ·  {style} buttons  ");
+            if header[0].width() + label.len() + toggle.width() <= usize::from(frame.area().width) {
+                header[0].push_span(theme.span(label, Role::Accent2));
+                header[0].push_span(toggle);
+            } else {
+                header[0].spans.splice(
+                    ..0,
+                    [
+                        theme.span(format!("{style} "), Role::Accent2),
+                        toggle,
+                        theme.span(" · ", Role::Muted),
+                    ],
+                );
+            }
+        }
         self.draw_screen(frame, &header, Self::footer);
         self.cancel_stale_prompt();
     }
