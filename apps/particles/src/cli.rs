@@ -92,7 +92,9 @@ v switches scenes, m changes preset, a cycles tools, b starts a binary merger.
 Space pauses, r replays, p toggles the inspector.
 Focus the canvas with H and press y to copy a PNG on local macOS.
 Press G to set GIF duration, frame rate and resolution, or g for a quick preview.
-After playback, press Enter to save the GIF or Esc to return.
+In Edit run and GIF settings, use h/l to adjust, i to edit, Tab to move.
+Esc leaves Insert. In Normal, press s then Enter to apply or Esc to discard.
+After playback, press Enter for Save As, then Tab and Enter to save the path.
 Press ? for help or q to quit.
 Click or drag to use the selected tool. Right-drag to orbit a 3D scene.
 Use :graphics to switch Kitty and text.";

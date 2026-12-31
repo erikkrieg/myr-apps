@@ -49,6 +49,7 @@ fn save_as(app: &mut App, path: &Path) -> String {
         )),
     );
     assert!(render(app).contains("Save GIF as"));
+    key(app, KeyCode::Tab);
     key(app, KeyCode::Enter);
     render(app)
 }
@@ -104,6 +105,7 @@ fn configuring_a_gif_exports_the_selected_timing_and_resolution_only() {
     for expected in ["2 s", "4 fps", "192×96", "8 frames", "some frames repeat"] {
         assert!(dialog.contains(expected), "{expected} missing in {dialog}");
     }
+    press(&mut app, 's');
     key(&mut app, KeyCode::Enter);
     let preview = wait_for_playback(&mut app);
     assert!(preview.contains("192×96 · 4 fps · 2 s"), "{preview}");
@@ -151,24 +153,25 @@ fn gif_settings_validate_edits_and_cancel_without_touching_the_live_simulation()
     app.show_inspector(false).unwrap();
     render(&mut app);
     press(&mut app, 'G');
-    for (input, expected) in [
-        ("61", "1–60 seconds"),
-        ("101", "1–100 fps"),
-        ("320x1081", "Height must be"),
-        ("0x360", "Width must be"),
-        ("640", "WIDTHxHEIGHT"),
+    for (field, input, expected) in [
+        ("Duration", "61", "1–60 seconds"),
+        ("Frame rate", "101", "1–100 fps"),
+        ("Resolution", "320x1081", "Height must be"),
+        ("Resolution", "0x360", "Width must be"),
+        ("Resolution", "640", "WIDTHxHEIGHT"),
     ] {
+        let dialog = render(&mut app);
+        click_label(&mut app, &dialog, field);
         for c in input.chars() {
             press(&mut app, c);
         }
         key(&mut app, KeyCode::Enter);
         let dialog = render(&mut app);
         assert!(
-            dialog.contains(expected) && dialog.contains("Enter set"),
+            dialog.contains(expected) && dialog.contains("start preview"),
             "{dialog}"
         );
-        key(&mut app, KeyCode::Esc);
-        press(&mut app, 'j');
+        press(&mut app, 'r');
     }
     press(&mut app, 'h');
     let large = render(&mut app);
@@ -188,7 +191,7 @@ fn gif_settings_validate_edits_and_cancel_without_touching_the_live_simulation()
     key(&mut app, KeyCode::Enter);
     let auto = render(&mut app);
     assert!(
-        auto.contains("Auto · 2 fps") && auto.contains("1920×1080"),
+        auto.contains("auto") && auto.contains("2 fps") && auto.contains("1920×1080"),
         "{auto}"
     );
     press(&mut app, 'j');
@@ -196,7 +199,7 @@ fn gif_settings_validate_edits_and_cancel_without_touching_the_live_simulation()
     key(&mut app, KeyCode::Enter);
     let auto = render(&mut app);
     assert!(
-        auto.contains("Auto · 160×") && auto.contains("10 frames"),
+        auto.contains("Auto") && auto.contains("160×") && auto.contains("10 frames"),
         "{auto}"
     );
     key(&mut app, KeyCode::Esc);
@@ -213,24 +216,60 @@ fn gif_settings_accept_mouse_and_paste_without_launching_a_partial_edit() {
     render(&mut app);
     press(&mut app, 'G');
     let dialog = render(&mut app);
-    click_label(&mut app, &dialog, "‹ 5 s");
+    click_label(&mut app, &dialog, "‹ 5");
     let dialog = render(&mut app);
-    assert!(dialog.contains("‹ 4 s ›"), "{dialog}");
+    assert!(dialog.contains("‹ 4 ›"), "{dialog}");
     click_label(&mut app, &dialog, "›");
     let dialog = render(&mut app);
-    assert!(dialog.contains("‹ 5 s ›"), "{dialog}");
+    assert!(dialog.contains("‹ 5 ›"), "{dialog}");
+    let button_row = |text: &str| {
+        text.lines()
+            .position(|line| line.contains("start preview"))
+            .unwrap()
+    };
+    let original_row = button_row(&dialog);
     click_label(&mut app, &dialog, "Resolution");
     terminal::dispatch(&mut app, Event::Paste("320x180\n640x480".into()));
+    key(&mut app, KeyCode::Tab);
     let dialog = render(&mut app);
-    click_label(&mut app, &dialog, "[ Enter set ]");
+    assert!(dialog.contains("Paste one value"), "{dialog}");
+    assert_eq!(button_row(&dialog), original_row);
+    click_label(&mut app, &dialog, "start preview");
     assert!(app.preview.is_none());
-    terminal::dispatch(&mut app, Event::Paste("640x480".into()));
+    terminal::dispatch(&mut app, Event::Paste("640x".into()));
+    assert_eq!(button_row(&render(&mut app)), original_row);
+    terminal::dispatch(&mut app, Event::Paste("480".into()));
+    key(&mut app, KeyCode::Enter);
     let dialog = render(&mut app);
-    click_label(&mut app, &dialog, "[ Enter set ]");
-    let dialog = render(&mut app);
-    assert!(dialog.contains("‹ 640×480 ›"), "{dialog}");
-    click_label(&mut app, &dialog, "[ Enter preview ]");
+    assert!(dialog.contains("640×480"), "{dialog}");
+    click_label(&mut app, &dialog, "start preview");
     assert!(render(&mut app).contains("640×480 · 2 fps · 5 s"));
+    key(&mut app, KeyCode::Esc);
+}
+
+#[test]
+fn gif_settings_tab_carries_insert_across_values_and_buttons() {
+    let mut app = planets();
+    render(&mut app);
+    press(&mut app, 'G');
+    press(&mut app, 'i');
+    press(&mut app, '1');
+    key(&mut app, KeyCode::Tab);
+    press(&mut app, '4');
+    key(&mut app, KeyCode::Tab);
+    terminal::dispatch(&mut app, Event::Paste("192x96".into()));
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::BackTab);
+    let dialog = render(&mut app);
+    assert!(
+        dialog.contains("INSERT") && dialog.contains("1 s · 4 fps · 192×96 · 4 frames"),
+        "{dialog}"
+    );
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.controls().active(), view::GIF);
+    assert!(app.preview.is_none());
+    command(&mut app, "w");
+    assert!(wait_for_playback(&mut app).contains("192×96 · 4 fps · 1 s"));
     key(&mut app, KeyCode::Esc);
 }
 
@@ -279,13 +318,24 @@ fn compact_text_preview_survives_a_resize_and_restores_fullscreen() {
     let compact = draw(&mut app, 48, 16);
     assert!(compact.contains("g GIF"), "{compact}");
     press(&mut app, 'G');
-    let short = draw(&mut app, 24, 10);
-    for field in ["Duration", "Rate", "Size", "Enter preview"] {
-        assert!(short.contains(field), "{short}");
+    for (field, value) in [
+        ("Duration", "5"),
+        ("Frame rate", "Auto"),
+        ("Resolution", "Auto"),
+    ] {
+        let short = draw(&mut app, 24, 10);
+        assert!(
+            short.contains(field) && short.contains(value) && short.contains("preview"),
+            "{short}"
+        );
+        key(&mut app, KeyCode::Tab);
     }
+    key(&mut app, KeyCode::BackTab);
     let compact = draw(&mut app, 48, 16);
     assert!(
-        compact.contains("Resolution") && compact.contains("Enter preview"),
+        compact.contains("Frame rate")
+            && compact.contains("Resolution")
+            && compact.contains("start preview"),
         "{compact}"
     );
     key(&mut app, KeyCode::Esc);
@@ -359,6 +409,8 @@ fn gif_from_an_edited_scene_plays_once_saves_and_restores_the_live_snapshot() {
     press(&mut app, 'y');
     assert!(render(&mut app).contains("planets-42-1.gify"));
     key(&mut app, KeyCode::Esc);
+    assert!(render(&mut app).contains("Save GIF as"));
+    key(&mut app, KeyCode::Esc);
     assert_eq!(render(&mut app), end);
 
     let dir = std::env::temp_dir().join(format!("myr-particles-{}", fastrand::u64(..)));
@@ -372,6 +424,7 @@ fn gif_from_an_edited_scene_plays_once_saves_and_restores_the_live_snapshot() {
     assert_eq!(fs::read(&path).unwrap(), bytes);
     fs::remove_file(&path).unwrap();
     fs::remove_dir(dir).unwrap();
+    key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
 
     let mut decoder = gif::DecodeOptions::new();

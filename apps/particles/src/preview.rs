@@ -1,12 +1,16 @@
 use crate::{
     Lab,
     export::{self, Animation, GifSettings},
+    forms,
     raster::{self, Orbit},
 };
 use myr::{
+    Widget,
     event::{KeyCode, KeyEventKind, WidgetEvent},
+    focus::PaneId,
+    form::{self, Field, FormSession},
     graphics::Image,
-    input::TextInput,
+    keys::Action,
     terminal::{WakeHandle, capture_background_unwind},
 };
 use std::{
@@ -68,6 +72,8 @@ impl Recording {
     }
 }
 
+const PATH: PaneId = PaneId("path");
+
 enum Phase {
     Preparing {
         rx: Receiver<Update>,
@@ -77,7 +83,7 @@ enum Phase {
     Playing(Box<Player>),
     Ready,
     SaveAs {
-        path: TextInput,
+        form: Box<FormSession>,
         error: Option<String>,
     },
 }
@@ -214,35 +220,37 @@ impl Preview {
 
     pub fn input(&mut self, event: WidgetEvent) -> Result<Response> {
         use Response::*;
-        if let Phase::SaveAs { path, error } = &mut self.phase {
-            match event {
-                WidgetEvent::Key(key)
-                    if key.kind == KeyEventKind::Repeat
-                        && matches!(key.code, KeyCode::Enter | KeyCode::Esc) =>
-                {
-                    return Ok(Ignored);
-                }
-                WidgetEvent::Key(key) if key.code == KeyCode::Esc => self.phase = Phase::Ready,
-                WidgetEvent::Key(key) if key.code == KeyCode::Enter => {
-                    match save(path.value(), &self.recording) {
+        if let Phase::SaveAs { form, error } = &mut self.phase {
+            if matches!(&event, WidgetEvent::Key(key) if key.kind == KeyEventKind::Repeat
+                && matches!(key.code, KeyCode::Enter | KeyCode::Esc))
+            {
+                return Ok(Ignored);
+            }
+            let previous = error
+                .as_ref()
+                .and_then(|_| form.form.value(PATH).map(str::to_owned));
+            match form.event(event, Instant::now()).message() {
+                Some(Action::Escape | Action::QUIT) => self.phase = Phase::Ready,
+                Some(form::SUBMIT | Action::Save | Action::SaveClose) => {
+                    let name = form.form.value(PATH).unwrap();
+                    match save(name, &self.recording) {
                         Ok(()) => {
-                            self.saved = Some(path.value().to_owned());
+                            self.saved = Some(name.to_owned());
                             self.phase = Phase::Ready;
                         }
-                        Err(e) => *error = Some(e.to_string()),
+                        Err(e) => {
+                            *error = Some(e.to_string());
+                            form.open_new();
+                        }
                     }
                 }
-                WidgetEvent::Key(key) => {
-                    if !path.edit(key) {
-                        return Ok(Ignored);
-                    }
-                    *error = None;
+                _ if previous
+                    .as_deref()
+                    .is_some_and(|old| Some(old) != form.form.value(PATH)) =>
+                {
+                    *error = None
                 }
-                WidgetEvent::Paste(text) => {
-                    path.insert(&text);
-                    *error = None;
-                }
-                _ => return Ok(Ignored),
+                _ => {}
             }
             return Ok(Redraw);
         }
@@ -262,8 +270,10 @@ impl Preview {
                     Some(_) => "~/",
                     None => "",
                 };
-                let path = TextInput::new(format!("{folder}{}", self.filename));
-                self.phase = Phase::SaveAs { path, error: None };
+                let path = Field::new(PATH, "File path", format!("{folder}{}", self.filename));
+                let mut form = Box::new(forms::dialog(vec![path], "save GIF"));
+                form.open_new();
+                self.phase = Phase::SaveAs { form, error: None };
             }
             _ => return Ok(Ignored),
         }

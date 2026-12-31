@@ -1,10 +1,10 @@
-use super::{Phase, Preview};
+use super::{PATH, Phase, Preview};
 use crate::{
     raster,
     view::{self, Stage, row, split},
 };
 use myr::{
-    pane,
+    focus::Mode,
     render::{Frame, Rect},
     theme::{Role, Theme},
 };
@@ -17,16 +17,16 @@ impl Preview {
         }
         let [w, h] = self.image.size();
         let ratio = *stage.ratio.get_or_insert_with(view::cell_ratio);
-        let rows = if matches!(self.phase, Phase::SaveAs { .. }) {
-            3
+        let form_rows = if matches!(self.phase, Phase::SaveAs { .. }) {
+            area.height.saturating_sub(2).min(5)
         } else {
-            2
+            0
         };
         let body = Rect::new(
             area.x,
             area.y + 1,
             area.width,
-            area.height.saturating_sub(rows),
+            area.height.saturating_sub(form_rows + 2),
         );
         let canvas = fit(body, w as f32 / h as f32 * ratio);
         if !canvas.is_empty() {
@@ -89,22 +89,39 @@ impl Preview {
                 };
                 (theme.line(title, Role::Positive), hints)
             }
-            Phase::SaveAs { path, error } => {
+            Phase::SaveAs { form, error } => {
                 let title = match error {
                     Some(message) => theme.line(message.as_str(), Role::Negative),
                     None => theme.line("Save GIF as", Role::Strong),
                 };
-                pane::input(
-                    frame,
-                    row(area, area.height.saturating_sub(2)),
-                    path,
-                    focused,
-                    theme,
+                let width = area.width.min(80);
+                let bounds = Rect::new(
+                    area.x + (area.width - width) / 2,
+                    body.bottom(),
+                    width,
+                    form_rows,
                 );
-                (
-                    title,
-                    theme.hint_line(&[("Enter", "save"), ("Esc", "back"), ("Ctrl+U", "clear")]),
-                )
+                form.render(frame, bounds, focused, theme);
+                let hints = match form.mode() {
+                    Mode::Command => theme.hint_line(&[("Enter", "run"), ("Esc", "back")]),
+                    Mode::Insert if form.focus.is_focused(PATH) => theme.hint_line(&[
+                        ("Tab", "save button"),
+                        ("Ctrl+U", "clear"),
+                        ("Esc", "normal"),
+                    ]),
+                    Mode::Insert => theme.hint_line(&[
+                        ("Enter", "activate"),
+                        ("Tab", "next"),
+                        ("Esc", "normal"),
+                    ]),
+                    _ if form.focus.is_focused(PATH) => {
+                        theme.hint_line(&[("s", "save button"), ("i", "edit"), ("Esc", "back")])
+                    }
+                    _ => {
+                        theme.hint_line(&[("Enter", "activate"), ("Tab", "next"), ("Esc", "back")])
+                    }
+                };
+                (title, hints)
             }
         };
         frame.render_widget(split(heading, details, area.width), row(area, 0));

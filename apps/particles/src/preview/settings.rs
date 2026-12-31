@@ -1,21 +1,25 @@
 use crate::{
     cli::{MAX_WIDTH, MIN_WIDTH},
     export::{FIT_PIXELS, GifSettings},
-    view::{Message, entry, inset, row},
+    forms,
+    view::{Message, row},
 };
 use myr::{
     Widget,
-    event::{KeyCode, MouseButton, MouseEventKind},
-    focus::{Context, Kind, Mode, PaneId},
-    input::TextInput,
+    commands::Command,
+    focus::{Context, Mode, PaneId},
+    form::{self, Field, Step},
     keys::{Action, Binding, CommandScope, Key},
-    pane,
-    render::{Frame, Rect},
+    render::Frame,
     theme::Role,
     widget::{Event, Outcome, View},
 };
-use std::time::Instant;
+use std::{ops::RangeInclusive, time::Instant};
 
+const DURATION: PaneId = PaneId("duration");
+const RATE: PaneId = PaneId("rate");
+const RESOLUTION: PaneId = PaneId("resolution");
+const RESET: Action = Action::Custom("gifReset");
 const SIZES: [[u32; 2]; 7] = [
     [320, 180],
     [480, 270],
@@ -26,152 +30,129 @@ const SIZES: [[u32; 2]; 7] = [
     [1920, 1080],
 ];
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Field {
-    #[default]
-    Duration,
-    Rate,
-    Resolution,
+fn number(text: &str, range: RangeInclusive<u32>) -> Option<u32> {
+    text.trim().parse().ok().filter(|n| range.contains(n))
 }
 
-impl Field {
-    const ALL: [Self; 3] = [Self::Duration, Self::Rate, Self::Resolution];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Duration => "Duration",
-            Self::Rate => "Frame rate",
-            Self::Resolution => "Resolution",
-        }
-    }
-
-    fn hint(self) -> &'static str {
-        match self {
-            Self::Duration => "1–60 seconds",
-            Self::Rate => "Auto or 1–100 fps",
-            Self::Resolution => "Auto or WIDTHxHEIGHT",
-        }
+fn rate(text: &str) -> Result<Option<u32>, &'static str> {
+    if text.trim().eq_ignore_ascii_case("auto") {
+        Ok(None)
+    } else {
+        number(text, 1..=100)
+            .map(Some)
+            .ok_or("Frame rate must be Auto or 1–100 fps")
     }
 }
 
-#[derive(Default)]
+fn resolution(text: &str) -> Result<Option<[u32; 2]>, &'static str> {
+    if text.trim().eq_ignore_ascii_case("auto") {
+        return Ok(None);
+    }
+    let (w, h) = text
+        .split_once(['x', 'X', '×'])
+        .ok_or("Use Auto or WIDTHxHEIGHT")?;
+    Ok(Some([
+        number(w, MIN_WIDTH..=MAX_WIDTH).ok_or("Width must be 160–1920 px")?,
+        number(h, 1..=1080).ok_or("Height must be 1–1080 px")?,
+    ]))
+}
+
+fn size_label(value: Option<[u32; 2]>) -> String {
+    value.map_or_else(|| "Auto".into(), |[w, h]| format!("{w}×{h}"))
+}
+
+fn step_size(text: &str, step: Step) -> Option<String> {
+    let next = match (resolution(text).ok()?, step) {
+        (None, Step::Next) => SIZES.first().copied(),
+        (None, Step::Previous) => SIZES.last().copied(),
+        (Some(size), Step::Next) => SIZES.into_iter().find(|&s| s > size),
+        (Some(size), Step::Previous) => SIZES.into_iter().rev().find(|&s| s < size),
+    };
+    Some(size_label(next))
+}
+
 pub struct GifDialog {
+    pub fields: forms::SettingsForm,
     pub canvas: [u32; 2],
-    pub cap: u32,
-    draft: GifSettings,
-    selected: Field,
-    input: Option<TextInput>,
-    error: Option<&'static str>,
-    rows: [Rect; 3],
-    arrows: Rect,
-    accept: Rect,
-    cancel: Rect,
+    cap: u32,
 }
 
 impl GifDialog {
-    pub fn open(&mut self, draft: GifSettings) {
-        *self = Self {
-            draft,
-            ..Self::default()
-        };
-    }
-
-    fn select(&mut self, delta: isize) {
-        let index = (self.selected as usize)
-            .saturating_add_signed(delta)
-            .min(Field::ALL.len() - 1);
-        self.selected = Field::ALL[index];
-    }
-
-    fn adjust(&mut self, forward: bool) {
-        let step = |value: u32, max| {
-            value
-                .saturating_add_signed(if forward { 1 } else { -1 })
-                .clamp(1, max)
-        };
-        match self.selected {
-            Field::Duration => self.draft.seconds = step(self.draft.seconds, 60),
-            Field::Rate => self.draft.fps = Some(step(self.draft.rate(self.cap), 100)),
-            Field::Resolution => {
-                self.draft.resolution = match self.draft.resolution {
-                    None if forward => SIZES.first().copied(),
-                    None => SIZES.last().copied(),
-                    Some(size) if forward => SIZES.into_iter().find(|&s| s > size),
-                    Some(size) => SIZES.into_iter().rev().find(|&s| s < size),
-                };
-            }
+    pub fn new(s: GifSettings, cap: u32) -> Self {
+        let duration =
+            Field::new(DURATION, "Duration (s)", s.seconds.to_string()).on_adjust(|text, step| {
+                let n = number(text, 1..=60)?;
+                Some(
+                    n.saturating_add_signed(step.delta())
+                        .clamp(1, 60)
+                        .to_string(),
+                )
+            });
+        let fps = s.fps.map_or_else(|| "Auto".into(), |v| v.to_string());
+        let rate = Field::new(RATE, "Frame rate (fps)", fps).on_adjust(move |text, step| {
+            let n = rate(text).ok()?.unwrap_or(cap.min(15));
+            Some(
+                n.saturating_add_signed(step.delta())
+                    .clamp(1, 100)
+                    .to_string(),
+            )
+        });
+        let size = Field::new(RESOLUTION, "Resolution (px)", size_label(s.resolution))
+            .on_adjust(step_size);
+        Self {
+            fields: forms::SettingsForm::new(vec![duration, rate, size], "start preview"),
+            canvas: [0; 2],
+            cap,
         }
     }
 
-    fn set_value(&mut self, text: &str) -> Result<(), &'static str> {
-        let number = |s: &str, min, max| {
-            s.trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|n| (min..=max).contains(n))
-        };
-        let invalid = self.selected.hint();
-        let auto = text.eq_ignore_ascii_case("auto");
-        match self.selected {
-            Field::Duration => self.draft.seconds = number(text, 1, 60).ok_or(invalid)?,
-            Field::Rate if auto => self.draft.fps = None,
-            Field::Rate => self.draft.fps = Some(number(text, 1, 100).ok_or(invalid)?),
-            Field::Resolution if auto => self.draft.resolution = None,
-            Field::Resolution => {
-                let (w, h) = text.split_once(['x', 'X', '×']).ok_or(invalid)?;
-                self.draft.resolution = Some([
-                    number(w, MIN_WIDTH, MAX_WIDTH).ok_or("Width must be 160–1920 px")?,
-                    number(h, 1, 1080).ok_or("Height must be 1–1080 px")?,
-                ]);
-            }
-        }
-        Ok(())
+    fn settings(&self) -> Result<GifSettings, forms::InvalidField> {
+        Ok(GifSettings {
+            seconds: number(self.fields.value(DURATION)?, 1..=60)
+                .ok_or((DURATION, "Duration must be 1–60 seconds"))?,
+            fps: rate(self.fields.value(RATE)?).map_err(|e| (RATE, e))?,
+            resolution: resolution(self.fields.value(RESOLUTION)?).map_err(|e| (RESOLUTION, e))?,
+        })
     }
 
-    fn confirm(&mut self) -> Outcome<Message> {
-        let Some(input) = self.input.take() else {
-            return Outcome::Message(Message::PreviewGif(self.draft));
-        };
-        self.error = None;
-        if let Err(error) = self.set_value(input.value().trim()) {
-            self.error = Some(error);
-            self.input = Some(input);
+    fn summary(&self, frame: &mut Frame, view: &View, s: GifSettings, rows: u16) {
+        if rows == 0 {
+            return;
         }
-        Outcome::Handled
-    }
-
-    fn back(&mut self) -> Outcome<Message> {
-        self.error = None;
-        if self.input.take().is_some() {
-            Outcome::Handled
+        let fps = s.rate(self.cap);
+        let [w, h] = s.size(self.canvas, self.cap);
+        let frames = s.frames(self.cap);
+        let pixels = u64::from(w) * u64::from(h) * frames as u64;
+        let unit = if frames == 1 { "frame" } else { "frames" };
+        let summary = format!("{} s · {fps} fps · {w}×{h} · {frames} {unit}", s.seconds);
+        let (budget, role) = if s.resolution.is_none() {
+            ("Auto fits 16 MiB and 45 MP", Role::Muted)
+        } else if pixels > FIT_PIXELS {
+            ("Exact size · over the 45 MP reader limit", Role::Warning)
         } else {
-            Outcome::Message(Message::Cancel)
+            ("Exact size · 16 MiB cap off", Role::Muted)
+        };
+        let detail = if fps > self.cap {
+            "Above live rate · some frames repeat".to_owned()
+        } else if pixels < 100_000 {
+            format!("{pixels} pixels")
+        } else {
+            format!("{:.1} MP total", pixels as f64 / 1_000_000.)
+        };
+        let start = view.area.height - rows;
+        let theme = view.theme;
+        frame.render_widget(theme.line(summary, Role::Text), row(view.area, start));
+        if rows >= 2 {
+            frame.render_widget(theme.line(budget, role), row(view.area, start + 1));
         }
-    }
-
-    fn click(&mut self, col: u16, row: u16) -> Outcome<Message> {
-        let pos = (col, row).into();
-        if self.accept.contains(pos) {
-            return self.confirm();
+        if rows >= 3 {
+            let color = if fps > self.cap {
+                Role::Warning
+            } else {
+                Role::Muted
+            };
+            frame.render_widget(theme.line(detail, color), row(view.area, start + 2));
         }
-        if self.cancel.contains(pos) {
-            return self.back();
-        }
-        if self.input.is_none() {
-            if self.arrows.contains(pos) && (col == self.arrows.x || col + 1 == self.arrows.right())
-            {
-                self.adjust(col != self.arrows.x);
-                return Outcome::Handled;
-            }
-            for field in Field::ALL {
-                if self.rows[field as usize].contains(pos) {
-                    self.selected = field;
-                    self.input = Some(TextInput::default());
-                    break;
-                }
-            }
-        }
-        Outcome::Handled
     }
 }
 
@@ -181,202 +162,68 @@ impl Widget for GifDialog {
     fn configure(&mut self, _: &()) {}
 
     fn context(&self, pane: PaneId) -> Option<Context> {
-        self.input.as_ref().map(|_| Context {
-            pane,
-            kind: Kind::Input,
-            mode: Mode::Insert,
-        })
+        self.fields.session.context(pane)
     }
 
     fn bindings(&self, pane: PaneId) -> Vec<Binding> {
-        if self.input.is_some() {
-            return Vec::new();
+        let mut keys = Widget::bindings(&self.fields.session, pane);
+        if self.fields.session.mode() == Mode::Normal {
+            keys.push(
+                Binding::new(vec![Key::char('r')], RESET, "Restore GIF defaults")
+                    .pane(pane)
+                    .command_scope(CommandScope::Pane),
+            );
         }
-        let mut keys = Vec::new();
-        crate::view::field_keys(
-            pane,
-            &mut keys,
-            Some("Type or paste a value"),
-            "Preview this GIF",
-            "Discard changes",
-        );
-        keys.push(
-            Binding::new(
-                vec![Key::char('r')],
-                Action::Custom("gifReset"),
-                "Restore GIF defaults",
-            )
-            .pane(pane)
-            .command_scope(CommandScope::Pane),
-        );
         keys
     }
 
-    fn event(&mut self, event: Event, _: Instant) -> Outcome<Message> {
-        match event {
-            Event::Action(Action::Accept, _) => return self.confirm(),
-            Event::Action(Action::Escape, _) => return self.back(),
-            Event::Action(Action::Insert, _) => self.input = Some(TextInput::default()),
-            Event::Key(key)
-                if self.input.is_some()
-                    || matches!(key.code, KeyCode::Char('0'..='9'))
-                    || (self.selected != Field::Duration
-                        && matches!(key.code, KeyCode::Char('a' | 'A'))) =>
-            {
-                self.error = None;
-                self.input.get_or_insert_default().edit(key);
-            }
-            Event::Paste(text) => {
-                let text = text.trim();
-                let input = self.input.get_or_insert_default();
-                if text.chars().any(char::is_control) {
-                    self.error = Some(self.selected.hint());
-                } else {
-                    self.error = None;
-                    input.insert(text);
-                }
-            }
-            Event::Action(Action::Down, _) => self.select(1),
-            Event::Action(Action::Up, _) => self.select(-1),
-            Event::Action(action @ (Action::Left | Action::Right), _) => {
-                self.adjust(action == Action::Right)
-            }
-            Event::Action(Action::Custom("gifReset"), _) => self.draft = GifSettings::default(),
-            Event::Mouse(m) => match m.kind {
-                MouseEventKind::Down(MouseButton::Left) => return self.click(m.column, m.row),
-                MouseEventKind::ScrollUp if self.input.is_none() => self.select(-1),
-                MouseEventKind::ScrollDown if self.input.is_none() => self.select(1),
-                _ => return Outcome::Ignored,
-            },
-            _ => return Outcome::Ignored,
-        }
-        Outcome::Handled
+    fn commands(&self) -> Vec<Command> {
+        self.fields.session.commands()
     }
 
-    fn render(&mut self, frame: &mut Frame, view: View) {
-        let t = view.theme;
-        let area = inset(view.area);
-        let s = self.draft;
-        let fps = s.rate(self.cap);
-        let [width, height] = s.size(self.canvas, self.cap);
-        let frames = s.frames(self.cap);
-        let pixels = width as u64 * height as u64 * frames as u64;
-        let offset = u16::from(area.height >= 10);
-        let editing = self.input.is_some();
-        let only_selected = area.height < 3 || (editing && area.height < 5);
-        self.arrows = Rect::default();
-        self.rows = [Rect::default(); 3];
-        self.accept = Rect::default();
-        self.cancel = Rect::default();
-        for (i, field) in Field::ALL.into_iter().enumerate() {
-            if only_selected && field != self.selected {
-                continue;
-            }
-            let line = row(area, if only_selected { 0 } else { i as u16 + offset });
-            if line.is_empty() {
-                continue;
-            }
-            self.rows[i] = line;
-            let label = match field {
-                Field::Resolution if area.width < 27 => "Size",
-                Field::Rate if area.width < 27 => "Rate",
-                _ => field.label(),
-            };
-            let active = field == self.selected && view.focused;
-            if field == self.selected
-                && let Some(input) = &self.input
-            {
-                let label = t.line(format!("{label} › "), Role::Accent);
-                let n = (label.width() as u16).min(line.width);
-                frame.render_widget(label, line);
-                let area = Rect::new(line.x + n, line.y, line.width - n, 1);
-                pane::input(frame, area, input, active, t);
-                continue;
-            }
-            let auto = match field {
-                Field::Duration => false,
-                Field::Rate => s.fps.is_none(),
-                Field::Resolution => s.resolution.is_none(),
-            };
-            let mut value = match field {
-                Field::Duration => format!("{} s", s.seconds),
-                Field::Rate => format!("{fps} fps"),
-                Field::Resolution => format!("{width}×{height}"),
-            };
-            if auto {
-                value.insert_str(0, if line.width < 27 { "Auto " } else { "Auto · " });
-            }
-            let w = value.chars().count() + 4;
-            if active && label.len() + w < usize::from(area.width) {
-                value = format!("‹ {value} ›");
-                self.arrows = Rect::new(line.right() - w as u16, line.y, w as u16, 1);
-            }
-            entry(
-                frame,
-                t,
-                line,
-                label,
-                &value,
-                if active { Role::Accent } else { Role::Accent2 },
-                active,
-            );
+    fn event(&mut self, event: Event, now: Instant) -> Outcome<Message> {
+        if matches!(event, Event::Action(RESET, _)) {
+            let defaults = GifSettings::default();
+            self.fields.reset(&[
+                (DURATION, &defaults.seconds.to_string()),
+                (RATE, "Auto"),
+                (RESOLUTION, "Auto"),
+            ]);
+            return Outcome::Handled;
         }
+        let id = self.fields.session.focus.context().pane;
+        match self
+            .fields
+            .event(event, now, matches!(id, RATE | RESOLUTION))
+        {
+            Outcome::Message(Action::Escape) => Outcome::Message(Message::Cancel),
+            Outcome::Message(form::SUBMIT | Action::Save | Action::SaveClose) => {
+                self.fields.submit(self.settings()).map(Message::PreviewGif)
+            }
+            Outcome::Ignored => Outcome::Ignored,
+            _ => Outcome::Handled,
+        }
+    }
 
-        let rows = if only_selected { 1 } else { offset + 3 };
-        if area.height <= rows {
-            return;
-        }
-        let unit = if frames == 1 { "frame" } else { "frames" };
-        let summary = if pixels < 100_000 {
-            format!("{frames} {unit} · {pixels} pixels")
+    fn render(&mut self, frame: &mut Frame, mut view: View) {
+        // Keep the preview button still while the resolution is half-typed.
+        let height = view.area.height;
+        let preferred = self.fields.session.form.height();
+        let rows = if height < preferred {
+            u16::from(height >= 5)
         } else {
-            format!(
-                "{frames} {unit} · {:.1} MP total",
-                pixels as f64 / 1_000_000.
-            )
+            (height - preferred).min(3)
         };
-        let detail = if s.resolution.is_none() {
-            t.line("Auto fits 16 MiB and 45 MP", Role::Muted)
-        } else if pixels > FIT_PIXELS {
-            t.line("Exact size · over the 45 MP reader limit", Role::Warning)
-        } else {
-            t.line("Exact size · 16 MiB cap off", Role::Muted)
+        let error = match self.settings() {
+            Ok(settings) => {
+                self.summary(frame, &view, settings, rows);
+                None
+            }
+            Err(err) => self.fields.feedback(err),
         };
-        let info_y = rows + u16::from(area.height >= 8);
-        if area.height > info_y + 2 {
-            frame.render_widget(t.line(summary, Role::Text), row(area, info_y));
-        }
-        if area.height > info_y + 3 {
-            frame.render_widget(detail, row(area, info_y + 1));
-        }
-        if area.height >= rows + 2 {
-            let hint = match self.error {
-                Some(error) => t.line(format!("Invalid · {error}"), Role::Negative),
-                None if fps > self.cap && !editing => {
-                    t.line("Above live rate · some frames repeat", Role::Warning)
-                }
-                None => t.line(self.selected.hint(), Role::Muted),
-            };
-            frame.render_widget(hint, row(area, area.height.saturating_sub(2)));
-        }
-        let buttons = row(area, area.height.saturating_sub(1));
-        let primary = if editing {
-            "[ Enter set ]"
-        } else {
-            "[ Enter preview ]"
-        };
-        let secondary = "[ Esc cancel ]";
-        self.accept =
-            Rect::new(buttons.x, buttons.y, primary.len() as u16, 1).intersection(buttons);
-        frame.render_widget(t.line(primary, Role::Strong), self.accept);
-        if usize::from(buttons.width) > primary.len() + secondary.len() {
-            self.cancel = Rect::new(
-                buttons.right() - secondary.len() as u16,
-                buttons.y,
-                secondary.len() as u16,
-                1,
-            );
-            frame.render_widget(t.line(secondary, Role::Text), self.cancel);
-        }
+        view.area.height -= rows.saturating_sub(u16::from(error.is_some()));
+        self.fields
+            .session
+            .render_with_feedback(frame, view, "", error);
     }
 }

@@ -2,7 +2,7 @@ use crate::{
     Lab, World,
     cli::Settings,
     export::GifSettings,
-    inspector::{Cursor, Field, Fields, SceneChoices, count_label},
+    inspector::{Cursor, Field, Fields, RunEditor, SceneChoices, count_label},
     perf::Meter,
     preview::settings::GifDialog,
     raster::{self, Orbit, Snapshot},
@@ -45,8 +45,8 @@ pub fn definition() -> Result<ApplicationDefinition, layout::Error> {
             PaneSpec::new(SIM, Kind::Display, Size::new(16, 5)),
             PaneSpec::new(CONTROLS, Kind::Rows, Size::new(20, 9)),
             PaneSpec::new(PERFORMANCE, Kind::Display, Size::new(20, 7)),
-            PaneSpec::new(EDIT, Kind::Rows, Size::new(22, 10)),
-            PaneSpec::new(GIF, Kind::Rows, Size::new(24, 7)),
+            PaneSpec::new(EDIT, Kind::Input, Size::new(22, 10)),
+            PaneSpec::new(GIF, Kind::Input, Size::new(24, 7)),
             PaneSpec::new(CHOICES, Kind::List, Size::new(18, 6))
                 .with_settings(ChoiceSettings::registration()),
         ],
@@ -83,7 +83,6 @@ pub enum Message {
     Interact(Gesture),
     Choose,
     Choice(ChoiceResult<usize>),
-    Draft(Settings),
     Apply(Settings),
     PreviewGif(GifSettings),
     InvalidSeed,
@@ -122,8 +121,7 @@ pub struct Stage {
     pub ratio: Option<f32>,
     pub drag: Option<Drag>,
     pub controls: Cursor,
-    pub editor: Cursor,
-    pub draft: Settings,
+    pub editor: RunEditor,
     pub gif_dialog: GifDialog,
     pub picker: ChoiceDialog<usize>,
     scene_outline: Rows<usize>,
@@ -153,9 +151,8 @@ impl Stage {
             ratio: None,
             drag: None,
             controls: Cursor::default(),
-            editor: Cursor::default(),
-            draft: s,
-            gif_dialog: GifDialog::default(),
+            editor: RunEditor::new(s, kitty, Field::Count),
+            gif_dialog: GifDialog::new(GifSettings::default(), s.fps),
             picker: Field::Count.picker(s),
             scene_outline: Rows::default(),
         }
@@ -292,30 +289,18 @@ impl PaneWidgets for Panels<'_> {
         match id {
             GIF => {
                 self.stage.gif_dialog.canvas = self.stage.gif_canvas(self.lab.settings.width);
-                self.stage.gif_dialog.cap = self.lab.settings.fps;
                 WidgetRef::retained(&mut self.stage.gif_dialog, identity)
             }
-            CONTROLS | EDIT => {
-                let editing = id == EDIT;
-                WidgetRef::view(
-                    Fields {
-                        cursor: if editing {
-                            &mut self.stage.editor
-                        } else {
-                            &mut self.stage.controls
-                        },
-                        settings: if editing {
-                            self.stage.draft
-                        } else {
-                            self.lab.settings
-                        },
-                        editing,
-                        kitty: self.stage.kitty,
-                        can_merge: self.lab.can_merge(),
-                    },
-                    identity,
-                )
-            }
+            EDIT => WidgetRef::retained(&mut self.stage.editor, identity),
+            CONTROLS => WidgetRef::view(
+                Fields {
+                    cursor: &mut self.stage.controls,
+                    settings: self.lab.settings,
+                    kitty: self.stage.kitty,
+                    can_merge: self.lab.can_merge(),
+                },
+                identity,
+            ),
             CHOICES if self.stage.controls.field == Field::Scene => WidgetRef::view(
                 SceneChoices {
                     dialog: &mut self.stage.picker,
@@ -753,18 +738,13 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
 }
 
 pub fn hints_for(
+    stage: &Stage,
     actions: &mut ActionCatalog,
     context: Context,
     paused: bool,
     width: u16,
 ) -> Vec<Hint<'static>> {
     let pane = context.pane;
-    if pane == GIF && context.mode == Mode::Insert {
-        return vec![(Action::Accept, "set value"), hints::CANCEL];
-    }
-    if context.mode == Mode::Insert {
-        return vec![(Action::Accept, "set seed"), hints::CANCEL];
-    }
     for entry in &mut actions.entries {
         if matches!(
             entry.action,
@@ -775,19 +755,22 @@ pub fn hints_for(
                 .sort_by_key(|s| !matches!(s.keys.first().map(|k| k.code), Some(KeyCode::Char(_))));
         }
     }
+    if pane == EDIT {
+        return stage.editor.fields.session.hints().to_vec();
+    }
+    if pane == GIF {
+        let mut hints = stage.gif_dialog.fields.session.hints().to_vec();
+        if context.mode == Mode::Normal {
+            hints.push((Action::Custom("gifReset"), "defaults"));
+        }
+        return hints;
+    }
+    if context.mode == Mode::Insert {
+        return vec![(Action::Accept, "set seed"), hints::CANCEL];
+    }
     let narrow = width < 57;
     match pane {
-        GIF if width < 40 => vec![(Action::Accept, "preview"), hints::CANCEL],
-        GIF => vec![
-            (Action::Down, "field"),
-            (Action::Up, "field"),
-            (Action::Left, "adjust"),
-            (Action::Right, "adjust"),
-            (Action::Insert, "type"),
-            (Action::Custom("gifReset"), "defaults"),
-            hints::HELP,
-        ],
-        CONTROLS | EDIT => vec![
+        CONTROLS => vec![
             (Action::Insert, "type seed"),
             (Action::Down, "field"),
             (Action::Up, "field"),
@@ -795,9 +778,7 @@ pub fn hints_for(
             (Action::Right, "adjust"),
             (
                 Action::Accept,
-                if pane == EDIT {
-                    "apply"
-                } else if actions.hint_key(Action::Insert).is_some() {
+                if actions.hint_key(Action::Insert).is_some() {
                     "edit"
                 } else if width < 90 {
                     "pick"
@@ -806,12 +787,12 @@ pub fn hints_for(
                 },
             ),
             (
-                if pane == CONTROLS && actions.hint_key(Action::FocusLeft).is_some() {
+                if actions.hint_key(Action::FocusLeft).is_some() {
                     Action::FocusLeft
                 } else {
                     Action::Escape
                 },
-                if pane == EDIT { "discard" } else { "canvas" },
+                "canvas",
             ),
             (Action::Custom("gif"), "GIF"),
             (Action::Custom("gifSettings"), "setup"),

@@ -1,3 +1,5 @@
+mod editor;
+pub use editor::RunEditor;
 mod scenes;
 pub use scenes::SceneChoices;
 
@@ -8,11 +10,12 @@ use crate::{
 };
 use myr::{
     Widget,
+    button::{ActionButton, ButtonIcon},
     choice::ChoiceDialog,
     event::{KeyCode, MouseButton, MouseEventKind},
     focus::{Context, Kind, Mode, PaneId},
     input::TextInput,
-    keys::{Action, Binding},
+    keys::{Action, Binding, Key},
     pane,
     picker::Item,
     render::{Frame, Rect},
@@ -46,6 +49,25 @@ pub enum Field {
 }
 
 impl Field {
+    fn visible(settings: Settings, kitty: bool) -> Vec<Self> {
+        let mut fields = vec![Self::Scene, Self::Preset];
+        if settings.scene.tools().len() > 1 {
+            fields.push(Self::Tool);
+        }
+        if matches!(settings.scene, Scene::Binary { .. }) {
+            fields.extend([Self::MassRatio, Self::Separation]);
+        }
+        fields.extend([Self::Count, Self::Seed]);
+        if kitty {
+            fields.push(Self::Width);
+        }
+        fields.push(Self::Rate);
+        if kitty {
+            fields.push(Self::Upload);
+        }
+        fields
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Scene => "Scene",
@@ -143,17 +165,19 @@ impl Field {
             .iter()
             .position(|v| *v == s)
             .expect("current value included");
+        values[self.next_index(current, values.len(), forward)]
+    }
+
+    fn next_index(self, current: usize, limit: usize, forward: bool) -> usize {
         let delta = if forward { 1 } else { -1 };
-        let limit = values.len();
-        let index = if matches!(
+        if matches!(
             self,
             Self::Count | Self::Width | Self::MassRatio | Self::Separation
         ) {
             current.saturating_add_signed(delta).min(limit - 1)
         } else {
             (current as isize + delta).rem_euclid(limit as isize) as usize
-        };
-        values[index]
+        }
     }
 
     pub fn picker(self, s: Settings) -> ChoiceDialog<usize> {
@@ -189,13 +213,35 @@ fn steps<T: Copy + Ord>(current: T, presets: &[T], apply: impl Fn(T) -> Settings
     values.into_iter().map(apply).collect()
 }
 
-#[derive(Default)]
 pub struct Cursor {
     pub field: Field,
     seed: Option<TextInput>,
     rows: Vec<(Field, Rect)>,
     edit: Rect,
     cancel: Rect,
+    edit_run: ActionButton,
+    set_seed: ActionButton,
+    cancel_seed: ActionButton,
+}
+
+impl Default for Cursor {
+    fn default() -> Self {
+        Self {
+            field: Field::default(),
+            seed: None,
+            rows: Vec::new(),
+            edit: Rect::default(),
+            cancel: Rect::default(),
+            edit_run: ActionButton::new("edit run", Action::Custom("editRun"))
+                .icon(ButtonIcon::Edit)
+                .shortcut(Key::char('e')),
+            set_seed: ActionButton::new("set", Action::Accept)
+                .icon(ButtonIcon::Check)
+                .shortcut(Key::code(KeyCode::Enter)),
+            cancel_seed: ActionButton::new("cancel", Action::Escape)
+                .shortcut(Key::code(KeyCode::Esc)),
+        }
+    }
 }
 
 impl Cursor {
@@ -212,42 +258,14 @@ impl Cursor {
 pub struct Fields<'a> {
     pub cursor: &'a mut Cursor,
     pub settings: Settings,
-    pub editing: bool,
     pub kitty: bool,
     pub can_merge: bool,
 }
 
 impl Fields<'_> {
-    fn change(&self, settings: Settings) -> Outcome<Message> {
-        Outcome::Message(if self.editing {
-            Message::Draft(settings)
-        } else {
-            Message::Apply(settings)
-        })
-    }
-
-    fn fields(&self) -> Vec<Field> {
-        let mut fields = vec![Field::Scene, Field::Preset];
-        if self.settings.scene.tools().len() > 1 {
-            fields.push(Field::Tool);
-        }
-        if matches!(self.settings.scene, Scene::Binary { .. }) {
-            fields.extend([Field::MassRatio, Field::Separation]);
-        }
-        fields.extend([Field::Count, Field::Seed]);
-        if self.kitty {
-            fields.push(Field::Width);
-        }
-        fields.push(Field::Rate);
-        if self.kitty {
-            fields.push(Field::Upload);
-        }
-        fields
-    }
-
     fn move_by(&mut self, delta: isize) -> Outcome<Message> {
         self.cursor.seed = None;
-        let fields = self.fields();
+        let fields = Field::visible(self.settings, self.kitty);
         let index = fields
             .iter()
             .position(|f| *f == self.cursor.field)
@@ -262,16 +280,12 @@ impl Fields<'_> {
                 return Outcome::Message(Message::InvalidSeed);
             };
             self.cursor.seed = None;
-            return self.change(Settings {
+            return Outcome::Message(Message::Apply(Settings {
                 seed,
                 ..self.settings
-            });
+            }));
         }
-        Outcome::Message(if self.editing {
-            Message::Apply(self.settings)
-        } else {
-            Message::Choose
-        })
+        Outcome::Message(Message::Choose)
     }
 
     fn cancel(&mut self) -> Outcome<Message> {
@@ -301,27 +315,18 @@ impl Widget for Fields<'_> {
         if self.cursor.seed.is_some() {
             return Vec::new();
         }
-        let mut keys = if self.editing {
-            Vec::new()
-        } else {
-            view::shortcuts(pane, self.kitty, self.settings.scene, self.can_merge)
-        };
+        let mut keys = view::shortcuts(pane, self.kitty, self.settings.scene, self.can_merge);
+        let seed = self.cursor.field == Field::Seed;
         view::field_keys(
             pane,
             &mut keys,
-            (self.cursor.field == Field::Seed).then_some("Type or paste a seed"),
-            if self.editing {
-                "Apply settings"
-            } else if self.cursor.field == Field::Seed {
+            seed.then_some("Type or paste a seed"),
+            if seed {
                 "Enter a seed"
             } else {
                 "Choose a value"
             },
-            if self.editing {
-                "Discard changes"
-            } else {
-                "Return to canvas"
-            },
+            "Return to canvas",
         );
         keys
     }
@@ -356,11 +361,11 @@ impl Widget for Fields<'_> {
                     .cursor
                     .field
                     .adjust(self.settings, action == Action::Right);
-                self.change(new)
+                Outcome::Message(Message::Apply(new))
             }
             Event::Action(Action::Accept, _) => self.accept(),
             Event::Action(Action::Escape, _) => self.cancel(),
-            Event::Action(Action::Custom(action), _) if !self.editing => view::shortcut(action),
+            Event::Action(Action::Custom(action), _) => view::shortcut(action),
             Event::Mouse(m) => match m.kind {
                 MouseEventKind::ScrollUp => self.move_by(-1),
                 MouseEventKind::ScrollDown => self.move_by(1),
@@ -370,7 +375,7 @@ impl Widget for Fields<'_> {
                         return self.cancel();
                     }
                     if self.cursor.edit.contains(p) {
-                        return if self.editing || self.cursor.seed.is_some() {
+                        return if self.cursor.seed.is_some() {
                             self.accept()
                         } else {
                             Outcome::Message(Message::Control("editRun"))
@@ -385,9 +390,7 @@ impl Widget for Fields<'_> {
                             return Outcome::Handled;
                         }
                         self.cursor.seed = None;
-                        if !self.editing {
-                            return self.accept();
-                        }
+                        return self.accept();
                     }
                     Outcome::Handled
                 }
@@ -400,7 +403,7 @@ impl Widget for Fields<'_> {
     fn render(&mut self, frame: &mut Frame, view: View) {
         let t = view.theme;
         let mut a = inset(view.area);
-        let fields = self.fields();
+        let fields = Field::visible(self.settings, self.kitty);
         if !view.focused {
             self.cursor.seed = None;
         }
@@ -411,7 +414,7 @@ impl Widget for Fields<'_> {
         self.cursor.edit = Rect::default();
         self.cursor.cancel = Rect::default();
         let entering = self.cursor.seed.is_some();
-        let body = a.height.saturating_sub(u16::from(self.editing || entering));
+        let body = a.height.saturating_sub(u16::from(entering));
         let grouped = usize::from(body) >= fields.len() + 3;
         let index = fields
             .iter()
@@ -493,20 +496,14 @@ impl Widget for Fields<'_> {
         }
         if a.height > y && a.width >= 14 {
             let r = row(a, a.height - 1);
-            let button = if entering {
-                "[ Enter set ]"
-            } else if self.editing {
-                "[ Enter apply ]"
+            if entering {
+                self.cursor.edit = self.cursor.set_seed.render(frame, r, false, t);
+                if r.width >= 28 {
+                    let space = Rect::new(r.right() - 12, r.y, 12, 1);
+                    self.cursor.cancel = self.cursor.cancel_seed.render(frame, space, false, t);
+                }
             } else {
-                "[ e edit run ]"
-            };
-            self.cursor.edit = Rect::new(r.x, r.y, button.len() as u16, 1).intersection(r);
-            frame.render_widget(t.line(button, Role::Strong), self.cursor.edit);
-            if (self.editing || entering) && a.width >= 31 {
-                let button = "[ Esc cancel ]";
-                self.cursor.cancel =
-                    Rect::new(r.right() - button.len() as u16, r.y, button.len() as u16, 1);
-                frame.render_widget(t.line(button, Role::Text), self.cursor.cancel);
+                self.cursor.edit = self.cursor.edit_run.render(frame, r, false, t);
             }
         }
     }

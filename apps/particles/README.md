@@ -87,8 +87,8 @@ added. For a precise starting frame, pause with Space and step with `.`
 first.
 
 To configure the GIF, press `G` (Shift+G) or run `:gifSettings`.
-Select a field with `j` or `k` and adjust it with `h` or `l`. You can
-also type or paste a value and press Enter to set it.
+Use `j/k` to move and `h/l` to adjust. You can also type or paste an
+exact value and press Enter to finish the field.
 
 | Field | Default | Options |
 | --- | --- | --- |
@@ -96,9 +96,9 @@ also type or paste a value and press Enter to set it.
 | Frame rate | Live rate up to 15 fps | 1–100 fps. Rates above the simulation cap repeat frames. |
 | Resolution | Auto | Cycle presets or enter a size such as `800x600` (160–1920 px wide, 1–1080 px high). |
 
-Press Enter to preview with these settings. The app remembers them for
-`g` until you quit. Type `auto` to reset just the frame rate or resolution.
-Use `r` in GIF settings to restore all defaults or Esc to discard edits.
+In Normal mode, press `s` then Enter to **start preview**. The app remembers
+these settings for `g` until you quit. Type `auto` to reset just the frame
+rate or resolution. Press `r` in Normal mode to restore all defaults.
 The live simulation waits while you configure or preview the GIF. It
 keeps its own speed and resolution. Layout changes wait until you return.
 
@@ -109,9 +109,10 @@ saved frames once, without the interface. Only Esc works during playback.
 
 When **GIF ready** appears, press Space to replay or Enter to choose a
 file. Edit the suggested path or use Ctrl+U to clear it and paste a new
-one. Press Enter to save. If the file exists, choose a different name.
-Esc backs out of the path editor or returns to the simulation in its
-previous play state.
+one. Press Tab to focus **save GIF**, then Enter to save. If the file
+exists, choose a different name. Esc leaves Insert mode, then backs out
+to the preview. From there, Esc returns to the simulation in its previous
+play state.
 
 ### From a seed
 
@@ -208,13 +209,24 @@ with seed 42 and 20,000 particles.
 
 ## Controls
 
+Changes in **Controls** take effect immediately. Press `e` for **Edit run**
+to try several changes together while the simulation waits.
+
+**Edit run** and **GIF settings** start in Normal mode. Use `j/k` to move,
+`h/l` to adjust and `i` or Enter to edit. Typing replaces an underlined
+number. Move the cursor first to edit part of it. Tab and Shift-Tab keep
+the current mode. Esc leaves Insert mode or cancels a pending choice.
+
+In Normal mode, press `s` then Enter to apply the run or start the preview.
+You can also click the button or use `:w`. Press Esc to discard the draft.
+
 | Input | Effect |
 | --- | --- |
 | `j`, `k` or Down, Up | Select a field in Controls. |
 | `h`, `l` or Left, Right | Adjust the selected value. On **Seed**, move by one. |
 | Enter in Controls | Edit **Seed** directly. Other fields open a list with `/` to filter. |
 | `i` on **Seed** | Type or paste a number. Enter accepts it and Esc cancels. |
-| `e` | Edit several fields together. Enter applies the draft and Esc discards it. |
+| `e` | Open **Edit run** on the selected field. |
 | `H`, `L` | Move focus between the canvas and Controls with the default navigation keys. |
 | Esc in Controls, `c` on the canvas | Return to the canvas or open the controls. |
 | `y` or `:yank` on the canvas | Copy the current frame as a PNG in a local macOS session. |
@@ -243,9 +255,9 @@ resolution, including any frame marker. Tiled uploads produce one image.
 Text mode copies the underlying RGB pixels. Image copying requires Myr's
 `native-clipboard` feature (enabled by default) and is unavailable over SSH.
 
-Select **Seed** and type or paste any integer from `0` to
-`18446744073709551615`, the same range as `--seed`. In **Edit Run**,
-Enter sets the seed in the draft. Press Enter again to apply the draft.
+**Seed** accepts integers from `0` to `18446744073709551615`, the same
+range as `--seed`. In **Controls**, Enter applies the seed immediately.
+In **Edit run**, Enter keeps the new seed in the draft.
 
 Changing the scene, preset, particle count or seed restarts the simulation.
 Changing just the seed preserves the camera angle and zoom for comparison.

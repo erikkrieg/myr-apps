@@ -532,7 +532,7 @@ fn choosing_values_supports_filter_cancel_and_apply() {
 }
 
 #[test]
-fn edit_run_stages_changes_until_enter_and_cancels_cleanly() {
+fn edit_run_stages_changes_until_apply_and_cancels_cleanly() {
     let mut app = app();
     draw(&mut app, 80, 24);
     press(&mut app, '.');
@@ -540,21 +540,22 @@ fn edit_run_stages_changes_until_enter_and_cancels_cleanly() {
     press(&mut app, 'e');
     let edit = draw(&mut app, 80, 24);
     assert!(
-        edit.contains("Enter apply") && edit.contains("Esc cancel"),
+        edit.contains("apply settings") && edit.contains("cancel"),
         "{edit}"
     );
     press(&mut app, 'l');
-    assert_eq!(app.stage.draft.count, 2000);
+    assert_eq!(app.stage.editor.draft().unwrap().count, 2000);
     assert_eq!(app.lab.settings, before);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.controls().active(), view::CONTROLS);
     press(&mut app, 'e');
     draw(&mut app, 80, 24);
-    assert_eq!(app.stage.draft, before);
+    assert_eq!(app.stage.editor.draft().unwrap(), before);
     press(&mut app, 'h');
     press(&mut app, 'j');
     press(&mut app, 'l');
     assert_eq!(app.lab.step, 1);
+    press(&mut app, 's');
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.lab.settings.count, 1000);
     assert_eq!(app.lab.settings.seed, 43);
@@ -637,18 +638,18 @@ fn pointer_opens_settings_and_edits_the_paused_run() {
     assert_eq!(app.lab.settings.fps, 60);
     assert_eq!(app.lab.step, 1);
     let screen = draw(&mut app, 112, 32);
-    click_label(&mut app, &screen, "[ e edit run ]");
+    click_label(&mut app, &screen, "edit run  e");
     let dialog = draw(&mut app, 112, 32);
     assert_eq!(app.controls().active(), view::EDIT);
     press(&mut app, 'l');
-    click_label(&mut app, &dialog, "[ Esc cancel ]");
+    click_label(&mut app, &dialog, "cancel");
     assert_eq!(app.lab.settings.fps, 60);
     assert_eq!(app.controls().active(), view::CONTROLS);
     let screen = draw(&mut app, 112, 32);
     click_label(&mut app, &screen, "Seed");
     terminal::dispatch(&mut app, Event::Paste("77777".into()));
     let screen = draw(&mut app, 112, 32);
-    click_label(&mut app, &screen, "[ Enter set ]");
+    click_label(&mut app, &screen, "set  Enter");
     assert_eq!(app.lab.settings.seed, 77777);
     assert!(app.lab.paused);
 }
@@ -805,22 +806,89 @@ fn narrow_controls_show_the_complete_seed_in_the_heading() {
 }
 
 #[test]
+fn edit_run_keeps_incomplete_numbers_and_insert_mode_across_fields() {
+    let mut app = app();
+    draw(&mut app, 80, 24);
+    let before = app.lab.settings;
+    press(&mut app, 'e');
+    let dialog = draw(&mut app, 80, 24);
+    assert!(
+        dialog.contains("h/l adjust") && dialog.contains("NORMAL"),
+        "{dialog}"
+    );
+    press(&mut app, 'i');
+    press(&mut app, '9');
+    key(&mut app, KeyCode::Tab);
+    terminal::dispatch(&mut app, Event::Paste("987654".into()));
+    key(&mut app, KeyCode::BackTab);
+    let compact = draw(&mut app, 48, 16);
+    assert!(
+        compact.contains("Particles") && compact.contains("INSERT"),
+        "{compact}"
+    );
+    key(&mut app, KeyCode::Esc);
+    for c in "kkl".chars() {
+        press(&mut app, c);
+    }
+    command(&mut app, "w");
+    let invalid = draw(&mut app, 80, 24);
+    assert!(
+        invalid.contains("Particles must be") && invalid.contains("‹ 9 ›"),
+        "{invalid}"
+    );
+    assert_eq!(app.lab.settings, before);
+    terminal::dispatch(&mut app, Event::Paste("4321".into()));
+    key(&mut app, KeyCode::Enter);
+    command(&mut app, "w");
+    assert_eq!(app.lab.settings.count, 4321);
+    assert_eq!(app.lab.settings.seed, 987654);
+    assert_eq!(app.lab.settings.scene, Scene::Galaxies { head_on: false });
+}
+
+#[test]
+fn graphics_switch_keeps_the_width_draft_when_the_field_is_hidden() {
+    let mut app = app();
+    draw(&mut app, 112, 32);
+    if !app.stage.kitty {
+        return;
+    }
+    let initial = app.lab.settings;
+    for c in "ejj".chars() {
+        press(&mut app, c);
+    }
+    terminal::dispatch(&mut app, Event::Paste("731".into()));
+    key(&mut app, KeyCode::Enter);
+    command(&mut app, "graphics text");
+    assert!(!draw(&mut app, 112, 32).contains("Width (px)"));
+    command(&mut app, "graphics kitty");
+    let restored = draw(&mut app, 112, 32);
+    assert!(
+        restored.contains("Width (px)") && restored.contains("731"),
+        "{restored}"
+    );
+    assert_eq!(app.lab.settings, initial);
+    command(&mut app, "w");
+    assert_eq!(app.lab.settings.width, 731);
+}
+
+#[test]
 fn compact_seed_entry_changes_only_the_draft_until_apply() {
     let mut app = app();
     draw(&mut app, 48, 16);
     press(&mut app, 'e');
     draw(&mut app, 48, 16);
     press(&mut app, 'j');
-    assert!(draw(&mut app, 48, 16).contains("type seed"));
+    assert!(draw(&mut app, 48, 16).contains("Seed"));
     press(&mut app, 'i');
     terminal::dispatch(&mut app, Event::Paste("9876543210\n".into()));
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.stage.draft.seed, 9_876_543_210);
+    assert_eq!(app.stage.editor.draft().unwrap().seed, 9_876_543_210);
     assert_eq!(app.lab.settings.seed, 42);
     assert_eq!(app.controls().active(), view::EDIT);
-    press(&mut app, '0');
+    press(&mut app, 'i');
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.stage.draft.seed, 9_876_543_210);
+    assert_eq!(app.stage.editor.draft().unwrap().seed, 9_876_543_210);
+    press(&mut app, 's');
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.lab.settings.seed, 9_876_543_210);
     assert_eq!(app.controls().active(), view::SIM);

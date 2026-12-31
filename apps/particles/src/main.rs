@@ -1,5 +1,6 @@
 mod cli;
 mod export;
+mod forms;
 mod galaxies;
 mod inspector;
 mod perf;
@@ -454,19 +455,23 @@ impl ConfiguredApplication for App {
             return;
         }
         if id == view::GIF && self.ui.host.floating() != Some(id) {
-            self.stage.gif_dialog.open(self.gif_settings);
+            self.stage.gif_dialog =
+                preview::settings::GifDialog::new(self.gif_settings, self.lab.settings.fps);
             self.next = None;
+        }
+        if id == view::EDIT && self.ui.host.floating() != Some(id) {
+            self.stage.editor = inspector::RunEditor::new(
+                self.lab.settings,
+                self.stage.kitty,
+                self.stage.controls.field,
+            );
         }
         if seed {
             if id == view::EDIT {
-                self.stage.editor.edit_seed();
+                self.stage.editor.fields.session.action(Action::Insert, 1);
             } else {
                 self.stage.controls.edit_seed();
             }
-        }
-        if id == view::EDIT && self.ui.host.floating() != Some(id) {
-            self.stage.draft = self.lab.settings;
-            self.stage.editor.field = self.stage.controls.field;
         }
         if id == view::CHOICES && self.ui.host.floating() != Some(id) {
             self.stage.picker = self.stage.controls.field.picker(self.lab.settings);
@@ -489,7 +494,6 @@ impl ConfiguredApplication for App {
             }
             Message::Choice(ChoiceResult::None) => {}
             Message::Choice(ChoiceResult::Close) | Message::Cancel => self.dismiss(),
-            Message::Draft(s) => self.stage.draft = s,
             Message::PreviewGif(settings) => {
                 self.dismiss();
                 self.gif_settings = settings;
@@ -517,6 +521,7 @@ impl ConfiguredApplication for App {
         let kitty = self.ui.runtime.session().graphics().is_enabled();
         if self.stage.kitty != kitty {
             self.stage.kitty = kitty;
+            self.stage.editor.graphics(kitty);
             self.stage.meter.reset_window();
         }
         self.stage.drawn = None;
@@ -564,13 +569,19 @@ impl ConfiguredApplication for App {
             "Running"
         };
         view::heading(frame, screen.header, &self.lab, &self.stage, theme, status);
-        let local = view::hints_for(&mut actions, context, self.lab.paused, screen.footer.width);
+        let local = view::hints_for(
+            &self.stage,
+            &mut actions,
+            context,
+            self.lab.paused,
+            screen.footer.width,
+        );
         let footer = if let Some(line) = self.ui.error_line(None) {
             line
         } else if self.copied_until.is_some() {
             theme.line("Copied canvas as PNG", Role::Positive)
         } else {
-            let mode = if (context.pane == view::GIF
+            let mode = if (matches!(context.pane, view::GIF | view::EDIT)
                 || (context.pane == view::SIM && context.mode == Mode::Normal))
                 && screen.footer.width < 57
             {

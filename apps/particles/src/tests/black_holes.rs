@@ -153,7 +153,7 @@ fn tool_and_scene_choices_follow_the_current_preset_even_in_a_draft() {
     press(&mut app, 'e');
     draw(&mut app, 108, 34);
     press(&mut app, 'l');
-    assert_eq!(app.stage.draft.tool, Tool::Cluster);
+    assert_eq!(app.stage.editor.draft().unwrap().tool, Tool::Cluster);
     let text = draw(&mut app, 108, 34);
     assert!(
         text.contains("Mass ratio") && text.contains("Separation"),
