@@ -356,9 +356,11 @@ impl App {
                     .show_directory(directory, entries, selected.as_deref());
                 self.preview_document(self.widgets.open.selected());
             }
-            Err(error) => {
-                self.widgets.open.editor.error = Some(format!("Cannot browse folder: {error}"))
-            }
+            Err(error) => self
+                .widgets
+                .open
+                .editor
+                .reject(PATH, format!("Cannot browse folder: {error}")),
         }
     }
     pub fn preview_document(&mut self, path: Option<PathBuf>) {
@@ -420,18 +422,18 @@ impl App {
             Err(error) => {
                 browser.preview_error = Some(format!("Cannot preview: {error}"));
                 if request.open {
-                    browser.editor.error =
-                        Some(format!("Cannot open {}: {error}", request.path.display()));
+                    browser.editor.reject(
+                        PATH,
+                        format!("Cannot open {}: {error}", request.path.display()),
+                    );
                 }
             }
         }
         true
     }
     fn file_error(&mut self, id: PaneId, error: String) {
-        match id {
-            SAVE_FILE => self.widgets.save.error = Some(error),
-            OPEN_FILE => self.widgets.open.editor.error = Some(error),
-            _ => self.widgets.export.error = Some(error),
+        if let Some(editor) = self.widgets.editor(id) {
+            editor.reject(PATH, error);
         }
     }
     fn current_document(&self, id: PaneId, path: &Path) -> bool {

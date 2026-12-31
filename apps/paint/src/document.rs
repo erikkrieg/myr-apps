@@ -99,7 +99,7 @@ impl Document {
         if self.version != 1 {
             return Err(invalid("Unsupported Myr Paint document version"));
         }
-        if !(1..=512).contains(&self.width) || !(1..=512).contains(&self.height) {
+        if !Canvas::DIMENSIONS.contains(&self.width) || !Canvas::DIMENSIONS.contains(&self.height) {
             return Err(invalid("Canvas dimensions must each be 1–512 cells"));
         }
         if self.pixels.len() != self.width * self.height {

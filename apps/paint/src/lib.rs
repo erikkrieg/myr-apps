@@ -124,6 +124,8 @@ pub struct Canvas {
     redo: Vec<Edit>,
 }
 impl Canvas {
+    pub const DIMENSIONS: std::ops::RangeInclusive<usize> = 1..=512;
+
     pub fn new(width: usize, height: usize) -> Self {
         assert!(width > 0 && height > 0);
         Self {
@@ -220,7 +222,7 @@ impl Canvas {
         self.pixels.clone_from(&image.pixels);
     }
     pub fn resize(&mut self, width: usize, height: usize) -> Result<(), &'static str> {
-        if !(1..=512).contains(&width) || !(1..=512).contains(&height) {
+        if !Self::DIMENSIONS.contains(&width) || !Self::DIMENSIONS.contains(&height) {
             return Err("Canvas dimensions must each be 1–512 cells");
         }
         self.finish();

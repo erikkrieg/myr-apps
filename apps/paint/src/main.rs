@@ -283,7 +283,7 @@ impl App {
     }
 
     fn footer(&self, context: Context, actions: &ActionCatalog, width: u16) -> Line<'static> {
-        use Action::{Accept, Custom, Escape, FocusNext, Insert};
+        use Action::{Accept, Custom, Escape, FocusNext};
         let theme = self.theme();
         let mode = self.screens.input.mode_label(context);
         if let Some(line) = self.ui.error_line(Some(mode)) {
@@ -308,14 +308,29 @@ impl App {
         if let Some(standard) = self.ui.standard_hints(context) {
             return row("", standard);
         }
-        if context.mode == Mode::Insert {
-            return row("Edit field", &[(Accept, "finish input"), hints::CANCEL]);
-        }
-        let form = |title: &str, submit: &str| {
-            row(
-                title,
-                &[(Insert, "edit"), (Custom("submit"), submit), hints::CANCEL],
-            )
+        let form = |editor: &Editor| {
+            let session = &editor.session;
+            if context.mode == Mode::Normal && session.has_editor_draft() {
+                return row(
+                    "",
+                    &[
+                        (form::EDIT, "retry edit"),
+                        (form::DISCARD_EDIT, "discard editor draft"),
+                    ],
+                );
+            }
+            let back = if context.pane == OPEN_FILE {
+                "list"
+            } else {
+                "cancel"
+            };
+            let local = [(Escape, back), (form::EDIT, "edit JSON")];
+            let extra = if context.mode == Mode::Normal {
+                &local[..]
+            } else {
+                &[]
+            };
+            actions.hint_groups(theme, width, mode, &[session.hints(), extra])
         };
         let select = |title: &str| row(title, &[(Accept, "select"), (FocusNext, "next")]);
         match context.pane {
@@ -329,16 +344,15 @@ impl App {
                     &[(Custom("dab"), verb), (Custom("undo"), "undo"), hints::HELP],
                 )
             }
+            OPEN_FILE if self.widgets.open.path_focused() => form(&self.widgets.open.editor),
             OPEN_FILE if self.widgets.open.loader.loading() => row("Loading document…", &[]),
-            OPEN_FILE if self.widgets.open.path_focused() => {
-                row("Path", &[(Custom("submit"), "open"), (Escape, "list")])
-            }
             OPEN_FILE if self.widgets.open.selected().is_none() => row(
                 "",
                 &[
                     (Custom("editPath"), "path"),
                     hints::FILTER,
                     (Escape, "back"),
+                    (Custom("focusPath"), "focus path"),
                 ],
             ),
             OPEN_FILE => row(
@@ -348,15 +362,16 @@ impl App {
                     (Escape, "back"),
                     (Custom("editPath"), "path"),
                     hints::FILTER,
+                    (Custom("focusPath"), "focus path"),
                 ],
             ),
             UNSAVED => row("Unsaved", hints::CHOOSE),
             OVERWRITE => row("Conflict", hints::CHOOSE),
-            SAVE_FILE => form("", "save"),
-            EXPORT_FILE => form("", "export"),
-            BRUSH => form("Brush", "apply"),
-            RESIZE => form("Resize", "apply"),
-            COLOR_PICKER => form("Color", "apply"),
+            SAVE_FILE => form(&self.widgets.save),
+            EXPORT_FILE => form(&self.widgets.export),
+            BRUSH => form(&self.widgets.brush),
+            RESIZE => form(&self.widgets.resize),
+            COLOR_PICKER => form(&self.widgets.color.editor),
             TOOLS => select("Tools"),
             PALETTE => select("Colors"),
             PRESETS => select("Palettes"),
@@ -436,6 +451,20 @@ impl App {
             .rows_mut()
             .select(&self.ink.color);
     }
+    fn apply_resize(&mut self) -> Result<(), (PaneId, String)> {
+        use editors::{HEIGHT, WIDTH};
+        let size = |id| self.widgets.resize.number(id).map_err(|error| (id, error));
+        let width = size(WIDTH)?;
+        let height = size(HEIGHT)?;
+        self.canvas.resize(width, height).map_err(|error| {
+            let invalid = if Canvas::DIMENSIONS.contains(&width) {
+                HEIGHT
+            } else {
+                WIDTH
+            };
+            (invalid, error.to_string())
+        })
+    }
     fn editor_action(&mut self, id: PaneId, action: Action) {
         if !matches!(action, Action::Save | Action::SaveClose | form::SUBMIT) {
             self.action(action, 1);
@@ -452,32 +481,29 @@ impl App {
         {
             return;
         }
-        let result: Result<(), String> = match id {
+        let result = match id {
             BRUSH => self
                 .widgets
                 .brush
                 .brush_value()
-                .map(|brush| self.ink.brush = brush),
-            RESIZE => self
+                .map(|brush| self.ink.brush = brush)
+                .map_err(|error| (editors::SIZE, error)),
+            RESIZE => self.apply_resize(),
+            COLOR_PICKER => self
                 .widgets
-                .resize
-                .number(editors::WIDTH)
-                .and_then(|w| self.widgets.resize.number(editors::HEIGHT).map(|h| (w, h)))
-                .and_then(|(w, h)| self.canvas.resize(w, h).map_err(str::to_string)),
-            COLOR_PICKER => self.widgets.color.value().and_then(|rgb| {
-                self.ink.select_color(rgb)?;
-                self.refresh_palette();
-                Ok(())
-            }),
+                .color
+                .value()
+                .and_then(|rgb| {
+                    self.ink.select_color(rgb)?;
+                    self.refresh_palette();
+                    Ok(())
+                })
+                .map_err(|error| (editors::COLOR, error)),
             _ => return,
         };
-        let editor = match id {
-            BRUSH => &mut self.widgets.brush,
-            RESIZE => &mut self.widgets.resize,
-            _ => &mut self.widgets.color.editor,
-        };
+        let editor = self.widgets.editor(id).unwrap();
         match result {
-            Err(error) => editor.error = Some(error),
+            Err((field, error)) => editor.reject(field, error),
             Ok(()) => {
                 editor.error = None;
                 editor.session.form.mark_saved();
@@ -553,7 +579,11 @@ impl ConfiguredApplication for App {
             && id != OPEN_FILE
             && let Some(editor) = self.widgets.editor(id)
         {
-            editor.session.open();
+            if matches!(id, COLOR_PICKER | SAVE_FILE | EXPORT_FILE) {
+                editor.session.open_new();
+            } else {
+                editor.session.open();
+            }
         }
         self.open_pane(id);
     }

@@ -53,11 +53,11 @@ Saved files stay in the temporary directory after you quit.
 
 | Input | Action |
 | --- | --- |
-| `:new` or **new file** in tools | Start a blank 48 × 24 drawing; offer to save unsaved work first |
-| `Ctrl-s` / `:w` / `:save` | Save the editable document; ask for a path the first time |
-| `:saveAs` or **save** in tools | Save to another `.myrpaint` file |
-| `o` / `:openFile` or **open** in tools | Browse and preview saved documents |
-| `:export` or **export** in tools | Write PNG, JPEG or SVG, selected by filename extension |
+| `:new` or **New file** in Tools | Start a blank 48 × 24 drawing after offering to save unsaved work |
+| `Ctrl-s` / `:w` / `:save` | Save the editable document, asking for a path the first time |
+| `:saveAs` or **Save as** in Tools | Save to another `.myrpaint` file |
+| `o` / `:openFile` or **Open** in Tools | Browse and preview saved documents |
+| `:export` or **Export** in Tools | Write PNG, JPEG or SVG, selected by filename extension |
 | `:wq` from the canvas | Save the document, then quit |
 | `q` / `Ctrl-c` / `:quit` | Offer **Save work**, **Discard changes** or **Cancel** when dirty |
 | `:q!` or `:forceQuit` | Discard unsaved work and quit immediately. A partial search needs Tab to complete the name first. |
@@ -73,18 +73,22 @@ latest selection matters. Enter opens it, reusing a current or pending
 preview. Paint asks about unsaved changes first. A failed open leaves
 your drawing and undo history intact.
 
-Use `/` to filter, Backspace to go up, Ctrl-R to refresh and `i` to edit
-the full path. After editing, Esc returns to the list and another Esc
-restores the canvas. The list moves below the canvas in narrow terminals.
-Below 19 rows, only the list fits.
+Use `/` to filter, `Backspace` to go up and `Ctrl-r` to refresh. Press `Tab`
+to focus the path in NORMAL or `i` to start typing after the folder name.
+`Esc` leaves INSERT, then returns to the list, then to the canvas.
+Pressing `i` again from the list resumes the draft. On narrow terminals
+the list moves below the canvas. Below 19 rows, only the list fits.
 
-![A focused file displayed on the main canvas beside the document list.](docs/paint-open.png)
+![Editing the path to Sunset.myrpaint above the document list, with the drawing preview on the left.](docs/paint-open.png)
 
-In a file pane, `i` edits the path; `Enter` leaves input mode. Click the submit
-button or press `s` to finish. `:w` saves without closing a save/export pane;
-`:wq` saves and closes that pane. Relative paths in Save/Export use the current
-document folder or the default document folder; in Open they use the folder being
-browsed. `~/` expands to your home directory. Explicit command-line paths remain
+**Save as** and **Export** start in INSERT with a suggested path. Use `Ctrl-u`
+to clear it. Type a name, press `Tab` to focus the button, then `Enter` to save.
+In NORMAL, `s` focuses the button, `:w` writes and keeps the pane open, and
+`:wq` writes and closes it.
+
+Relative paths in Save and Export use the current document folder or the
+default document folder. Open uses the folder being browsed. `~/` expands
+to your home directory. Explicit command-line paths remain
 relative to your shell. Saving without an extension adds `.myrpaint`.
 Paint asks before replacing an existing file. You can save the current document
 directly while it matches the version Paint opened or last saved.
@@ -154,16 +158,20 @@ renaming, so a power failure can also lose the latest save.
 
 | Open | Change |
 | --- | --- |
-| `b` or **brush** in tools | Square or circular brush, 1–64 cells wide |
-| `r` or **resize** in tools | Canvas width and height, each 1–512 cells |
-| `n` or **new color** in palette | Any RGB color, using text or the clickable picker |
-| `:palette` or **palettes** in palette | Classic, Catppuccin Mocha, Catppuccin Latte or Dracula drawing colors |
+| `b` or **Brush** in Tools | Square or circular brush, 1–64 cells wide |
+| `r` or **Resize** in Tools | Canvas width and height, each 1–512 cells |
+| `n` or **New color** in Palette | Any RGB color, using text or the clickable picker |
+| `:palette` or **Palettes** in Palette | Classic, Catppuccin Mocha, Catppuccin Latte or Dracula drawing colors |
 
-In a form, `i` or `Enter` edits the selected field. `Tab` moves between fields;
-`j/k` chooses a shape while its select input is open. Click the submit button or
-press `s` in normal mode to apply and return to the canvas. `:w` applies while
-keeping the pane open; `:wq` applies and closes it. `Esc` leaves input mode first,
-then closes the pane without applying pending edits.
+**Brush** and **Resize** open in NORMAL so you can review the current values.
+Press `i` or `Enter` to edit. **New color** starts in INSERT with an empty field
+and the current color in the picker.
+
+- `Tab` and `Shift-Tab` move between fields and the button, keeping your mode.
+  Use `j/k` to choose a shape while the selector is open.
+- In NORMAL, `s` focuses the button. Press `Enter` there or click the button to apply.
+- `:w` applies and keeps the form open. `:wq` applies and closes it.
+- `Esc` leaves INSERT first, then closes the form without applying pending edits.
 
 Set `$EDITOR` to your terminal editor, then press `e` or run `:edit` in a form
 to edit its fields as JSON. Returning updates the draft; Apply, `:w`, or `:wq`
@@ -223,9 +231,10 @@ selection and `Enter` accepts it. The header always shows the current tool and c
 | `c` / `t` / `a` | Focus canvas / tools / palette |
 | `b` / `r` / `n` | Brush / resize / new color form |
 | Shift+H/J/K/L | Move between panes without painting |
-| `Tab` / `Shift-Tab` | Cycle panes |
+| `Tab` / `Shift-Tab` | Cycle panes from the canvas, or move between the list and buttons in Tools and Palette |
 | `?` / `:` | Contextual help / commands |
 | `:theme` | Preview and choose a UI theme |
+| `:graphics` | Switch between text and Kitty buttons in a compatible terminal |
 | `:panes` | Open a pane omitted by the current layout |
 | `Esc` in a floating tool or palette pane | Return to the underlying pane |
 | `q` / `Ctrl-c` | Quit with an unsaved-work prompt |
@@ -241,6 +250,9 @@ palette remain available as floating panes through `t` and `a`. The cursor is
 marked with `[]` for pencil and `{}` for eraser. Larger brushes show these marks
 only along the footprint perimeter, keeping the interior visible. Both outlines
 work with `NO_COLOR`, which uses symbols in place of colored cells.
+
+Paint draws the canvas with terminal cells in both modes. To build with
+text buttons only, run `cargo run --locked --no-default-features`.
 
 ## Configure
 

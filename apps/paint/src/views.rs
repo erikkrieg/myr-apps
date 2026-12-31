@@ -1,7 +1,7 @@
 use crate::{Ink, Message};
 use myr::{
     Widget,
-    button::{ActionButton, ActionPanel, ActionPanelMessage},
+    button::{ActionButton, ActionPanel, ActionPanelMessage, ButtonIcon},
     event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind},
     focus::{Context, Kind, PaneId},
     keys::{Action, Binding, BindingGroup, CommandScope, Key},
@@ -379,7 +379,7 @@ pub struct Choices {
     hint: &'static str,
 }
 impl Choices {
-    pub fn new(lines: Vec<Line<'static>>, hint: &'static str) -> Self {
+    fn new(lines: Vec<Line<'static>>, buttons: Vec<ActionButton>, hint: &'static str) -> Self {
         let mut table = TableModel::new(
             vec![Column::text("", |l: &Line<'static>| l.clone()).unsortable()],
             lines
@@ -400,23 +400,31 @@ impl Choices {
         Self {
             table: ActionPanel::new(
                 table.with_selection_events().with_click_activation(true),
-                Vec::new(),
+                buttons,
             ),
             hint,
         }
     }
     pub fn tools() -> Self {
-        Self::new(vec!["Pencil []  d".into(), "Eraser {}  e".into()], "").with_buttons(&[
-            ("b brush", Action::FocusPane(BRUSH)),
-            ("r resize", Action::FocusPane(RESIZE)),
-            ("new file", Action::Custom("new")),
-            ("o open", Action::FocusPane(OPEN_FILE)),
-            ("save", Action::FocusPane(SAVE_FILE)),
-            ("export", Action::FocusPane(EXPORT_FILE)),
-        ])
+        Self::new(
+            vec!["Pencil []  d".into(), "Eraser {}  e".into()],
+            vec![
+                pane_button("Brush", BRUSH)
+                    .icon(ButtonIcon::Edit)
+                    .editable(),
+                pane_button("Resize", RESIZE)
+                    .icon(ButtonIcon::Edit)
+                    .editable(),
+                ActionButton::new("New file", Action::Custom("new")).icon(ButtonIcon::Add),
+                pane_button("Open", OPEN_FILE),
+                pane_button("Save as", SAVE_FILE).editable(),
+                pane_button("Export", EXPORT_FILE).editable(),
+            ],
+            "",
+        )
     }
     pub fn palette(colors: &[(String, Rgb)]) -> Self {
-        let mut choices = Self::new(
+        Self::new(
             colors
                 .iter()
                 .map(|(name, [r, g, b])| {
@@ -426,40 +434,21 @@ impl Choices {
                     ])
                 })
                 .collect(),
+            vec![
+                pane_button("New color", COLOR_PICKER)
+                    .icon(ButtonIcon::Add)
+                    .editable(),
+                pane_button("Palettes", PRESETS).shortcut(Key::char('s')),
+            ],
             "",
-        );
-        choices = choices.with_buttons(&[
-            ("n new color", Action::FocusPane(COLOR_PICKER)),
-            ("s palettes", Action::FocusPane(PRESETS)),
-        ]);
-        choices
+        )
     }
 }
-impl Choices {
-    fn with_buttons(mut self, buttons: &[(&'static str, Action)]) -> Self {
-        self.table = ActionPanel::new(
-            self.table.content,
-            buttons
-                .iter()
-                .map(|(label, action)| {
-                    let button = ActionButton::new(*label, *action);
-                    let button = if matches!(
-                        *action,
-                        Action::FocusPane(BRUSH | RESIZE | COLOR_PICKER | SAVE_FILE | EXPORT_FILE)
-                    ) {
-                        button.editable()
-                    } else {
-                        button
-                    };
-                    if *action == Action::FocusPane(PRESETS) {
-                        button.shortcut(Key::char('s'))
-                    } else {
-                        button
-                    }
-                })
-                .collect(),
-        );
-        self
+fn pane_button(label: &str, pane: PaneId) -> ActionButton {
+    let button = ActionButton::new(label, Action::FocusPane(pane));
+    match PANES.get(pane).shortcut() {
+        Some(key) => button.shortcut(Key::char(key)),
+        None => button,
     }
 }
 impl Widget for Choices {
@@ -545,6 +534,7 @@ impl Choices {
     pub fn presets() -> Self {
         Self::new(
             PALETTES.into_iter().map(Line::from).collect(),
+            Vec::new(),
             "Click or j/k to choose",
         )
     }

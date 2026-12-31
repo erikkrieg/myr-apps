@@ -73,7 +73,7 @@ fn chooser_and_direct_focus_require_a_live_decision() {
     assert_eq!(app.active(), SAVE_FILE);
     app.decide_overwrite(OverwriteDecision::Replace);
     assert_eq!(fs::read(&path).unwrap(), b"original");
-    keys(&mut app, "s");
+    confirm_form(&mut app);
     draw(&mut app, 140, 36);
     keys(&mut app, "j");
     key(&mut app, KeyCode::Enter);
@@ -89,6 +89,7 @@ fn chooser_leaving_save_cannot_quit_on_a_later_write() {
     draw(&mut app, 140, 36);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.active(), SAVE_FILE);
+    key(&mut app, KeyCode::Esc);
     choose_pane(&mut app, "canvas");
     assert_eq!(app.active(), CANVAS);
     command(&mut app, "saveAs");
@@ -188,6 +189,97 @@ fn wheel_keeps_pencil_and_eraser_dabs_visible_and_undoable() {
 }
 
 #[test]
+fn docked_tools_keep_both_choices_and_every_action_visible() {
+    let mut app = app();
+    for (width, height) in [(85, 24), (94, 26), (119, 24), (120, 27), (132, 42)] {
+        let text = draw(&mut app, width, height);
+        for label in [
+            "Pencil []",
+            "Eraser {}",
+            "Brush",
+            "Resize",
+            "New file",
+            "Open",
+            "Save as",
+            "Export",
+            "New color",
+            "Palettes",
+        ] {
+            assert!(text.contains(label), "{width}×{height} missing {label}");
+        }
+    }
+}
+
+#[test]
+fn graphics_command_preserves_the_brush_draft_and_focused_button() {
+    let mut app = app();
+    keys(&mut app, "b");
+    edit_text(&mut app, "7");
+    keys(&mut app, "s");
+    let initial = app.ui.runtime.session().graphics();
+    if initial.is_available() {
+        command(&mut app, "graphics");
+        assert_ne!(
+            app.ui.runtime.session().graphics().is_enabled(),
+            initial.is_enabled()
+        );
+    }
+    assert_eq!(app.active(), BRUSH);
+    assert_eq!(app.controls().context().kind, myr::focus::Kind::Button);
+    assert_eq!(app.ink.brush.size(), 1);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.ink.brush.size(), 7);
+}
+
+#[test]
+fn path_input_is_visible_and_reopens_on_the_retained_value_after_tabbing_to_submit() {
+    let mut app = app();
+    keys(&mut app, "o");
+    draw(&mut app, 132, 42);
+    key(&mut app, KeyCode::Tab);
+    assert!(app.widgets.open.path_focused());
+    assert_eq!(app.widgets.open.editor.session.mode(), Mode::Normal);
+    key(&mut app, KeyCode::Esc);
+    keys(&mut app, "iSampleFile");
+    assert!(draw(&mut app, 132, 42).contains("SampleFile"));
+    key(&mut app, KeyCode::Tab);
+    assert!(draw(&mut app, 132, 42).contains("Enter submit"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.widgets.open.path_focused());
+    keys(&mut app, "i2");
+    let open = &app.widgets.open;
+    assert_eq!(open.editor.session.mode(), Mode::Insert);
+    assert_eq!(
+        open.editor.value(files::PATH),
+        open.directory.join("SampleFile2").to_string_lossy()
+    );
+    assert!(draw(&mut app, 132, 42).contains("SampleFile2"));
+}
+
+#[test]
+fn short_brush_form_shows_the_value_and_choice_before_confirming() {
+    let mut app = app();
+    draw(&mut app, 45, 14);
+    keys(&mut app, "bi");
+    key(&mut app, KeyCode::Backspace);
+    keys(&mut app, "22");
+    assert!(draw(&mut app, 45, 14).contains("┃ 22"));
+    key(&mut app, KeyCode::Tab);
+    keys(&mut app, "j");
+    let select = draw(&mut app, 45, 14);
+    assert!(select.contains("SELECT") && select.contains("Circle"));
+    key(&mut app, KeyCode::Tab);
+    assert!(draw(&mut app, 45, 14).contains("Enter submit"));
+    assert_eq!(app.ink.brush.size(), 1);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.ink.brush,
+        Brush::new(22, myr_paint::Shape::Circle).unwrap()
+    );
+}
+
+#[test]
 fn footer_and_discovery_follow_the_focused_task() {
     let mut app = app();
     keys(&mut app, "Pl");
@@ -200,7 +292,8 @@ fn footer_and_discovery_follow_the_focused_task() {
     assert!(text.contains("Space paint"));
     keys(&mut app, "b");
     let text = draw(&mut app, 80, 20);
-    assert!(text.contains("i edit"));
+    assert!(text.contains("i/Enter edit"));
+    assert!(text.contains("s focus button"));
     assert!(!text.contains("Space paint"));
     let actions = app.current_actions();
     assert!(
@@ -215,7 +308,7 @@ fn footer_and_discovery_follow_the_focused_task() {
         })
     );
     keys(&mut app, "i");
-    assert!(draw(&mut app, 80, 20).contains("Edit field"));
+    assert!(draw(&mut app, 80, 20).contains("Enter finish"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
     keys(&mut app, "q");
@@ -246,7 +339,7 @@ fn navigation_profile_and_form_help_stop_advertising_canvas_input() {
     assert!(!text.contains("Paint current cell"));
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), BRUSH);
-    keys(&mut app, "s");
+    confirm_form(&mut app);
     assert_eq!(app.active(), CANVAS);
 
     let doc = layout::parse("test.myr", "app { navigationKeys: 'escapeEnter' }").unwrap();

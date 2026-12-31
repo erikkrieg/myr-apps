@@ -1,4 +1,4 @@
-app { startScreen: 'paint', theme: 'catppuccin-mocha' }
+app { startScreen: 'paint', theme: 'catppuccin-mocha', graphics: 'kitty' }
 pane canvas { title: 'canvas', floating: { width: 110, height: 32 } }
 pane tools { title: 'tools', floating: { width: 32, height: 10 } }
 pane palette { title: 'palette', floating: { width: 32, height: 16 } }
@@ -22,6 +22,12 @@ screen paint { floating: ['saveFile', 'openFile', 'exportFile', 'unsaved', 'over
   canvas canvas canvas palette
 ] cols < 85 || rows < 24 [
   canvas
+] cols < 120 || rows < 27 [
+  canvas canvas canvas tools   tools
+  canvas canvas canvas tools   tools
+  canvas canvas canvas palette palette
+  canvas canvas canvas palette palette
+  canvas canvas canvas palette palette
 ]
 
 screen documents { panes: { canvas: { focusable: false } }, floating: ['saveFile', 'unsaved', 'overwrite', 'help', 'commands'] } [

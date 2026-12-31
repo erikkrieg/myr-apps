@@ -5,7 +5,7 @@ use myr::{
     focus::{Context, Mode, PaneId},
     form::{Field, Form, FormSession, FormSettings, SelectInput, SelectOption, SubmissionMode},
     keys::{Action, Binding},
-    render::{Color, Frame, Paragraph, Position, Rect, Style, Wrap},
+    render::{Color, Frame, Paragraph, Position, Rect, Style},
     theme::Role,
     widget::{Event, Outcome, View},
 };
@@ -48,7 +48,7 @@ impl Editor {
     pub fn new(fields: Vec<Field>, button: &str, hint: &'static str) -> Self {
         let form = Form::new(fields)
             .unwrap()
-            .with_submit(Button::new(APPLY, button, 's').unwrap())
+            .with_submit(Button::new(APPLY, button, 's').unwrap().focus_on_shortcut())
             .unwrap();
         Self {
             session: FormSession::new(form, APPLY, 's')
@@ -80,7 +80,7 @@ impl Editor {
                 ),
             ],
             "set brush",
-            "s apply · :w / :wq · Esc cancel",
+            "",
         )
     }
     pub fn resize(width: usize, height: usize) -> Self {
@@ -122,6 +122,10 @@ impl Editor {
     pub fn set(&mut self, id: PaneId, value: impl Into<String>) {
         self.session.form.input_mut(id).unwrap().set(value);
     }
+    pub fn reject(&mut self, field: PaneId, message: String) {
+        self.session.focus.focus(field);
+        self.error = Some(message);
+    }
 }
 impl Widget for Editor {
     type Settings = FormSettings;
@@ -149,26 +153,17 @@ impl Widget for Editor {
         self.session.commands()
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
-        let mut body = view.area;
-        body.height = body.height.saturating_sub(3);
-        let bottom = Rect::new(
-            view.area.x,
-            body.bottom(),
-            view.area.width,
-            view.area.height - body.height,
-        );
-        let (text, role) = self
-            .error
-            .as_deref()
-            .map_or((self.hint, Role::Muted), |e| (e, Role::Negative));
-        frame.render_widget(
-            Paragraph::new(view.theme.line(text, role)).wrap(Wrap { trim: false }),
-            bottom,
-        );
-        Widget::render(&mut self.session, frame, View { area: body, ..view });
+        self.session
+            .render_with_feedback(frame, view, self.hint, self.error.as_deref());
     }
     fn event(&mut self, event: Event, now: Instant) -> Outcome<Action> {
-        self.session.event(event, now)
+        let field = self.session.focus.context().pane;
+        let rejected = self.error.as_ref().map(|_| self.value(field).to_owned());
+        let outcome = self.session.event(event, now);
+        if rejected.is_some_and(|old| old != self.value(field)) {
+            self.error = None;
+        }
+        outcome
     }
 }
 #[derive(Clone, Copy)]
@@ -187,9 +182,9 @@ impl ColorEditor {
     pub fn new(rgb: Rgb) -> Self {
         Self {
             editor: Editor::new(
-                vec![Field::new(COLOR, "hex or rgb", color::hex(rgb))],
+                vec![Field::new(COLOR, "hex or rgb", "")],
                 "save color",
-                "#RRGGBB · #RGB · rgb(0, 128, 255)",
+                "#RRGGBB · #RGB · rgb(0,0,255)",
             ),
             hsv: Hsv::from_rgb(rgb),
             hue_area: Rect::default(),
@@ -303,6 +298,7 @@ impl Widget for ColorEditor {
                     self.hsv = Hsv::from_rgb(rgb);
                     self.editor.error = None;
                 }
+                Err(_) if self.editor.session.mode() == Mode::Insert => self.editor.error = None,
                 Err(e) => self.editor.error = Some(e),
             }
         }

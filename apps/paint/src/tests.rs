@@ -277,12 +277,23 @@ fn layout_reload_ends_stroke_before_hit_testing_geometry_changes() {
 }
 
 fn edit_text(app: &mut App, text: &str) {
-    keys(app, "i");
+    if app.controls().context().mode == Mode::Normal {
+        keys(app, "i");
+    }
+    assert_eq!(app.controls().context().mode, Mode::Insert);
     terminal::dispatch(
         app,
         Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
     );
     keys(app, text);
+    key(app, KeyCode::Enter);
+}
+fn confirm_form(app: &mut App) {
+    let pane = app.active();
+    assert_eq!(app.controls().context().mode, Mode::Normal);
+    keys(app, "s");
+    assert_eq!(app.active(), pane);
+    assert_eq!(app.controls().context().kind, myr::focus::Kind::Button);
     key(app, KeyCode::Enter);
 }
 fn command(app: &mut App, text: &str) {
@@ -303,11 +314,12 @@ fn brush_form_validation_shape_and_save_commands_route_to_active_editor() {
     draw(&mut app, 140, 36);
     assert_eq!(app.active(), BRUSH);
     edit_text(&mut app, "0");
-    keys(&mut app, "s");
+    confirm_form(&mut app);
     assert_eq!(app.active(), BRUSH);
     assert!(app.widgets.brush.error.is_some());
     assert_eq!(app.ink.brush.size(), 1);
     edit_text(&mut app, "3");
+    assert!(app.widgets.brush.error.is_none());
     key(&mut app, KeyCode::Tab);
     key(&mut app, KeyCode::Enter);
     keys(&mut app, "j");
@@ -336,8 +348,16 @@ fn resize_form_keeps_pixels_and_crop_is_undoable_with_cursor_clamping() {
     draw(&mut app, 140, 36);
     edit_text(&mut app, "4");
     key(&mut app, KeyCode::Tab);
+    edit_text(&mut app, "513");
+    confirm_form(&mut app);
+    assert_eq!(app.active(), RESIZE);
+    assert_eq!(
+        app.widgets.resize.session.focus.context().pane,
+        editors::HEIGHT
+    );
+    assert_eq!(app.canvas.pixels(), original);
     edit_text(&mut app, "2");
-    keys(&mut app, "s");
+    confirm_form(&mut app);
     assert_eq!(app.active(), CANVAS);
     assert_eq!((app.canvas.width(), app.canvas.height()), (4, 2));
     assert_eq!(app.widgets.canvas.cursor, (3, 0));
@@ -352,8 +372,11 @@ fn custom_colors_parse_deduplicate_and_survive_palette_and_ui_theme_changes() {
     for value in ["rgb(17, 34, 51)", "#112233"] {
         keys(&mut app, "n");
         draw(&mut app, 140, 36);
-        edit_text(&mut app, value);
-        keys(&mut app, "s");
+        assert_eq!(app.widgets.color.editor.session.mode(), Mode::Insert);
+        keys(&mut app, value);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.widgets.color.editor.session.mode(), Mode::Insert);
+        key(&mut app, KeyCode::Enter);
         assert_eq!(app.active(), CANVAS);
         assert_eq!(app.ink.rgb(), [17, 34, 51]);
     }
@@ -374,7 +397,7 @@ fn custom_colors_parse_deduplicate_and_survive_palette_and_ui_theme_changes() {
     keys(&mut app, "n");
     draw(&mut app, 140, 36);
     edit_text(&mut app, "rgb(256, 0, 0)");
-    keys(&mut app, "s");
+    confirm_form(&mut app);
     assert_eq!(app.active(), COLOR_PICKER);
     assert!(app.widgets.color.editor.error.is_some());
 }
@@ -428,7 +451,7 @@ fn picker_mouse_controls_and_buttons_do_not_paint_underneath() {
     mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 0, 0);
     assert_eq!(app.widgets.color.value().unwrap(), [0, 0, 0]);
     assert_eq!(app.canvas.painted(), 0);
-    keys(&mut app, "s");
+    confirm_form(&mut app);
     assert_eq!(app.ink.rgb(), [0, 0, 0]);
     assert_eq!(app.active(), CANVAS);
 }
@@ -470,7 +493,7 @@ fn finish_read(app: &mut App) {
 fn submit_path(app: &mut App, path: &std::path::Path) {
     draw(app, 140, 36);
     edit_text(app, &path.to_string_lossy());
-    keys(app, "s");
+    confirm_form(app);
     finish_read(app);
 }
 #[test]
@@ -630,7 +653,7 @@ fn save_as_and_export_confirm_overwrites_and_export_does_not_clear_dirty_state()
     key(&mut app, KeyCode::Enter);
     assert_eq!(std::fs::read(&target).unwrap(), b"previous");
     assert_eq!(app.active(), SAVE_FILE);
-    keys(&mut app, "s");
+    confirm_form(&mut app);
     draw(&mut app, 140, 36);
     keys(&mut app, "j");
     key(&mut app, KeyCode::Enter);
@@ -656,6 +679,7 @@ fn cancelling_or_leaving_save_clears_quit_intent() {
         draw(&mut app, 140, 36);
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.active(), SAVE_FILE);
+        key(&mut app, KeyCode::Esc);
         key(&mut app, leave);
         command(&mut app, "saveAs");
         submit_path(&mut app, &dir.path().join("work.myrpaint"));
@@ -1136,6 +1160,8 @@ fn cancelling_save_for_new_file_does_not_leave_a_pending_reset() {
     command(&mut app, "new");
     draw(&mut app, 140, 36);
     key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active(), SAVE_FILE);
+    key(&mut app, KeyCode::Esc);
     assert_eq!(app.active(), SAVE_FILE);
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.canvas.painted(), 1);

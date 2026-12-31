@@ -1,6 +1,6 @@
 use crate::{
     editors::Editor,
-    files::file_editor,
+    files::{PATH, file_editor},
     preview::{Drawing, Loader},
     views::OPEN_FILE,
 };
@@ -81,7 +81,7 @@ impl OpenBrowser {
         entries: Vec<(PathBuf, String)>,
         selected: Option<&Path>,
     ) {
-        self.editor = file_editor(OPEN_FILE, &directory.to_string_lossy());
+        self.editor = file_editor(OPEN_FILE, &directory.join("").to_string_lossy());
         self.editor.configure(&self.settings);
         self.directory = directory;
         self.table = Self::table(entries);
@@ -103,13 +103,9 @@ impl OpenBrowser {
     pub fn path_focused(&self) -> bool {
         self.path_focused
     }
-    fn edit_path(&mut self, now: Instant) {
+    fn edit_path(&mut self) {
         self.path_focused = true;
-        if self.settings.open == myr::form::FormOpen::Editor && self.settings.editor_enabled {
-            self.editor.session.open();
-        } else {
-            self.editor.event(Event::Action(Action::Insert, 1), now);
-        }
+        self.editor.session.open_new();
     }
 }
 impl Widget for OpenBrowser {
@@ -168,8 +164,8 @@ impl Widget for OpenBrowser {
             bindings.push(
                 Binding::new(
                     vec![Key::code(KeyCode::Tab)],
-                    Action::Custom("editPath"),
-                    "Enter a file or folder path",
+                    Action::Custom("focusPath"),
+                    "Focus the path field",
                 )
                 .pane(pane)
                 .command_scope(CommandScope::Pane),
@@ -185,7 +181,13 @@ impl Widget for OpenBrowser {
         }
         match event {
             Event::Action(Action::Custom("editPath"), _) => {
-                self.edit_path(now);
+                self.edit_path();
+                return Outcome::Handled;
+            }
+            Event::Action(Action::Custom("focusPath"), _) => {
+                self.path_focused = true;
+                self.editor.session.focus.focus(PATH);
+                self.editor.session.focus.set_mode(Mode::Normal);
                 return Outcome::Handled;
             }
             Event::Action(Action::Escape, _)
@@ -210,7 +212,7 @@ impl Widget for OpenBrowser {
             let position = Position::new(mouse.column, mouse.row);
             if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
                 if self.path_area.contains(position) && !self.path_focused {
-                    self.edit_path(now);
+                    self.edit_path();
                     return Outcome::Handled;
                 }
                 if self.list_area.contains(position) {
@@ -230,7 +232,9 @@ impl Widget for OpenBrowser {
     }
     fn render(&mut self, frame: &mut Frame, view: View) {
         let header_height = if self.path_focused {
-            view.area.height.min(7)
+            view.area
+                .height
+                .min(self.editor.session.form.height().saturating_add(1))
         } else {
             view.area.height.saturating_sub(3).min(3)
         };

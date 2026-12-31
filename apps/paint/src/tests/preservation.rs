@@ -166,14 +166,14 @@ fn full_palette_rejects_a_new_color_and_round_trips_existing_colors() {
     keys(&mut app, "n");
     draw(&mut app, 140, 36);
     edit_text(&mut app, "#abcdef");
-    keys(&mut app, "s");
+    confirm_form(&mut app);
     assert_eq!(app.active(), COLOR_PICKER);
     assert!(draw(&mut app, 140, 36).contains("4096"));
     assert_eq!(app.ink.colors, before);
     assert_eq!(app.ink.rgb(), selected);
     assert!(original.matches(&app.canvas, &app.ink.custom));
     edit_text(&mut app, "#000fff");
-    keys(&mut app, "s");
+    confirm_form(&mut app);
     assert_eq!(app.active(), CANVAS);
     assert_eq!(app.ink.rgb(), [0, 15, 255]);
     assert!(!app.files.dirty(&app.canvas, &app.ink));
