@@ -151,28 +151,27 @@ fn short_forms_keep_the_active_input_and_submit_visible() {
 }
 
 #[test]
-fn button_graphics_can_change_in_the_middle_of_a_draft() {
+fn graphics_command_switches_buttons_without_losing_the_draft() {
     let mut app = app();
     let initial = app.ui.runtime.session().graphics();
-    assert_eq!(
-        draw(&mut app, 100, 38).contains("Ctrl-g"),
-        initial.is_available()
-    );
+    draw(&mut app, 100, 38);
     press(&mut app, [KeyCode::Char('o')]);
     app.input(WidgetEvent::Paste("Ferry".into()));
+    app.input(WidgetEvent::Key(KeyEvent::new(
+        KeyCode::Char('g'),
+        KeyModifiers::CONTROL,
+    )));
+    assert_eq!(app.ui.runtime.session().graphics(), initial);
+    assert_eq!(app.controls().context().mode, Mode::Insert);
     if initial.is_available() {
-        assert!(draw(&mut app, 30, 12).contains("Kitty Ctrl-g"));
-        app.input(WidgetEvent::Key(KeyEvent::new(
-            KeyCode::Char('g'),
-            KeyModifiers::CONTROL,
-        )));
-        assert_eq!(app.controls().context().mode, Mode::Insert);
-        assert!(draw(&mut app, 30, 12).contains("Text Ctrl-g"));
         press(&mut app, [KeyCode::Esc]);
         press(&mut app, ":graphics".chars().map(KeyCode::Char));
         assert_eq!(app.active(), COMMANDS);
         press(&mut app, [KeyCode::Enter]);
-        assert!(draw(&mut app, 100, 38).contains("Kitty buttons"));
+        assert_ne!(
+            app.ui.runtime.session().graphics().is_enabled(),
+            initial.is_enabled()
+        );
     }
     assert_eq!(app.active(), EDITOR);
     assert_eq!(app.widgets.editor.session.form.value(TITLE), Some("Ferry"));

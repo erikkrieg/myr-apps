@@ -105,7 +105,7 @@ focus it. Input modes such as **PANE · INSERT** keep text editing local.
 
 | Input | General controls |
 | --- | --- |
-| Ctrl-g or `:graphics` | Switch text and Kitty buttons in a compatible terminal. Ctrl-g works while typing. |
+| `:graphics` | Switch between text and Kitty buttons in a compatible terminal. |
 | `?` | Show contextual help. In Details use `F1` instead. |
 | `q` or `Ctrl-c` | Quit from any pane with a prompt for unsaved drafts |
 | `y` or `:yank` | In Normal or Visual mode, copy selected rows or the focused row. Other panes copy their content. |

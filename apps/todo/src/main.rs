@@ -497,7 +497,7 @@ impl ConfiguredApplication for App {
             theme,
         );
         let active = self.active();
-        let mut header = [
+        let header = [
             theme.line(
                 format!(
                     "myr todo · {} tasks · {} marked ({} hidden)",
@@ -522,29 +522,6 @@ impl ConfiguredApplication for App {
                 None => theme.line("Demo · changes stay in memory", Role::Muted),
             },
         ];
-        let graphics = self.ui.runtime.session().graphics();
-        if graphics.is_available() {
-            let style = if graphics.is_enabled() {
-                "Kitty"
-            } else {
-                "Text"
-            };
-            let toggle = theme.span("Ctrl-g", Role::Keybind);
-            let label = format!("  ·  {style} buttons  ");
-            if header[0].width() + label.len() + toggle.width() <= usize::from(frame.area().width) {
-                header[0].push_span(theme.span(label, Role::Accent2));
-                header[0].push_span(toggle);
-            } else {
-                header[0].spans.splice(
-                    ..0,
-                    [
-                        theme.span(format!("{style} "), Role::Accent2),
-                        toggle,
-                        theme.span(" · ", Role::Muted),
-                    ],
-                );
-            }
-        }
         self.draw_screen(frame, &header, Self::footer);
         self.cancel_stale_prompt();
     }
