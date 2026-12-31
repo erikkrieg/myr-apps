@@ -365,13 +365,14 @@ pub fn tiles(canvas: &Canvas, area: Rect) -> Vec<(Rect, Image)> {
             let left = edge(x, area.width, w);
             let width = edge(right, area.width, w) - left;
             let rect = Rect::new(area.x + x, area.y + y, right - x, bottom - y);
-            let image = Image::from_fn(width, height, |i, j| {
-                canvas.pixels()[((j + top) * w + i + left) as usize]
-            });
-            images.push((
-                rect,
-                image.expect("each tile covers at least one source pixel"),
-            ));
+            // Keep the same background as a full frame when Myr tints the scene.
+            let mut tile = Canvas::new(width, height, NIGHT).expect("nonempty tile");
+            let rows = tile.pixels_mut().chunks_exact_mut(width as usize);
+            for (j, row) in rows.enumerate() {
+                let start = (top as usize + j) * w as usize + left as usize;
+                row.copy_from_slice(&canvas.pixels()[start..start + row.len()]);
+            }
+            images.push((rect, tile.into_image()));
         }
     }
     images

@@ -1,10 +1,11 @@
-app { startScreen: 'lab', theme: 'catppuccin-mocha', graphics: 'kitty' }
+app { startScreen: 'lab', theme: 'catppuccin-mocha', floatingOverlay: '#24184880', graphics: 'kitty' }
+pane themes { floating: { overlay: false } }
 
 pane simulation { title: 'canvas' }
-pane controls { title: 'controls', floating: { width: 44, height: 16 } }
+pane controls { title: 'controls', floating: { width: 44, height: 16, overlay: false } }
 pane performance { title: 'performance', focusable: false }
 pane settings { title: 'edit run', floating: { width: 48, height: 25 } }
-pane gifOptions { title: 'GIF settings', floating: { width: 48, height: 15 } }
+pane gifOptions { title: 'GIF settings', floating: { width: 48, height: 15, overlay: false } }
 pane choices { title: 'choose value', floating: { width: 34, height: 19 } }
 pane help { title: 'help', floating: { width: 92, height: 28 } }
 pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }

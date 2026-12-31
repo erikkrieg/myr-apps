@@ -13,6 +13,7 @@ app {
   graphics: 'kitty',
   floatingOverlay: true,
 }
+pane themes { floating: { overlay: false } }
 pane documents { title: 'documents', filtering: true, sorting: true }
 pane guide { title: 'reading guide', focusable: false }
 pane page { title: 'page' }

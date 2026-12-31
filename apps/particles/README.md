@@ -212,6 +212,11 @@ with seed 42 and 20,000 particles.
 Changes in **Controls** take effect immediately. Press `e` for **Edit run**
 to try several changes together while the simulation waits.
 
+**Edit run** tints the scene violet. Press Esc, then `G` to compare.
+**GIF settings** and floating **Controls** keep the scene's original colors.
+The [default layout](src/app.myr) sets `floatingOverlay: '#24184880'` for the
+app and `overlay: false` on those panes.
+
 **Edit run** and **GIF settings** start in Normal mode. Use `j/k` to move,
 `h/l` to adjust and `i` or Enter to edit. Typing replaces an underlined
 number. Move the cursor first to edit part of it. Tab and Shift-Tab keep

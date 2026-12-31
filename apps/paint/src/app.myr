@@ -1,17 +1,18 @@
-app { startScreen: 'paint', theme: 'catppuccin-mocha', graphics: 'kitty' }
+app { startScreen: 'paint', theme: 'catppuccin-mocha', floatingOverlay: true, graphics: 'kitty' }
+pane themes { floating: { overlay: false } }
 pane canvas { title: 'canvas', floating: { width: 110, height: 32 } }
 pane tools { title: 'tools', floating: { width: 32, height: 10 } }
-pane palette { title: 'palette', floating: { width: 32, height: 16 } }
+pane palette { title: 'palette', floating: { width: 32, height: 16, overlay: false } }
 pane help { title: 'help', floating: { width: 92, height: 28 } }
 pane commands { title: 'commands', input: 'reserved', floating: { width: 90, height: 24 } }
 
 pane brush { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'brush', floating: { width: 48, height: 18 } }
 pane resize { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'resize canvas', floating: { width: 48, height: 16 } }
-pane newColor { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'new color', floating: { width: 84, height: 24 } }
-pane palettes { title: 'drawing palettes', floating: { width: 42, height: 12 } }
+pane newColor { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'new color', floating: { width: 84, height: 24, overlay: false } }
+pane palettes { title: 'drawing palettes', floating: { width: 42, height: 12, overlay: false } }
 
 pane saveFile { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'save document', floating: { width: 78, height: 12 } }
-pane openFile { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'open document', floating: { width: 60, height: 22 } }
+pane openFile { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'open document', floating: { width: 60, height: 22, overlay: false } }
 pane exportFile { editor: { enabled: true, open: 'form', mode: 'auto' }, title: 'export image', floating: { width: 78, height: 12 } }
 pane unsaved { title: 'unsaved work', floating: { width: 62, height: 10 } }
 pane overwrite { title: 'replace file', floating: { width: 78, height: 10 } }

@@ -1,4 +1,5 @@
-app { startScreen: 'monitor', theme: 'lavender', graphics: 'kitty' }
+app { startScreen: 'monitor', theme: 'lavender', floatingOverlay: true, graphics: 'kitty' }
+pane themes { floating: { overlay: false } }
 pane cpu { title: 'cpu', showHistory: true, floating: { width: 100, height: 28 } }
 pane memory { title: 'memory', showHistory: true, floating: { width: 70, height: 24 } }
 pane disks { title: 'disks', floating: { width: 100, height: 25 } }

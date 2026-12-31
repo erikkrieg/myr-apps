@@ -85,6 +85,10 @@ and [custom themes](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/r
 - Use `--config PATH` to try a different file. Change a
   [Files](apps/files/README.md#try-a-layout) or
   [Monitor](apps/monitor/README.md#try-a-layout) layout while the app runs.
+- [Floating panes](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/layout.md#tint-the-screen-behind-a-pane)
+  can tint text and graphics while keeping pane backgrounds unchanged.
+  Set `app { floatingOverlay: false }` in `ui.myr` to turn the effect off.
+  The apps leave `:theme` previews untinted so you can judge the palette.
 - Check an override with `--check-config PATH` or write a new
   [editor catalog](docs/catalogs.md) with `--export-catalog PATH`. Both work
   in all seven apps without starting the TUI.

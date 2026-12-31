@@ -1,4 +1,5 @@
-app { startScreen: 'browser', theme: 'lavender', graphics: 'kitty' }
+app { startScreen: 'browser', theme: 'lavender', floatingOverlay: true, graphics: 'kitty' }
+pane themes { floating: {overlay: false} }
 pane files { title: 'files', filtering: true, sorting: true }
 pane preview { title: 'preview', wrap: true }
 pane details { title: 'details', wrap: true }
