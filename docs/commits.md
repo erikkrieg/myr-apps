@@ -26,12 +26,18 @@ The checker rejects `Add a shortcut` (missing type), `fix(UI): align rows`
 ## Check and land
 
 Use `nix develop .#checks` or a local installation of Bash, Git and jq to
-check a proposed title or audit the full local history of `main`.
+check a proposed title or audit the commits you would add to `main`.
+Run `git fetch origin main` first to update your local view of `origin/main`.
 
 ```sh
 bash tools/check-title.sh title 'fix(table): copy the focused row'
-bash tools/check-title.sh audit refs/heads/main
+bash tools/check-title.sh audit
 ```
+
+The audit checks `origin/main..HEAD` in a complete clone. To replay a push,
+run `bash tools/check-title.sh audit BASE TIP` with the old and new tips of
+`main`. This includes commits introduced by a merge and skips commits that
+were already on `main`.
 
 The optional [commit-msg hook](../.githooks/commit-msg) checks local commits
 on `main` and requires jq on your Git client's `PATH`.
@@ -47,9 +53,9 @@ public issue links in the body. Keep private identifiers out of titles,
 messages and examples. Ticket-shaped references such as an uppercase project
 key followed by a hyphen and a number are rejected in titles. Use the body
 for public issue links. Review the final squash title, attribution and trailers
-before merging. The [workflow](../.github/workflows/titles.yml) uses the base
-revision's checker with read-only access. Its PR check sees the proposed title only.
-The push audit reports violations after landing.
+before merging. The [workflow](../.github/workflows/titles.yml) has read-only
+access. On pull requests, it uses the base revision's checker to validate
+the proposed title. On pushes, it audits the new commits on `main`.
 
 ## Release tags
 

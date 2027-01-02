@@ -26,12 +26,20 @@ case "${1:-}" in
       echo "Fetch the complete history before auditing titles." >&2
       exit 1
     fi
-    tip=$(git rev-parse --verify --end-of-options "${2:-HEAD}^{commit}")
+    base=${2-origin/main}
+    tip=$(git rev-parse --verify --end-of-options "${3-HEAD}^{commit}")
+    # GitHub sends an all-zero base when the push creates the branch.
+    if [[ $base == 0000000000000000000000000000000000000000 ]]; then
+      range=$tip
+    else
+      base=$(git rev-parse --verify --end-of-options "$base^{commit}")
+      range="$base..$tip"
+    fi
     # %s folds whitespace, so read the first line of the original message.
-    git log -z --format='%h%x00%B' "$tip" -- |
+    git log -z --format='%h%x00%B' "$range" -- |
       while IFS= read -r -d '' id && IFS= read -r -d '' message; do
         check "${message%%$'\n'*}" "$id"
       done
     ;;
-  *) echo "Usage: bash tools/check-title.sh {title TEXT|commit-msg FILE|audit [REV]}" >&2; exit 2 ;;
+  *) echo "Usage: bash tools/check-title.sh {title TEXT|commit-msg FILE|audit [BASE [TIP]]}" >&2; exit 2 ;;
 esac
