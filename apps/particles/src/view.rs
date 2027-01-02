@@ -20,7 +20,7 @@ use myr::{
     layout::{self, ApplicationDefinition, PaneCatalog, PaneSpec, PaneWidgets},
     render::{Frame, Line, Rect, Size},
     selection::Rows,
-    theme::{Role, Theme},
+    theme::{InterfaceStyle, Role, Theme},
     widget::{Draw, Event, Outcome, View, WidgetRef, no_message},
 };
 use std::{
@@ -627,11 +627,7 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
     };
     let room_for_name = !tools
         || label.chars().count() + instruction.chars().count() + 17 <= usize::from(area.width);
-    let title = if area.width >= 54 && stage.perf && room_for_name {
-        format!("myr particles · {label}")
-    } else {
-        label
-    };
+    let styled = t.interface_style() != InterfaceStyle::Classic;
     let running = status == "Running";
     let mut progress = t.line(
         status,
@@ -652,7 +648,13 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
             .spans
             .push(t.span(format!(" · {clock}"), Role::Accent2));
     }
+    let mut compact_title = None;
     if stage.perf {
+        let title = if area.width >= 54 && room_for_name {
+            format!("myr particles · {label}")
+        } else {
+            label.clone()
+        };
         let right = if stage.compact {
             stage.meter.compact(
                 t,
@@ -667,13 +669,16 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
         } else {
             t.hint_line(&[("e", "edit run"), ("p", "fullscreen")])
         };
-        frame.render_widget(
-            split(t.line(title, Role::Strong), right, area.width),
-            row(area, 0),
-        );
+        let heading = if styled {
+            t.try_app_heading(area.width, "myr particles", &label, &right)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| split(t.line(title, Role::Strong), right, area.width));
+        t.draw_header(frame, row(area, 0), &heading);
     } else {
         let room = usize::from(area.width).saturating_sub(progress.width() + 3);
-        let title = if single_pass && title.chars().count() > room {
+        let title = if single_pass && label.chars().count() > room {
             let short = format!("{preset} · {}", s.tool.label());
             if short.chars().count() <= room {
                 short
@@ -681,15 +686,17 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
                 preset.to_owned()
             }
         } else {
-            title
+            label
         };
-        let mut left = t.line(title, Role::Strong);
-        left.spans.push(t.span(" · ", Role::Muted));
-        left.spans.extend(progress.spans);
-        progress = left;
+        compact_title = Some(title);
     }
+    let prefix_width = compact_title
+        .as_ref()
+        .map_or(0, |title| title.chars().count() + 3);
     let step = format!(" · step {}", lab.step);
-    if !single_pass || progress.width() + step.chars().count() <= usize::from(area.width) {
+    if !single_pass
+        || prefix_width + progress.width() + step.chars().count() <= usize::from(area.width)
+    {
         progress.spans.push(t.span(step, Role::Muted));
     }
     let count = match &lab.world {
@@ -714,7 +721,7 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
     let mut output = t.line(renderer(lab, stage), Role::Muted);
     let seed_first = stage.perf && !stage.compact && stage.controls.field == Field::Seed;
     let reserved = if seed_first { seed.len() + 3 } else { 0 };
-    if output.width() + progress.width() + reserved >= usize::from(area.width) {
+    if prefix_width + output.width() + progress.width() + reserved >= usize::from(area.width) {
         output = t.line(format!("cap {} Hz", s.fps), Role::Muted);
     }
     let labels = if seed_first {
@@ -725,16 +732,32 @@ pub fn heading(frame: &mut Frame, area: Rect, lab: &Lab, stage: &Stage, t: Theme
     let legend = ["blue dot = black hole", "red → white = denser gas"];
     let extra = legend.into_iter().filter(|_| single_pass);
     for label in labels.iter().map(String::as_str).chain(extra) {
-        if progress.width() + 3 + label.chars().count() + output.width() < usize::from(area.width) {
+        if prefix_width + progress.width() + 3 + label.chars().count() + output.width()
+            < usize::from(area.width)
+        {
             progress
                 .spans
                 .push(t.span(format!(" · {label}"), Role::Muted));
         }
     }
-    frame.render_widget(
-        split(progress, output, area.width),
-        row(area, u16::from(stage.perf)),
-    );
+    if let Some(title) = compact_title {
+        if styled {
+            let mut summary = progress.clone();
+            summary.spans.push(t.span(" · ", Role::Muted));
+            summary.spans.extend(output.spans.iter().cloned());
+            if let Some(heading) = t.try_app_heading(area.width, "myr particles", &title, &summary)
+            {
+                t.draw_header(frame, area, &heading);
+                return;
+            }
+        }
+        let mut left = t.line(title, Role::Strong);
+        left.spans.push(t.span(" · ", Role::Muted));
+        left.spans.extend(progress.spans);
+        t.draw_header(frame, area, &split(left, output, area.width));
+    } else {
+        frame.render_widget(split(progress, output, area.width), row(area, 1));
+    }
 }
 
 pub fn hints_for(

@@ -194,7 +194,7 @@ impl ConfiguredApplication for App {
             self.theme(),
             screen.header.width,
         );
-        frame.render_widget(heading, screen.header);
+        self.theme().draw_header(frame, screen.header, &heading);
         let active = self.controls().refresh_with_input();
         let context = match &active {
             Ok((input, _)) => input.context,

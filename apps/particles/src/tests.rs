@@ -151,6 +151,38 @@ fn inspector_distinguishes_animated_output_from_the_cap_and_discards_stale_rates
 }
 
 #[test]
+fn ribbon_keeps_the_scene_and_run_status_with_and_without_performance() {
+    let mut app = app();
+    draw(&mut app, 161, 40);
+    press(&mut app, ' ');
+    command(&mut app, "style ribbon");
+    for perf in [true, false] {
+        if app.stage.perf != perf {
+            command(&mut app, "perf");
+        }
+        let screen = draw(&mut app, 161, 40);
+        let header = screen.lines().next().unwrap();
+        assert!(
+            header.contains("MYR PARTICLES  \u{e0b0}")
+                && header.contains(app.lab.settings.scene.title()),
+            "{header}"
+        );
+        let metrics = screen.lines().nth(usize::from(perf)).unwrap();
+        assert!(
+            metrics.contains("Paused") && metrics.contains("step 0"),
+            "{metrics}"
+        );
+        assert!(
+            screen
+                .lines()
+                .next_back()
+                .unwrap()
+                .contains("NORMAL  \u{e0b0}")
+        );
+    }
+}
+
+#[test]
 fn commands_controls_and_text_rendering_share_the_same_world() {
     let mut app = app();
     app.ui

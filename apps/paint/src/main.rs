@@ -733,27 +733,26 @@ impl ConfiguredApplication for App {
     fn render(&mut self, frame: &mut Frame) {
         self.reconcile_focus();
         let theme = self.theme();
+        let width = frame.area().width;
+        let file = self
+            .files
+            .path
+            .as_ref()
+            .map(|path| {
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+            })
+            .unwrap_or_else(|| "untitled".into());
+        let title = if self.files.dirty(&self.canvas, &self.ink) {
+            theme
+                .try_app_heading(width, "myr paint", &format!("{file} *"), &Line::default())
+                .unwrap_or_else(|| theme.app_heading(width, "myr paint", &format!("* {file}"), ""))
+        } else {
+            theme.app_heading(width, "myr paint", &file, "")
+        };
         let header = [
-            theme.line(
-                format!(
-                    "myr paint · {}{}",
-                    self.files
-                        .path
-                        .as_ref()
-                        .map(|p| p
-                            .file_name()
-                            .unwrap_or(p.as_os_str())
-                            .to_string_lossy()
-                            .into_owned())
-                        .unwrap_or_else(|| "untitled".into()),
-                    if self.files.dirty(&self.canvas, &self.ink) {
-                        " *"
-                    } else {
-                        ""
-                    }
-                ),
-                Role::Strong,
-            ),
+            title,
             theme.line(
                 format!(
                     "{} · {} · {} painted · undo {} · redo {}",

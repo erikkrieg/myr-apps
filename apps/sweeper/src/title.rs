@@ -1,6 +1,6 @@
 use myr::{
     render::{Line, Span},
-    theme::{Role, Theme},
+    theme::{InterfaceStyle, Role, Theme},
 };
 use myrsweeper::{Game, Phase};
 use std::time::Duration;
@@ -54,6 +54,13 @@ pub fn line(game: &Game, now: Duration, theme: Theme, width: u16) -> Line<'stati
     let difficulty = game.difficulty.label();
     let name = format!("myrsweeper · {difficulty}");
     let dimensions = format!(" · {} × {}", game.width(), game.height());
+    if theme.interface_style() != InterfaceStyle::Classic {
+        let location = format!("{difficulty}{dimensions}");
+        if let Some(heading) = theme.try_app_heading(width as u16, "myrsweeper", &location, &stats)
+        {
+            return heading;
+        }
+    }
     let space = width.saturating_sub(reserved + 2);
     if name.chars().count() <= space {
         heading.spans.push(theme.span(name, Role::Strong));

@@ -148,6 +148,8 @@ fn definition(name: &str, yaml: &str) -> Option<SyntaxDefinition> {
 }
 
 fn role(stack: &[Scope]) -> Role {
+    static SECTION: LazyLock<Scope> =
+        LazyLock::new(|| Scope::new("entity.name.section.markdown").unwrap());
     static ROLES: LazyLock<Vec<(Scope, Role)>> = LazyLock::new(|| {
         [
             ("comment", Role::Muted),
@@ -157,7 +159,7 @@ fn role(stack: &[Scope]) -> Role {
             ("keyword.operator", Role::Accent2),
             ("keyword", Role::Accent),
             ("storage", Role::Accent),
-            ("entity.name.section.markdown", Role::Accent),
+            ("punctuation.definition.list_item.markdown", Role::Accent3),
             ("entity.name.type", Role::Accent3),
             ("entity", Role::CodeKey),
             ("support", Role::Accent3),
@@ -165,7 +167,8 @@ fn role(stack: &[Scope]) -> Role {
             ("variable.function", Role::CodeKey),
             ("variable.type", Role::Accent3),
             ("variable.parameter", Role::Accent4),
-            ("markup.heading", Role::Accent),
+            ("markup.heading.1.markdown", Role::Accent2),
+            ("markup.heading", Role::Accent4),
             ("markup.bold", Role::Strong),
             ("markup.raw", Role::CodeString),
             ("markup.underline.link", Role::CodeKey),
@@ -179,6 +182,8 @@ fn role(stack: &[Scope]) -> Role {
     stack
         .iter()
         .rev()
+        // The enclosing heading scope carries the level. The section name would mask it.
+        .filter(|&&scope| scope != *SECTION)
         .find_map(|&scope| ROLES.iter().find(|(prefix, _)| prefix.is_prefix_of(scope)))
         .map_or(Role::Text, |&(_, role)| role)
 }

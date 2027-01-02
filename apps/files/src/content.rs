@@ -9,7 +9,7 @@ use myr::{
     navigation::HistoryEntryId,
     pane::{Footer, Pane, PaneRender},
     table::TableWidget,
-    theme::Role,
+    theme::{InterfaceStyle, Role},
     widget::WidgetRef,
 };
 use std::{borrow::Cow, path::PathBuf, time::Instant};
@@ -71,6 +71,17 @@ impl PaneWidgets for Widgets<'_> {
             PREVIEW => LoadStatus::for_resource(&state.preview),
             _ => None,
         };
+        if theme.interface_style() != InterfaceStyle::Classic
+            && let Some(entry) = state.selected()
+        {
+            let rows = state.files.rows();
+            pane = match id {
+                FILES => pane.summary(format!("{}/{}", rows.cursor() + 1, rows.ids().len())),
+                PREVIEW => pane.summary(entry.name.clone()),
+                DETAILS => pane.summary(entry.format_label()),
+                _ => pane,
+            };
+        }
         if let Some(status) = status {
             pane = pane.title_right(status.line(Instant::now(), theme));
         }
@@ -80,11 +91,6 @@ impl PaneWidgets for Widgets<'_> {
                 pane = pane.controls(self.path_bar.line(&self.directory.0, row, theme));
                 if let Some(error) = state.listing.error() {
                     pane = pane.footer(Footer::new(theme.line(error.to_owned(), Role::Negative)));
-                }
-            }
-            HISTORY if presentation.active || !self.history.query().is_empty() => {
-                if let Some(filter) = self.history.controls(theme) {
-                    pane = pane.title_right(filter);
                 }
             }
             #[cfg(feature = "kitty")]
@@ -107,7 +113,7 @@ impl PaneWidgets for Widgets<'_> {
             FILES => WidgetRef::retained(&mut self.state.files, |path| {
                 Message::Open(path.to_path_buf())
             }),
-            id => self.state.content(id, self.graphics),
+            id => self.state.content(id, self.graphics, self.path_bar),
         }
     }
 }

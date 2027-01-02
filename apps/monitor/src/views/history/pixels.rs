@@ -1,7 +1,7 @@
 use super::Trace;
 use myr::{
     graphics::{Canvas, Image, Rgb},
-    render::Size,
+    render::{Color, Size},
     terminal,
     theme::BuiltinTheme,
 };
@@ -62,7 +62,10 @@ impl Plot {
             stroke: (ch / 10.0).clamp(1.5, 4.0),
             bounds: trace.bounds,
             ceiling: trace.ceiling,
-            background: palette.background.rgb_or(fallback.background.rgb()?),
+            background: match trace.theme.pane_style().bg {
+                Some(Color::Rgb(r, g, b)) => [r, g, b],
+                _ => palette.background.rgb_or(fallback.background.rgb()?),
+            },
             low: low.rgb_or(base.rgb()?),
             high: high.rgb_or(tip.rgb()?),
         })

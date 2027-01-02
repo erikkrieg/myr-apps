@@ -34,7 +34,7 @@ fn live_search_centers_repeats_wraps_and_restores_a_cancelled_draft() {
     keys(&mut app, "/match");
     let live = draw(&mut app, 120);
     assert!(
-        live.contains("SEARCH") && live.contains("[1/3]") && live.contains("First MATCH"),
+        live.contains("SEARCH") && live.contains("└ /match [1/3]") && live.contains("First MATCH"),
         "{live}"
     );
     press(&mut app, KeyCode::Enter);

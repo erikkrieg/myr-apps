@@ -106,7 +106,7 @@ fn meter(
             theme.style(Role::Muted)
         } else {
             theme
-                .base_style()
+                .pane_style()
                 .fg(gradient.step(usize::from(column), usize::from(bar.width)))
         };
         frame.buffer_mut()[(bar.x + column, bar.y)]
@@ -141,9 +141,11 @@ impl Views {
             core_offset: 0,
             disks: disk_model(sample)
                 .widget()
+                .with_controls_on_bottom_border()
                 .with_empty_message("No mounted volumes reported"),
             network: network_model(sample)
                 .widget()
+                .with_controls_on_bottom_border()
                 .with_empty_message("No non-loopback interfaces reported"),
             processes: processes::list(),
         }

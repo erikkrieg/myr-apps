@@ -83,7 +83,10 @@ pub fn task_model(tasks: &[Task]) -> TableModel<u64> {
 pub type TaskList = ActionPanel<TableWidget<u64>>;
 pub fn task_list(tasks: &[Task]) -> TaskList {
     ActionPanel::new(
-        task_model(tasks).widget().with_empty_message("No tasks."),
+        task_model(tasks)
+            .widget()
+            .with_controls_on_bottom_border()
+            .with_empty_message("No tasks."),
         vec![
             ActionButton::new("Insert", Action::Custom("newTask"))
                 .shortcut(Key::char('o'))

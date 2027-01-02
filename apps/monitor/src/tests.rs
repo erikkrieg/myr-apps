@@ -735,11 +735,63 @@ fn theme_picker_previews_and_restores_without_losing_monitor_state() {
     assert!(app.paused);
     assert_eq!(app.controls().active(), NETWORK);
     assert_eq!(app.ui.host.floating(), Some(NETWORK));
-    app.update_utilities();
+    app.current_actions();
     app.focus_pane(HELP);
     key(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("theme".into()));
     assert!(render(&mut app, 120, 40).contains(":theme"));
+}
+
+#[test]
+fn interface_styles_reach_both_screen_bars_across_live_config_changes() {
+    let mut app = demo_app();
+    app.ui.runtime = ConfigRuntime::load(config::definition().unwrap(), None, None, true).unwrap();
+    app.paused = true;
+    for (style, title, mode) in [
+        ("ribbon", "MYR MONITOR  \u{e0b0}", "NORMAL  \u{e0b0}"),
+        ("folio", "M Y R   /   M O N I T O R", "normal"),
+        ("commander", "MYR MONITOR", "NORMAL"),
+        ("desktop", "M  Monitor  /  demo", "NORMAL"),
+        ("tiles", "myr monitor  demo", "NORMAL"),
+        ("classic", "myr monitor · demo", "PANE · NORMAL"),
+    ] {
+        let source = format!("app {{style: '{style}'}}");
+        let doc = layout::parse("style.myr", &source).unwrap();
+        app.apply_config(
+            config::definition()
+                .unwrap()
+                .resolve(&doc.overrides)
+                .unwrap(),
+        )
+        .unwrap();
+        app.focus_pane(DISKS);
+        let screen = render(&mut app, 161, 60);
+        let header = screen.lines().next().unwrap();
+        let footer = screen.lines().next_back().unwrap();
+        assert!(
+            header.contains(title) && header.contains("up "),
+            "{style}: {header}"
+        );
+        assert!(footer.trim_start().starts_with(mode), "{style}: {footer}");
+        let sampling = if style == "classic" { footer } else { header };
+        assert!(
+            sampling.contains("PAUSED") && sampling.contains("history"),
+            "{style}: {sampling}"
+        );
+        assert!(footer.contains("details"), "{style}: {footer}");
+        if style != "classic" {
+            assert!(
+                footer.contains("disks") && footer.contains("network"),
+                "{style}: {footer}"
+            );
+        }
+        let narrow = render(&mut app, 47, 22);
+        assert!(
+            narrow.lines().next_back().unwrap().contains("PAUSED"),
+            "{style}"
+        );
+        assert_eq!(footer.contains("[Enter]"), style == "desktop");
+    }
 }
 
 #[test]

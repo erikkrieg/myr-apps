@@ -10,16 +10,17 @@ use config::Settings;
 use diagnostics::Diagnostics;
 use metrics::{Control, Model, Sampler};
 use myr::{
-    focus::{Context, PaneId},
+    actions::ActionCatalog,
+    focus::{Context, Mode, PaneId},
     keys::Action,
     layout::{
         ConfigArgs, ConfigRuntime, Configuration, PaneControls, PaneWidgets, RoutedSession,
         ScreenNavigation, ScreenSession,
     },
-    render::{Alignment, Constraint, Frame, Layout, Line},
+    render::{Frame, Line, Span},
     screen::Router,
     terminal::{self, AppSession, Application, ConfiguredApplication},
-    theme::{Role, Theme},
+    theme::{InterfaceStyle, Role},
 };
 use routes::{Catalog, Page};
 use std::{
@@ -37,8 +38,6 @@ struct App {
     ui: AppSession,
     screens: RoutedSession<Page, ()>,
     settings: Settings,
-    utility_context: Option<(Context, Theme, &'static str, actions::RowState)>,
-    hints: Vec<Line<'static>>,
     model: Model,
     views: Views,
     sampler: Option<Sampler>,
@@ -101,8 +100,6 @@ impl App {
             ui,
             screens,
             settings,
-            utility_context: None,
-            hints: Vec::new(),
             model,
             views,
             sampler,
@@ -113,36 +110,107 @@ impl App {
         app.refresh_processes();
         Ok(app)
     }
+    #[cfg(test)]
     fn context(&mut self) -> Context {
         self.controls().context()
     }
-    fn update_utilities(&mut self) -> Context {
-        let context = self.context();
-        let theme = self.theme();
-        let rows = actions::RowState::from_view(&self.views, context.pane);
-        let source = (context, theme, self.screens.input.mode_label(context), rows);
-        if self.utility_context == Some(source)
-            || (self.ui.utilities.owns(context.pane) && self.utility_context.is_some())
-        {
-            return context;
-        }
-        let result = self.controls().refresh();
-        match result {
-            Ok(actions) => {
-                self.utility_context = Some(source);
-                self.hints = actions::hints(
-                    context,
-                    &actions,
-                    theme,
-                    self.views.show_history(context.pane),
-                    rows,
-                    self.ui.runtime.configuration().app().navigation_keys.value,
-                );
-            }
-            Err(error) => self.diagnostics.record("help", error),
-        }
-        context
+    fn sampling_status(&self) -> Span<'static> {
+        let (label, role) = if self.views.sampling_failed {
+            ("FAILED", Role::Negative)
+        } else if self.paused {
+            ("PAUSED", Role::Warning)
+        } else if self.model.samples == 0 {
+            ("SAMPLING", Role::Positive)
+        } else {
+            ("LIVE", Role::Positive)
+        };
+        self.theme().span(label, role)
     }
+
+    fn timing(&self) -> Span<'static> {
+        self.theme().span(
+            format!(
+                " · {:.1}s · {}s history",
+                self.settings.interval_ms as f64 / 1000.0,
+                self.settings.history_seconds
+            ),
+            Role::Muted,
+        )
+    }
+
+    fn footer(
+        &self,
+        context: Context,
+        actions: &ActionCatalog,
+        width: u16,
+        sampling_in_header: bool,
+    ) -> Line<'static> {
+        let theme = self.theme();
+        let mode = self.screens.input.mode_label(context);
+        let mut status = Line::default();
+        if !sampling_in_header {
+            status.spans.push(self.sampling_status());
+        }
+        if let Some(error) = self.diagnostics.latest() {
+            if !status.spans.is_empty() {
+                status.spans.push(theme.span(" · ", Role::Muted));
+            }
+            status
+                .spans
+                .push(theme.span(error.to_owned(), Role::Negative));
+            return actions.status_line(theme, width, mode, status, &[]);
+        }
+        if self.ui.utilities.owns(context.pane) {
+            return actions.status_line(theme, width, mode, status, &[]);
+        }
+        if let Some(table) = self.views.table(context.pane) {
+            let rows = table.rows();
+            let label = if table.sort_is_open() {
+                Some("Sort".to_owned())
+            } else if !rows.marked().is_empty() {
+                let mut marks = format!("{} marked", rows.marked().len());
+                if !table.session.picker.query.value().is_empty() && rows.hidden_marks() > 0 {
+                    marks.push_str(&format!(" ({} hidden)", rows.hidden_marks()));
+                }
+                Some(marks)
+            } else {
+                None
+            };
+            if let Some(label) = label {
+                if !status.spans.is_empty() {
+                    status.spans.push(theme.span(" · ", Role::Muted));
+                }
+                status.spans.push(theme.span(label, Role::Strong));
+            }
+        }
+        if !sampling_in_header {
+            let timing = self.timing();
+            let used = mode.chars().count() + 2 + status.width();
+            if used + timing.width() + 26 <= usize::from(width) {
+                status.spans.push(timing);
+            }
+        }
+        let mut hints = actions::hints(
+            context,
+            self.views.show_history(context.pane),
+            actions::RowState::from_view(&self.views, context.pane),
+            self.ui.runtime.configuration().app().navigation_keys.value,
+        );
+        if status.spans.is_empty()
+            && context.mode == Mode::Normal
+            && matches!(context.pane, CPU | MEMORY | DISKS | NETWORK)
+        {
+            hints.extend([
+                (Action::FocusPane(CPU), "CPU"),
+                (Action::FocusPane(MEMORY), "memory"),
+                (Action::FocusPane(DISKS), "disks"),
+                (Action::FocusPane(NETWORK), "network"),
+            ]);
+            return actions.pane_hint_line(theme, width, mode, context.pane, &hints);
+        }
+        actions.status_line(theme, width, mode, status, &hints)
+    }
+
     fn receive(&mut self, result: Result<metrics::Sample, String>) -> bool {
         match result {
             Ok(_) if self.paused => return false,
@@ -184,7 +252,6 @@ impl ConfiguredApplication for App {
             .map_err(|error| candidate.app().custom.values.error(error))?;
         Ok(move |app: &mut Self| {
             app.settings = settings;
-            app.utility_context = None;
             app.refresh_processes();
             if let Some(sampler) = &app.sampler {
                 sampler.send(Control::Interval(Duration::from_millis(
@@ -262,22 +329,16 @@ impl ConfiguredApplication for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let screen = self.prepare_screen(frame, 2, None);
-        let theme = self.theme();
-        let title = if self.demo {
-            "myr monitor · demo"
+        let mut location = if self.demo {
+            "demo".to_owned()
         } else {
-            "myr monitor"
+            String::new()
         };
-        let mut title = theme.line(title, Role::Strong);
         if self.screens.current().route() != &Page::Monitor {
-            let path = theme.span(
-                format!("  ›  {}", self.screens.router().title(&Catalog)),
-                Role::Text,
-            );
-            if title.width() + path.width() <= usize::from(screen.header.width) {
-                title.spans.push(path);
+            if !location.is_empty() {
+                location.push_str("  ›  ");
             }
+            location.push_str(&self.screens.router().title(&Catalog));
         }
         let s = &self.model.sample;
         let uptime = format!(
@@ -286,84 +347,26 @@ impl ConfiguredApplication for App {
             s.uptime / 3600 % 24,
             s.uptime / 60 % 60
         );
-        let uptime_width = if title.width() + uptime.len() + 2 <= usize::from(screen.header.width) {
-            uptime.len() as u16
+        let width = frame.area().width;
+        let theme = self.theme();
+        let full = if theme.interface_style() == InterfaceStyle::Classic {
+            None
         } else {
-            0
+            let status = Line::from(vec![
+                self.sampling_status(),
+                self.timing(),
+                theme.span(format!(" · {uptime}"), Role::Muted),
+            ]);
+            theme.try_app_heading(width, "myr monitor", &location, &status)
         };
-        let header = Layout::horizontal([Constraint::Min(0), Constraint::Length(uptime_width)])
-            .split(screen.header);
-        frame.render_widget(title, header[0]);
-        frame.render_widget(
-            theme.line(uptime, Role::Muted).alignment(Alignment::Right),
-            header[1],
+        let sampling_in_header = full.is_some();
+        let heading =
+            full.unwrap_or_else(|| theme.app_heading(width, "myr monitor", &location, &uptime));
+        self.draw_screen(
+            frame,
+            &[heading, Line::default()],
+            |app, context, actions, width| app.footer(context, actions, width, sampling_in_header),
         );
-        let context = self.update_utilities();
-        self.draw_widgets(frame, screen.panes);
-        let mode = self.screens.input.mode_label(context);
-        let mut status = vec![
-            theme.span(format!("{mode}  "), Role::Muted),
-            theme.span(
-                if self.views.sampling_failed {
-                    "FAILED"
-                } else if self.paused {
-                    "PAUSED"
-                } else if self.model.samples == 0 {
-                    "SAMPLING"
-                } else {
-                    "LIVE"
-                },
-                if self.views.sampling_failed {
-                    Role::Negative
-                } else if self.paused {
-                    Role::Warning
-                } else {
-                    Role::Positive
-                },
-            ),
-        ];
-        if let Some(table) = self.views.table(context.pane) {
-            let rows = table.rows();
-            if table.sort_is_open() {
-                status.insert(2, theme.span(" · Sort", Role::Strong));
-            } else if !rows.marked().is_empty() {
-                let mut marks = format!(" · {} marked", rows.marked().len());
-                let hidden = if table.session.picker.query.value().is_empty() {
-                    0
-                } else {
-                    rows.hidden_marks()
-                };
-                if hidden > 0 {
-                    marks.push_str(&format!(" ({hidden} hidden)"));
-                }
-                status.insert(2, theme.span(marks, Role::Strong));
-            }
-        }
-        if let Some(error) = self.diagnostics.latest() {
-            status.insert(2, theme.span(format!(" · {error}"), Role::Negative));
-        } else if !self.ui.utilities.owns(context.pane) {
-            let mut used = status.iter().map(|span| span.width()).sum::<usize>();
-            let timing = theme.span(
-                format!(
-                    " · {:.1}s · {}s history",
-                    self.settings.interval_ms as f64 / 1000.0,
-                    self.settings.history_seconds
-                ),
-                Role::Muted,
-            );
-            if used + timing.width() + 26 <= usize::from(screen.footer.width) {
-                used += timing.width();
-                status.push(timing);
-            }
-            for hint in &self.hints {
-                if used + hint.width() + 3 <= usize::from(screen.footer.width) {
-                    status.push(theme.span(" · ", Role::Muted));
-                    status.extend(hint.spans.iter().cloned());
-                    used += hint.width() + 3;
-                }
-            }
-        }
-        frame.render_widget(Line::from(status), screen.footer);
     }
     fn on_tick(&mut self, _: Instant) -> bool {
         self.sampler

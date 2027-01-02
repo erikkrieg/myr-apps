@@ -65,7 +65,8 @@ impl OpenBrowser {
         )
         .expect("Unique document paths")
         .without_header()
-        .widget();
+        .widget()
+        .with_controls_on_bottom_border();
         table.configure(&TableOptions {
             multi_select: false,
             filtering: true,
@@ -278,28 +279,27 @@ impl Widget for OpenBrowser {
             }
             frame.render_widget(Paragraph::new(lines), self.path_area);
         }
-        let body = Rect::new(
+        self.list_area = Rect::new(
             view.area.x,
             self.path_area.bottom(),
             view.area.width,
             view.area.height - header_height,
         );
-        let list = body;
-        self.list_area = list;
         self.table.render(
             frame,
             View {
-                area: list,
-                outer: list,
-                bordered: false,
+                area: self.list_area,
                 focused: view.focused && !self.path_focused,
                 ..view
             },
         );
-        if self.table.rows().ids().is_empty() && list.height > 1 {
+        if self.table.rows().ids().is_empty() && self.list_area.height > 1 {
             frame.render_widget(
                 Paragraph::new(view.theme.line("No matching documents", Role::Muted)),
-                Rect::new(list.x, list.y + 1, list.width, list.height - 1),
+                Rect {
+                    height: 1,
+                    ..self.list_area
+                },
             );
         }
     }

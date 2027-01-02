@@ -151,6 +151,29 @@ fn short_forms_keep_the_active_input_and_submit_visible() {
 }
 
 #[test]
+fn changing_interface_style_keeps_the_draft_and_storage_hint() {
+    use KeyCode::{Char, Enter, Esc};
+    let mut app = app();
+    draw(&mut app, 120, 32);
+    press(&mut app, [Char('o')]);
+    app.input(WidgetEvent::Paste("Book a ferry".into()));
+    press(&mut app, [Esc]);
+    press(&mut app, ":style commander".chars().map(Char));
+    press(&mut app, [Enter]);
+    let output = draw(&mut app, 120, 32);
+    let heading = output.lines().next().unwrap();
+    assert!(
+        heading.contains("MYR TODO") && heading.contains("Demo") && heading.contains("tasks"),
+        "{output}"
+    );
+    assert_eq!(app.active(), EDITOR);
+    assert_eq!(
+        app.widgets.editor.session.form.value(TITLE),
+        Some("Book a ferry")
+    );
+}
+
+#[test]
 fn graphics_command_switches_buttons_without_losing_the_draft() {
     let mut app = app();
     let initial = app.ui.runtime.session().graphics();
@@ -259,13 +282,20 @@ fn details_search_keeps_task_shortcuts_and_selection_independent() {
     let key = |app: &mut App, code: KeyCode| {
         app.input(WidgetEvent::Key(code.into()));
     };
+    key(&mut app, KeyCode::Char('/'));
+    app.input(WidgetEvent::Paste("sketch".into()));
+    let filter = draw(&mut app, 120, 40);
+    assert!(filter.contains("└ / sketch"), "{filter}");
+    key(&mut app, KeyCode::Esc);
+    draw(&mut app, 120, 40);
+    assert_eq!(app.detail_id, Some(id));
     key(&mut app, KeyCode::Char('d'));
     key(&mut app, KeyCode::Char('/'));
     app.input(WidgetEvent::Paste("sketch".into()));
     let live = draw(&mut app, 120, 40);
     assert!(
         live.lines()
-            .any(|row| row.contains("/sketch") && row.contains("[1/2]"))
+            .any(|row| row.contains("└ / Filter") && row.contains("└ /sketch [1/2]"))
             && live.contains("SEARCH · Enter keep search · Esc cancel"),
         "{live}"
     );

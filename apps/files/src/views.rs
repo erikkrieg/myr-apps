@@ -6,9 +6,10 @@ use myr::{
     Widget,
     focus::PaneId,
     picker::Item,
+    render::Span,
     request::{RequestId, Resource},
     scroll::ScrollState,
-    table::{Column, Direction, TableModel, TableOptions, TableState, TableWidget},
+    table::{Column, Direction, TableModel, TableOptions, TableState, TableWidget, Width},
     text::{SemanticLine, TextView},
     theme::Role,
     widget::{WidgetRef, no_message},
@@ -95,12 +96,13 @@ fn file_columns<'a>(now: SystemTime) -> Vec<Column<'a, &'a Entry>> {
     vec![
         Column::text("Name", |e: &&Entry| name_label(e).into())
             .role_by(|e| match e.kind {
-                Kind::Directory => Role::Accent,
+                Kind::Directory => Role::Accent3,
                 Kind::Link => Role::Accent2,
                 _ => Role::Text,
             })
             .sort_by(|e| name_key(e))
-            .default_sort(Direction::Ascending),
+            .default_sort(Direction::Ascending)
+            .width(Width::Flexible { min: 12 }),
         Column::content("Kind", |e: &&Entry| e.kind.label().into())
             .role(Role::Muted)
             .sort_by(|e| e.kind)
@@ -108,7 +110,7 @@ fn file_columns<'a>(now: SystemTime) -> Vec<Column<'a, &'a Entry>> {
         Column::value("Size", |e: &&Entry| size_label(e).into())
             .sort_by(|e| file_size(e))
             .optional(),
-        Column::content("Modified", move |e: &&Entry| age(e.modified, now).into())
+        Column::value("Modified", move |e: &&Entry| age(e.modified, now).into())
             .role(Role::Muted)
             .sort_by(|e| e.modified)
             .optional(),
@@ -124,7 +126,7 @@ pub fn file_table(entries: &[Entry], now: SystemTime) -> TableModel<FileId> {
 }
 
 pub fn table_widget<Id: Ord + Clone>(model: &TableModel<Id>) -> TableWidget<Id> {
-    let mut widget = model.widget();
+    let mut widget = model.widget().with_controls_on_bottom_border();
     widget.configure(&TableOptions {
         activate: true,
         ..Default::default()
@@ -228,7 +230,6 @@ impl Default for DirectoryView {
             listing: Resource::default(),
             inactive: None,
             files: table_widget(&file_table(&[], SystemTime::now()))
-                .with_controls_on_bottom_border()
                 .with_empty_message("No files shown."),
             preview: Resource::default(),
             notice: SemanticLine::default(),
@@ -328,14 +329,52 @@ impl DirectoryView {
         }
         text
     }
+
+    fn detail_lines(&self, path_bar: &crate::header::PathBar) -> Vec<SemanticLine> {
+        let Some(e) = self.selected() else {
+            return notice_lines("Select a file to inspect its metadata.");
+        };
+        let path = fs::path_label(&path_bar.relative(&e.path));
+        let mut fields = vec![
+            ("Name", e.name.clone(), Role::Strong),
+            ("Kind", e.format_label(), Role::Text),
+            ("Size", size_label(e), Role::Text),
+            (
+                "Modified",
+                age(e.modified, self.listing.value().unwrap().observed),
+                Role::Text,
+            ),
+            (
+                "Read-only",
+                if e.readonly { "yes" } else { "no" }.into(),
+                Role::Text,
+            ),
+            ("Path", path, Role::Accent3),
+        ];
+        if let Some(target) = &e.link {
+            fields.push(("Target", fs::path_label(target), Role::Accent3));
+        }
+        fields
+            .into_iter()
+            .map(|(key, value, role)| {
+                SemanticLine::spans([
+                    (Span::raw(format!("{key:<11}")), Role::Muted),
+                    (Span::raw(value), role),
+                ])
+                .without_search()
+            })
+            .collect()
+    }
+
     pub fn content(
         &mut self,
         id: PaneId,
         _graphics: bool,
+        path_bar: &crate::header::PathBar,
     ) -> WidgetRef<'_, crate::content::Message> {
         let text = if id == DETAILS {
             if self.details.is_none() {
-                self.details = Some(notice_lines(&self.details()));
+                self.details = Some(self.detail_lines(path_bar));
             }
             TextView::semantic(self.details.as_deref().unwrap(), &mut self.details_scroll)
         } else {

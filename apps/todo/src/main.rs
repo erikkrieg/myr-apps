@@ -15,7 +15,7 @@ use myr::{
     render::{Frame, Line},
     terminal::{self, AppSession, Application, ConfiguredApplication},
     text::TextView,
-    theme::Role,
+    theme::{InterfaceStyle, Role},
     widget::{WidgetRef, no_message},
 };
 use std::{
@@ -497,31 +497,41 @@ impl ConfiguredApplication for App {
             theme,
         );
         let active = self.active();
-        let header = [
-            theme.line(
-                format!(
-                    "myr todo · {} tasks · {} marked ({} hidden)",
-                    self.store.tasks.len(),
-                    rows.marked().len(),
-                    rows.hidden_marks()
-                ),
+        let count = self.store.tasks.len();
+        let marked = rows.marked().len();
+        let hidden = rows.hidden_marks();
+        let storage = if self.store.path.is_some() {
+            "Changes save to your task file"
+        } else {
+            "Demo · changes stay in memory"
+        };
+        let notice = match &self.refresh_error {
+            Some(error) => Some(theme.line(error.clone(), Role::Negative)),
+            None if self.widgets.editor.active && matches!(active, TASKS | DETAILS) => {
+                let keys = if active == DETAILS { "t then e" } else { "e" };
+                Some(theme.line(
+                    format!("Draft open · {keys} to resume editing"),
+                    Role::Warning,
+                ))
+            }
+            None => None,
+        };
+        let mut header = Vec::with_capacity(2);
+        if theme.interface_style() == InterfaceStyle::Classic {
+            header.push(theme.line(
+                format!("myr todo · {count} tasks · {marked} marked ({hidden} hidden)"),
                 Role::Strong,
-            ),
-            match &self.refresh_error {
-                Some(error) => theme.line(error.clone(), Role::Negative),
-                None if self.widgets.editor.active && matches!(active, TASKS | DETAILS) => {
-                    let keys = if active == DETAILS { "t then e" } else { "e" };
-                    theme.line(
-                        format!("Draft open · {keys} to resume editing"),
-                        Role::Warning,
-                    )
-                }
-                None if self.store.path.is_some() => {
-                    theme.line("Changes save to your task file", Role::Muted)
-                }
-                None => theme.line("Demo · changes stay in memory", Role::Muted),
-            },
-        ];
+            ));
+            header.push(notice.unwrap_or_else(|| theme.line(storage, Role::Muted)));
+        } else {
+            let status = if marked == 0 {
+                format!("{count} tasks")
+            } else {
+                format!("{count} tasks · {marked} marked ({hidden} hidden)")
+            };
+            header.push(theme.app_heading(frame.area().width, "myr todo", storage, &status));
+            header.extend(notice);
+        }
         self.draw_screen(frame, &header, Self::footer);
         self.cancel_stale_prompt();
     }

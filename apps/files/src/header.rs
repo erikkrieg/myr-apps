@@ -4,7 +4,7 @@ use myr::{
     focus::{Context, Mode},
     render::{Line, Position, Rect},
     terminal::Application,
-    theme::{Role, Theme},
+    theme::{InterfaceStyle, Role, Theme},
 };
 use std::{
     ffi::OsStr,
@@ -126,10 +126,10 @@ fn path_line(
 }
 
 impl App {
-    pub(super) fn header(&mut self, context: Context, area: Rect) -> Line<'static> {
+    pub(super) fn header(&mut self, context: Context, width: u16) -> Line<'static> {
         self.path_bar.links.clear();
         let theme = self.theme();
-        let width = usize::from(area.width);
+        let width = usize::from(width);
         let mut title = theme.line("myr files", Role::Strong);
         let detail = if let Some((message, role)) = self.yanks.feedback() {
             theme.line(message, role)
@@ -158,7 +158,40 @@ impl App {
         } else {
             Line::default()
         };
+        if detail.spans.is_empty() && theme.interface_style() != InterfaceStyle::Classic {
+            let visit = self.screens.current();
+            let folder = visit.route().0.file_name().map_or_else(
+                || "/".to_owned(),
+                |name| {
+                    let name = fs::display(name.to_string_lossy());
+                    if theme.interface_style() == InterfaceStyle::Desktop {
+                        name
+                    } else {
+                        format!("{name} /")
+                    }
+                },
+            );
+            let state = &visit.state;
+            let count = state.files.rows().ids().len();
+            let status = if state.listing.value().is_some() {
+                let noun = if count == 1 { "entry" } else { "entries" };
+                let hidden = if state.show_hidden {
+                    " · dotfiles shown"
+                } else {
+                    ""
+                };
+                format!("{count} {noun}{hidden}")
+            } else {
+                String::new()
+            };
+            return theme.app_heading(width as u16, "myr files", &folder, &status);
+        }
         if !detail.spans.is_empty() {
+            if theme.interface_style() != InterfaceStyle::Classic
+                && let Some(heading) = theme.try_app_heading(width as u16, "myr files", "", &detail)
+            {
+                return heading;
+            }
             if title.width() + 3 + detail.width() <= width {
                 title.spans.push(theme.span(" · ", Role::Muted));
                 title.spans.extend(detail.spans);

@@ -729,6 +729,29 @@ fn zoom_drag_captures_until_release_or_interruption_without_touching_cells() {
 }
 
 #[test]
+fn styled_headings_keep_game_progress_when_the_title_no_longer_fits() {
+    let app = ready(Difficulty::Expert);
+    for style in myr::theme::InterfaceStyle::ALL {
+        let theme = app.theme().with_interface_style(style);
+        for width in [32, 80, 161] {
+            let line = title::line(&app.game, Duration::ZERO, theme, width);
+            let text = line.to_string();
+            assert!(line.width() <= usize::from(width));
+            assert!(
+                text.contains("Ready") && text.contains("00:00") && text.contains("0/99"),
+                "{style:?}: {text}"
+            );
+            if width == 161 {
+                assert!(text.contains("Expert") && text.contains("30 × 16"));
+                if style == myr::theme::InterfaceStyle::Ribbon {
+                    assert!(text.contains("MYRSWEEPER  \u{e0b0}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn title_line_preserves_expert_space_and_live_progress_at_narrow_widths() {
     let mut expert = ready(Difficulty::Expert);
     let screen = draw(&mut expert, 80, 24);

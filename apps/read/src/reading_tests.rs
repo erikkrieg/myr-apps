@@ -51,6 +51,19 @@ fn wait_for_save(app: &mut App) {
 }
 
 #[test]
+fn desktop_keeps_the_document_title_and_path_separate_from_the_app_badge() {
+    let (_dir, mut app) = chapter("# First light\n\nOne page.");
+    draw(&mut app, 120, 36);
+    for ch in ":style desktop".chars() {
+        key(&mut app, KeyCode::Char(ch));
+    }
+    key(&mut app, KeyCode::Enter);
+    let screen = text(&draw(&mut app, 120, 36));
+    assert!(screen.contains(" M  Myread  /  First light"));
+    assert!(screen.contains("index.md"));
+}
+
+#[test]
 fn replacement_saves_refresh_headings_notes_and_history_in_place() {
     let (dir, mut app) = chapter(
         "# Dawn\n\n---\n\n## Noon\n\n[First](#dawn)\n\n\

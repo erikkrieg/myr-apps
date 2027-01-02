@@ -5,7 +5,6 @@ use myr::{
     keys::Action,
     layout::PaneWidgets,
     logs::LogPane,
-    pane::{Pane, PaneRender},
     widget::WidgetRef,
 };
 
@@ -34,13 +33,6 @@ impl PaneWidgets for Widgets<'_> {
             },
             move |row| WidgetMessage::Inspect(id, row),
         )
-    }
-
-    fn decorate<'a>(&mut self, render: PaneRender, mut pane: Pane<'a>) -> Pane<'a> {
-        if render.id == LOGS {
-            pane.controls = self.logs.controls(render.presentation.theme);
-        }
-        pane
     }
 
     fn action_availability(&self) -> impl Fn(Context, Action) -> Availability + 'static {

@@ -78,7 +78,9 @@ fn file_types_use_the_active_theme_without_changing_text() {
             Role::CodeKey,
         ),
         ("settings.json5", "{ 'leaf': '茶' }", "茶", Role::CodeString),
-        ("README.md", "# Hello", "Hello", Role::Accent),
+        ("README.md", "# Hello", "Hello", Role::Accent2),
+        ("README.md", "## Next", "Next", Role::Accent4),
+        ("README.md", "- one", "-", Role::Accent3),
         ("data.yml", "a: true", "true", Role::CodeLiteral),
     ] {
         let lines = syntax.lines(Path::new(file), source);

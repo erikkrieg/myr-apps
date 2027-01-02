@@ -59,6 +59,49 @@ fn preview_text(path: &std::path::Path) -> String {
     }
 }
 #[test]
+fn ribbon_shows_the_current_file_and_keeps_the_absolute_path_for_yank() {
+    let demo = tempfile::tempdir().unwrap();
+    let path = demo.path().join("README.md");
+    stdfs::write(&path, "# Hello").unwrap();
+    let mut app = ready(App::new(demo.path().to_owned(), None, None));
+    settle(&mut app);
+    draw(&mut app, 120);
+    for ch in ":style ribbon".chars() {
+        press(&mut app, KeyCode::Char(ch));
+    }
+    press(&mut app, KeyCode::Enter);
+    let output = draw(&mut app, 120);
+    for text in [
+        "1 entry",
+        "1/1",
+        "Markdown",
+        "./README.md",
+        "j next",
+        "k prev",
+    ] {
+        assert!(output.contains(text), "{text}\n{output}");
+    }
+    app.hint = Some("Read-only example".to_owned());
+    let feedback = draw(&mut app, 120);
+    let heading = feedback.lines().next().unwrap();
+    assert!(
+        heading.contains("MYR FILES  \u{e0b0}") && heading.contains("Read-only example"),
+        "{heading}"
+    );
+    app.hint = None;
+    let absolute = fs::path_label(&path);
+    assert!(!output.contains(&absolute));
+    assert!(app.screens.current().state.details().contains(&absolute));
+    for width in [80, 96, 120, 161] {
+        let output = draw_at(&mut app, width, 24);
+        assert!(
+            output.contains("README.md") && !output.contains("Widen pane"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
 fn bounded_preview_handles_binary_unicode_controls_links_and_special_files() {
     let demo = tempfile::tempdir().unwrap();
     let path = demo.path().join("sample");

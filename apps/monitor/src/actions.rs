@@ -1,12 +1,10 @@
 use crate::views::*;
 use myr::{
-    actions::{ActionCatalog, ActionDefinition, Shortcut},
+    actions::{ActionCatalog, ActionDefinition, Hint, Shortcut},
     commands::Command,
     focus::{Context, Kind, Mode, NavigationKeys, PaneId},
     keys::{Action, DefaultBindings, Key, Keymap},
     layout,
-    render::Line,
-    theme::Theme,
 };
 
 pub fn screen_setup(
@@ -74,18 +72,12 @@ impl RowState {
 
 pub fn hints(
     context: Context,
-    actions: &ActionCatalog,
-    theme: Theme,
     history: bool,
     rows: RowState,
     navigation: NavigationKeys,
-) -> Vec<Line<'static>> {
+) -> Vec<Hint<'static>> {
     let mut hints = Vec::new();
-    let mut hint = |action, label: &str| {
-        if let Some(key) = actions.hint_key(action) {
-            hints.push(theme.hint_line(&[(&key, label)]));
-        }
-    };
+    let mut hint = |action, label| hints.push((action, label));
     match context.mode {
         Mode::Pane => hint(Action::NormalMode, "Enter focused pane"),
         Mode::Filter => hint(Action::Accept, "Accept filter"),

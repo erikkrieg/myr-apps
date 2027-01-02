@@ -48,6 +48,7 @@ impl Visit {
             body: Body::Library(Box::new(
                 model
                     .widget()
+                    .with_controls_on_bottom_border()
                     .with_empty_message("No Markdown documents in this directory."),
             )),
             contents: contents(&[]),
@@ -131,6 +132,7 @@ fn heading_rows(headings: &[Heading]) -> TableModel<usize> {
 fn contents(headings: &[Heading]) -> TableWidget<usize> {
     let mut widget = heading_rows(headings)
         .widget()
+        .with_controls_on_bottom_border()
         .with_empty_message("This document has no headings.");
     widget.configure(&TableOptions {
         filtering: true,

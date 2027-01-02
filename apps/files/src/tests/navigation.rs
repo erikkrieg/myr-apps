@@ -61,6 +61,9 @@ fn history_jumps_to_the_exact_visit_and_keeps_forward_history() {
     assert_eq!(app.active(), HISTORY);
     press(&mut app, KeyCode::Char('/'));
     terminal::dispatch(&mut app, Event::Paste("notes".into()));
+    let filtering = draw(&mut app, 120);
+    assert!(filtering.contains("└ / notes"), "{filtering}");
+    assert!(!filtering.contains("/ Filter: notes"), "{filtering}");
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.history.selected(), Some(&notes));
     press(&mut app, KeyCode::Esc);

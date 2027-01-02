@@ -29,6 +29,7 @@ use myr::{
     table::TableWidget,
     terminal::{self, AppSession, Application, ConfiguredApplication},
     text::search,
+    theme::InterfaceStyle,
 };
 use preview::Preview;
 use routes::{Catalog, Directory};
@@ -330,22 +331,38 @@ impl App {
                     .entries
                     .iter()
                     .any(|entry| entry.action == search::FORWARD));
+        let theme = self.theme();
+        let classic = theme.interface_style() == InterfaceStyle::Classic;
         let mut text = self.screens.input.mode_label(context).to_string();
         if context.pane == HISTORY {
             let count = self.screens.history().count();
             let noun = if count == 1 { "visit" } else { "visits" };
             text.push_str(&format!(" · {count} {noun}"));
-        } else if listing.is_some() && !searching_text {
+        } else if classic && listing.is_some() && !searching_text {
             let count = visible.len();
             let dotfiles = if state.show_hidden { "shown" } else { "hidden" };
             let noun = if count == 1 { "entry" } else { "entries" };
             text.push_str(&format!(" · {count} {noun} · dotfiles {dotfiles}"));
         }
-        let theme = self.theme();
         if let Some(standard) = self.ui.standard_hints(context) {
             return actions.hint_line(theme, width, &text, standard);
         }
         let image = state.preview.value().is_some_and(Preview::is_picture);
+        if !classic
+            && context.pane == FILES
+            && context.mode == Mode::Normal
+            && !visible.is_empty()
+            && !image
+        {
+            let navigation = [
+                (Action::Down, "next"),
+                (Action::Up, "prev"),
+                (Action::FocusPane(FILES), "files"),
+                (Action::FocusPane(PREVIEW), "preview"),
+                (Action::FocusPane(DETAILS), "details"),
+            ];
+            return actions.pane_hint_line(theme, width, &text, context.pane, &navigation);
+        }
         let copy = match context.pane {
             PREVIEW if image => "copy image",
             PREVIEW => "copy contents",
@@ -539,14 +556,9 @@ impl ConfiguredApplication for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let screen = self.prepare_screen(frame, 1, None);
-        let actions = self.current_actions();
         let context = self.controls().context();
-        let header = self.header(context, screen.header);
-        frame.render_widget(header, screen.header);
-        let context = self.draw_widgets(frame, screen.panes);
-        let footer = self.footer(context, &actions, screen.footer.width);
-        frame.render_widget(footer, screen.footer);
+        let header = self.header(context, frame.area().width);
+        self.draw_screen(frame, &[header], Self::footer);
     }
     fn on_tick(&mut self, _: Instant) -> bool {
         let mut changed = false;

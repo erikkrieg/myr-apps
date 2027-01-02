@@ -26,7 +26,7 @@ use myr::{
     render::{Frame, Line},
     screen::Router,
     terminal::{self, AppSession, Application, ConfiguredApplication},
-    theme::Role,
+    theme::{InterfaceStyle, Role},
 };
 use routes::Location;
 use std::{error::Error, path::PathBuf, time::Instant};
@@ -361,14 +361,18 @@ impl ConfiguredApplication for App {
                 return;
             }
         }
-        let title = format!("myread / {}", self.screens.router().title(&self.library));
+        let title = self.screens.router().title(&self.library);
         let subtitle = match self.screens.current().route() {
             Location::Library => format!("{} documents", self.library.entries.len()),
             Location::Document(s, _) => s.label(),
         };
         let theme = self.theme();
         let header = [
-            theme.line(title, Role::Strong),
+            if theme.interface_style() == InterfaceStyle::Classic {
+                theme.line(format!("myread / {title}"), Role::Strong)
+            } else {
+                theme.app_heading(frame.area().width, "myread", &title, "")
+            },
             theme.line(subtitle, Role::Muted),
         ];
         self.draw_screen(frame, &header, Self::footer);

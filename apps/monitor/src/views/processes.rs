@@ -33,6 +33,7 @@ pub(super) fn duration(seconds: u64) -> String {
 pub(super) fn list() -> TableWidget<String> {
     model(&Sample::default())
         .widget()
+        .with_controls_on_bottom_border()
         .with_empty_message("No processes reported")
 }
 

@@ -346,6 +346,8 @@ fn footer_and_discovery_follow_the_focused_task() {
     let text = draw(&mut app, 80, 20);
     assert!(text.contains("cancel filter"));
     assert!(text.contains("No matching documents"));
+    assert!(text.contains("└ / absent"), "{text}");
+    assert_eq!(text.matches("absent").count(), 1);
 }
 
 #[test]

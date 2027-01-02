@@ -23,6 +23,23 @@ fn key(app: &mut App, code: KeyCode) {
     terminal::dispatch(app, Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 #[test]
+fn ribbon_keeps_the_unsaved_indicator_with_the_document_name() {
+    let mut app = app();
+    begin(&mut app, 1, 1);
+    let (x, y) = point(&app, 1, 1);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), x, y);
+    keys(&mut app, ":style ribbon");
+    key(&mut app, KeyCode::Enter);
+    let screen = draw(&mut app, 140, 36);
+    assert!(screen.contains("MYR PAINT  \u{e0b0}  untitled *"));
+    assert!(screen.contains("NORMAL  \u{e0b0}"));
+
+    app.files.path = Some("a-long-unfinished-drawing-of-a-mountain.myrpaint".into());
+    let narrow = draw(&mut app, 42, 24);
+    assert!(narrow.chars().take(42).any(|c| c == '*'));
+}
+
+#[test]
 fn both_paint_screens_must_be_able_to_finish_a_save() {
     for name in ["paint", "documents"] {
         for pane in ["unsaved", "saveFile", "overwrite"] {

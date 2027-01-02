@@ -87,6 +87,23 @@ pub struct Entry {
     identity: FileIdentity,
 }
 impl Entry {
+    pub fn format_label(&self) -> String {
+        if self.kind != Kind::File {
+            return self.kind.label().to_owned();
+        }
+        match self.path.extension().and_then(OsStr::to_str) {
+            Some("md" | "markdown") => "Markdown".to_owned(),
+            Some("rs") => "Rust".to_owned(),
+            Some("txt") => "Text".to_owned(),
+            Some(extension)
+                if extension.len() <= 8 && extension.chars().all(|c| c.is_ascii_alphanumeric()) =>
+            {
+                extension.to_ascii_uppercase()
+            }
+            _ => self.kind.label().to_owned(),
+        }
+    }
+
     pub fn verify_listed_file(&self) -> io::Result<()> {
         self.verify_file(&fs::symlink_metadata(&self.path)?)
     }

@@ -111,7 +111,6 @@ impl App {
             });
         match result {
             Ok(true) => {
-                self.utility_context = None;
                 self.refresh_processes();
             }
             Ok(false) => (),

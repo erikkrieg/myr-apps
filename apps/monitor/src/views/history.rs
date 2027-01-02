@@ -210,9 +210,9 @@ impl Drawable for Trace<'_> {
             .data(self.samples)
             .graph_type(GraphType::Line)
             .marker(Marker::Braille)
-            .style(self.theme.base_style().fg(ramp.at(0.0)));
+            .style(self.theme.pane_style().fg(ramp.at(0.0)));
         Chart::new(vec![dataset])
-            .style(self.theme.base_style())
+            .style(self.theme.pane_style())
             .x_axis(Axis::default().bounds(self.bounds))
             .y_axis(Axis::default().bounds([0.0, self.ceiling]))
             .render(area, buffer);
