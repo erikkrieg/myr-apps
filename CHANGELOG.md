@@ -7,9 +7,13 @@ to reproduce a build or update the locked Myr revision.
 
 ### Running the apps
 
+- Use `:style` in any app to preview Myr's six interface styles. Set a
+  style, background, color theme and navigation keys for all seven apps
+  in [shared preferences](README.md#configuration).
+- Paint keeps both tool choices visible on short screens. Myrsweeper fits
+  the full Expert board in text mode at 80×24 with the new footer spacing.
 - All seven apps support [checking an override and exporting a catalog](docs/catalogs.md)
   without entering the terminal. Re-export existing catalogs in format 7.
-- Set a shared theme and navigation keys in [Myr preferences](README.md#configuration).
 - [Todo](apps/todo/README.md) can share a task file between windows. Edits to
   different tasks merge on save. A conflict keeps the local draft open.
 

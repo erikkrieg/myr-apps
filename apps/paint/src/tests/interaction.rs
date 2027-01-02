@@ -191,21 +191,36 @@ fn wheel_keeps_pencil_and_eraser_dabs_visible_and_undoable() {
 #[test]
 fn docked_tools_keep_both_choices_and_every_action_visible() {
     let mut app = app();
-    for (width, height) in [(85, 24), (94, 26), (119, 24), (120, 27), (132, 42)] {
-        let text = draw(&mut app, width, height);
-        for label in [
-            "Pencil []",
-            "Eraser {}",
-            "Brush",
-            "Resize",
-            "New file",
-            "Open",
-            "Save as",
-            "Export",
-            "New color",
-            "Palettes",
+    for style in myr::theme::InterfaceStyle::ALL {
+        command(&mut app, &format!("style {}", style.name()));
+        assert_eq!(app.theme().interface_style(), style);
+        for (width, height) in [
+            (85, 24),
+            (94, 26),
+            (119, 24),
+            (120, 27),
+            (120, 28),
+            (120, 29),
+            (132, 42),
         ] {
-            assert!(text.contains(label), "{width}×{height} missing {label}");
+            let text = draw(&mut app, width, height);
+            for label in [
+                "Pencil []",
+                "Eraser {}",
+                "Brush",
+                "Resize",
+                "New file",
+                "Open",
+                "Save as",
+                "Export",
+                "New color",
+                "Palettes",
+            ] {
+                assert!(
+                    text.contains(label),
+                    "{style:?} {width}×{height} missing {label}"
+                );
+            }
         }
     }
 }

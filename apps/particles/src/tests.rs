@@ -256,14 +256,15 @@ fn dragging_paints_trails_or_orbits_the_camera() {
     let mut app = app();
     let screen = draw(&mut app, 90, 30);
     assert!(!screen.contains("[ Space") && !screen.contains("drag to"));
-    assert_eq!(app.stage.area.bottom(), 28);
+    assert_eq!(app.stage.area.bottom(), 27);
     let mouse = |app: &mut App, kind, x| {
+        let row = app.stage.area.bottom() - 1;
         terminal::dispatch(
             app,
             Event::Mouse(MouseEvent {
                 kind,
                 column: x,
-                row: 27,
+                row,
                 modifiers: KeyModifiers::NONE,
             }),
         );
@@ -578,7 +579,8 @@ fn fullscreen_and_resizing_keep_world_and_renderer_settings() {
     press(&mut app, 'p');
     let full = draw(&mut app, 80, 24);
     assert!(!full.contains("p95 frame"), "{full}");
-    assert_eq!(app.stage.area, Rect::new(0, 1, 80, 22));
+    assert_eq!(app.stage.area, Rect::new(0, 1, 80, 21));
+    assert_eq!(full.lines().nth(22), Some(""));
     assert_eq!(app.controls().active(), view::SIM);
     press(&mut app, 'p');
     draw(&mut app, 80, 24);

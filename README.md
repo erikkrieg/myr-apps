@@ -73,15 +73,20 @@ nix run .#myr-particles -- --no-config
 
 ## Configuration
 
-Try `:theme`, move with `j/k` to preview a palette, then press Enter to keep
-it or Esc to cancel. See [Myr’s palettes](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/reference/palettes.md)
-and [custom themes](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/recipes/themes.md).
+In any app, run `:style` to preview [pane and screen styles](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/ui-styling.md#interface-styles).
+Move with `j/k`, press Enter to keep a style for this session or Esc to cancel.
+Try `:style tiles` for borderless panes. Use `:theme` to change the
+[palette](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/reference/palettes.md)
+or load a [custom theme](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/recipes/themes.md).
 
 - Myr saves theme and navigation choices in `~/.config/<package>/ui.myr`,
   for example `~/.config/myr-monitor/ui.myr`. `$XDG_CONFIG_HOME` overrides
   `~/.config`. To set defaults for all seven apps, put a line such as
-  `app { theme: 'paper', navigationKeys: 'shiftHjkl' }` in
+  `app { theme: 'paper', style: 'tiles', navigationKeys: 'shiftHjkl' }` in
   `~/.config/myr/preferences.myr`. Per-app settings take precedence.
+- Try `:background` for a gradient. To use your own PNG in Kitty, set
+  [`backgroundImage`](https://github.com/erikkrieg/myr/blob/main/crates/myr/docs/ui-styling.md#choose-a-background)
+  in either file.
 - Use `--config PATH` to try a different file. Change a
   [Files](apps/files/README.md#try-a-layout) or
   [Monitor](apps/monitor/README.md#try-a-layout) layout while the app runs.

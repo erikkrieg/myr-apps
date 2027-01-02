@@ -311,22 +311,26 @@ fn file_controls_share_the_bottom_border_with_the_filter_editor() {
     assert!(lines[1].starts_with("┌ files "));
     assert_eq!(path_row(&screen), ".");
     assert!(lines[3].contains("Name"));
-    assert!(lines[18].starts_with("└ / Filter: — · s Sort: Name ↑ ─"));
-    assert!(lines[18].ends_with('┘'));
-    click(&mut app, 2, 18);
+    let edge = lines.len() - 3;
+    assert!(lines[edge].starts_with("└ / Filter: — · s Sort: Name ↑ ─"));
+    assert!(lines[edge].ends_with('┘'));
+    assert!(lines[edge + 1].is_empty());
+    click(&mut app, 2, (edge + 1) as u16);
+    assert_eq!(app.controls().context().mode, Mode::Normal);
+    click(&mut app, 2, edge as u16);
     assert_eq!(app.controls().context().mode, Mode::Filter);
     terminal::dispatch(&mut app, Event::Paste("notes".into()));
     let editing = draw_at(&mut app, 64, 20);
-    assert!(editing.lines().nth(18).unwrap().starts_with("└ / notes"));
+    assert!(editing.lines().nth(edge).unwrap().starts_with("└ / notes"));
     assert!(!editing.contains("s Sort"));
     press(&mut app, KeyCode::Enter);
     let filtered = draw_at(&mut app, 64, 20);
-    let border = filtered.lines().nth(18).unwrap();
+    let border = filtered.lines().nth(edge).unwrap();
     assert!(border.contains("/ Filter: notes · s Sort: Name ↑"));
     click(
         &mut app,
         border.chars().position(|c| c == 'S').unwrap() as u16,
-        18,
+        edge as u16,
     );
     assert!(app.screens.current().state.files.sort_is_open());
     press(&mut app, KeyCode::Esc);
