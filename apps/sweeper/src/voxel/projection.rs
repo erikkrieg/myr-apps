@@ -1,5 +1,6 @@
 use super::{IslandLayout, tiles::Tile};
 use crate::{
+    board::Style,
     graphics::{BoardImage, Scroll},
     grid::{CellPixels, Grid, Scale},
 };
@@ -74,7 +75,14 @@ impl Projection {
         let mut best = None;
         let mut least_trim = u16::MAX;
         for level in (0..=Scale::Fit.level(board, pixels)).rev() {
-            let mut grid = board.layout(pane, game, 0, Scale::at(level, pixels), pixels);
+            let mut grid = board.layout(
+                pane,
+                game,
+                0,
+                Scale::at(level, pixels),
+                pixels,
+                Style::Voxel,
+            );
             let play = grid.area;
             let tile_w = f32::from(play.width) / f32::from(grid.columns());
             let tile_h = f32::from(play.height) / f32::from(grid.rows());
@@ -407,7 +415,7 @@ mod tests {
         let mut island = Island::default();
         let tiles = island.tiles(&game);
         for scale in [Scale::at(17, pixels), Scale::Fit] {
-            let initial = Grid::default().layout(pane, &game, 0, scale, pixels);
+            let initial = Grid::default().layout(pane, &game, 0, scale, pixels, Style::Voxel);
             let IslandLayout {
                 grid,
                 projection: p,
@@ -444,7 +452,8 @@ mod tests {
                 let mut island = Island::default();
                 for (width, height) in [(51, 20), (78, 36), (103, 46), (146, 52)] {
                     let pane = Rect::new(1, 2, width, height);
-                    let initial = Grid::default().layout(pane, &game, 0, Scale::Fit, pixels);
+                    let initial =
+                        Grid::default().layout(pane, &game, 0, Scale::Fit, pixels, Style::Voxel);
                     let IslandLayout {
                         grid,
                         projection: p,
@@ -491,7 +500,7 @@ mod tests {
                 let levels = (0..=pixels.limit()).map(|level| Scale::at(level, pixels));
                 for scale in levels.chain([Scale::Fit]) {
                     for i in (0..game.cells().len()).chain((0..game.cells().len()).rev()) {
-                        grid = grid.layout(pane, &game, i, scale, pixels);
+                        grid = grid.layout(pane, &game, i, scale, pixels, Style::Voxel);
                         let p = Projection::fit(&game, pane, grid);
                         assert!(p.size[0] <= 34 * 189 && p.size[1] <= 22 * 168);
                         assert!(p.size[0] >= u32::from(p.area.width * cw));
@@ -505,7 +514,10 @@ mod tests {
                             Some(i),
                             "{i} {grid:?} {p:?}"
                         );
-                        assert_eq!(grid.layout(pane, &game, i, scale, pixels), grid);
+                        assert_eq!(
+                            grid.layout(pane, &game, i, scale, pixels, Style::Voxel),
+                            grid
+                        );
                     }
                 }
             }
@@ -522,7 +534,7 @@ mod tests {
             let pane = Rect::new(2, 2, width, height);
             for level in 0..=pixels.limit() {
                 let scale = Scale::at(level, pixels);
-                let grid = Grid::default().layout(pane, &game, 0, scale, pixels);
+                let grid = Grid::default().layout(pane, &game, 0, scale, pixels, Style::Voxel);
                 let first = Projection::fit(&game, pane, grid)
                     .backing(&game, pane, grid)
                     .0;
@@ -531,7 +543,7 @@ mod tests {
                         Image::rgb(1, 1, vec![0; 3]).unwrap()
                     });
                 for i in (0..30).chain((29..480).step_by(30)) {
-                    let grid = grid.layout(pane, &game, i, scale, pixels);
+                    let grid = grid.layout(pane, &game, i, scale, pixels, Style::Voxel);
                     let screen = Projection::fit(&game, pane, grid);
                     let (world, window) = screen.backing(&game, pane, grid);
                     assert_eq!(first, world);
@@ -571,7 +583,7 @@ mod tests {
                     let pane = Rect::new(3, 5, w, h);
                     let mut grid = Grid::default();
                     for i in 0..tiles.len() {
-                        grid = grid.layout(pane, &game, i, Scale::default(), pixels);
+                        grid = grid.layout(pane, &game, i, Scale::default(), pixels, Style::Voxel);
                         let p = Projection::fit(&game, pane, grid);
                         let [l, t, r, b] = p.surface(&tiles, i);
                         assert!(

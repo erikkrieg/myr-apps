@@ -1,3 +1,4 @@
+use crate::board::Style;
 use myr::{
     render::{Line, Position, Rect, Size},
     theme::{Role, Theme},
@@ -170,11 +171,18 @@ impl Grid {
         cursor: usize,
         scale: Scale,
         pixels: CellPixels,
+        style: Style,
     ) -> Self {
+        // The island needs space above and below the playable tiles for relief.
+        let reserved = match style {
+            Style::Text | Style::Tiles => 3,
+            Style::Voxel => 4,
+        };
+        let layout = |level| self.at_level(pane, game, cursor, level, pixels, reserved);
         match scale {
-            Scale::Fixed(_) => self.at_level(pane, game, cursor, scale.level(self, pixels), pixels),
+            Scale::Fixed(_) => layout(scale.level(self, pixels)),
             Scale::Fit => (0..=pixels.limit())
-                .map(|level| self.at_level(pane, game, cursor, level, pixels))
+                .map(layout)
                 .max_by_key(|grid| grid.columns() * grid.rows())
                 .unwrap(),
         }
@@ -187,6 +195,7 @@ impl Grid {
         cursor: usize,
         level: usize,
         pixels: CellPixels,
+        reserved: u16,
     ) -> Self {
         let pitch = pixels.pitch(level);
         let unit = pixels.unit(pitch);
@@ -197,18 +206,21 @@ impl Grid {
         };
         let visible = |room: u16, span: u16| room.saturating_mul(EIGHTHS) / span;
         let cols = visible(pane.width.saturating_sub(3), pitch.width).min(game.width() as u16);
-        let rows = visible(pane.height.saturating_sub(4), pitch.height).min(game.height() as u16);
+        let rows =
+            visible(pane.height.saturating_sub(reserved), pitch.height).min(game.height() as u16);
         if cols == 0 || rows == 0 {
             return Self::default();
         }
         // Round the span down so the terminal never enlarges the source image.
         let width = cols * pitch.width / EIGHTHS;
         let height = rows * pitch.height / EIGHTHS;
+        let spare = pane.height - height;
+        let above = (spare / 2 + pitch.height.div_ceil(EIGHTHS))
+            .min(spare - 2)
+            .max(2);
         let area = Rect::new(
             pane.x + ((pane.width - width) / 2).max(3),
-            pane.y
-                + ((pane.height - height) / 2 + pitch.height.div_ceil(EIGHTHS))
-                    .min(pane.height - height - 2),
+            pane.y + above,
             width,
             height,
         );
@@ -313,6 +325,7 @@ mod tests {
     fn fit_uses_the_largest_whole_board_and_follows_the_cursor_only_if_needed() {
         let mut grid = Grid::default();
         for (difficulty, pane, step) in [
+            (Difficulty::Expert, (76, 19), (2, 1)),
             (Difficulty::Expert, (49, 20), (1, 1)),
             (Difficulty::Expert, (80, 36), (2, 1)),
             (Difficulty::Intermediate, (76, 36), (4, 2)),
@@ -323,15 +336,17 @@ mod tests {
             let last = game.cells().len() - 1;
             let tiny = Rect::new(9, 4, 20, 10);
             let pixels = CellPixels::default();
-            grid = grid.layout(tiny, &game, last, Scale::Fit, pixels);
+            grid = grid.layout(tiny, &game, last, Scale::Fit, pixels, Style::Text);
             assert!(grid.cells(game.width()).count() < game.cells().len());
             assert_eq!(grid.cells(game.width()).last().unwrap().0, last);
             let pane = Rect::new(9, 4, pane.0, pane.1);
-            grid = grid.layout(pane, &game, last, Scale::Fit, pixels);
+            grid = grid.layout(pane, &game, last, Scale::Fit, pixels, Style::Text);
             assert_eq!(grid.cells(game.width()).count(), game.cells().len());
             assert_eq!((grid.top, grid.left), (0, 0));
             assert_eq!(grid.rect(0, 0).as_size(), Size::new(step.0, step.1));
             assert_eq!(pane.intersection(grid.area), grid.area);
+            assert!(grid.area.y >= pane.y + 2);
+            assert!(grid.area.bottom() < pane.bottom());
         }
         let game = Game::new(Difficulty::Expert, 80);
         let grid = grid.layout(
@@ -340,6 +355,7 @@ mod tests {
             0,
             Scale::Fit,
             CellPixels::default(),
+            Style::Text,
         );
         assert_eq!(grid.rect(0, 0).as_size(), Size::new(7, 3));
         assert_eq!(grid.cells(game.width()).count(), game.cells().len());
@@ -358,7 +374,7 @@ mod tests {
             let mut grid = Grid::default();
             for level in 0..=24 {
                 let scale = Scale::at(level, pixels);
-                grid = grid.layout(pane, &game, last, scale, pixels);
+                grid = grid.layout(pane, &game, last, scale, pixels, Style::Tiles);
                 assert!(grid.area.width * 20 <= grid.columns() * grid.raster.width);
                 assert!(grid.area.height * 40 <= grid.rows() * grid.raster.height);
                 assert_eq!(grid.cells(game.width()).last().unwrap().0, last);
@@ -376,9 +392,9 @@ mod tests {
                     }
                 }
                 assert_eq!(covered, grid.area.area());
-                let rounded = grid.layout(pane, &game, last, scale, text);
+                let rounded = grid.layout(pane, &game, last, scale, text, Style::Text);
                 assert!(!rounded.fractional());
-                let restored = rounded.layout(pane, &game, last, scale, pixels);
+                let restored = rounded.layout(pane, &game, last, scale, pixels, Style::Tiles);
                 assert_eq!(restored, grid);
             }
         }
@@ -399,7 +415,7 @@ mod tests {
             (33, 12, 54),
             (36, 13, 57),
         ] {
-            grid = grid.layout(pane, &game, 0, scale, pixels);
+            grid = grid.layout(pane, &game, 0, scale, pixels, Style::Tiles);
             assert_eq!(grid.area.as_size(), Size::new(width, height));
             assert_eq!(grid.percent, Some(percent));
             scale.nudge(1, grid, pixels);
@@ -409,7 +425,7 @@ mod tests {
             CellPixels::measure(4000, 4000, 100, 50).unwrap().graphics(),
         ] {
             let maximum = Scale::at(usize::MAX, pixels);
-            let zoomed = grid.layout(pane, &game, 0, maximum, pixels);
+            let zoomed = grid.layout(pane, &game, 0, maximum, pixels, Style::Tiles);
             assert_eq!(zoomed.percent, Some(100));
         }
     }
@@ -434,7 +450,7 @@ mod tests {
             ("zoomIn", (7, 3), (171, 152)),
         ] {
             assert!(scale.change(action, grid, pixels));
-            grid = grid.layout(pane, &board, 40, scale, pixels);
+            grid = grid.layout(pane, &board, 40, scale, pixels, Style::Tiles);
             assert_eq!(grid.rect(0, 0).as_size(), Size::new(step.0, step.1));
             assert_eq!(grid.raster, Size::new(native.0, native.1));
             assert_eq!(grid.cells(9).count(), 81);
@@ -451,12 +467,13 @@ mod tests {
             );
         }
         let huge = CellPixels::measure(4000, 4000, 100, 50).unwrap();
-        let grid = grid.layout(pane, &board, 40, scale, huge);
+        let grid = grid.layout(pane, &board, 40, scale, huge, Style::Tiles);
         assert_eq!(grid.rect(0, 0).as_size(), Size::new(4, 2));
         assert_eq!(grid.raster, Size::new(180, 160));
         let extreme = CellPixels::measure(12000, 12000, 100, 50).unwrap();
         assert_eq!(
-            grid.layout(pane, &board, 40, scale, extreme).raster,
+            grid.layout(pane, &board, 40, scale, extreme, Style::Tiles)
+                .raster,
             Size::ZERO
         );
         assert!(CellPixels::measure(0, 0, 80, 24).is_none());

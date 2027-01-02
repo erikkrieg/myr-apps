@@ -16,6 +16,7 @@ impl Board<'_> {
             self.state.cursor,
             self.state.scale,
             pixels,
+            self.display.current,
         );
         self.state.grid = grid;
         let style = if grid.raster.width == 0 {

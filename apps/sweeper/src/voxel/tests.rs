@@ -3,7 +3,14 @@ use myrsweeper::Difficulty;
 
 pub(super) fn projection(game: &Game, cursor: usize, area: Rect) -> Projection {
     let pixels = crate::grid::CellPixels::measure(800, 800, 100, 50).unwrap();
-    let grid = Grid::default().layout(area, game, cursor, Default::default(), pixels);
+    let grid = Grid::default().layout(
+        area,
+        game,
+        cursor,
+        Default::default(),
+        pixels,
+        crate::board::Style::Voxel,
+    );
     Projection::fit(game, area, grid)
 }
 
