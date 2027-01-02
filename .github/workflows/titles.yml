@@ -38,5 +38,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Audit every reachable commit
-        run: bash tools/check-title.sh audit "$GITHUB_SHA"
+      - name: Audit commits introduced by this push
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: bash tools/check-title.sh audit "$BEFORE" "$GITHUB_SHA"

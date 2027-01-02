@@ -14,6 +14,7 @@ cargo -V
 
 case "${1:-}" in
   rust)
+    bash tools/test-check-title.sh
     nix eval --offline --file tools/check-locks.nix
     rumdl check --no-config --no-cache --enable MD051,MD052,MD057 .
     for manifest in "${workspaces[@]}"; do
